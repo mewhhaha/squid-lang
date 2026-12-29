@@ -3142,6 +3142,8 @@ fn tryEmitVectorSoaSparkChunkImpl(
     if tagOf(g, out_ty) != wasmty::Tag.packed { return false, 0, Error.none; }
     let out_elem_ty, oeerr = elementOf(g, f, out_ty, id);
     if oeerr != Error.none { return false, 0, oeerr; }
+    // Column stores bypass the constructor emitter and its checks.
+    if invariantOwner(g, out_elem_ty).unit != 0 { return false, 0, Error.none; }
     let out_plan, operr = computePackedPlan(g, f, out_elem_ty, id);
     if operr != Error.none { return false, 0, operr; }
     if out_plan.mode != PACKED_SOA || !out_plan.soa_is_record || out_plan.stream_count <= 0 || out_plan.stream_count > 12 {
@@ -6229,6 +6231,7 @@ fn optionalExtremum(g: Generator&, f: const Fn&, kc: const KnownClosure&, state:
         if value == 0 { return core::Op.none, 0; }
         let ctor = m.node(value);
         if ctor.tag != core::Tag.construct || m.constructor(ctor.a).tag != present || ctor.b == 0 { return core::Op.none, 0; }
+        if hasConstructorInvariants(g, m, ctor.ty, present) { return core::Op.none, 0; }
         if isNullMatchPattern(m, pat_id, empty, false) {
             if localRef(m, ctor.b) != x { return core::Op.none, 0; }
             saw_empty = true;
@@ -9266,6 +9269,7 @@ fn matchMaskedRangeU32Reduce(
     if tbn.tag != core::Tag.construct || ebn.tag != core::Tag.construct { return out; }
     let t_tag = im.constructor(tbn.a).tag;
     let e_tag = im.constructor(ebn.a).tag;
+    if hasConstructorInvariants(g, im, tbn.ty, t_tag) || hasConstructorInvariants(g, im, ebn.ty, e_tag) { return out; }
     if t_tag == match_tag && tbn.b != 0 && e_tag != match_tag && ebn.b == 0 {
         out.invert_mask = false;
         out.payload_expr = tbn.b;
@@ -11365,6 +11369,8 @@ fn tryEmitAosF32RecordLoop(
         dst_val = dv;
         let elem_ty, eerr = elementOf(g, f, dv.ty, loop_id);
         if eerr != Error.none { g.dropFailure(); return Error.none; }
+        // The vector loop writes the destination lanes without building a record.
+        if invariantOwner(g, elem_ty).unit != 0 { return Error.none; }
         let rec_ty, k, is_nom = unwrapAosF32RecordType(g, f, elem_ty, loop_id);
         if k == 0 { return Error.none; }
         k_lanes = k;

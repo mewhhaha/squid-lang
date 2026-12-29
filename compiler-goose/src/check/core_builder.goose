@@ -3041,7 +3041,8 @@ fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:as
  let arg_expr=self_.source.tree.node(payload_expr).b;
  var atoms:ast::ParsedInvariant[32]=[ast::ParsedInvariant{};32];
  var atom_len:i64=0;
- if !ast::collectInvariantAtoms(self_.source.tree,self_.source.names,arg_expr,atoms[..],atom_len,0) { return; }
+ let fields=self_.tables.type_extra[rec.a..rec.a+rec.b*2];
+ if !ast::collectInvariantAtoms(self_.source.tree,self_.source.names,arg_expr,atoms[..],atom_len,0,fields) { return; }
  for i in 0..atom_len {
   let atom=atoms[i];
   let lok, lhs_slot, lhs_const, lhs_is_len = self_.resolveLoweredInvariantTerm(rec, atom.lhs);
@@ -3051,7 +3052,7 @@ fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:as
   var r2_slot: u32 = 0xffffffff;
   var r2_const: u32 = 0;
   var r2_is_len = false;
-  if atom.rhs_op != 0 {
+  if atom.rhs_op != 0 || atom.cmp_op == ast::inv_range {
    let r2ok, s2, c2, l2 = self_.resolveLoweredInvariantTerm(rec, atom.rhs2);
    if !r2ok { continue; }
    r2_slot = s2;

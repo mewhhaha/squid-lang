@@ -2554,26 +2554,16 @@ fn productType(g: Generator&, f: Fn&, id: u32, values: Vals) -> Ty, Error {
     refine(g, f, m.typeOf(id), ty);
     return ty, Error.none;
 }
-fn findDefUnitNominalForInvariants(g: Generator&, m: const Module&, core_ty: u32) -> u32, u32 {
-    if core_ty == 0 { return 0, 0; }
+fn hasConstructorInvariants(g: const Generator&, m: const Module&, core_ty: u32, ctor_tag: u32) -> bool {
+    if core_ty == 0 { return false; }
     var tn = m.types.node(core_ty);
     if tn.tag == types::Tag.usage { tn = m.types.node(tn.a); }
-    if tn.tag != types::Tag.nominal || tn.a == 0 || tn.a == 0xffffffff || !g.hasUnit(tn.a) { return 0, 0; }
-    let du .= g.units[tn.a - 1];
-    if du.invariants.len == 0 { return 0, 0; }
-    for nom, ni in du.nominals {
-        if ni == 0 { continue; }
-        if nom.identity.unit == tn.a && nom.identity.decl == tn.b { return tn.a, ni as u32; }
-    }
-    return 0, 0;
-}
-
-fn hasConstructorInvariants(g: Generator&, m: const Module&, core_ty: u32, ctor_tag: u32) -> bool {
-    let def_u, def_nom = findDefUnitNominalForInvariants(g, m, core_ty);
-    if def_u == 0 { return false; }
-    let du .= g.units[def_u - 1];
-    for inv in du.invariants {
-        if inv.nominal_index == def_nom && inv.ctor_tag == ctor_tag { return true; }
+    if tn.tag != types::Tag.nominal { return false; }
+    let unit = if tn.a == 0 { m.unit } else { tn.a };
+    let found = declaredInvariants(g, unit, tn.b);
+    if found.unit == 0 { return false; }
+    for inv in g.units[found.unit - 1].invariants {
+        if inv.nominal_index == found.nominal && inv.ctor_tag == ctor_tag { return true; }
     }
     return false;
 }
@@ -2643,6 +2633,41 @@ fn rejectValue(g: Generator&, f: Fn&, id: u32, failed: u32) {
     lset(g, failed);
     close(g, f);
 }
+// Only the constructor emitter supplies a payload expression. Other
+// callers (notably flat unpacking) can have unrelated diagnostic IDs.
+fn invariantInput(g: Generator&, m: const Module&, payload: u32, declared: u32, name: u32) -> u32 {
+    let n = m.node(payload);
+    if n.ty == types::f32_type { return payload; }
+    if n.tag != core::Tag.record && n.tag != core::Tag.product { return 0; }
+    let record = m.types.node(if n.tag == core::Tag.record { n.ty } else { declared });
+    if record.tag != types::Tag.record { return 0; }
+    for child, at in m.children(payload) {
+        let slot = if n.tag == core::Tag.record { m.recordDestinations(payload)[at] } else { at as u32 };
+        if slot >= record.b { return 0; }
+        let field, named = g.types.fieldNameOf(m, m.types.recordField(record, slot).name, true);
+        if named && field == name { return child; }
+    }
+    return 0;
+}
+fn emitFloatInvariant(g: Generator&, f: Fn&, inv: core::Invariant, loc: u32, id: u32) {
+    lget(g, loc);
+    if inv.cmp_op == squid_parse_ast::inv_range {
+        f32Const(g, inv.rhs1_const);
+        op(g, OP_f32_ge);
+        lget(g, loc);
+        f32Const(g, inv.rhs2_const);
+        op(g, OP_f32_le);
+        op(g, OP_i32_and);
+    } else {
+        op(g, OP_f32_abs);
+        f32Const(g, if inv.cmp_op == squid_parse_ast::inv_finite { 0x7f7fffff } else { inv.rhs1_const });
+        op(g, OP_f32_le);
+    }
+    // Negate the success predicate so unordered values also trap. Float
+    // violations trap even in a fallible flat decoder.
+    op(g, OP_i32_eqz);
+    trapBounds(g, f, id);
+}
 // Traps, or sets `failed`, unless `payload` satisfies the invariants of the constructor `tag` of
 // `ty`, or only those that read the field `name`.
 fn checkInvariants(
@@ -2655,6 +2680,7 @@ fn checkInvariants(
     name: u32 = every_field,
     keeps_length: bool = false,
     failed: u32 = no_flag,
+    source: u32 = 0,
 ) -> Error {
     let found = invariantOwner(g, ty);
     if found.unit == 0 { return Error.none; }
@@ -2679,6 +2705,26 @@ fn checkInvariants(
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
         if name != every_field && !readsField(g, du, core_rec, inv, name, keeps_length) { continue; }
+        if core::isFloatInvariant(inv) {
+            let m .= g.units[f.unit - 1];
+            var input: u32 = 0;
+            if source != 0 {
+                let sym = du.types.recordField(core_rec, inv.lhs_slot).name;
+                let field, named = g.types.fieldNameOf(du, sym, true);
+                if named { input = invariantInput(g, m, source, m.constructor(m.node(id).a).payload, field); }
+            } else if name != every_field && !keeps_length {
+                input = m.updateInfo(id).value;
+            }
+            if input != 0 && m.typeOf(input) == types::f32_type {
+                let r = rangeF32(g, f, m, input);
+                let limit = invariantRangeF32(inv, true);
+                if isBoundedFiniteF32(r) && r.lo >= limit.lo && r.hi <= limit.hi { continue; }
+            }
+            let loc, error = invariantLocal(g, f, du, core_rec, fields, inv.lhs_slot, false, id);
+            if error != Error.none { return error; }
+            emitFloatInvariant(g, f, inv, loc, id);
+            continue;
+        }
         if inv.cmp_op == 7 {
             let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
             if e_lhs != Error.none { return e_lhs; }
@@ -3009,7 +3055,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) 
         ty = derived;
     }
     if !squid_direct_proven::isInvariantProven(f.unit, id) {
-        let checked = checkInvariants(g, f, ty, constructor.tag, payload, id);
+        let checked = checkInvariants(g, f, ty, constructor.tag, payload, id, every_field, false, no_flag, n.b);
         if checked != Error.none { return neverVal(), checked; }
     }
     if flat_here { f.pending_flat_sum_node = id; }
@@ -4824,6 +4870,7 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
         },
         construct => {
             if n.b == 0 { return true; }
+            if hasConstructorInvariants(g, m, n.ty, m.constructor(n.a).tag) { return false; }
             budget -= 1;
             return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
         },
@@ -4893,7 +4940,11 @@ fn constRecordHoldsFunctions(g: const Generator&, unit: u32, root: u32) -> bool 
         hops += 1;
         let cn = m.node(cur);
         if cn.tag == core::Tag.return_ { cur = cn.a; continue; }
-        if cn.tag == core::Tag.construct { cur = cn.b; continue; }
+        if cn.tag == core::Tag.construct {
+            if hasConstructorInvariants(g, m, cn.ty, m.constructor(cn.a).tag) { return false; }
+            cur = cn.b;
+            continue;
+        }
         break;
     }
     if cur == 0 { return false; }
@@ -5096,6 +5147,7 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         }
         if ctm.node(cur_node).tag == core::Tag.construct {
             let cn = ctm.node(cur_node);
+            if hasConstructorInvariants(g, ctm, cn.ty, ctm.constructor(cn.a).tag) { return neverVal(), false, Error.none; }
             if variants.len == 1 && projection.nominal.decl != 0 {
                 if ctm.constructor(cn.a).tag != variants[0].tag {
                     return neverVal(), false, Error.none;

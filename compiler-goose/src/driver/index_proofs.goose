@@ -10140,7 +10140,7 @@ fn findNominalDefByIdentity(units: const Module[:], id: types::NominalIdentity) 
     if du.invariants.len == 0 { return 0, 0; }
     for nom, ni in du.nominals {
         if ni == 0 { continue; }
-        if nom.identity.unit == id.unit && nom.identity.decl == id.decl {
+        if (nom.identity.unit == id.unit || nom.identity.unit == 0) && nom.identity.decl == id.decl {
             return id.unit, ni as u32;
         }
     }
@@ -10226,6 +10226,7 @@ fn emitPatternInvariantFacts(units: const Module[:], m: const Module&, def_u: u3
         }
     }
     for inv, inv_i in du.invariants {
+        if core::isFloatInvariant(inv) { continue; }
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
         let bl: u32 = if inv.lhs_slot < 64 { slot_b[inv.lhs_slot] } else { 0 };
         let br1: u32 = if inv.rhs1_slot < 64 { slot_b[inv.rhs1_slot] } else { 0 };
@@ -10351,6 +10352,7 @@ fn invariantFieldInterval(units: const Module[:], m: const Module&, base_node: u
     var res = current;
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
+        if core::isFloatInvariant(inv) { continue; }
         if inv.lhs_slot == slot && inv.lhs_is_len == is_len {
             if inv.rhs_op == 0 && inv.rhs1_slot == 0xffffffff {
                 res = constrainInterval(res, Interval { inv.rhs1_const as u64, inv.rhs1_const as u64 }, invariantCmpOp(inv.cmp_op));
@@ -11439,7 +11441,9 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
     let n = m.node(id);
     let ctor = m.constructor(n.a);
     let nom = m.nominal(ctor.nominal);
-    let def_u, def_nom = findNominalDefByIdentity(units, nom.identity);
+    var identity = nom.identity;
+    if identity.unit == 0 { identity.unit = m.unit; }
+    let def_u, def_nom = findNominalDefByIdentity(units, identity);
     if def_u == 0 { return 1; }
     let du .= units[def_u - 1];
     var has_any = false;
@@ -11478,6 +11482,9 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
     var all_proven: i32 = 1;
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor.tag { continue; }
+        // A whole-constructor proof suppresses every runtime check. Leave
+        // float atoms to the direct backend, even in a mixed declaration.
+        if core::isFloatInvariant(inv) { all_proven = 0; continue; }
         let st = proveInvariantAtom(units, m, definitions, inv, slot_nodes[..], facts);
         if st < 0 { return -1; }
         if st == 0 { all_proven = 0; }

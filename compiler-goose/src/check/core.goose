@@ -364,6 +364,7 @@ struct Invariant {
     rhs1_is_len: bool = false,
     rhs2_is_len: bool = false
 }
+fn isFloatInvariant(inv: Invariant) -> bool { return inv.cmp_op >= squid_parse_ast::inv_finite; }
 struct ProjectionVariant {
     tag: u32,
     field: u32

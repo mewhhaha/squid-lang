@@ -247,7 +247,17 @@ fn executableCatalogs(self_: Bounds) -> Error {
         { let propagated_error = index(nominal.constructors.len,value.ctor_tag); if propagated_error != Error.none { return propagated_error; } }
         let ctor=m.constructors[m.extra[nominal.constructors.start+value.ctor_tag]];
         let rec=m.types.nodes[ctor.payload];
-        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 9 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
+        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= squid_parse_ast::inv_range && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
+        if core::isFloatInvariant(value) {
+            let valid = value.lhs_slot < rec.b && value.rhs1_slot == 0xffffffff && value.rhs2_slot == 0xffffffff &&
+                !value.lhs_is_len && !value.rhs1_is_len && !value.rhs2_is_len && value.lhs_const == 0 &&
+                value.rhs_op == 0 && value.rhs2_shift == 0 &&
+                m.types.recordField(rec, value.lhs_slot).ty == types::f32_type &&
+                squid_parse_ast::validFloatBounds(value.cmp_op, value.rhs1_const, value.rhs2_const);
+            let error = require(valid);
+            if error != Error.none { return error; }
+            continue;
+        }
         if value.lhs_slot != 0xffffffff { { let propagated_error = require(value.lhs_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs1_slot != 0xffffffff { { let propagated_error = require(value.rhs1_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs2_slot != 0xffffffff { { let propagated_error = require(value.rhs2_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }

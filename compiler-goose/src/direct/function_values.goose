@@ -100,18 +100,71 @@ fn lookupF32(facts: const F32Fact[:], binding: u32) -> F32Range {
     return F32Range {};
 }
 fn literalF32(m: const Module&, id: u32) -> F32Range {
-    let bits = m.node(id).a;
+    reloc::unpatchableOperand(m.unit, id);
+    return bitsRangeF32(m.node(id).a);
+}
+fn bitsRangeF32(bits: u32) -> F32Range {
     let mag = bits & 0x7fffffff;
     if mag > 0x7f800000 { return F32Range {}; }
-    reloc::unpatchableOperand(m.unit, id);
     if mag == 0 { return F32Range { 0, 0, true }; }
     var low = ((mag >> 23) as i32) + f32_one - 127;
     var high = low;
     if mag == 0x7f800000 { low = f32_inf; high = f32_inf; }
-    else if mag < 0x800000 { low = 1; high = f32_one - 126; }
+    else if mag < 0x800000 {
+        low = 1;
+        var leading: u32 = 1;
+        while leading * 2 <= mag { leading *= 2; low += 1; }
+        high = low;
+        if leading != mag { high += 1; }
+    }
     else if (mag & 0x7fffff) != 0 { high += 1; }
     if bits != mag { return F32Range { -high, -low, true }; }
     return F32Range { low, high, true };
+}
+// A read uses outward rounding. To discharge a check, the entire
+// inferred range must instead fit inside the exact (possibly non-power
+// of two) bounds, so compare against the inner endpoints.
+fn invariantRangeF32(inv: core::Invariant, inward: bool = false) -> F32Range {
+    if inv.cmp_op == squid_parse_ast::inv_finite { return F32Range { -f32_limit, f32_limit, true }; }
+    let first = bitsRangeF32(inv.rhs1_const);
+    if inv.cmp_op == squid_parse_ast::inv_abs {
+        let limit = if inward { first.lo } else { first.hi };
+        return F32Range { -limit, limit, true };
+    }
+    let second = bitsRangeF32(inv.rhs2_const);
+    if inward { return F32Range { first.hi, second.lo, true }; }
+    return F32Range { first.lo, second.hi, true };
+}
+
+fn fieldRangeF32(owner: const Module&, nominal: u32, tag: u32, slot: u32) -> F32Range {
+    var result = F32Range {};
+    for inv in owner.invariants {
+        if inv.nominal_index != nominal || inv.ctor_tag != tag || inv.lhs_slot != slot || !core::isFloatInvariant(inv) { continue; }
+        let r = invariantRangeF32(inv);
+        result = F32Range { max(result.lo, r.lo), min(result.hi, r.hi), true };
+    }
+    if result.lo > result.hi { return F32Range {}; }
+    return result;
+}
+
+// Core projections name declaration slots independently of how the
+// receiver is stored (locals, a box, or an indexed array element).
+fn projectionRangeF32(g: Generator&, m: const Module&, n: core::Node) -> F32Range {
+    let projection = m.projection(n.b);
+    let variants = m.projectionVariants(n.b);
+    if variants.len == 0 || projection.nominal.decl == 0 { return F32Range {}; }
+    let unit = if projection.nominal.unit == 0 { m.unit } else { projection.nominal.unit };
+    let found = declaredInvariants(g, unit, projection.nominal.decl);
+    if found.unit == 0 { return F32Range {}; }
+    let owner .= g.units[found.unit - 1];
+    var result = F32Range {};
+    for variant in variants {
+        let r = fieldRangeF32(owner, found.nominal, variant.tag, variant.field);
+        if !r.ordered { return F32Range {}; }
+        if !result.ordered { result = r; }
+        else { result = F32Range { min(result.lo, r.lo), max(result.hi, r.hi), true }; }
+    }
+    return result;
 }
 fn rangeOpF32(op_: Op, a: F32Range, b: F32Range, square: bool = false) -> F32Range {
     if op_ == core::Op.convert_u32_f32 { return F32Range { 0, f32_one + 32, true }; }
@@ -278,6 +331,10 @@ recursive fn exprRangeF32(g: Generator&, m: const Module&, id: u32, facts: const
     budget -= 1;
     let n = m.node(id);
     if n.tag == core::Tag.reference { return lookupF32(facts, localRef(m, id)); }
+    if n.tag == core::Tag.project && m.typeOf(id) == types::f32_type {
+        let field = projectionRangeF32(g, m, n);
+        if field.ordered { return field; }
+    }
     if n.tag == core::Tag.constant && m.typeOf(id) == types::f32_type { return literalF32(m, id); }
     if n.tag == core::Tag.if_value {
         let yes = unwrapSingleBody(m, n.b);
