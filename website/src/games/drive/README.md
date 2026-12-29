@@ -213,9 +213,15 @@ Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. In the cockpit press **I** or
 flick the right stick right to show the windscreen frame, inner rubber
 and roof lining. Tap the top centre of the driving view for the same
-switch. The setting lasts until you close the game. R recovers you
-on the road. H hides the
-overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
+switch. The setting lasts until you close the game.
+
+Hold **L** in the cockpit to check the driver's door mirror. In a live
+run you can also hold the left stick button or touch and hold either
+outer edge of the windscreen, level with the road. The view turns right
+on the Trueno and left on the other cars. Release to look ahead again.
+You can use **L** while watching a replay without changing the recording.
+
+R recovers you on the road. H hides the overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
 travel. A blue bar follows your clutch pedal. An amber (!) shows a

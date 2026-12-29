@@ -29,6 +29,22 @@ func profile (id: U32): Head => case id of
   5 => $Head { w: 66.0, h: 46.0, round: 10.0, taper: 0.0, depth: 31.0, radius: 732.0 }
   _ => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
 
+// Centre of the driver's mirror on the positive side of the car,
+// in chassis millimetres. The driving camera and the fitted glass
+// use this same target on both left and right hand drive cars.
+pub func wing (id: U32): Vec3 =>
+  if id == fleet.trueno: return vec 830.0 912.0 521.0
+  if id == fleet.trabant: return vec 734.0 1032.0 603.0
+  if id == fleet.escort: return vec 801.0 971.0 618.0
+  if id == fleet.golf: return vec 828.0 988.0 223.0
+  let panel = coach.profile id
+  let z = min 0.545 (panel.sill_z - 0.125)
+  let rise = (panel.tail-panel.waist)/(panel.sill_z-panel.hatch_z)
+  let belt = (panel.waist + (panel.sill_z-z)*rise)*1000.0
+  return vec 890.0 (belt+151.0) 572.0
+
+func reflect_side (v: Vec3) -> (way: F32): Vec3 => vec (way*v.x) v.y v.z
+
 // Normal bisects the unit rays to the eye and to the desired view.
 // Turning towards the driver changes both the foreshortening of the
 // shell and the direction reflected at every point on the curved glass.
@@ -194,7 +210,7 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   let cap = if near then stuff 0x242527 0.39 0.16 16 0.72 else black
   let clip = if near then stuff 0x767578 0.26 0.75 16 0.87 else chrome
   let eye = vec 317.0 1116.0 (-152.0)
-  let p = vec (way*734.0) 1032.0 603.0
+  let p = reflect_side (wing fleet.trabant) way
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let n = ((eye-p).normalized + aim.normalized).normalized
   let right = (up.cross n).normalized
@@ -314,7 +330,7 @@ func apex (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Shap
         let radial = rail*c+up*(s-way*c*0.52*weight)
         out := corner self (place (vec x y z)) (radial+side*tilt) t (dy/70.0+0.5) (if gain < 0.0 then edge else boot)
     out := weave self first folds.length 13 false
-  let p = vec (way*830.0) 912.0 521.0
+  let p = reflect_side (wing fleet.trueno) way
   let eye = vec (if near then 317.0 else -317.0) 1116.0 (-152.0)
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let n = ((eye-p).normalized + aim.normalized).normalized
@@ -392,7 +408,7 @@ func round_mirror (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Boo
   let origin = if near then vec (-249.0) (-1107.0) 182.0 else vec 0.0 0.0 0.0
   let place = (func (v: Vec3): Vec3 => origin + v*scale)
   let driver = way > 0.0
-  let p = if driver then vec 801.0 971.0 618.0 else vec (-822.0) 984.0 557.0
+  let p = if driver then wing fleet.escort else vec (-822.0) 984.0 557.0
   let eye = vec 317.0 1116.0 (-152.0)
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let n = ((eye-p).normalized + aim.normalized).normalized
@@ -451,7 +467,7 @@ func type19 (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   let trim = stuff 0x191b1d 0.34 0.09 kind 0.78
   let pad = stuff 0x0e0e10 0.61 0.03 kind 0.50
   let eye = vec 317.0 1116.0 (-152.0)
-  let p = vec (way*824.0) 988.0 212.0
+  let p = reflect_side (wing fleet.golf) way - vec (way*4.0) 0.0 11.0
   let stem = vec (way*801.0) 921.0 248.0
   let door = vec (way*774.0) 889.0 248.0
   if simple:
@@ -519,11 +535,10 @@ pub func cabin (id: U32): Shape =>
   let car = fleet.spec id
   let panel = coach.profile id
   let z = min 0.545 (panel.sill_z - 0.125)
-  let rise = (panel.tail-panel.waist)/(panel.sill_z-panel.hatch_z)
-  let belt = (panel.waist + (panel.sill_z-z)*rise)*1000.0 - 1107.0
+  let panel_glass = wing id - vec 249.0 1107.0 (-182.0)
+  let belt = panel_glass.y - 151.0
   let edge = (interior.side_wall car)*1000.0 - 249.0
-  let wing = vec 641.0 (belt+151.0) 754.0
-  let socket = wing + vec (-25.0) (-36.0) 38.0
+  let socket = panel_glass + vec (-25.0) (-36.0) 38.0
   let stem = vec (edge+7.0) (belt-21.0) (z*1000.0+182.0)
   let r = 24.0
   let right = vec 0.0 0.0 (-1.0)
@@ -533,4 +548,4 @@ pub func cabin (id: U32): Shape =>
   let elbow = stem + vec 52.0 49.0 12.0
   out := shape.beading self stem elbow (r+10.0) r 18 cap
   out := shape.beading self elbow socket r (r*0.73) 18 cap
-  return head out id wing eye (vec 0.47 (-0.044) (-1.0)) true false
+  return head out id panel_glass eye (vec 0.47 (-0.044) (-1.0)) true false

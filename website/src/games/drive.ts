@@ -300,6 +300,7 @@ const SCHOOL = 8388608;
 const EVENT = 16777216;
 const CLUTCH = 33554432;
 const WASH = 67108864;
+const GLANCE = 134217728;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -335,6 +336,7 @@ const KEYS: Record<string, number> = {
   ShiftRight: CLUTCH,
   KeyZ: CLUTCH,
   KeyJ: WASH,
+  KeyL: GLANCE,
 };
 
 // --- Four by four matrices, column after column ---
@@ -3374,6 +3376,22 @@ export const startDrive: Start = async (
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
+    // Hold the outer edge beside the washer zone to look at the
+    // driver's mirror. Keep this pointer separate from the pedals.
+    if (
+      focused &&
+      panel === 1 &&
+      head[28] === 1 &&
+      (touchX <= 0.19 || touchX >= 0.81) &&
+      touchY > 0.23 &&
+      touchY < 0.51
+    ) {
+      const pointer = event.pointerId;
+      canvas.setPointerCapture(pointer);
+      contacts.set(pointer, { button: GLANCE, held: true, pointer });
+      touchX = touchY = 0;
+      tapped |= GLANCE;
+    }
     // The top strip above the washer zone toggles the inner frame.
     if (
       focused &&
@@ -3560,7 +3578,10 @@ export const startDrive: Start = async (
         painter.enclosed = !painter.enclosed;
     }
     const wash = panel === 1 && across < -0.76 && Math.abs(pad.axes[3] ?? 0) < 0.5;
-    const continuous = (bits & 16) | (wash ? WASH : 0);
+    // Clicking the left stick still starts and exits replays on the
+    // other screens. During a live stage, holding it checks the mirror.
+    const glance = panel === 1 && head[28] === 1 && pressed(10);
+    const continuous = (bits & 16) | (wash ? WASH : 0) | (glance ? GLANCE : 0);
     if (continuous) holding.set("controller", continuous);
     else holding.delete("controller");
     return {
@@ -3699,7 +3720,7 @@ export const startDrive: Start = async (
       0,
       0,
       held & CLUTCH ? 1 : clutch,
-      (held & WASH) >>> 24,
+      (held & (WASH | GLANCE)) >>> 24,
     ]);
     touchX = touchY = 0;
     tapped = 0;

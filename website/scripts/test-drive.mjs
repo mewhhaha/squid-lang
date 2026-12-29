@@ -5226,6 +5226,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         gone: material[51],
         folds: material.slice(FOLDS, FOLDS + PANEL_WORDS),
         camera: f[28],
+        // Only the cockpit has a mirror glance. A chase camera can
+        // arrive at the same finish from different replay angles.
+        across: f[28] === 1 ? poses[0] * f[16] + poses[1] * f[17] + poses[2] * f[18] : undefined,
       };
     },
   );
@@ -5882,6 +5885,34 @@ for (const fps of [20, 60]) {
   assert.equal(frame(0, 4194304).buckets[6], 1);
 }
 assert.equal(frame(0, 64).buckets[6], 1);
+
+// Looking at the door mirror is a camera action. The nearest mirror
+// is on the right on the Trueno and on the left on the other cars.
+const glanceButton = 134217728;
+for (let car = 0; car < 6; car++) {
+  schoolFrame(0, 1024);
+  schoolFrame(0, 4096 << car);
+  let forward = schoolFrame(0, 64);
+  for (let i = 0; i < 3 && forward.camera !== 1; i++) forward = schoolFrame(0, 32);
+  assert.equal(forward.camera, 1);
+  assert.equal(forward.car, car);
+  const reach = (shot) => (car === 0 ? 1 : -1) * (shot.across - forward.across);
+  let last = 0;
+  for (let tick = 0; tick < 6; tick++) {
+    const shot = schoolFrame(glanceButton, 0, 0, 0, 0, 0.05);
+    assert.equal(shot.steer, forward.steer);
+    const turn = reach(shot);
+    assert(turn > last && turn - last < 0.15, "progressive mirror glance");
+    last = turn;
+  }
+  assert(last > 0.2 && last < 0.55);
+  for (let tick = 0; tick < 5; tick++) {
+    const turn = reach(schoolFrame(0, 0, 0, 0, 0, 0.05));
+    assert(turn < last && last - turn < 0.19, "return to the road");
+    last = turn;
+  }
+  assert(Math.abs(last) < 0.01);
+}
 
 assert.equal(dashboards.size, 0);
 console.log(

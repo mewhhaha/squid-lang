@@ -210,6 +210,7 @@ type State is data = $State {
   result: U32, board: timing.Board, standings: Bool,
   camera: U32,
   eye: Eye,
+  glance: F32,
   arm: Vec3,
   shake: F32,
   spot_from: F32,
@@ -237,6 +238,7 @@ func begin (seed: U32): State =>
     board: timing.blank (), standings: false,
     radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
+    glance: 0.0,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
     shake: 0.0,
@@ -826,6 +828,7 @@ const key_class: U32 = 4194304
 const key_school: U32 = 8388608
 const key_event: U32 = 16777216
 const key_wash: U32 = 67108864
+const key_glance: U32 = 134217728
 const lights_out: F32 = 4.2
 
 // A thumb sliding between arrows requests a fraction of the same
@@ -1004,7 +1007,7 @@ func race (state: own State) -> (told: Told): State =>
     if picked == 9:
       commands := self | key_assists
     state.tape := replay.record self ($replay.Input {
-      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb, clutch: told.clutch,
+      dt, held: told.held & (0xffffffff - key_glance), pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb, clutch: told.clutch,
     })
   // Positive clip numbers are one-frame events for the intercom.
   if state.mode == $Garage:
@@ -1619,6 +1622,16 @@ func driver_view (state: State) -> (told: Told): View =>
     let narrow = 1.0 - smoothstep 0.46 1.11 shape
     eye.lens := self * max 1.0 (0.84 / max shape 0.36)
     eye.to := self + up_by (0.099 * narrow)
+    if state.glance > 0.0 and state.cars.length > 0:
+      // Look towards the fitted glass while keeping the road in view.
+      // A portrait screen needs a little more head turn to see the door.
+      let car = state.cars[0]
+      let t = turn_of car
+      let p = mirrors.wing car.chassis.id * 0.001
+      let centre = body_origin car t - t.left*(p.x*fleet.seat car.chassis.id) + t.up*p.y + t.ahead*p.z
+      let target = (centre-eye.place).normalized
+      let turn = smoothstep 0.0 1.0 state.glance * clamp 0.46 0.76 (0.85 - shape*0.19)
+      eye.to := eye.place + (eye.to-eye.place).normalized*(1.0-turn) + target*turn
   if passenger state and state.cars.length > 0:
     // The mount pitches and rolls with the car. Airborne and on a
     // banked turn, the interior stays fixed relative to the lens.
@@ -1926,6 +1939,13 @@ func complete_row (out: own #[F32]) -> (cars: U32) -> (width: U32): #[F32] =>
   return out
 
 func frame (state: own State) -> (told: Told): (State, #[U32]) =>
+  // A glance belongs to the viewer, including during a replay. Ease
+  // once per displayed frame, independently of physics substeps.
+  if onboard state:
+    let rate = if (told.held & key_glance) != 0 then 3.6 else -4.5
+    state.glance := clamp 0.0 1.0 (self + told.dt*rate)
+  else:
+    state.glance := 0.0
   // Live input can be split into up to three slices. During a replay
   // consume the recorded slices at their own cadence, even if the viewer
   // switches to a more expensive camera or a faster screen.
