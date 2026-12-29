@@ -1042,6 +1042,14 @@ function checkPillars(points, indices, front) {
   const metal = new Set();
   const seam = [];
   const extent = [0, 0];
+  const jamb = [0, 0];
+  // The straight seam from sill to eave must share the same edges.
+  // A vertex partway along an unsplit triangle can leak light.
+  const onJamb = (i) => {
+    const below = 1.347 - points[i + 1];
+    const z = front ? 0.458 + (0.323 / 0.442) * below : -0.82 - (0.21 / 0.441) * below;
+    return Math.abs(z - points[i + 2]) < 0.0001;
+  };
   for (let i = 0; i < indices.length; i += 3) {
     const j = indices[i] * 8;
     if (
@@ -1058,6 +1066,10 @@ function checkPillars(points, indices, front) {
       const start = pointTag(points, a),
         last = pointTag(points, b);
       metal.add(start + "/" + last);
+      if (onJamb(a) && onJamb(b)) {
+        jamb[Number(points[a] > 0)] += Math.max(0, points[b + 1] - points[a + 1]);
+        seam.push(last + "/" + start);
+      }
       if (points[a + 5] !== 2 || points[b + 5] !== 2) continue;
       const rise = Math.abs(points[a + 1] - points[b + 1]);
       if (rise < Math.abs(points[a] - points[b])) continue;
@@ -1066,7 +1078,37 @@ function checkPillars(points, indices, front) {
     }
   }
   for (const join of seam) assert(metal.has(join), "open 601 pillar " + join);
+  for (const rise of jamb) assert(rise > 0.44 && rise < 0.443, "601 jamb height " + rise);
   for (const reach of extent) assert(reach > 0.46 && reach < 0.49, "601 pillar height " + reach);
+}
+
+// The aluminium strip goes around the windscreen, along the doors
+// and stops at both C pillars. Only the detailed model has sleeves.
+function checkChannels(points, indices, distant) {
+  const { traits } = meshNormals(points);
+  let front = 0;
+  const ends = new Set(),
+    sleeves = new Set();
+  for (const index of indices) {
+    const i = index * 8;
+    if (points[i + 1] < 1.31) continue;
+    const x = points[i],
+      z = points[i + 2],
+      finish = traits[i + 6];
+    if (finish === 0xffcec6bf) {
+      if (Math.abs(x) < 0.02) front = Math.max(front, z);
+      if (z < -0.9) {
+        assert(Math.abs(x) > 0.54 && z > -0.95, "601 rail wraps under rear lip");
+        ends.add(Math.sign(x));
+      }
+    } else if (finish === 0xffd7d4d1) {
+      assert(Math.abs(x) > 0.58 && z > 0.38 && z < 0.46, "601 sleeve position");
+      sleeves.add(Math.sign(x));
+    }
+  }
+  assert(front > 0.53 && front < 0.55, "601 front channel");
+  assert.equal(ends.size, 2);
+  assert.equal(sleeves.size, distant ? 0 : 2);
 }
 
 // On the saloon the outlet is fitted at an angle to the glass,
@@ -1398,6 +1440,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
     checkSaloonWings(points, indices);
+    checkChannels(points, indices, distant);
     checkPillars(points, indices, true);
     checkPillars(points, indices, false);
     if (!distant) {

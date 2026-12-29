@@ -309,12 +309,17 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   if s.wrap:
     let bow = overhang x (s.upper+0.032) + 0.032*base*(1.0-u*u)
     let turn = side*(1.0 - 0.84*smoothstep 0.75 1.0 v)
-    end := self - s.across*(0.016*u*turn) + vec 0.0 0.0 (0.074*turn-bow)
+    // The last section turns under the rear eave at the edge of
+    // the extractor pillar. Both the post and the surround use it.
+    let tuck = smoothstep 0.480 0.539 (abs x) * smoothstep 0.864 1.0 v
+    end := self - s.across*(0.016*u*turn + 0.003*u*tuck) + vec 0.0 (-0.008*tuck) (0.074*turn-bow+0.013*tuck)
   if s.bowed:
     let bow = advance x (s.upper+0.032) - advance 0.0 s.upper
     let sill = 1.0 - smoothstep 0.015 0.175 v
     let turn = side*(1.0 - 0.92*smoothstep 0.75 1.0 v)
-    end := self - s.across*(0.012*u*turn) + vec 0.0 0.0 (bow + 0.041*side*sill - 0.049*turn)
+    // Continue the shoulder under the aluminium front rail.
+    let tuck = smoothstep 0.491 0.556 (abs x) * smoothstep 0.863 1.0 v
+    end := self - s.across*(0.012*u*turn) + vec 0.0 (-0.007*tuck) (bow + 0.041*side*sill - 0.049*turn - 0.008*tuck)
   return end
 
 // The return at each roof corner bridges the inner lip of the
@@ -366,12 +371,10 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
   let n = x + vec 0.0 0.14 0.0
   let first = out.count
   let i = if way*sign > 0.0 then cols else 0u32
-  let rail = sideglass.station fleet.trabant front
   for j in 0u32..rows+1:
     if simple and not (line j): continue
     let a = flange s i j
-    // Two rows at the seal for each interval along the side window.
-    let k = (rail (j/2) + rail ((j+1)/2))*0.5
+    let k = sideglass.saloon front j
     let v = foot*(1.0-k) + head*k
     let u = (a.y-low.y)/(high.y-low.y)
     let root = low*(1.0-u) + high*u

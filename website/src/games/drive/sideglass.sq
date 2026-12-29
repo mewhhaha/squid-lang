@@ -58,6 +58,12 @@ pub func keep (id: U32) -> (front: Bool) -> (i: U32): Bool =>
   if front: return id == fleet.escort and i == 7
   return (id == fleet.trueno or id == fleet.bmw) and i == 1
 
+// The 601 has twice as many rows along its wraparound screen as
+// the other pillars. Share every intermediate knot across the seam.
+pub func saloon (front: Bool) -> (i: U32): F32 =>
+  let at = station fleet.trabant front
+  return (at (i/2) + at ((i+1)/2))*0.5
+
 func joint (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3) -> (i: U32): Vec3 =>
   let k = station id front i
   return foot * (1.0-k) + head * k
@@ -66,6 +72,9 @@ func rail (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3) -> (simple:
   let path: #[Vec3] = #[]
   for i in 0u32..9u32:
     if simple and not (keep id front i): continue
+    if id == fleet.trabant and not simple and i > 0:
+      let k = saloon front (2*i-1)
+      path := self.push (foot*(1.0-k) + head*k)
     path := self.push (joint id front foot head i)
   return path
 

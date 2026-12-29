@@ -826,14 +826,23 @@ The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_vi
 and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
 views of the cream saloon, both three-quarter views, the side view
 and the 1986 car in motion give six angles on the roof. The 1987
-[handbook, p. 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)
-gives an unladen height of 1440 mm. The other dimensions here are
+[handbook, p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66)
+lists a height of 1440 mm. The other dimensions here are
 estimates from those photographs. The top of the frame narrows from
 1142 mm at the windscreen to 1080 mm at the rear window. The rolled
 edge sits 32 mm farther out on each side and bows another 9 mm near
-the middle. The rear lip extends about 29 mm over the glass at the
+the middle. The rear lip extends about 23 mm over the glass at the
 centre. The headliner follows both curved headers inside. Each rear
 pillar carries an 84 by 160 mm plate with two screws and eleven slots.
+
+The [front three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
+shows where the aluminium strip above the windscreen turns into the
+[side channel](https://www.trabantwelt.de/Zierleiste-Dach-Seite-Limousine-Trabant-601-1.1/24706).
+A short [IFA sleeve](https://www.trabantwelt.de/Dachzierleistenverbinder-Aluminium-IFA-Trabant-601/29635)
+covers the join above each door. The channel ends beside the rear
+window, leaving the curved lip above the glass in the roof colour.
+The side frames and pillars share every edge, including the extra
+points along the curved windscreen and rear window.
 
 The front seal and the glass opening follow separate curves. The
 outside edges of the seal meet the A pillars. The exposed glass tapers
