@@ -124,8 +124,8 @@ func fittings (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -
   if simple:
     let cup = car.id == fleet.trueno or car.id == fleet.peugeot
     let (at,n) = coach.flank_point car way y door
-    let raised = if car.id == fleet.trabant then 0.040 else 0.024
-    let reach = if cup then 0.077 else if car.id == fleet.escort then 0.082 else 0.092
+    let raised = if car.id == fleet.trabant then 0.040 else if car.id == fleet.bmw then 0.010 else 0.024
+    let reach = if cup or car.id == fleet.bmw then 0.077 else if car.id == fleet.escort then 0.082 else 0.092
     let metal = car.id == fleet.escort
     // The straight chord on the sparse door skin can sit up to
     // 17 mm inside the curved press. Extend the foot inwards only.
@@ -135,12 +135,12 @@ func fittings (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -
   else if car.id == fleet.trabant: return trabant.handle out handle way
   else if car.id == fleet.escort: return escort.handle out car handle way
   else if car.id == fleet.bmw:
-    out := bmw.handle self handle way
+    out := bmw.handle self car handle way
   else if car.id == fleet.golf:
     out := golf.handle self car handle way
   else:
     out := mouldings.pull self car way p
-  return mouldings.flank out car way (sideglass.cut car.id).foot (if car.id == fleet.trueno then 0.739 else if car.id == fleet.peugeot then 0.768 else p.sill_z - 0.116) simple
+  return mouldings.flank out car way (sideglass.cut car.id).foot (coach.hinge_line car p) simple
 
 // A section bent round the window corners and folded into the
 // side panel. At the lower end the pillar tucks into the shoulder.

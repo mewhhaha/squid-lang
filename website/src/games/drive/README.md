@@ -1148,6 +1148,22 @@ C pillar. One strip of chrome follows both apertures. The [roof pressing](pressi
 and both pillars share their edges with the screen flanges and the
 window frames, including in the mirrors.
 
+The [front and rear openings](coach.sq) follow separate profiles on
+the early two-door. With the wheels used here, aligning the side views
+at the hubs suggests about 670 mm from the road to the front lip
+and 640 mm to the rear. The game uses 669 and 655 mm respectively to
+allow full bump travel. The front opening rises towards the bumper.
+The rear pressing broadens above the tyre, then narrows towards the sill.
+The painted returns are distinct from the shoulder of each flare.
+The body spans 1,632 and 1,640 mm at the axles, reaching 1,645 mm
+ahead of the rear wheels ([A-5292, items 203 and 204](https://historicdb.fia.com/car/bmw-325-i-0)).
+
+The crease passing under the [door pull](bmw.sq) is formed in the
+metal. Each paddle tips outward over a 19 mm deep pressed recess.
+The key cylinder follows the surface below it. The side moulding
+splits at the front and rear edges of the door. These positions are
+estimates from the same five exterior views.
+
 The four 134 mm lenses sit in separate circular wells. The inner
 reflector on each side sits 175 mm inboard of the outer one and 31 mm
 farther forward. The horizontal slats end at the lamp surrounds, with

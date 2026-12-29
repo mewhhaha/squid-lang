@@ -499,20 +499,23 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The Mk I door runs aft of the quarter-light post below
         // the sill. Its return leaves a narrow land behind the button.
         if (escort) rear -= 0.034*(1.0-smoothstep(0.847,0.942,q.y));
+        if (munich) {
+          // Follow the centre post into the handle recess. The
+          // trailing edge curls forward as it meets the sill.
+          float heel = 1.0-smoothstep(0.302,0.534,q.y);
+          rear = skin.y-0.036+0.036*smoothstep(0.691,0.886,q.y)+0.072*heel;
+          front = skin.x+0.016*smoothstep(0.581,0.852,q.y);
+        }
         if (french) {
           float bottom = 1.0-smoothstep(0.319,0.489,q.y);
           rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
           front = skin.x - 0.056 - 0.053*smoothstep(0.69,0.841,q.y) - 0.018*bottom;
         }
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.283 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.283 : escort ? 0.296 : panda ? 0.259 : munich ? 0.311 : golf ? 0.284 : 0.307)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
       if (munich) {
-        // The swage climbs out of the headlamp surround and folds
-        // down into the shallow recess above the door handle.
-        float key = 0.733 - 0.071*smoothstep(0.95,2.1,q.z);
-        s.open *= 1.0 - 0.35*line(q.y,key-0.009,0.006)*smoothstep(0.52,0.81,flank);
         if (q.x < 0.0 && q.z < -1.43) {
           float cover = box(q.zy,vec2(-1.756,0.637),vec2(0.087,0.066),0.012);
           joint(edge,cover,0.0,0.0025);

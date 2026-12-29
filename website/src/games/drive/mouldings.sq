@@ -342,7 +342,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let centre = if coupe then 0.504 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.494 else 0.486
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.002 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
   let left = fleet.axle_mid car - inside - (if gti then 0.003 else 0.0)
-  let right = fleet.axle_mid car + inside + (if gti then 0.003 else 0.0)
+  let right = fleet.axle_mid car + inside + (if gti then 0.003 else if saloon then 0.035 else 0.0)
   let r = if gti then 0.053 else if coupe then 0.022 else 0.027
   let finish = if coupe then enamel else rubber
   if simple:
@@ -364,8 +364,10 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
           out := corner self p n 0.0 0.0 (if gti then red else chrome)
     if saloon or gti: return shape.bands out first 9 #[2,2] (way < 0.0)
     return weave out first 9 2 (way < 0.0)
-  let h = hinge - 0.046
-  let foot = shut + 0.007
+  // Three sections on the E30. The gaps sit directly on the two
+  // door joints at the height of the rubbing strip.
+  let h = if saloon then hinge else hinge - 0.046
+  let foot = if saloon then shut - 0.036 else shut + 0.007
   for i in 0u32..3u32:
     let a = if i == 0 then left else if i == 1 then foot + 0.004 else h + 0.004
     let b = if i == 0 then foot - 0.004 else if i == 1 then h - 0.004 else right

@@ -1905,6 +1905,7 @@ function checkWingSpans(points, indices, car) {
     [775, 786],
   ][car];
   const widths = [0, 0, 0, 0];
+  const openings = [Infinity, Infinity, Infinity, Infinity];
   const maxima = [0, 0];
   for (const index of indices) {
     const i = index * 8;
@@ -1924,6 +1925,13 @@ function checkWingSpans(points, indices, car) {
     if (distance > 0.0001) continue;
     const slot = (offset < 0 ? 2 : 0) + side;
     widths[slot] = Math.max(widths[slot], x);
+    if (car === 1 && kind === 3 && x > 732)
+      openings[slot] = Math.min(openings[slot], points[i + 1] * 1000);
+  }
+  if (car === 1) {
+    // The early saloon covers more of the tyre behind the door.
+    for (const [j, height] of openings.entries())
+      assert(Math.abs(height - (j < 2 ? 669 : 655)) < 1, "E30 arch height " + height);
   }
   if (stations)
     for (const [j, span] of widths.entries())
@@ -3231,10 +3239,16 @@ function checkSideGlass(car, points, indices) {
 // cylinder. At the return into the recess every triangle should
 // still face outward. A projecting lock must clear that surface.
 function checkDoorPress(car, points, raw, indices) {
-  if (car !== 0 && car !== 4) return;
-  const [height, along, depth] = (car === 0 ? [774.22, -387, 15] : [753.47, -401, 22]).map(
-    (mm) => mm / 1000,
-  );
+  // Height and longitudinal station of the recess, depth, then
+  // half the number of 10 mm intervals across its flat floor.
+  const dimensions = {
+    0: [774.22, -387, 15, 5],
+    1: [769.91, -236, 19, 4],
+    4: [753.47, -401, 22, 5],
+  }[car];
+  if (!dimensions) return;
+  const [height, along, depth] = dimensions.slice(0, 3).map((mm) => mm / 1000);
+  const steps = dimensions[3];
   for (const sign of [-1, 1]) {
     const faces = [],
       slot = [];
@@ -3251,7 +3265,7 @@ function checkDoorPress(car, points, raw, indices) {
       const a = indices[i] * 8;
       if (
         ((raw[a + 7] >>> 16) & 255) !== 3 ||
-        points[a + 5] > -0.4 ||
+        points[a + 5] > (car === 1 ? -0.3 : -0.4) ||
         points[a] * sign < 0.7 ||
         Math.abs(points[a + 2] - along) > 0.21 ||
         Math.abs(points[a + 1] - height) > 0.16
@@ -3277,7 +3291,7 @@ function checkDoorPress(car, points, raw, indices) {
       assert(Number.isFinite(x), "open seam around the handle");
       return x;
     };
-    for (let j = -5; j <= 5; j++) {
+    for (let j = -steps; j <= steps; j++) {
       const dz = j * 0.01;
       const lip = skin(height + 0.001, along + Math.sign(j || 1) * 0.103);
       const base = skin(height + 0.001, along + dz);

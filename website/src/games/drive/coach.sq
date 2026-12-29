@@ -110,7 +110,7 @@ type Die is data = $Die {
 }
 
 func die (id: U32): Die => case id of
-  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: (0.023,0.0248), reach: 0.113, crown: 0.023 }
+  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: (0.0231,0.02515), reach: 0.113, crown: 0.023 }
   2 => $Die { seam: 0.150, roll: 0.066, tuck: 0.057, taper: 0.063, waist: 0.027, flare: (0.021,0.021), reach: 0.112, crown: 0.025 }
   3 => $Die { seam: 0.174, roll: 0.085, tuck: 0.083, taper: 0.068, waist: 0.022, flare: (0.0137,0.0209), reach: 0.123, crown: 0.033 }
   4 => $Die { seam: 0.078, roll: 0.050, tuck: 0.056, taper: 0.056, waist: 0.028, flare: (0.0217,0.0210), reach: 0.094, crown: 0.030 }
@@ -143,16 +143,43 @@ pub func arch (car: Chassis): F32 =>
 // it continues down into the rocker instead of disappearing abruptly.
 // The crease on the Mk I runs to the lights at almost constant
 // height. Its width above the crease grows as the wings roll up.
-func turn_depth (id: U32) -> (top: F32) -> (d: Die): F32 =>
+func turn_depth (id: U32) -> (z: F32) -> (top: F32) -> (d: Die): F32 =>
   if id == fleet.golf: return max 0.065 (min 0.162 (top-0.752))
-  if id == fleet.bmw: return max 0.078 (min 0.156 (top - 0.733))
+  if id == fleet.bmw:
+    // The E30 swage passes under the handle. Follow the actual
+    // fold down to the headlamp frame and up over the rear wing.
+    let crease = 0.767 - z*(0.016 + 0.006*z)
+    return max 0.036 (top - crease)
   return if id == fleet.escort then max 0.068 (top - 0.706) else d.seam
+
+// The forward lip rises into the front bumper. The lower rear
+// arch covers more of the tyre, especially behind the hub. Keep
+// both ends at the original sill and apron stations.
+func e30_hem (front: Bool) -> (k: F32): F32 =>
+  let t = max 0.0 (1.0-k*k)
+  if not front: return (0.004*k-0.014)*t*t
+  let slope = lerp (0.022*t) (0.057+0.030*k) (smoothstep (-0.22) 0.22 k)
+  return slope*k*(1.0-smoothstep 0.720 1.0 k)
+
+// Distance between the wheel opening and the shoulder of the
+// pressing. The shoulder leans towards the nose on the front wing.
+// Its outside crease is much wider than the short folded return.
+func e30_press (front: Bool) -> (offset: F32) -> (rise: F32) -> (arch_radius: F32): F32 =>
+  let k = offset/arch_radius
+  let h = max 0.0 (rise - e30_hem front k)
+  let d = sqrt (h*h + offset*offset) - arch_radius
+  let r = sqrt (rise*rise + offset*offset)
+  let u = offset / max 0.16 r
+  let reach = if front then 0.433 + u*(0.050-0.012*u) else 0.418-0.020*u*u
+  let remaining = reach-r
+  let t = smoothstep 0.009 (max 0.064 (d+remaining+0.007)) d
+  return 1.0-t
 
 func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): F32 =>
   let end = car.length * 0.5
   let top = shoulder p end z
   let depth = top - y
-  let fall = turn_depth car.id top d
+  let fall = turn_depth car.id z top d
   let a = (depth - fall) / (top - fall - base)
   let below = max 0.0 a
   let curved = min 1.0 (max 0.0 (1.0 - depth / fall))
@@ -166,7 +193,8 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let rise = max 0.0 (y - car.radius)
   let offset = abs (z - fleet.axle_mid car) - car.wheelbase * 0.5
   let radius = sqrt (rise * rise + offset * offset) - arch car
-  let relief = (1.0 - smoothstep 0.016 d.reach radius) * smoothstep 0.028 0.106 depth
+  let form = if car.id == fleet.bmw then e30_press (z > 0.0) offset rise (arch car) else 1.0 - smoothstep 0.016 d.reach radius
+  let relief = form * smoothstep 0.028 0.106 depth
   let (front,rear) = d.flare
   // The E30's maximum section falls on the rear arch, off the
   // axle plane where the width is 5 mm smaller (A-5292, 203–204).
@@ -251,8 +279,8 @@ func rise (p: Profile) -> (end: F32) -> (z: F32): F32 =>
 const middle = 17u32
 const ranks = middle + 6
 
-func level (id: U32) -> (top: F32) -> (low: F32) -> (d: Die) -> (i: U32): F32 =>
-  let seam = max (top - turn_depth id top d) (low + 0.024)
+func level (id: U32) -> (z: F32) -> (top: F32) -> (low: F32) -> (d: Die) -> (i: U32): F32 =>
+  let seam = max (top - turn_depth id z top d) (low + 0.024)
   if i <= middle:
     let k = case i of
       0 => 0.0
@@ -263,6 +291,11 @@ func level (id: U32) -> (top: F32) -> (low: F32) -> (d: Die) -> (i: U32): F32 =>
       16 => 0.957
       17 => 1.0
       _ => 0.14 + 0.77 * U32.to_f32 (i - 3) / 12.0
+    if id == fleet.bmw:
+      // Towards a vertical end of a wheel opening, successive
+      // columns can sit barely 2 mm apart. Let the rows meet the
+      // same heights across the flare to avoid long diagonal folds.
+      return lerp low seam k + (1.0-k)*max 0.0 (0.353-low)*smoothstep 0.0 0.336 k
     return lerp low seam k
   let r = case i - middle of
     1 => 0.29
@@ -340,6 +373,7 @@ func rear_lip (i: U32): (F32,F32) =>
   return ((lerp z a s+dz*u+da*v)*0.001,(lerp y b s+dy*u+db*v)*0.001)
 
 func hem (car: Chassis) -> (front: Bool) -> (z: F32) -> (y: F32): F32 =>
+  if car.id == fleet.bmw: return y + e30_hem front (z/arch car)
   if car.id != fleet.trabant and car.id != fleet.escort: return y
   let k = z / arch car
   let t = max 0.0 (1.0 - k*k)
@@ -793,7 +827,7 @@ func escort_apron (car: Chassis) -> (point: Vec3) -> (z: F32) -> (t: F32) -> (i:
 func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
   if i == ranks - 1:
     return deck car p d way z 0
-  let y = level car.id (shoulder p (car.length * 0.5) z) low d i
+  let y = level car.id z (shoulder p (car.length * 0.5) z) low d i
   let at = vec (way * height car p d z y) y (z + apron_offset car z y 1.0)
   return (at, facing car p d z y way)
 // The valance tucks under the bumper. The steel immediately around
@@ -803,7 +837,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let (a,_) = deck car p d way z k
     return a
   let top = shoulder p (car.length * 0.5) z
-  let y = level car.id top (valance car z) d i
+  let y = level car.id z top (valance car z) d i
   let t = fraction k
   let x = way * height car p d z y
   let turn = round_end t
@@ -1056,7 +1090,8 @@ const bmw_lip = 0.003
 func cavity (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
   let (a,y) = tub car front i
   if car.id != fleet.escort and car.id != fleet.trueno and car.id != fleet.bmw: return (a,y)
-  return (a,y + 0.003*smoothstep 0.380 0.604 y)
+  let crown = if car.id == fleet.bmw and front then max y (hem car front a y) else y
+  return (a,crown + 0.003*smoothstep 0.380 0.604 y)
 
 func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
   let inset = tunnel car
@@ -1088,7 +1123,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     2 => if centre > 0.0 then 0.0179 else 0.01905
     3 => escort_lip
     _ => if bright then 0.0077 else 0.003
-  let band = if coupe then 0.048 else if guard then 0.062 else if bright then 0.039 else 0.026
+  let band = if coupe then 0.048 else if guard then 0.062 else if bright then 0.039 else if car.id == fleet.bmw then 0.015 else 0.026
   for i in 0..corners + 1:
     if simple and i%2 != 0: continue
     let (well,top) = cavity car (centre > 0.0) i
@@ -1148,7 +1183,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     let norm = facing car p d z y way
     out := corner self (vec (way * inset) top (centre+well)) inner 0.0 0.0 dark
     // The short return on the live rear axle leaves room for tilt.
-    let lining_x = if car.id == fleet.escort then reveal+0.003 else if fold_over then reveal+0.006 else 0.019
+    let lining_x = if car.id == fleet.bmw and centre < 0.0 then 0.006 else if car.id == fleet.escort then reveal+0.003 else if fold_over then reveal+0.006 else 0.019
     out := corner self (vec (way * (x-lining_x)) top (centre+well)) inner 0.0 0.0 seal
     out := corner self fold inner 0.0 0.0 seal
     if gti: continue
@@ -1184,7 +1219,8 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   if bright: return shape.bands out lining (corners+1) #[3,8,3] (way < 0.0)
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
 
-func hinge_line (car: Chassis) -> (p: Profile): F32 =>
+pub func hinge_line (car: Chassis) -> (p: Profile): F32 =>
+  if car.id == fleet.bmw: return 0.850
   return if car.id == fleet.escort then 0.812 else if car.id == fleet.trueno then 0.739 else if car.id == fleet.peugeot then 0.768 else p.sill_z - 0.116
 
 // Turn the floor up short of the end pressing. Leave room for
@@ -1405,7 +1441,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     if fold and j > foot and j < foot+corners:
       let (a,h) = tub car (z > 0.0) (j-foot)
       // The coarser chords lose a few millimetres near the crown.
-      ceiling := vec 0.0 (h+0.006) (back+a)
+      ceiling := vec 0.0 (max h y+0.006) (back+a)
     for way in #[-1.0,1.0]:
       let floor = vec (way*inset) ceiling.y ceiling.z
       let (lip,n) = jamb car p d way z y 0
@@ -1469,13 +1505,13 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
       out := wheelhouse self car p d way (fleet.axle_mid car + sign * car.wheelbase * 0.5) true
   return out
 
-// The latch and the stamped finger recess share one centre. The lock
-// cylinder sits on a different part of the curved outer skin.
+// The grip locates the stamped finger recess. The lock cylinder
+// sits on a different part of the curved outer skin.
 pub func latch (car: Chassis) -> (p: Profile): (F32,F32) =>
   if car.id == fleet.escort: return (-0.142,0.806)
   let (reach,drop) = case car.id of
     0 => (0.136,0.093)
-    1 => (0.102,0.086)
+    1 => (0.108,0.100)
     2 => (0.161,0.095)
     4 => (0.107,0.094)
     _ => (0.108,0.066)
@@ -1522,7 +1558,9 @@ func contour (k: U32) -> (a: F32) -> (b: F32): (F32,F32,F32,F32) =>
   return (if row%2 == 0 then u*t else u, if row%2 == 0 then v else v*t, c, s)
 
 func scoop (out: own Shape) -> (first: U32) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (hinge: F32) -> (shut: F32): Shape =>
-  let (z,y) = latch car p
+  let (z,grip) = latch car p
+  let saloon = car.id == fleet.bmw
+  let y = if saloon then grip - 0.025 else grip
   let coupe = car.id == fleet.trueno
   let half = car.wheelbase*0.5-arch car-0.029
   let station = (1.0+(z-fleet.axle_mid car)/half)*0.5*doors.to_f32
@@ -1532,10 +1570,8 @@ func scoop (out: own Shape) -> (first: U32) -> (car: Chassis) -> (p: Profile) ->
   out := weave self first (start+1) ranks left
   out := shape.bands self index 6 #[15,1,1,1,1,4] left
   out := weave self (index+5*ranks) (count-start-4) ranks left
-  let wide = if coupe then 0.086 else 0.076
-  let high = if coupe then 0.036 else 0.042
-  let corner_radius = if coupe then 0.025 else 0.021
-  let depth = if coupe then 0.015 else 0.022
+  let (wide,high,corner_radius,depth) =
+    if saloon then (0.064,0.033,0.029,0.019) else if coupe then (0.086,0.036,0.025,0.015) else (0.076,0.042,0.021,0.022)
   let rim = out.count
   let levels = #[
     (0.0,0.0,0.0), (0.002,0.021,0.30), (0.005,0.19,1.0),
@@ -1714,7 +1750,7 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
     for i in 0..ranks:
       let (a,n) = jamb car p d way z low i
       out := corner self a n hinge shut skin
-  if car.id == fleet.trueno or car.id == fleet.peugeot:
+  if car.id == fleet.bmw or car.id == fleet.trueno or car.id == fleet.peugeot:
     out := scoop self first car p d way hinge shut
   else if car.id == fleet.escort:
     out := finger_cup self first car way hinge shut
