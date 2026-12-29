@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -2445,6 +2446,136 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
                 self.assertNotIn("call_indirect", wat)
                 self.assertEqual(cli("run", self.wasm, "run", "2"), str(2 * mul))
                 self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + add))
+
+    def test_relocate_f32_when_rounded_bounds_match(self):
+        # The range analysis used for NaN canonicalization reads the literal
+        # as well as emitting it. A range read is never a patch site.
+        source = "io scale (i: U32): U32 => F32.to_bits (U32.to_f32 i * 0.058)\n"
+        self.entry.write_text(source)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            # 0.0625 is an exact power of two. It changes just one bound
+            # from either side. Replay must record the dependency again.
+            for literal, strategy in [("0.057", "relocate"), ("0.0625", "replay"),
+                                      ("0.065", "replay"), ("0.066", "relocate"),
+                                      ("0.0", "replay"), ("1.0e-40", "replay"),
+                                      ("1.1e-40", "relocate"), ("1.18e-38", "replay"),
+                                      ("0.058", "replay"), ("0.057", "relocate")]:
+                with self.subTest(literal=literal):
+                    sources = {self.entry: source.replace("0.058", literal)}
+                    edit = server.build(sources=sources)
+                    self.assertTrue(edit.success, edit.diagnostics)
+                    self.assertEqual(edit.stats["analysis"]["path"], strategy)
+                    if strategy == "relocate":
+                        self.assertEqual(edit.stats["relocatedOperands"], 1)
+                    self.wasm.write_bytes(edit.wasm)
+                    bits, = struct.unpack("<I", struct.pack("<f", float(literal)))
+                    self.assertEqual(cli("run", self.wasm, "scale", "1"), str(bits))
+                    with self.session() as cold:
+                        self.assertEqual(edit.wasm, cold.build(sources=sources).wasm)
+            self.assertEqual(server.build().wasm, first.wasm)
+
+    def test_f32_range_changes_in_copied_bodies(self):
+        self.entry.write_text('import { leaf } from "./leaf"\n'
+                              'io scale (i: U32): U32 => F32.to_bits (leaf i + leaf (i + 1))\n')
+        leaf = self.tmp / "leaf.sq"
+        source = "pub func leaf (i: U32): F32 => U32.to_f32 i * {scale} + {offset}\n"
+        leaf.write_text(source.format(scale="0.058", offset="0.058"))
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            # Only the first literal changes initially, although both have
+            # identical bits. Then one changed bound forces a full replay.
+            for scale, offset, count in [("0.057", "0.058", 2), ("0.056", "0.064", 0),
+                                         ("0.055", "0.065", 4)]:
+                edits = {leaf: source.format(scale=scale, offset=offset)}
+                edit = server.build(sources=edits)
+                self.assertTrue(edit.success, edit.diagnostics)
+                self.assertEqual(edit.stats["analysis"]["path"], "relocate" if count else "replay")
+                if count:
+                    self.assertEqual(edit.stats["relocatedOperands"], count)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
+            self.assertEqual(server.build().wasm, first.wasm)
+
+    def test_f32_relocation_respects_index_proofs(self):
+        source = """io scale (i: U32): U32 =>
+  let table = #[1u32, 2, 3, 4]
+  return F32.to_bits (U32.to_f32 table[i & 3] * 0.058)
+"""
+        self.entry.write_text(source)
+        scaled = source.replace("0.058", "0.057")
+        unsafe = {self.entry: scaled.replace("i & 3", "i & 7")}
+        # A failed proof cannot advance the revision or patch its bytes.
+        with self.session() as server:
+            first = server.build()
+            rejected = server.build(sources=unsafe)
+            self.assertFalse(rejected.success)
+            self.assertEqual(rejected.diagnostics[0]["code"], "index_proof_required")
+            self.assertEqual(rejected.revision, first.revision)
+            edit = server.build(sources={self.entry: scaled})
+            self.assertEqual(edit.stats["relocatedOperands"], 1)
+            self.assertEqual(server.build().wasm, first.wasm)
+        # Runtime checks permit the new source, but the access needs a
+        # guard, even though all edited literals still have the same width.
+        with self.session(runtime_index_checks=True) as server:
+            first = server.build()
+            self.assertEqual(first.stats["analysis"]["proofSites"], 1)
+            edit = server.build(sources=unsafe)
+            self.assertTrue(edit.success, edit.diagnostics)
+            analysis = edit.stats["analysis"]
+            self.assertEqual((analysis["inputs"], analysis["path"]), ("proof-change", "fresh"))
+            with self.session(runtime_index_checks=True) as cold:
+                self.assertEqual(edit.wasm, cold.build(sources=unsafe).wasm)
+            self.assertEqual(server.build().wasm, first.wasm)
+
+    def test_f32_relocation_in_a_process_step(self):
+        source = """func start (n: U32): U32 => n
+func next (st: own U32) -> (i: U32): (U32, F32) =>
+  return (st, U32.to_f32 i * 0.058)
+#process const frame: Process [U32, U32, F32] = { init: start, step: next }
+io other (n: U32): U32 => n + 5
+"""
+        self.entry.write_text(source)
+        scaled = source.replace("0.058", "0.057")
+        config = source.replace("start (n: U32): U32 => n", "start (n: F32): U32 => F32.to_bits n")
+        config = config.replace("Process [U32,", "Process [F32,")
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            # An unrelated U32 edit needs the updated process receipt.
+            # A mixed edit, a wire change and a different rounded range
+            # each require the normal full build.
+            other = scaled.replace("n + 5", "n + 6")
+            for text, path in [(scaled, "relocate"), (other, "relocate"),
+                               (scaled, "relocate"), (source, "relocate"),
+                               (other, "fresh"), (source, "fresh"),
+                               (config, "fresh"), (source, "fresh"),
+                               (source.replace("0.058", "0.0625"), "fresh")]:
+                edits = {self.entry: text}
+                edit = server.build(sources=edits)
+                self.assertTrue(edit.success, edit.diagnostics)
+                self.assertEqual(edit.stats["analysis"]["path"], path)
+                if path == "relocate":
+                    self.assertGreater(edit.stats["relocatedOperands"], 0)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
+            self.assertEqual(server.build().wasm, first.wasm)
+
+    def test_kernel_literal_change_regenerates_implementation_hash(self):
+        source = "#kernel func scale (i: U32): F32 => U32.to_f32 i * 0.058\n"
+        self.entry.write_text(source)
+        edits = {self.entry: source.replace("0.058", "0.057")}
+        with self.session() as server:
+            first = server.build()
+            edit = server.build(sources=edits)
+            self.assertTrue(edit.success, edit.diagnostics)
+            self.assertEqual(edit.stats["analysis"]["inputs"], "literals")
+            self.assertEqual(edit.stats["analysis"]["path"], "fresh")
+            self.assertNotEqual(first.wasm, edit.wasm)
+            with self.session() as cold:
+                self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
 
     def test_literal_edits_reach_copies_of_small_functions(self):
         # `leaf` only goes into its caller when the module is written, so that

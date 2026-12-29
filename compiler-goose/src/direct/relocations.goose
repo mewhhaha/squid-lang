@@ -117,6 +117,10 @@ fn operand(unit:u32,node:u32,offset:i64) {
     else { pending[used]=site; }
     used++;
 }
+// A body can use the rounded bounds of an F32 literal in addition to
+// emitting its exact bits. This negative offset survives body moves and
+// replay, like other non-byte dependencies.
+let f32_range_offset: i64 = -3;
 // Records a body-scoped unpatchable constant operand (e.g. inside a SIMD
 // v128.const or shape constant) using sentinel offset -2 so `relocate` rejects
 // in-place patching and falls through to `replayEdits` without poisoning the

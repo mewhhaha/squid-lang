@@ -250,11 +250,14 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             let prior_storage=if replay.valid {replay.state.storage_count} else {0};
             let proof_safe=version_ok && ((sites.len==0 && old_sites.len==0) || (stable && sites[..]==old_sites));
             let validation_us=if opened.profile_backend {(squid_native::clock_ns()-validation_start)/1000} else {0};
-            let can_reuse_image=proof_safe && track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
+            let eligible=proof_safe && track && reused && staged_inputs_ok;
+            let can_reuse_image=eligible && image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
+            let process_edit=eligible && !can_reuse_image && has_analysis && matched==image::Match.literals &&
+                image::canRelocateProcess(opened.image.receipt,current_non_staged,pinfo.dep_units[..]);
             var edits:u32[>..<]=[];
-            if can_reuse_image {
-                if stable && matched!=image::Match.operators {operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay,edits);}
-                if operands<0 && replay.valid {
+            if can_reuse_image || process_edit {
+                if stable && matched!=image::Match.operators {operands=image::relocate(opened.image,opened.core,payload.value,replay,edits,process_edit);}
+                if can_reuse_image && operands<0 && replay.valid {
                     replayed=squid_reuse_body_image::replayEdits(matched,opened.image,opened.core,payload.value,replay,bytes,pending);
                 }
                 if (operands>=0 || replayed) && assets && assets.tracks_inputs {
@@ -331,6 +334,8 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 if !committed {squid_reuse_body_image::applyOperands(opened.image,opened.core,replay,edits[..]);}
             }
             if committed {
+                // Commit the process digest with the patched bytes, never on a rejected edit.
+                if process_edit && operands>=0 {opened.image.receipt.non_staged=current_non_staged;}
                 if operands<0 {
                     var preserved_receipt=squid_reuse_body_image::LayoutReceipt{};
                     if replayed {

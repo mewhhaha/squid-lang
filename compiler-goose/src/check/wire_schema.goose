@@ -108,10 +108,15 @@ struct NonStagedReceipt {
     process_count: u32 = 0,
     kernel_staging_sites_count: u32 = 0,
     kernel_staging_sites_digest: u64 = FNV_OFFSET,
-    schemas_and_closures_digest: u64 = FNV_OFFSET,
+    schemas_and_kernels_digest: u64 = FNV_OFFSET,
+    process_closures_digest: u64 = FNV_OFFSET,
 }
 
 fn sameNonStagedReceipt(a: NonStagedReceipt, b: NonStagedReceipt) -> bool {
+    return sameNonStagedLayout(a, b) && a.process_closures_digest == b.process_closures_digest;
+}
+
+fn sameNonStagedLayout(a: NonStagedReceipt, b: NonStagedReceipt) -> bool {
     return a.has_fork == b.has_fork
         && a.has_persistent_state == b.has_persistent_state
         && a.exported_storage == b.exported_storage
@@ -119,7 +124,7 @@ fn sameNonStagedReceipt(a: NonStagedReceipt, b: NonStagedReceipt) -> bool {
         && a.process_count == b.process_count
         && a.kernel_staging_sites_count == b.kernel_staging_sites_count
         && a.kernel_staging_sites_digest == b.kernel_staging_sites_digest
-        && a.schemas_and_closures_digest == b.schemas_and_closures_digest;
+        && a.schemas_and_kernels_digest == b.schemas_and_kernels_digest;
 }
 
 struct TypeRef {
@@ -1749,7 +1754,6 @@ fn computeNonStagedReceipt(units: const Module[:], entry: u32, info: const Progr
             hashWireSchemaFull(h, info, pinfo.cmd_schema);
             hashWireSchemaFull(h, info, pinfo.reply_schema);
         }
-        fnvU64Le(h, info.process_closures_digest);
     }
     return NonStagedReceipt {
         has_fork: has_fork,
@@ -1759,7 +1763,8 @@ fn computeNonStagedReceipt(units: const Module[:], entry: u32, info: const Progr
         process_count: info.processes.len as u32,
         kernel_staging_sites_count: info.kernel_staging_sites_count,
         kernel_staging_sites_digest: info.kernel_staging_sites_digest,
-        schemas_and_closures_digest: h.h,
+        schemas_and_kernels_digest: h.h,
+        process_closures_digest: info.process_closures_digest,
     };
 }
 
