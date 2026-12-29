@@ -2340,36 +2340,52 @@ recursive fn prefixGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32,
 // The only allowed use of the carried owner is a read of a complete,
 // earlier row. Reject transfers, captures and all nonlocal control flow.
 // Count accepted references to catch implicit uses in branch merges too.
+struct PrefixSafetyScan {
+    g: Generator&,
+    m: const Module&,
+    dst: u32,
+    index: u32,
+    parent: u32,
+    positive: bool,
+}
 recursive fn prefixSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32,
     dst: u32, index: u32, parent: u32, positive: bool, reads: u32&, left: i64&) -> bool {
+    var ctx = PrefixSafetyScan { g, m, dst, index, parent, positive };
+    return prefixSafeNode(ctx, f, reads, left, id);
+}
+
+recursive fn prefixSafeNode(ctx: PrefixSafetyScan&, f: const Fn&, reads: u32&, left: i64&, id: u32) -> bool {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let dst = ctx.dst;
+    let index = ctx.index;
+    let parent = ctx.parent;
+    let positive = ctx.positive;
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool {
-        return prefixSafe(g, f, m, node, dst, index, parent, positive, reads, left);
-    }
     match n.tag {
         constant => { return true; },
         reference => { return localRef(m, id) != dst; },
-        scalar, logical => { return child(n.a) && child(n.b); },
-        associated => { return isScalarOrAssocOp(n) && child(n.a) && child(n.b); },
-        construct => { return child(n.b); },
-        bind => { return n.c < 2 && child(n.b); },
+        scalar, logical => { return prefixSafeNode(ctx, f, reads, left, n.a) && prefixSafeNode(ctx, f, reads, left, n.b); },
+        associated => { return isScalarOrAssocOp(n) && prefixSafeNode(ctx, f, reads, left, n.a) && prefixSafeNode(ctx, f, reads, left, n.b); },
+        construct => { return prefixSafeNode(ctx, f, reads, left, n.b); },
+        bind => { return n.c < 2 && prefixSafeNode(ctx, f, reads, left, n.b); },
         update => {
             let update = m.updateInfo(id);
-            if !child(update.root) || !child(update.value) { return false; }
+            if !prefixSafeNode(ctx, f, reads, left, update.root) || !prefixSafeNode(ctx, f, reads, left, update.value) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == core::UpdateKind.index && !child(sel.index) { return false; }
+                if sel.kind == core::UpdateKind.index && !prefixSafeNode(ctx, f, reads, left, sel.index) { return false; }
             }
             return true;
         },
         project => {
             if localRef(m, n.a) == dst && fillLengthOwner(g, f, m, id) == dst { reads += 1; return true; }
-            return child(n.a);
+            return prefixSafeNode(ctx, f, reads, left, n.a);
         },
         if_stmt, if_value => {
-            if !child(n.a) || !child(n.c) { return false; }
+            if !prefixSafeNode(ctx, f, reads, left, n.a) || !prefixSafeNode(ctx, f, reads, left, n.c) { return false; }
             var p = parent;
             var nonzero = positive;
             prefixGuard(g, f, m, n.a, index, p, nonzero);
@@ -2378,7 +2394,7 @@ recursive fn prefixSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32,
         call => {
             let call = m.call(id);
             if !coreCallTypeIsPure(m, call.callee_type, call.arguments.len) { return false; }
-            for arg in call.arguments { if !child(arg) { return false; } }
+            for arg in call.arguments { if !prefixSafeNode(ctx, f, reads, left, arg) { return false; } }
             return true;
         },
         array_op, storage => {
@@ -2391,11 +2407,11 @@ recursive fn prefixSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                 reads += 1;
                 return true;
             }
-            for arg in args { if !child(arg) { return false; } }
+            for arg in args { if !prefixSafeNode(ctx, f, reads, left, arg) { return false; } }
             return true;
         },
         suite, product, record => {
-            for part in m.children(id) { if !child(part) { return false; } }
+            for part in m.children(id) { if !prefixSafeNode(ctx, f, reads, left, part) { return false; } }
             return true;
         },
         _ => { return false; },
@@ -10717,7 +10733,6 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
     if walk.left <= 0 || depth >= 64 { walk.facts.exhausted = true; return false; }
     walk.left -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool { return scanStorage(g, walk, m, node, depth + 1); }
     match n.tag {
         constant => { return isCoreScalar(m, id); },
         reference => {
@@ -10725,19 +10740,19 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
             return localRef(m, id) != 0;
         },
         suite, block_ => {
-            for item in m.children(id) { if !child(item) { return false; } }
+            for item in m.children(id) { if !scanStorage(g, walk, m, item, depth + 1) { return false; } }
             return true;
         },
-        bind => { return child(n.b); },
-        return_ => { return child(n.a); },
-        if_value, if_stmt => { return child(n.a) && child(n.b) && child(n.c); },
+        bind => { return scanStorage(g, walk, m, n.b, depth + 1); },
+        return_ => { return scanStorage(g, walk, m, n.a, depth + 1); },
+        if_value, if_stmt => { return scanStorage(g, walk, m, n.a, depth + 1) && scanStorage(g, walk, m, n.b, depth + 1) && scanStorage(g, walk, m, n.c, depth + 1); },
         scalar, logical, associated => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
             if n.op == core::Op.div || n.op == core::Op.rem {
                 walk.facts.division = true;
                 walk.facts.may_trap = true;
             }
-            return isCoreScalar(m, id) && child(n.a) && child(n.b);
+            return isCoreScalar(m, id) && scanStorage(g, walk, m, n.a, depth + 1) && scanStorage(g, walk, m, n.b, depth + 1);
         },
         array_op => {
             match m.arrayOperation(id) {
@@ -10749,7 +10764,7 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
                 set => { walk.facts.writes = true; walk.facts.may_allocate = true; walk.facts.may_trap = true; },
                 _ => { return false; },
             }
-            for item in m.children(id) { if !child(item) { return false; } }
+            for item in m.children(id) { if !scanStorage(g, walk, m, item, depth + 1) { return false; } }
             return true;
         },
         update => {
@@ -10759,18 +10774,18 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
             walk.facts.writes = true;
             walk.facts.may_trap = true;
             walk.facts.may_allocate = true;
-            return child(change.root) && child(steps[0].index) && child(change.value);
+            return scanStorage(g, walk, m, change.root, depth + 1) && scanStorage(g, walk, m, steps[0].index, depth + 1) && scanStorage(g, walk, m, change.value, depth + 1);
         },
         call => {
             let call = m.call(id);
             if !isCoreScalar(m, id) { return false; }
-            for arg in call.arguments { if !child(arg) { return false; } }
+            for arg in call.arguments { if !scanStorage(g, walk, m, arg, depth + 1) { return false; } }
             return storageTarget(g, walk, g.resolve(m, call.target), call.arguments.len);
         },
         apply => {
             walk.facts.callback = true;
             if (g.s.replaying && !g.s.reuse_analysis) || !isCoreScalar(m, id) || m.node(n.a).tag != core::Tag.reference ||
-                localRef(m, n.a) == 0 || !child(n.b) { return false; }
+                localRef(m, n.a) == 0 || !scanStorage(g, walk, m, n.b, depth + 1) { return false; }
             let off, count = squid_direct_lambda_sets::setOf(g, m.unit, n.a);
             return storageTargets(g, walk, off, count);
         },
@@ -10977,6 +10992,12 @@ fn scalarContract(g: Generator&, f: const Fn&, m: const Module&, id: u32, target
 
 // Prove that evaluation cannot resize a view's backing owner. The enclosing
 // emitter lets the same walk also resolve known function values.
+struct ResizeFreeScan {
+    g: Generator&,
+    m: const Module&,
+    kc_depth: i64,
+    cursor_push: u32,
+}
 recursive fn resizeFree(
     g: Generator&,
     enclosing: const Fn?,
@@ -10987,38 +11008,44 @@ recursive fn resizeFree(
     captures: const ResizeClosureBindings&,
     cursor_push: u32 = 0,
 ) -> bool {
+    var ctx = ResizeFreeScan { g, m, kc_depth, cursor_push };
+    return resizeFreeNode(ctx, enclosing, left, captures, id);
+}
+
+recursive fn resizeFreeNode(ctx: ResizeFreeScan&, enclosing: const Fn?, left: i64&, captures: const ResizeClosureBindings&, id: u32) -> bool {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let kc_depth = ctx.kc_depth;
+    let cursor_push = ctx.cursor_push;
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
     let f .= enclosing;
-    fn child(node: u32) -> bool {
-        return resizeFree(g, enclosing, m, node, left, kc_depth, captures, cursor_push);
-    }
     // A matched yield calls a known push on a separate destination.
     // The expression producing the item must still be checked.
-    if id == cursor_push { return child(n.b); }
+    if id == cursor_push { return resizeFreeNode(ctx, enclosing, left, captures, n.b); }
     match n.tag {
         suite, block_, product, record, array, break_ => {
             for item in m.children(id) {
-                if !child(item) { return false; }
+                if !resizeFreeNode(ctx, enclosing, left, captures, item) { return false; }
             }
             return true;
         },
-        construct, bind => { return child(n.b); },
-        return_ => { return child(n.a); },
+        construct, bind => { return resizeFreeNode(ctx, enclosing, left, captures, n.b); },
+        return_ => { return resizeFreeNode(ctx, enclosing, left, captures, n.a); },
         if_value, if_stmt => {
-            return child(n.a) &&
-                child(n.b) &&
-                child(n.c);
+            return resizeFreeNode(ctx, enclosing, left, captures, n.a) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.b) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !child(inp) { return false; }
+                if !resizeFreeNode(ctx, enclosing, left, captures, inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !child(arm.guard_) ||
-                    !child(arm.body) {
+                if !resizeFreeNode(ctx, enclosing, left, captures, arm.guard_) ||
+                    !resizeFreeNode(ctx, enclosing, left, captures, arm.body) {
                     return false;
                 }
             }
@@ -11026,38 +11053,38 @@ recursive fn resizeFree(
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return child(linfo.first) &&
-                child(linfo.end) &&
-                child(linfo.body);
+            return resizeFreeNode(ctx, enclosing, left, captures, linfo.first) &&
+                resizeFreeNode(ctx, enclosing, left, captures, linfo.end) &&
+                resizeFreeNode(ctx, enclosing, left, captures, linfo.body);
         },
         comptime_for => {
             if !f { return false; }
             if m.extra[n.c + 2] == 4 {
-                if !child(m.extra[n.c + 3]) ||
-                    !child(m.extra[n.c + 4]) {
+                if !resizeFreeNode(ctx, enclosing, left, captures, m.extra[n.c + 3]) ||
+                    !resizeFreeNode(ctx, enclosing, left, captures, m.extra[n.c + 4]) {
                     return false;
                 }
             }
-            return child(n.b);
+            return resizeFreeNode(ctx, enclosing, left, captures, n.b);
         },
         comptime_if => {
-            return f && child(n.a) &&
-                child(n.b) &&
-                child(n.c);
+            return f && resizeFreeNode(ctx, enclosing, left, captures, n.a) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.b) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.c);
         },
         pattern_bind => {
-            return child(n.b) &&
-                child(n.c);
+            return resizeFreeNode(ctx, enclosing, left, captures, n.b) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.c);
         },
         update => {
             let change = m.updateInfo(id);
-            if !child(change.root) ||
-                !child(change.value) {
+            if !resizeFreeNode(ctx, enclosing, left, captures, change.root) ||
+                !resizeFreeNode(ctx, enclosing, left, captures, change.value) {
                 return false;
             }
             for sel in m.updateSelectors(id) {
                 if sel.kind == core::UpdateKind.index &&
-                    !child(sel.index) {
+                    !resizeFreeNode(ctx, enclosing, left, captures, sel.index) {
                     return false;
                 }
             }
@@ -11065,19 +11092,19 @@ recursive fn resizeFree(
         },
         constant, reference, panic => { return true; },
         project => {
-            if isPureScalarProject(g, m, id) { return child(n.a); }
+            if isPureScalarProject(g, m, id) { return resizeFreeNode(ctx, enclosing, left, captures, n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return child(n.a); }
+            if variants.len != 0 { return resizeFreeNode(ctx, enclosing, left, captures, n.a); }
             let receiver_node = m.types.node(m.typeOf(n.a));
             let receiver_ty = receiver_node.tag;
             if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
-                return child(n.a);
+                return resizeFreeNode(ctx, enclosing, left, captures, n.a);
             }
             if f && kc_depth < 8 {
                 let unit, root = loopMethod(g, m, receiver_node, proj.field);
                 if root != 0 {
-                    if !child(n.a) { return false; }
+                    if !resizeFreeNode(ctx, enclosing, left, captures, n.a) { return false; }
                     let empty = ResizeClosureBindings {};
                     return resizeFree(g, enclosing, g.units[unit - 1], root, left, kc_depth + 1, empty);
                 }
@@ -11089,17 +11116,17 @@ recursive fn resizeFree(
             }
             var env = Env {};
             if f && f.unit == m.unit && kc_depth == 0 { env = f.env; }
-            return readsLength(g, m, n.a, proj.field, env) && child(n.a);
+            return readsLength(g, m, n.a, proj.field, env) && resizeFreeNode(ctx, enclosing, left, captures, n.a);
         },
         scalar, associated, logical => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
-            return child(n.a) &&
-                child(n.b);
+            return resizeFreeNode(ctx, enclosing, left, captures, n.a) &&
+                resizeFreeNode(ctx, enclosing, left, captures, n.b);
         },
         call => {
             let call = m.call(id);
             for arg in call.arguments {
-                if !child(arg) { return false; }
+                if !resizeFreeNode(ctx, enclosing, left, captures, arg) { return false; }
             }
             if scratchScalarCallee(g, m, call) { return true; }
             let target = g.resolve(m, call.target);
@@ -11130,14 +11157,14 @@ recursive fn resizeFree(
             if f && f.unit == m.unit && kc_depth == 0 { env = f.env; }
             let lanes, recv, a1, a2 = bufferMethod(g, m, id, env);
             if f && lanes != 0 {
-                let ok1 = child(recv) &&
-                    child(a1);
+                let ok1 = resizeFreeNode(ctx, enclosing, left, captures, recv) &&
+                    resizeFreeNode(ctx, enclosing, left, captures, a1);
                 if a2 == 0 { return ok1; }
-                return ok1 && child(a2);
+                return ok1 && resizeFreeNode(ctx, enclosing, left, captures, a2);
             }
             if readsElementMethod(g, m, n.a, env) {
-                return child(m.node(n.a).a) &&
-                    child(n.b);
+                return resizeFreeNode(ctx, enclosing, left, captures, m.node(n.a).a) &&
+                    resizeFreeNode(ctx, enclosing, left, captures, n.b);
             }
             if !f || kc_depth >= 8 || f.evidence_context != 0 { return false; }
             var head = n.a;
@@ -11151,7 +11178,7 @@ recursive fn resizeFree(
             }
             if m.node(head).tag == core::Tag.apply { return false; }
             for ai in 0..arg_len {
-                if !child(arg_nodes[ai]) { return false; }
+                if !resizeFreeNode(ctx, enclosing, left, captures, arg_nodes[ai]) { return false; }
             }
             let kc_idx = resolveKnownClosureArg(g, f, m, head, kc_depth, captures);
             if kc_idx < 0 {
@@ -11275,7 +11302,7 @@ recursive fn resizeFree(
             match m.arrayOperation(id) {
                 length, get, set, slice, identity, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for item in m.children(id) {
-                        if !child(item) { return false; }
+                        if !resizeFreeNode(ctx, enclosing, left, captures, item) { return false; }
                     }
                     return true;
                 },
@@ -11288,7 +11315,7 @@ recursive fn resizeFree(
             match op_kind {
                 length, read, view, full_view, suffix_view, index, index_value, indices, with_indices, copy, with_capacity, slice, repeat, ramp, from_frozen, swap, replace_at, reverse, zeroize, zip, zip_length, zip_start, zip_step => {
                     for item in m.children(id) {
-                        if !child(item) { return false; }
+                        if !resizeFreeNode(ctx, enclosing, left, captures, item) { return false; }
                     }
                     return true;
                 },
@@ -11297,13 +11324,13 @@ recursive fn resizeFree(
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            if !(child(sinfo.source) &&
-                child(sinfo.end) &&
-                child(sinfo.body)) { return false; }
+            if !(resizeFreeNode(ctx, enclosing, left, captures, sinfo.source) &&
+                resizeFreeNode(ctx, enclosing, left, captures, sinfo.end) &&
+                resizeFreeNode(ctx, enclosing, left, captures, sinfo.body)) { return false; }
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !child(m.sparkExtraDimStart(id, dim)) ||
-                    !child(m.sparkExtraDimEnd(id, dim)) { return false; }
+                if !resizeFreeNode(ctx, enclosing, left, captures, m.sparkExtraDimStart(id, dim)) ||
+                    !resizeFreeNode(ctx, enclosing, left, captures, m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
@@ -11593,10 +11620,22 @@ fn pureFunctionArrow(m: const Module&, raw_ty: u32, allow_open_tail: bool = fals
 }
 
 // `resized` every direct local `Tag.array` binding that may be pushed/popped/truncated.
+struct LoopResizeScan {
+    g: Generator&,
+    m: const Module&,
+    env: Env,
+    allow_open_tail: bool,
+}
 recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&, allow_open_tail: bool = false) -> bool {
-    fn scan(node: u32) -> bool {
-        return scanLoopResize(g, m, env, node, resized, resized_len, left, allow_open_tail);
-    }
+    var ctx = LoopResizeScan { g, m, env, allow_open_tail };
+    return scanLoopResizeNode(ctx, resized, resized_len, left, id);
+}
+
+recursive fn scanLoopResizeNode(ctx: LoopResizeScan&, resized: u32[16]&, resized_len: i64&, left: i64&, id: u32) -> bool {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let env = ctx.env;
+    let allow_open_tail = ctx.allow_open_tail;
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
@@ -11605,68 +11644,68 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         constant, reference, panic => { return true; },
         suite, block_, product, record, array, break_ => {
             for child in m.children(id) {
-                if !scan(child) { return false; }
+                if !scanLoopResizeNode(ctx, resized, resized_len, left, child) { return false; }
             }
             return true;
         },
-        bind => { return scan(n.b); },
-        construct => { return scan(n.b); },
-        return_ => { return scan(n.a); },
+        bind => { return scanLoopResizeNode(ctx, resized, resized_len, left, n.b); },
+        construct => { return scanLoopResizeNode(ctx, resized, resized_len, left, n.b); },
+        return_ => { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); },
         if_value, if_stmt => {
-            return scan(n.a) &&
-                scan(n.b) &&
-                scan(n.c);
+            return scanLoopResizeNode(ctx, resized, resized_len, left, n.a) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, n.b) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scan(inp) { return false; }
+                if !scanLoopResizeNode(ctx, resized, resized_len, left, inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scan(arm.guard_) ||
-                    !scan(arm.body) { return false; }
+                if !scanLoopResizeNode(ctx, resized, resized_len, left, arm.guard_) ||
+                    !scanLoopResizeNode(ctx, resized, resized_len, left, arm.body) { return false; }
             }
             return true;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return scan(linfo.first) &&
-                scan(linfo.end) &&
-                scan(linfo.body);
+            return scanLoopResizeNode(ctx, resized, resized_len, left, linfo.first) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, linfo.end) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, linfo.body);
         },
         pattern_bind => {
-            return scan(n.b) &&
-                scan(n.c);
+            return scanLoopResizeNode(ctx, resized, resized_len, left, n.b) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, n.c);
         },
         update => {
             let change = m.updateInfo(id);
-            if !scan(change.root) ||
-                !scan(change.value) { return false; }
+            if !scanLoopResizeNode(ctx, resized, resized_len, left, change.root) ||
+                !scanLoopResizeNode(ctx, resized, resized_len, left, change.value) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == core::UpdateKind.index && !scan(sel.index) { return false; }
+                if sel.kind == core::UpdateKind.index && !scanLoopResizeNode(ctx, resized, resized_len, left, sel.index) { return false; }
             }
             return true;
         },
         project => {
-            if isPureScalarProject(g, m, id) { return scan(n.a); }
+            if isPureScalarProject(g, m, id) { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return scan(n.a); }
+            if variants.len != 0 { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); }
             let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
             if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
-                return scan(n.a);
+                return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
             }
             let lowered_recv, lrok = lowerInEnv(g, m, m.typeOf(n.a), env);
             if lrok {
                 let ltag = tagOf(g, lowered_recv);
                 if ltag == wasmty::Tag.record && proj.field != 0 && g.types.findField(lowered_recv, proj.field) >= 0 {
-                    return scan(n.a);
+                    return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
                 }
                 if ltag == wasmty::Tag.nominal && proj.field != 0 {
                     let cases, cerr = g.types.variants(lowered_recv);
                     if cerr == Error.none && cases.len == 1 {
                         let pay = g.types.variant_payloads[cases.payloads];
                         if tagOf(g, pay) == wasmty::Tag.record && g.types.findField(pay, proj.field) >= 0 {
-                            return scan(n.a);
+                            return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
                         }
                     }
                 }
@@ -11674,7 +11713,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             // A method of a value without arrays of its own has nothing to resize there. Its other arguments are checked
             // where it is applied.
             let is_pure, _, _ = pureFunctionArrow(m, m.typeOf(id), allow_open_tail);
-            if is_pure && lrok && !holdsContainer(g, lowered_recv, 0) { return scan(n.a); }
+            if is_pure && lrok && !holdsContainer(g, lowered_recv, 0) { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
@@ -11682,33 +11721,33 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                 let owner, _ = resizedReceiver(g, m, id, env);
                 if owner != 0 { return addResizedSet(resized, resized_len, receiver_local); }
             }
-            return readsLength(g, m, n.a, proj.field, env) && scan(n.a);
+            return readsLength(g, m, n.a, proj.field, env) && scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
         },
         scalar, associated, logical => {
             if n.tag == core::Tag.associated && n.op == core::Op.none {
                 let sp = m.fieldSpelling(n.c);
                 if sp.present && (sp.value == "length" || readsElement(g, m, n.a, n.c, env, true)) {
-                    return scan(n.a) && scan(n.b);
+                    return scanLoopResizeNode(ctx, resized, resized_len, left, n.a) && scanLoopResizeNode(ctx, resized, resized_len, left, n.b);
                 }
                 let recv_b = localRef(m, n.a);
                 if sp.present && recv_b != 0 && isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(n.a)) {
                     let owner, _ = resizedReceiver(g, m, id, env);
                     if owner != 0 {
                         if !addResizedSet(resized, resized_len, recv_b) { return false; }
-                        return scan(n.a) &&
-                            scan(n.b);
+                        return scanLoopResizeNode(ctx, resized, resized_len, left, n.a) &&
+                            scanLoopResizeNode(ctx, resized, resized_len, left, n.b);
                     }
                 }
                 return false;
             }
-            return scan(n.a) &&
-                scan(n.b);
+            return scanLoopResizeNode(ctx, resized, resized_len, left, n.a) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, n.b);
         },
         array_op => {
             match m.arrayOperation(id) {
                 length, get, set, slice, identity, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
-                        if !scan(child) { return false; }
+                        if !scanLoopResizeNode(ctx, resized, resized_len, left, child) { return false; }
                     }
                     return true;
                 },
@@ -11722,7 +11761,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             match op_kind {
                 length, read, view, full_view, suffix_view, index, index_value, indices, with_indices, copy, with_capacity, slice, repeat, ramp, from_frozen, swap, replace_at, reverse, zeroize, zip, zip_length, zip_start, zip_step => {
                     for child in ch {
-                        if !scan(child) { return false; }
+                        if !scanLoopResizeNode(ctx, resized, resized_len, left, child) { return false; }
                     }
                     return true;
                 },
@@ -11732,7 +11771,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                     if target_b == 0 || !isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(ch[0])) { return false; }
                     if !addResizedSet(resized, resized_len, target_b) { return false; }
                     for child in ch {
-                        if !scan(child) { return false; }
+                        if !scanLoopResizeNode(ctx, resized, resized_len, left, child) { return false; }
                     }
                     return true;
                 },
@@ -11741,20 +11780,20 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            if !(scan(sinfo.source) &&
-                scan(sinfo.end) &&
-                scan(sinfo.body)) { return false; }
+            if !(scanLoopResizeNode(ctx, resized, resized_len, left, sinfo.source) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, sinfo.end) &&
+                scanLoopResizeNode(ctx, resized, resized_len, left, sinfo.body)) { return false; }
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !scan(m.sparkExtraDimStart(id, dim)) ||
-                    !scan(m.sparkExtraDimEnd(id, dim)) { return false; }
+                if !scanLoopResizeNode(ctx, resized, resized_len, left, m.sparkExtraDimStart(id, dim)) ||
+                    !scanLoopResizeNode(ctx, resized, resized_len, left, m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
         call => {
             let call = m.call(id);
             for arg in call.arguments {
-                if !scan(arg) { return false; }
+                if !scanLoopResizeNode(ctx, resized, resized_len, left, arg) { return false; }
             }
             if scratchScalarCallee(g, m, call) { return true; }
             let target = g.resolve(m, call.target);
@@ -11803,19 +11842,19 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         apply => {
             let lanes, recv, a1, a2 = bufferMethod(g, m, id, env);
             if lanes != 0 {
-                let ok1 = scan(recv) &&
-                    scan(a1);
+                let ok1 = scanLoopResizeNode(ctx, resized, resized_len, left, recv) &&
+                    scanLoopResizeNode(ctx, resized, resized_len, left, a1);
                 if a2 == 0 { return ok1; }
-                return ok1 && scan(a2);
+                return ok1 && scanLoopResizeNode(ctx, resized, resized_len, left, a2);
             }
             if m.node(n.a).tag == core::Tag.project {
                 let receiver = m.node(n.a).a;
-                if readsElementMethod(g, m, n.a, env) { return scan(receiver) && scan(n.b); }
+                if readsElementMethod(g, m, n.a, env) { return scanLoopResizeNode(ctx, resized, resized_len, left, receiver) && scanLoopResizeNode(ctx, resized, resized_len, left, n.b); }
                 let owner, _ = resizedReceiver(g, m, id, env);
                 if owner != 0 {
                     let target_b = localRef(m, owner);
                     if target_b == 0 || !addResizedSet(resized, resized_len, target_b) { return false; }
-                    return scan(owner) && scan(n.b);
+                    return scanLoopResizeNode(ctx, resized, resized_len, left, owner) && scanLoopResizeNode(ctx, resized, resized_len, left, n.b);
                 }
             }
             // A pure function value (no effects, not a `once` closure) can only
@@ -11827,7 +11866,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                     if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(n.b)) { return false; }
                     if !addResizedSet(resized, resized_len, arg_b) { return false; }
                 }
-                return scan(n.a) && scan(n.b);
+                return scanLoopResizeNode(ctx, resized, resized_len, left, n.a) && scanLoopResizeNode(ctx, resized, resized_len, left, n.b);
             }
             return false;
         },
@@ -12349,6 +12388,21 @@ fn carryStaysInPlace(
     return carryStaysInPlaceImpl(g, null, m, loop_id, carry_at, iter_binding, backedge_binding, budget, call_depth);
 }
 
+// Nested loops share alias facts and one budget. The loop depth is local
+// to the recursive call so sibling branches start at the same depth.
+struct CarryScan {
+    g: const Generator&,
+    m: const Module&,
+    call_depth: i64,
+    copied: bool,
+    loops: u32[8] = [0; 8],
+    carries: i64[8] = [0; 8],
+    oks: bool[8] = [false; 8],
+    outer_broken: bool[8] = [false; 8],
+    same: u32[64] = [0; 64],
+    same_len: i64 = 0,
+}
+
 recursive fn carryStaysInPlaceImpl(
     g: const Generator&,
     enclosing: const Fn?,
@@ -12361,145 +12415,125 @@ recursive fn carryStaysInPlaceImpl(
     call_depth: i64 = 0,
     copied: bool = false,
 ) -> bool {
-    var same: u32[64] = [0; 64];
-    var same_len: i64 = 0;
-    addBindingSet(same, same_len, iter_binding);
-    var loops: u32[8] = [0; 8];
-    var carries: i64[8] = [0; 8];
-    var oks: bool[8] = [false; 8];
-    var outer_broken: bool[8] = [false; 8];
-    loops[0] = loop_id;
-    carries[0] = carry_at;
-    oks[0] = true;
-    if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth, copied) { return false; }
-    return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
+    var ctx = CarryScan { g, m, call_depth, copied, .. };
+    addBindingSet(ctx.same, ctx.same_len, iter_binding);
+    ctx.loops[0] = loop_id;
+    ctx.carries[0] = carry_at;
+    ctx.oks[0] = true;
+    if !scanCarryInPlaceMulti(ctx, enclosing, budget, 1, m.loopInfo(loop_id).body) { return false; }
+    return ctx.oks[0] && (backedge_binding == 0 || inBindingSet(ctx.same, ctx.same_len, backedge_binding));
 }
 
-recursive fn scanCarryInPlaceMulti(
-    g: const Generator&,
-    enclosing: const Fn?,
-    m: const Module&,
-    loops: u32[8]&,
-    carries: i64[8]&,
-    oks: bool[8]&,
-    outer_broken: bool[8]&,
-    n_loops: i64,
-    id: u32,
-    same: u32[64]&,
-    same_len: i64&,
-    budget: i64&,
-    call_depth: i64 = 0,
-    copied: bool = false,
-) -> bool {
+recursive fn carryPreservesHandle(ctx: CarryScan&, enclosing: const Fn?, node: u32) -> bool {
+    let f .= enclosing;
+    if f { return exprPreservesHandleWithKnown(ctx.g, f, ctx.m, node, ctx.same, ctx.same_len, 0, true, ctx.call_depth); }
+    return exprPreservesHandle(ctx.g, ctx.m, node, ctx.same, ctx.same_len, 0, true, ctx.call_depth);
+}
+
+fn mergeCarryBranches(ctx: CarryScan&, id: u32) {
+    for merge in ctx.m.branchMerges(id) {
+        let then_ok = merge.then_binding == 0 || inBindingSet(ctx.same, ctx.same_len, merge.then_binding);
+        let else_ok = merge.else_binding == 0 || inBindingSet(ctx.same, ctx.same_len, merge.else_binding);
+        if (merge.then_binding != 0 || merge.else_binding != 0) && then_ok && else_ok {
+            addBindingSet(ctx.same, ctx.same_len, merge.result);
+        }
+    }
+}
+
+recursive fn scanCarryInPlaceMulti(ctx: CarryScan&, enclosing: const Fn?, budget: i64&, n_loops: i64, id: u32) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
+    let m .= ctx.m;
     let n = m.node(id);
     let f .= enclosing;
-    fn walk(child: u32) -> bool {
-        return scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth, copied);
-    }
-    fn preservesHandle(node: u32) -> bool {
-        let local_fn .= enclosing;
-        if local_fn { return exprPreservesHandleWithKnown(g, local_fn, m, node, same, same_len, 0, true, call_depth); }
-        return exprPreservesHandle(g, m, node, same, same_len, 0, true, call_depth);
-    }
-    fn mergeBranches() {
-        for merge in m.branchMerges(id) {
-            let then_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
-            let else_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
-            if (merge.then_binding != 0 || merge.else_binding != 0) && then_ok && else_ok {
-                addBindingSet(same, same_len, merge.result);
-            }
-        }
-    }
     match n.tag {
         suite, block_ => {
             for child in m.children(id) {
-                if !walk(child) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, child) { return false; }
             }
             return true;
         },
         bind => {
-            if !walk(n.b) { return false; }
-            if preservesHandle(n.b) { addBindingSet(same, same_len, n.a); }
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.b) { return false; }
+            if carryPreservesHandle(ctx, enclosing, n.b) { addBindingSet(ctx.same, ctx.same_len, n.a); }
             return true;
         },
         if_stmt, if_value => {
-            if !walk(n.a) ||
-                !walk(n.b) ||
-                !walk(n.c) { return false; }
-            mergeBranches();
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.a) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.b) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.c) { return false; }
+            mergeCarryBranches(ctx, id);
             return true;
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !walk(inp) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !walk(arm.guard_) ||
-                    !walk(arm.body) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, arm.guard_) ||
+                    !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, arm.body) { return false; }
             }
-            mergeBranches();
+            mergeCarryBranches(ctx, id);
             return true;
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
-            if !walk(ninfo.first) ||
-                !walk(ninfo.end) { return false; }
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, ninfo.first) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, ninfo.end) { return false; }
             let ncarries = m.loopCarries(id);
             var matched_idx: i64 = -1;
             var match_count: i64 = 0;
             for nc, nc_at in ncarries {
-                if inBindingSet(same, same_len, nc.incoming) {
+                if inBindingSet(ctx.same, ctx.same_len, nc.incoming) {
                     matched_idx = nc_at;
                     match_count += 1;
                 }
             }
             if match_count == 0 {
-                return walk(ninfo.body);
+                return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, ninfo.body);
             }
             if match_count == 1 && n_loops < 8 {
                 let nc = ncarries[matched_idx];
-                let same_mark = same_len;
-                addBindingSet(same, same_len, nc.iteration);
-                loops[n_loops] = id;
-                carries[n_loops] = matched_idx;
-                oks[n_loops] = true;
-                outer_broken[n_loops] = false;
-                if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth, copied) { return false; }
-                let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
+                let same_mark = ctx.same_len;
+                addBindingSet(ctx.same, ctx.same_len, nc.iteration);
+                ctx.loops[n_loops] = id;
+                ctx.carries[n_loops] = matched_idx;
+                ctx.oks[n_loops] = true;
+                ctx.outer_broken[n_loops] = false;
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops + 1, ninfo.body) { return false; }
+                let inner_ok = ctx.oks[n_loops] && (nc.backedge == 0 || inBindingSet(ctx.same, ctx.same_len, nc.backedge));
                 if inner_ok {
-                    addBindingSet(same, same_len, nc.outgoing);
+                    addBindingSet(ctx.same, ctx.same_len, nc.outgoing);
                 } else {
-                    if outer_broken[n_loops] { return false; }
-                    same_len = same_mark;
+                    if ctx.outer_broken[n_loops] { return false; }
+                    ctx.same_len = same_mark;
                 }
                 return true;
             }
             for nc, nc_at in ncarries {
-                if inBindingSet(same, same_len, nc.incoming) {
-                    if carryStaysInPlaceImpl(g, enclosing, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
-                        addBindingSet(same, same_len, nc.iteration);
-                        addBindingSet(same, same_len, nc.outgoing);
+                if inBindingSet(ctx.same, ctx.same_len, nc.incoming) {
+                    if carryStaysInPlaceImpl(ctx.g, enclosing, m, id, nc_at, nc.iteration, nc.backedge, budget, ctx.call_depth) {
+                        addBindingSet(ctx.same, ctx.same_len, nc.iteration);
+                        addBindingSet(ctx.same, ctx.same_len, nc.outgoing);
                     }
                 }
             }
-            return walk(ninfo.body);
+            return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, ninfo.body);
         },
         break_ => {
             let vals = m.breakValues(id);
             for child in vals {
-                if !walk(child) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, child) { return false; }
             }
             for li in 0..n_loops {
-                if n.a == loops[li] || (n.a == 0 && li == n_loops - 1) {
+                if n.a == ctx.loops[li] || (n.a == 0 && li == n_loops - 1) {
                     // A break writes the outgoing locals, never the copied
                     // iteration locals. A continue still feeds the backedge.
-                    if copied && li == 0 && n.op != core::Op.continue_ { break; }
-                    for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
-                    if carries[li] >= vals.len || !preservesHandle(vals[carries[li]]) {
-                        oks[li] = false;
+                    if ctx.copied && li == 0 && n.op != core::Op.continue_ { break; }
+                    for ui in (li + 1)..n_loops { ctx.outer_broken[ui] = true; }
+                    if ctx.carries[li] >= vals.len || !carryPreservesHandle(ctx, enclosing, vals[ctx.carries[li]]) {
+                        ctx.oks[li] = false;
                         if li == 0 { return false; }
                     }
                     break;
@@ -12508,44 +12542,48 @@ recursive fn scanCarryInPlaceMulti(
             return true;
         },
         pattern_bind => {
-            if !walk(n.b) { return false; }
-            propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
-            return walk(n.c);
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.b) { return false; }
+            propagatePatternTuplePreserve(ctx.g, m, n.a, n.b, ctx.same, ctx.same_len, ctx.call_depth);
+            return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.c);
         },
         update => {
             let info = m.updateInfo(id);
-            if !walk(info.root) ||
-                !walk(info.value) { return false; }
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.root) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.value) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == core::UpdateKind.index && !walk(sel.index) { return false; }
+                if sel.kind == core::UpdateKind.index && !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, sel.index) { return false; }
             }
             return true;
         },
         spark => {
             let info = m.sparkInfo(id);
-            if !walk(info.source) || !walk(info.end) || !walk(info.init) || !walk(info.combine) || !walk(info.body) { return false; }
+            if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.source) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.end) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.init) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.combine) ||
+                !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, info.body) { return false; }
             for dim in 0..m.sparkExtraDimCount(id) {
-                if !walk(m.sparkExtraDimStart(id, dim)) || !walk(m.sparkExtraDimEnd(id, dim)) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, m.sparkExtraDimStart(id, dim)) || !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
         call => {
             for arg in m.call(id).arguments {
-                if !walk(arg) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, arg) { return false; }
             }
             return true;
         },
         array_op, storage, product, record, array => {
             for child in m.children(id) {
-                if !walk(child) { return false; }
+                if !scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, child) { return false; }
             }
             return true;
         },
-        construct => { return walk(n.b); },
-        return_, project, result_associated, fork_ => { return walk(n.a); },
+        construct => { return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.b); },
+        return_, project, result_associated, fork_ => { return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.a); },
         scalar, logical, associated, apply => {
-            return walk(n.a) &&
-                walk(n.b);
+            return scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.a) &&
+                scanCarryInPlaceMulti(ctx, enclosing, budget, n_loops, n.b);
         },
         constant, reference, closure, panic => { return true; },
         comptime_for, comptime_if => { return f != null; },
@@ -14603,14 +14641,28 @@ fn forwardsBufferAccess(m: const Module&, body: const core::Body&) -> bool {
 fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
     return allocationFree(g, f, f.env, m, id, left, 0);
 }
+struct AllocationScan {
+    g: Generator&,
+    env: Env,
+    m: const Module&,
+    call_depth: i64,
+}
 recursive fn allocationFree(
     g: Generator&, enclosing: const Fn?, env: Env, m: const Module&, id: u32, left: i64&, call_depth: i64
 ) -> bool {
+    var ctx = AllocationScan { g, env, m, call_depth };
+    return allocationFreeNode(ctx, enclosing, left, id);
+}
+
+recursive fn allocationFreeNode(ctx: AllocationScan&, enclosing: const Fn?, left: i64&, id: u32) -> bool {
+    let g .= ctx.g;
+    let env = ctx.env;
+    let m .= ctx.m;
+    let call_depth = ctx.call_depth;
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
-    fn check(node: u32) -> bool { return allocationFree(g, enclosing, env, m, node, left, call_depth); }
     match n.tag {
         constant, panic => { return true; },
         reference => {
@@ -14624,34 +14676,34 @@ recursive fn allocationFree(
         },
         suite, block_ => {
             for child in m.children(id) {
-                if !check(child) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
             }
             return true;
         },
-        bind => { return check(n.b); },
-        return_ => { return check(n.a); },
+        bind => { return allocationFreeNode(ctx, enclosing, left, n.b); },
+        return_ => { return allocationFreeNode(ctx, enclosing, left, n.a); },
         break_ => {
             for child in m.children(id) {
-                if !check(child) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
             }
             return true;
         },
         if_value, if_stmt => {
-            return check(n.a) &&
-                check(n.b) &&
-                check(n.c);
+            return allocationFreeNode(ctx, enclosing, left, n.a) &&
+                allocationFreeNode(ctx, enclosing, left, n.b) &&
+                allocationFreeNode(ctx, enclosing, left, n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !check(inp) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !check(arm.guard_) || !check(arm.body) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, arm.guard_) || !allocationFreeNode(ctx, enclosing, left, arm.body) { return false; }
             }
             return true;
         },
         pattern_bind => {
-            return check(n.b) && check(n.c);
+            return allocationFreeNode(ctx, enclosing, left, n.b) && allocationFreeNode(ctx, enclosing, left, n.c);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
@@ -14673,19 +14725,19 @@ recursive fn allocationFree(
                 let cty = m.binding(carry.incoming).ty;
                 if !coreTypeUnboxed(g, env, m, cty) { return false; }
             }
-            return check(linfo.first) &&
-                check(linfo.end) &&
-                check(linfo.body);
+            return allocationFreeNode(ctx, enclosing, left, linfo.first) &&
+                allocationFreeNode(ctx, enclosing, left, linfo.end) &&
+                allocationFreeNode(ctx, enclosing, left, linfo.body);
         },
         construct => {
             // An outlined payload can need a block.
             if n.b != 0 && coreTypeOutlines(g, env, m, m.typeOf(id)) { return false; }
-            return coreTypeUnboxed(g, env, m, m.typeOf(id)) && check(n.b);
+            return coreTypeUnboxed(g, env, m, m.typeOf(id)) && allocationFreeNode(ctx, enclosing, left, n.b);
         },
         product, record => {
             if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
             for child in m.children(id) {
-                if !check(child) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
             }
             return true;
         },
@@ -14697,14 +14749,14 @@ recursive fn allocationFree(
                 if !coreTypeUnboxed(g, env, m, m.typeOf(change.root)) { return false; }
             }
             if !coreTypeUnboxed(g, env, m, m.typeOf(change.value)) { return false; }
-            if !check(change.root) || !check(change.value) { return false; }
+            if !allocationFreeNode(ctx, enclosing, left, change.root) || !allocationFreeNode(ctx, enclosing, left, change.value) { return false; }
             for sel in sels {
-                if sel.kind == core::UpdateKind.index && !check(sel.index) { return false; }
+                if sel.kind == core::UpdateKind.index && !allocationFreeNode(ctx, enclosing, left, sel.index) { return false; }
             }
             return true;
         },
         project => {
-            if isPureScalarProject(g, m, id) { return check(n.a); }
+            if isPureScalarProject(g, m, id) { return allocationFreeNode(ctx, enclosing, left, n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
             let receiver_node = m.types.node(m.typeOf(n.a));
@@ -14718,7 +14770,7 @@ recursive fn allocationFree(
                     let ich = m.children(n.a);
                     for ch, ci in ich {
                         if ci == 0 && isConstScalarArrayRef(g, m, ch) { continue; }
-                        if !check(ch) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, ch) { return false; }
                     }
                     return true;
                 }
@@ -14726,17 +14778,17 @@ recursive fn allocationFree(
                     let op_k, ok = ops::opFromCode(inner.c);
                     if ok == err::Error.none && op_k == ops::Op.read {
                         for ch in m.children(n.a) {
-                            if !check(ch) { return false; }
+                            if !allocationFreeNode(ctx, enclosing, left, ch) { return false; }
                         }
                         return true;
                     }
                 }
-                return check(n.a);
+                return allocationFreeNode(ctx, enclosing, left, n.a);
             }
             if call_depth < 3 {
                 let unit, root = loopMethod(g, m, receiver_node, proj.field);
                 if root != 0 && allocationFree(g, null, Env {}, g.units[unit - 1], root, left, call_depth + 1) {
-                    return check(n.a);
+                    return allocationFreeNode(ctx, enclosing, left, n.a);
                 }
             }
             let receiver_local = localRef(m, n.a);
@@ -14769,7 +14821,7 @@ recursive fn allocationFree(
                     if !assoc_ok { return false; }
                 }
             }
-            return check(n.a) && check(n.b);
+            return allocationFreeNode(ctx, enclosing, left, n.a) && allocationFreeNode(ctx, enclosing, left, n.b);
         },
         call => {
             let call = m.call(id);
@@ -14816,7 +14868,7 @@ recursive fn allocationFree(
             }
             if !callee_ok { return false; }
             for arg in call.arguments {
-                if !check(arg) { return false; }
+                if !allocationFreeNode(ctx, enclosing, left, arg) { return false; }
             }
             return true;
         },
@@ -14851,16 +14903,16 @@ recursive fn allocationFree(
                 if !forwardsBufferAccess(tm, body) { return false; }
                 g.recordInlined(target.unit, target.binding);
             }
-            return check(method.a) &&
-                check(index) &&
-                check(value);
+            return allocationFreeNode(ctx, enclosing, left, method.a) &&
+                allocationFreeNode(ctx, enclosing, left, index) &&
+                allocationFreeNode(ctx, enclosing, left, value);
         },
         array_op => {
             match m.arrayOperation(id) {
                 length => {
                     for child, ci in m.children(id) {
                         if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
@@ -14868,13 +14920,13 @@ recursive fn allocationFree(
                     if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child, ci in m.children(id) {
                         if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
                 simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
@@ -14888,14 +14940,14 @@ recursive fn allocationFree(
                 // A view is only another handle.
                 length, index, index_value, view, full_view, suffix_view => {
                     for child in m.children(id) {
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
                 read => {
                     if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
@@ -14903,7 +14955,7 @@ recursive fn allocationFree(
                     let ch = m.children(id);
                     if ch.len == 0 || !isCheckUnboxedSeq(g, env, m, m.typeOf(ch[0])) { return false; }
                     for child in ch {
-                        if !check(child) { return false; }
+                        if !allocationFreeNode(ctx, enclosing, left, child) { return false; }
                     }
                     return true;
                 },
@@ -15016,41 +15068,51 @@ fn smallInlinableTarget(g: Generator&, target: BindingRef, inline_depth: u32 = 0
     return canInlineTarget(g, target, inline_depth);
 }
 
+struct LoopArrayScan {
+    g: Generator&,
+    m: const Module&,
+    env: Env,
+}
 recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, uses: LoopArrayUses&, left: i64&) {
-    fn collect(node: u32) {
-        collectLoopArrayUses(g, m, env, node, uses, left);
-    }
+    var ctx = LoopArrayScan { g, m, env };
+    collectLoopArrayNode(ctx, uses, left, id);
+}
+
+recursive fn collectLoopArrayNode(ctx: LoopArrayScan&, uses: LoopArrayUses&, left: i64&, id: u32) {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let env = ctx.env;
     if id == 0 || left <= 0 || uses.len >= 64 { return; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
         suite, block_, product, record, array, break_ => {
-            for child in m.children(id) { collect(child); }
+            for child in m.children(id) { collectLoopArrayNode(ctx, uses, left, child); }
         },
-        construct, bind => { collect(n.b); },
-        return_, project => { collect(n.a); },
+        construct, bind => { collectLoopArrayNode(ctx, uses, left, n.b); },
+        return_, project => { collectLoopArrayNode(ctx, uses, left, n.a); },
         if_value, if_stmt => {
-            collect(n.a);
-            collect(n.b);
-            collect(n.c);
+            collectLoopArrayNode(ctx, uses, left, n.a);
+            collectLoopArrayNode(ctx, uses, left, n.b);
+            collectLoopArrayNode(ctx, uses, left, n.c);
         },
         match_ => {
-            for inp in m.matchInputs(id) { collect(inp); }
+            for inp in m.matchInputs(id) { collectLoopArrayNode(ctx, uses, left, inp); }
             for arm in m.matchArms(id) {
-                collect(arm.guard_);
-                collect(arm.body);
+                collectLoopArrayNode(ctx, uses, left, arm.guard_);
+                collectLoopArrayNode(ctx, uses, left, arm.body);
             }
         },
         pattern_bind => {
-            collect(n.b);
-            collect(n.c);
+            collectLoopArrayNode(ctx, uses, left, n.b);
+            collectLoopArrayNode(ctx, uses, left, n.c);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            collect(linfo.first);
-            collect(linfo.end);
+            collectLoopArrayNode(ctx, uses, left, linfo.first);
+            collectLoopArrayNode(ctx, uses, left, linfo.end);
             for nc in m.loopCarries(id) { addLoopArrayCandidate(uses, nc.incoming); }
-            collect(linfo.body);
+            collectLoopArrayNode(ctx, uses, left, linfo.body);
         },
         update => {
             let change = m.updateInfo(id);
@@ -15058,11 +15120,11 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
             if sels.len > 0 && sels[0].kind == core::UpdateKind.index {
                 addLoopReceiver(m, uses, change.root);
             }
-            collect(change.root);
-            collect(change.value);
+            collectLoopArrayNode(ctx, uses, left, change.root);
+            collectLoopArrayNode(ctx, uses, left, change.value);
             for sel in sels {
                 if sel.kind == core::UpdateKind.index {
-                    collect(sel.index);
+                    collectLoopArrayNode(ctx, uses, left, sel.index);
                 }
             }
         },
@@ -15074,7 +15136,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                 },
                 _ => {},
             }
-            for child in ch { collect(child); }
+            for child in ch { collectLoopArrayNode(ctx, uses, left, child); }
         },
         storage => {
             let ch = m.children(id);
@@ -15087,11 +15149,11 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                     _ => {},
                 }
             }
-            for child in ch { collect(child); }
+            for child in ch { collectLoopArrayNode(ctx, uses, left, child); }
         },
         scalar, associated, logical => {
-            collect(n.a);
-            collect(n.b);
+            collectLoopArrayNode(ctx, uses, left, n.a);
+            collectLoopArrayNode(ctx, uses, left, n.b);
         },
         call => {
             let ci = m.call(id);
@@ -15124,7 +15186,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                 if take_arg {
                     addLoopReceiver(m, uses, arg);
                 }
-                collect(arg);
+                collectLoopArrayNode(ctx, uses, left, arg);
             }
         },
         apply => {
@@ -15160,14 +15222,14 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                     }
                 }
             }
-            collect(n.a);
-            collect(n.b);
+            collectLoopArrayNode(ctx, uses, left, n.a);
+            collectLoopArrayNode(ctx, uses, left, n.b);
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            collect(sinfo.source);
-            collect(sinfo.end);
-            collect(sinfo.body);
+            collectLoopArrayNode(ctx, uses, left, sinfo.source);
+            collectLoopArrayNode(ctx, uses, left, sinfo.end);
+            collectLoopArrayNode(ctx, uses, left, sinfo.body);
         },
         _ => {},
     }
@@ -18175,10 +18237,22 @@ recursive fn countLoopBodyNodes(m: const Module&, id: u32, count: i64&, limit: i
         _ => { return true; },
     }
 }
+struct IndexedVarScan {
+    g: Generator&,
+    m: const Module&,
+    env: Env,
+    idx_b: u32,
+}
 recursive fn collectIndexedByVar(g: Generator&, m: const Module&, env: Env, id: u32, idx_b: u32, out: u32[8]&, len: i64&, left: i64&) {
-    fn collect(node: u32) {
-        collectIndexedByVar(g, m, env, node, idx_b, out, len, left);
-    }
+    var ctx = IndexedVarScan { g, m, env, idx_b };
+    collectIndexedNode(ctx, out, len, left, id);
+}
+
+recursive fn collectIndexedNode(ctx: IndexedVarScan&, out: u32[8]&, len: i64&, left: i64&, id: u32) {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let env = ctx.env;
+    let idx_b = ctx.idx_b;
     if id == 0 || left <= 0 || len >= 8 { return; }
     left -= 1;
     let n = m.node(id);
@@ -18188,7 +18262,7 @@ recursive fn collectIndexedByVar(g: Generator&, m: const Module&, env: Env, id: 
             if m.arrayOperation(id) == collections::Op.get && ch.len == 2 && localRef(m, ch[1]) == idx_b {
                 addHoistCandidate(out, len, localRef(m, ch[0]));
             }
-            for child in ch { collect(child); }
+            for child in ch { collectIndexedNode(ctx, out, len, left, child); }
         },
         storage => {
             let ch = m.children(id);
@@ -18196,14 +18270,14 @@ recursive fn collectIndexedByVar(g: Generator&, m: const Module&, env: Env, id: 
             if ok == err::Error.none && op_k == ops::Op.read && ch.len == 2 && localRef(m, ch[1]) == idx_b {
                 addHoistCandidate(out, len, localRef(m, ch[0]));
             }
-            for child in ch { collect(child); }
+            for child in ch { collectIndexedNode(ctx, out, len, left, child); }
         },
         apply => {
             if readsElementMethod(g, m, n.a, env) && localRef(m, n.b) == idx_b {
                 addHoistCandidate(out, len, localRef(m, m.node(n.a).a));
             }
-            collect(n.a);
-            collect(n.b);
+            collectIndexedNode(ctx, out, len, left, n.a);
+            collectIndexedNode(ctx, out, len, left, n.b);
         },
         update => {
             let uinfo = m.updateInfo(id);
@@ -18211,39 +18285,39 @@ recursive fn collectIndexedByVar(g: Generator&, m: const Module&, env: Env, id: 
             if sels.len > 0 && sels[0].kind == core::UpdateKind.index && localRef(m, sels[0].index) == idx_b {
                 addHoistCandidate(out, len, localRef(m, uinfo.root));
             }
-            collect(uinfo.root);
-            collect(uinfo.value);
+            collectIndexedNode(ctx, out, len, left, uinfo.root);
+            collectIndexedNode(ctx, out, len, left, uinfo.value);
             for sel in sels {
-                if sel.kind == core::UpdateKind.index { collect(sel.index); }
+                if sel.kind == core::UpdateKind.index { collectIndexedNode(ctx, out, len, left, sel.index); }
             }
         },
         suite, block_, product, record, array => {
-            for ch in m.children(id) { collect(ch); }
+            for ch in m.children(id) { collectIndexedNode(ctx, out, len, left, ch); }
         },
-        bind, construct => { collect(n.b); },
+        bind, construct => { collectIndexedNode(ctx, out, len, left, n.b); },
         pattern_bind => {
-            collect(n.b);
-            collect(n.c);
+            collectIndexedNode(ctx, out, len, left, n.b);
+            collectIndexedNode(ctx, out, len, left, n.c);
         },
-        return_, project, result_associated => { collect(n.a); },
+        return_, project, result_associated => { collectIndexedNode(ctx, out, len, left, n.a); },
         scalar, associated, logical => {
-            collect(n.a);
-            collect(n.b);
+            collectIndexedNode(ctx, out, len, left, n.a);
+            collectIndexedNode(ctx, out, len, left, n.b);
         },
         if_value, if_stmt => {
-            collect(n.a);
-            collect(n.b);
-            collect(n.c);
+            collectIndexedNode(ctx, out, len, left, n.a);
+            collectIndexedNode(ctx, out, len, left, n.b);
+            collectIndexedNode(ctx, out, len, left, n.c);
         },
         match_ => {
-            for inp in m.matchInputs(id) { collect(inp); }
+            for inp in m.matchInputs(id) { collectIndexedNode(ctx, out, len, left, inp); }
             for arm in m.matchArms(id) {
-                collect(arm.guard_);
-                collect(arm.body);
+                collectIndexedNode(ctx, out, len, left, arm.guard_);
+                collectIndexedNode(ctx, out, len, left, arm.body);
             }
         },
         call => {
-            for arg in m.call(id).arguments { collect(arg); }
+            for arg in m.call(id).arguments { collectIndexedNode(ctx, out, len, left, arg); }
         },
         _ => {},
     }
@@ -24789,6 +24863,10 @@ fn indexedIteration(g: Generator&, f: Fn&, m: const Module&, init: u32, id: u32,
     return none, false;
 }
 
+fn isViewOwner(g: const Generator&, view: Val, value: Val) -> bool {
+    return isMutableOwnerTag(tagOf(g, value.ty)) && w(g, value, 0) == w(g, view, 0) && w(g, value, 1) == w(g, view, 1);
+}
+
 // Whether a loop resizes the array that `view` shows.
 fn viewOwnerResized(
     g: const Generator&,
@@ -24801,15 +24879,12 @@ fn viewOwnerResized(
     resized: const u32[16]&,
     resized_len: i64,
 ) -> bool {
-    fn owns(value: Val) -> bool {
-        return isMutableOwnerTag(tagOf(g, value.ty)) && w(g, value, 0) == w(g, view, 0) && w(g, value, 1) == w(g, view, 1);
-    }
     for binding in resized[..resized_len] {
         let owner, found = bindGet(g, f, binding);
-        if found && owns(owner) { return true; }
+        if found && isViewOwner(g, view, owner) { return true; }
     }
     for carry, ci in carries {
-        if bindingResizedInLoop(m, id, carry.iteration, resized, resized_len) && owns(g.s.vals[iteration.start + ci]) { return true; }
+        if bindingResizedInLoop(m, id, carry.iteration, resized, resized_len) && isViewOwner(g, view, g.s.vals[iteration.start + ci]) { return true; }
     }
     return false;
 }

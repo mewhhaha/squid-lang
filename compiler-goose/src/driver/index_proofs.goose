@@ -4898,6 +4898,57 @@ fn isEmptySuite(m: const Module&, id: u32) -> bool {
     return (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && m.children(id).len == 0;
 }
 
+struct AppendMasks {
+    count_p: i64 = -1,
+    keys: u32[16] = [0; 16],
+    values: u32[16] = [0; 16],
+    count: i64 = 0,
+}
+
+fn lookupMask(m: const Module&, params: const u32[:], masks: AppendMasks&, b: u32) -> u32, bool {
+    if b == 0 { return 0, false; }
+    for i in 0..masks.count { if masks.keys[i] == b { return masks.values[i], true; } }
+    let pi = findParamIndex(params, b);
+    if pi >= 0 && m.binding(b).ty == types::u32_type {
+        if masks.count_p < 0 { masks.count_p = pi; }
+        if masks.count_p == pi { return 0xffffffff, true; }
+    }
+    return 0, false;
+}
+
+fn recordMask(masks: AppendMasks&, b: u32, mask: u32) {
+    if b == 0 { return; }
+    for i in 0..masks.count { if masks.keys[i] == b { masks.values[i] = mask; return; } }
+    if masks.count < masks.keys.len {
+        masks.keys[masks.count] = b;
+        masks.values[masks.count] = mask;
+        masks.count++;
+    }
+}
+
+fn matchMaskedU32(units: const Module[:], m: const Module&, params: const u32[:], masks: AppendMasks&,
+    node_id: u32, self_b: u32, self_root: u32) -> u32, bool {
+    if node_id == 0 { return 0, false; }
+    let en = m.node(node_id);
+    let op = scalarOperator(units, m, en);
+    if op == core::Op.bit_and {
+        var lb = local(m, en.a);
+        if lb != 0 && lb == self_b { lb = self_root; }
+        var rb = local(m, en.b);
+        if rb != 0 && rb == self_b { rb = self_root; }
+        let lm, lok = lookupMask(m, params, masks, lb);
+        let rc, rk = sameConstU32(m, [], en.b);
+        if lok && rk { return lm & rc, true; }
+        let rm, rok = lookupMask(m, params, masks, rb);
+        let lc, lk = sameConstU32(m, [], en.a);
+        if rok && lk { return rm & lc, true; }
+        return 0, false;
+    }
+    var b = local(m, node_id);
+    if b != 0 && b == self_b { b = self_root; }
+    return lookupMask(m, params, masks, b);
+}
+
 fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const u32[:], root: u32) -> ReturnLenSummary {
     let n = m.node(root);
     if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return ReturnLenSummary {..}; }
@@ -4905,47 +4956,8 @@ fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const 
     if stmts.len < 2 || stmts.len > 24 { return ReturnLenSummary {..}; }
     var dst_p: i64 = -1;
     var cur_dst: u32 = 0;
-    var count_p: i64 = -1;
     var covered: u32 = 0;
-    var mask_keys: u32[16] = [0; 16];
-    var mask_vals: u32[16] = [0; 16];
-    var mask_len: i64 = 0;
-    fn lookupMask(b: u32) -> u32, bool {
-        if b == 0 { return 0, false; }
-        for i in 0..mask_len { if mask_keys[i] == b { return mask_vals[i], true; } }
-        let pi = findParamIndex(params, b);
-        if pi >= 0 && m.binding(b).ty == types::u32_type {
-            if count_p < 0 { count_p = pi; }
-            if count_p == pi { return 0xffffffff, true; }
-        }
-        return 0, false;
-    }
-    fn recordMask(b: u32, mask: u32) {
-        if b == 0 { return; }
-        for i in 0..mask_len { if mask_keys[i] == b { mask_vals[i] = mask; return; } }
-        if mask_len < 16 { mask_keys[mask_len] = b; mask_vals[mask_len] = mask; mask_len++; }
-    }
-    fn matchMaskedU32(node_id: u32, self_b: u32, self_root: u32) -> u32, bool {
-        if node_id == 0 { return 0, false; }
-        let en = m.node(node_id);
-        let op = scalarOperator(units, m, en);
-        if op == core::Op.bit_and {
-            var lb = local(m, en.a);
-            if lb != 0 && lb == self_b { lb = self_root; }
-            var rb = local(m, en.b);
-            if rb != 0 && rb == self_b { rb = self_root; }
-            let lm, lok = lookupMask(lb);
-            let rc, rk = sameConstU32(m, [], en.b);
-            if lok && rk { return lm & rc, true; }
-            let rm, rok = lookupMask(rb);
-            let lc, lk = sameConstU32(m, [], en.a);
-            if rok && lk { return rm & lc, true; }
-            return 0, false;
-        }
-        var b = local(m, node_id);
-        if b != 0 && b == self_b { b = self_root; }
-        return lookupMask(b);
-    }
+    var masks = AppendMasks {};
     for stmt in stmts[..stmts.len - 1] {
         let sn = m.node(stmt);
         if sn.tag == core::Tag.bind {
@@ -4953,12 +4965,12 @@ fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const 
                 m.updateSelectors(sn.b).len == 0 && m.updatePath(sn.b).len == 0 {
                 let uinfo = m.updateInfo(sn.b);
                 let rb = local(m, uinfo.root);
-                let mask, ok = matchMaskedU32(uinfo.value, uinfo.self_binding, rb);
-                if ok { recordMask(sn.a, mask); continue; }
+                let mask, ok = matchMaskedU32(units, m, params, masks, uinfo.value, uinfo.self_binding, rb);
+                if ok { recordMask(masks, sn.a, mask); continue; }
                 return ReturnLenSummary {..};
             }
-            let mask, ok = matchMaskedU32(sn.b, 0, 0);
-            if ok { recordMask(sn.a, mask); continue; }
+            let mask, ok = matchMaskedU32(units, m, params, masks, sn.b, 0, 0);
+            if ok { recordMask(masks, sn.a, mask); continue; }
             return ReturnLenSummary {..};
         }
         if sn.tag == core::Tag.loop_ {
@@ -4986,11 +4998,11 @@ fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const 
             if eop == core::Op.shift_right {
                 let sh, ksh = sameConstU32(m, [], en.b);
                 if !ksh || sh != k { return ReturnLenSummary {..}; }
-                let em, eok = matchMaskedU32(en.a, 0, 0);
+                let em, eok = matchMaskedU32(units, m, params, masks, en.a, 0, 0);
                 if !eok { return ReturnLenSummary {..}; }
                 bits = em & (if k == 0 { 0xffffffff } else { 0xffffffff << k });
             } else if k == 0 {
-                let em, eok = matchMaskedU32(linfo.end, 0, 0);
+                let em, eok = matchMaskedU32(units, m, params, masks, linfo.end, 0, 0);
                 if !eok { return ReturnLenSummary {..}; }
                 bits = em;
             } else {
@@ -5025,7 +5037,7 @@ fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const 
             if rk && rc == 0 { test_expr = cn.a; }
             else if lk && lc == 0 { test_expr = cn.b; }
             else { return ReturnLenSummary {..}; }
-            let bits, ok = matchMaskedU32(test_expr, 0, 0);
+            let bits, ok = matchMaskedU32(units, m, params, masks, test_expr, 0, 0);
             let want_bit: u32 = (1 as u32) << k;
             if !ok || bits != want_bit || (covered & want_bit) != 0 { return ReturnLenSummary {..}; }
             covered |= want_bit;
@@ -5035,10 +5047,10 @@ fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const 
         return ReturnLenSummary {..};
     }
     let ret = squid_direct_function::scratchReturned(m, stmts[stmts.len - 1]);
-    if dst_p < 0 || count_p < 0 || covered != 0xffffffff || local(m, ret) != cur_dst {
+    if dst_p < 0 || masks.count_p < 0 || covered != 0xffffffff || local(m, ret) != cur_dst {
         return ReturnLenSummary {..};
     }
-    return ReturnLenSummary {kind: 6, param_idx: dst_p, const_len: count_p as u32, ..};
+    return ReturnLenSummary {kind: 6, param_idx: dst_p, const_len: masks.count_p as u32, ..};
 }
 
 fn matchStorageForwardCall(units: const Module[:], m: const Module&, val: u32, op: ops::Op) -> u32, u32, bool {

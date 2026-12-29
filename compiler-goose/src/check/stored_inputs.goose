@@ -140,7 +140,6 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     if depth > 64 || inputs.budget <= 0 { return unknownStores(); }
     inputs.budget -= 1;
     let n = self_.tree.node(id);
-    fn visit(child: u32, site: UseSite) -> Stores { return inputStores(self_, inputs, child, site, depth + 1); }
     if n.tag == ast::tag_name || (n.tag == ast::tag_field && n.b == 0) {
         let mask = storeSources(self_, inputs, self_.resolved[id], depth);
         if inputs.budget <= 0 { return unknownStores(); }
@@ -156,7 +155,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         }
         return storeAt(mask, use);
     }
-    if n.tag == ast::tag_field { return visit(n.b, use); }
+    if n.tag == ast::tag_field { return inputStores(self_, inputs, n.b, use, depth + 1); }
     if n.tag == ast::tag_boolean || n.tag == ast::tag_unit || n.tag == ast::tag_integer ||
         n.tag == ast::tag_float || n.tag == ast::tag_string || n.tag == ast::tag_intrinsic ||
         n.tag == ast::tag_constructor_ref || n.tag == ast::tag_type_witness { return Stores {}; }
@@ -174,10 +173,10 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         }
         return unknownStores();
     }
-    if n.tag == ast::tag_group { return visit(n.a, use); }
-    if n.tag == ast::tag_return_stmt { return visit(n.a, UseSite.unknown); }
+    if n.tag == ast::tag_group { return inputStores(self_, inputs, n.a, use, depth + 1); }
+    if n.tag == ast::tag_return_stmt { return inputStores(self_, inputs, n.a, UseSite.unknown, depth + 1); }
     if n.tag == ast::tag_function_return_stmt {
-        var flow = visit(n.a, UseSite.store);
+        var flow = inputStores(self_, inputs, n.a, UseSite.store, depth + 1);
         flow.returned |= flow.live;
         flow.live = 0;
         flow.exits = true;
@@ -185,14 +184,14 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     }
     if (n.tag == ast::tag_block && n.c == 0) || n.tag == ast::tag_product || n.tag == ast::tag_array || n.tag == ast::tag_record {
         var flow = Stores {};
-        for child in self_.tree.children(id) { appendStores(flow, visit(child, use)); }
+        for child in self_.tree.children(id) { appendStores(flow, inputStores(self_, inputs, child, use, depth + 1)); }
         return flow;
     }
     if n.tag == ast::tag_let_stmt {
         // Count uses of the temporary as well as uses of its inputs.
         // `let x = @copy row` still creates only one row for `#[x,x]`.
         let decl = self_.tree.binding(id);
-        var flow = visit(decl.value, UseSite.store);
+        var flow = inputStores(self_, inputs, decl.value, UseSite.store, depth + 1);
         let local = inputs.count;
         if !trackPattern(self_, inputs, decl.pattern, depth + 1, (flow.live & ~inputs.owner) != 0) { return unknownStores(); }
         // Reading a field into a temporary is not itself a store. With
@@ -205,7 +204,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
             flow.live = 0;
         }
         if decl.fallback != 0 {
-            var failed = visit(decl.fallback, UseSite.unknown);
+            var failed = inputStores(self_, inputs, decl.fallback, UseSite.unknown, depth + 1);
             failed.exits = false;
             appendStores(flow, failed);
         }
@@ -213,7 +212,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     }
     if n.tag == ast::tag_rebind_stmt {
         if self_.tree.node(n.a).tag == ast::tag_pattern_product {
-            let flow = visit(n.b, UseSite.store);
+            let flow = inputStores(self_, inputs, n.b, UseSite.store, depth + 1);
             if !trackPattern(self_, inputs, n.a, depth + 1, (flow.live & ~inputs.owner) != 0) { return unknownStores(); }
             return flow;
         }
@@ -227,13 +226,13 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         if !whole {
             let root_mask = storeSources(self_, inputs, self_.rebindings[id].root, depth);
             if root_mask != 0 { appendStores(flow, storeAt(root_mask, UseSite.unknown)); }
-            appendStores(flow, visit(n.a, UseSite.unknown));
+            appendStores(flow, inputStores(self_, inputs, n.a, UseSite.unknown, depth + 1));
         }
         var site = UseSite.unknown;
         let rhs = self_.tree.node(n.b);
         if whole || variableItem(self_, n.b) || self_.tree.node(n.a).tag == ast::tag_index_access || rhs.tag == ast::tag_apply ||
             rhs.tag == ast::tag_array || rhs.tag == ast::tag_record || rhs.tag == ast::tag_product { site = UseSite.store; }
-        appendStores(flow, visit(n.b, site));
+        appendStores(flow, inputStores(self_, inputs, n.b, site, depth + 1));
         if whole && !readOnlyExpression(self_, n.b) && (variableItem(self_, n.b) || (flow.live & ~inputs.owner) != 0) {
             if inputs.count >= inputs.bindings.len { return unknownStores(); }
             inputs.bindings[inputs.count] = self_.resolved[id];
@@ -243,17 +242,17 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     }
     if n.tag == ast::tag_if_stmt || n.tag == ast::tag_if_expr || n.tag == ast::tag_comptime_if {
         var first = Stores {};
-        if n.tag != ast::tag_comptime_if { first = visit(n.a, UseSite.read); }
-        var branch = visit(n.b, use);
-        alternateStores(branch, visit(n.c, use));
+        if n.tag != ast::tag_comptime_if { first = inputStores(self_, inputs, n.a, UseSite.read, depth + 1); }
+        var branch = inputStores(self_, inputs, n.b, use, depth + 1);
+        alternateStores(branch, inputStores(self_, inputs, n.c, use, depth + 1));
         appendStores(first, branch);
         return first;
     }
     if n.tag == ast::tag_if_let_stmt {
-        var first = visit(n.b, UseSite.store);
+        var first = inputStores(self_, inputs, n.b, UseSite.store, depth + 1);
         if !trackPattern(self_, inputs, n.a, depth + 1, (first.live & ~inputs.owner) != 0) { return unknownStores(); }
-        var branch = visit(self_.tree.extra.items[n.c], use);
-        alternateStores(branch, visit(self_.tree.extra.items[n.c+1], use));
+        var branch = inputStores(self_, inputs, self_.tree.extra.items[n.c], use, depth + 1);
+        alternateStores(branch, inputStores(self_, inputs, self_.tree.extra.items[n.c+1], use, depth + 1));
         appendStores(first, branch);
         return first;
     }
@@ -262,13 +261,13 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         var first = Stores {};
         for input in self_.tree.list(ast::List {indices[n.a], indices[n.a+1], ..}) {
             let isite = if readOnlyExpression(self_, input) { UseSite.read } else { UseSite.unknown };
-            appendStores(first, visit(input, isite));
+            appendStores(first, inputStores(self_, inputs, input, isite, depth + 1));
         }
         var cases = Stores { exits: true, .. };
         for arm in self_.tree.list(ast::List {n.b, n.c, ..}) {
             let at = self_.tree.node(arm).c;
-            var branch = visit(indices[at], UseSite.read);
-            appendStores(branch, visit(indices[at+1], use));
+            var branch = inputStores(self_, inputs, indices[at], UseSite.read, depth + 1);
+            appendStores(branch, inputStores(self_, inputs, indices[at+1], use, depth + 1));
             alternateStores(cases, branch);
         }
         appendStores(first, cases);
@@ -284,9 +283,9 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
                 let elem = storage::loopElement(self_.types, self_.types.head(self_.expr_types[n.b], 0));
                 if elem.present && readOnlyType(self_, elem.value) { src_site = UseSite.read; }
             }
-            first = visit(n.b, src_site);
+            first = inputStores(self_, inputs, n.b, src_site, depth + 1);
             let end = self_.tree.extra.items[n.c];
-            appendStores(first, visit(end, UseSite.read));
+            appendStores(first, inputStores(self_, inputs, end, UseSite.read, depth + 1));
             if end != 0 && self_.tree.node(n.b).tag == ast::tag_integer && self_.tree.node(end).tag == ast::tag_integer {
                 let lo = ast::integerMagnitude(self_.tree.node(n.b));
                 let hi = ast::integerMagnitude(self_.tree.node(end));
@@ -295,12 +294,12 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
             loop_body = self_.tree.extra.items[n.c + 1];
         }
         if n.tag == ast::tag_range_stmt {
-            first = visit(n.a, UseSite.read);
-            appendStores(first, visit(n.b, UseSite.read));
+            first = inputStores(self_, inputs, n.a, UseSite.read, depth + 1);
+            appendStores(first, inputStores(self_, inputs, n.b, UseSite.read, depth + 1));
             loop_body = n.c;
         }
         if n.tag == ast::tag_while_stmt {
-            first = visit(n.a, UseSite.read);
+            first = inputStores(self_, inputs, n.a, UseSite.read, depth + 1);
             first.shared |= first.live;
             loop_body = n.b;
         }
@@ -324,7 +323,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
             inputs.count += 1;
         }
         let end = inputs.count;
-        var body = visit(loop_body, use);
+        var body = inputStores(self_, inputs, loop_body, use, depth + 1);
         var index = local;
         for carry in carries {
             if index >= end || inputs.bindings[index] != carry.iteration { continue; }
@@ -344,27 +343,28 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         return first;
     }
     if n.tag == ast::tag_lambda {
-        let body = visit(n.b, UseSite.unknown);
+        let body = inputStores(self_, inputs, n.b, UseSite.unknown, depth + 1);
         return Stores { shared: body.live | body.returned | body.shared, .. };
     }
     var site = use;
     if readOnlyExpression(self_, id) { site = UseSite.read; }
     if n.tag == ast::tag_index_access {
-        var first = visit(n.a, if site == UseSite.read { UseSite.read } else { UseSite.unknown });
-        appendStores(first, visit(n.b, UseSite.read));
+        let receiver_site = if site == UseSite.read { UseSite.read } else { UseSite.unknown };
+        var first = inputStores(self_, inputs, n.a, receiver_site, depth + 1);
+        appendStores(first, inputStores(self_, inputs, n.b, UseSite.read, depth + 1));
         return first;
     }
     if n.tag == ast::tag_field_access {
         let field = self_.projection_resolved[id];
         if field == 0 || field >= self_.projection_catalog.len || self_.projection_catalog[field].variants.len == 0 {
-            return visit(n.a, UseSite.unknown);
+            return inputStores(self_, inputs, n.a, UseSite.unknown, depth + 1);
         }
-        return visit(n.a, site);
+        return inputStores(self_, inputs, n.a, site, depth + 1);
     }
     if n.tag == ast::tag_binary || n.tag == ast::tag_unary {
         if site == UseSite.store { return unknownStores(); }
-        var flow = visit(n.b, site);
-        if n.tag == ast::tag_binary { appendStores(flow, visit(n.c, site)); }
+        var flow = inputStores(self_, inputs, n.b, site, depth + 1);
+        if n.tag == ast::tag_binary { appendStores(flow, inputStores(self_, inputs, n.c, site, depth + 1)); }
         return flow;
     }
     if n.tag != ast::tag_apply { return unknownStores(); }
@@ -380,7 +380,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     let op = self_.tree.node(head);
     if op.tag == ast::tag_constructor_ref {
         if arity != 1 { return unknownStores(); }
-        return visit(n.b, site);
+        return inputStores(self_, inputs, n.b, site, depth + 1);
     }
     var prefix: i64 = 0;
     if self_.access_paths[head].len > 1 { prefix = self_.access_paths[head].len - 1; }
@@ -461,14 +461,14 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
             if op.tag == ast::tag_field_access { receiver = op.a; }
         }
     }
-    var flow = visit(receiver, head_site);
+    var flow = inputStores(self_, inputs, receiver, head_site, depth + 1);
     if op.tag != ast::tag_intrinsic && binding != 0 && has_recv { one >>= 1; read >>= 1; }
     for i in 0..arity {
         let bit = (1 as u32) << (i as! u32);
         var input_site = UseSite.unknown;
         if (one & bit) != 0 && site == UseSite.store { input_site = UseSite.store; }
         if (read & bit) != 0 || site == UseSite.read { input_site = UseSite.read; }
-        appendStores(flow, visit(args[arity - i - 1], input_site));
+        appendStores(flow, inputStores(self_, inputs, args[arity - i - 1], input_site, depth + 1));
     }
     return flow;
 }

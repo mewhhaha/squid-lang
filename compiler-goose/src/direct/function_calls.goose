@@ -4637,6 +4637,11 @@ fn addFieldEffect(flow: FieldFlow&, effect: emit::FieldEffect) -> bool {
     return true;
 }
 
+recursive fn scanFieldChild(g: Generator&, m: const Module&, flow: FieldFlow&, depth: i64, child: u32) -> bool {
+    let ok, _ = scanFieldFlow(g, m, child, flow, depth + 1);
+    return ok;
+}
+
 // The two results are "safe to summarize" and "returns the input product".
 // Inspect every evaluated subtree, even discarded expressions. A loan, a
 // callback, a region exit or an unrecognized write rejects the whole proof.
@@ -4645,10 +4650,6 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
     if depth > 48 || flow.budget <= 0 { return false, false; }
     flow.budget -= 1;
     let n = m.node(id);
-    fn visit(child: u32) -> bool {
-        let ok, _ = scanFieldFlow(g, m, child, flow, depth + 1);
-        return ok;
-    }
     match n.tag {
         reference => { return true, fieldAlias(flow, localRef(m, id)); },
         constant => { return true, false; },
@@ -4679,7 +4680,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
             return addFieldAlias(flow, b), false;
         },
         if_stmt, if_value => {
-            if !visit(n.a) { return false, false; }
+            if !scanFieldChild(g, m, flow, depth, n.a) { return false, false; }
             let ok, yes = scanFieldFlow(g, m, n.b, flow, depth + 1);
             let valid, no = scanFieldFlow(g, m, n.c, flow, depth + 1);
             if !ok || !valid { return false, false; }
@@ -4691,11 +4692,11 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
         },
         loop_ => {
             let info = m.loopInfo(id);
-            if info.kind == core::LoopKind.update_ || !visit(info.first) || !visit(info.end) { return false, false; }
+            if info.kind == core::LoopKind.update_ || !scanFieldChild(g, m, flow, depth, info.first) || !scanFieldChild(g, m, flow, depth, info.end) { return false, false; }
             for carry in m.loopCarries(id) {
                 if fieldAlias(flow, carry.incoming) && !addFieldAlias(flow, carry.iteration) { return false, false; }
             }
-            if !visit(info.body) { return false, false; }
+            if !scanFieldChild(g, m, flow, depth, info.body) { return false, false; }
             for carry in m.loopCarries(id) {
                 if !fieldAlias(flow, carry.incoming) { continue; }
                 if !fieldAlias(flow, carry.backedge) || !addFieldAlias(flow, carry.outgoing) { return false, false; }
@@ -4705,7 +4706,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
         update => {
             let info = m.updateInfo(id);
             let alias = fieldAlias(flow, localRef(m, info.root));
-            if !alias { return isCoreScalar(m, info.root) && visit(info.value), false; }
+            if !alias { return isCoreScalar(m, info.root) && scanFieldChild(g, m, flow, depth, info.value), false; }
             let selectors = m.updateSelectors(id);
             if selectors.len == 0 && m.updatePath(id).len == 0 {
                 if !addFieldAlias(flow, info.self_binding) { return false, false; }
@@ -4715,7 +4716,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
             for step in selectors {
                 if step.kind == core::UpdateKind.comptime_field { return false, false; }
                 if step.kind == core::UpdateKind.index {
-                    if !visit(step.index) { return false, false; }
+                    if !scanFieldChild(g, m, flow, depth, step.index) { return false, false; }
                     indexed = true;
                 }
             }
@@ -4725,7 +4726,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
             var kept: u8 = no_escaping_borrow;
             if indexed {
                 // Element writes cannot resize the enclosing array.
-                return visit(info.value), true;
+                return scanFieldChild(g, m, flow, depth, info.value), true;
             }
             if rhs.tag == core::Tag.storage && info.self_binding != 0 &&
                 m.children(info.value).len != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding {
@@ -4733,7 +4734,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
                 if err != squid_error::Error.none { return false, false; }
                 kept = storagePreserves(op);
                 if kept == 0 { return false, false; }
-                for arg in m.children(info.value)[1..] { if !visit(arg) { return false, false; } }
+                for arg in m.children(info.value)[1..] { if !scanFieldChild(g, m, flow, depth, arg) { return false, false; } }
             } else if rhs.tag == core::Tag.call && info.self_binding != 0 {
                 let call = m.call(info.value);
                 if call.target.binding == 0 || call.arguments.len == 0 ||
@@ -4751,19 +4752,19 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
                 if err != squid_error::Error.none || !forwardsStorageOp(tm, body, op, call.arguments.len) { return false, false; }
                 kept = storagePreserves(op);
                 if kept == 0 || !addFieldEffect(flow, emit::FieldEffect { unit: target.unit, binding: target.binding }) { return false, false; }
-                for arg in call.arguments[1..] { if !visit(arg) { return false, false; } }
+                for arg in call.arguments[1..] { if !scanFieldChild(g, m, flow, depth, arg) { return false, false; } }
             } else if rhs.tag == core::Tag.apply || (rhs.tag == core::Tag.associated && rhs.op == core::Op.none) {
                 // Resolve the method and verify its forwarding body in the
                 // caller so incremental compilation records the dependency.
                 var head = rhs;
                 while head.tag == core::Tag.apply {
-                    if !visit(head.b) { return false, false; }
+                    if !scanFieldChild(g, m, flow, depth, head.b) { return false, false; }
                     head = m.node(head.a);
                 }
-                if head.tag == core::Tag.associated && !visit(head.b) { return false, false; }
+                if head.tag == core::Tag.associated && !scanFieldChild(g, m, flow, depth, head.b) { return false, false; }
                 if (head.tag != core::Tag.project && head.tag != core::Tag.associated) ||
                     info.self_binding == 0 || localRef(m, head.a) != info.self_binding { return false, false; }
-            } else if !visit(info.value) { return false, false; }
+            } else if !scanFieldChild(g, m, flow, depth, info.value) { return false, false; }
             return addFieldEffect(flow, emit::FieldEffect { unit: m.unit, update: id, preserved: kept }), true;
         },
         call => {
@@ -4788,7 +4789,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
             return true, true;
         },
         project => {
-            if !visit(n.a) { return false, false; }
+            if !scanFieldChild(g, m, flow, depth, n.a) { return false, false; }
             // A projection can also dispatch a parameterless method.
             if m.projectionVariants(n.b).len == 0 && m.types.node(m.typeOf(n.a)).tag != types::Tag.record {
                 return addFieldEffect(flow, emit::FieldEffect { unit: m.unit, update: id }), false;
@@ -4801,9 +4802,9 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
         scalar, logical, associated => {
             if n.tag == core::Tag.associated && (!isScalarOrAssocOp(n) || !isCoreScalar(m, n.a) ||
                 (n.b != 0 && !isCoreScalar(m, n.b))) { return false, false; }
-            return visit(n.a) && visit(n.b), false;
+            return scanFieldChild(g, m, flow, depth, n.a) && scanFieldChild(g, m, flow, depth, n.b), false;
         },
-        construct => { return visit(n.b), false; },
+        construct => { return scanFieldChild(g, m, flow, depth, n.b), false; },
         storage, array_op, product, record, array => {
             if n.tag == core::Tag.storage {
                 let op, err = ops::opFromCode(n.c);
@@ -4812,7 +4813,7 @@ recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: Field
             }
             if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get &&
                 m.arrayOperation(id) != collections::Op.length { return false, false; }
-            for child in m.children(id) { if !visit(child) { return false, false; } }
+            for child in m.children(id) { if !scanFieldChild(g, m, flow, depth, child) { return false, false; } }
             return true, false;
         },
         _ => { return false, false; },
@@ -7089,6 +7090,25 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
     }
 }
 
+fn checkWorkerArg(g: const Generator&, f: const Fn&, v: Val, mode: u8, missing: bool&, private_arg: bool&) {
+    let slot = w(g, v, 0);
+    let gen = w(g, v, 1);
+    if tagOf(g, v.ty) == wasmty::Tag.view {
+        if findWorkerV(g, f, slot, gen) >= 0 { private_arg = true; return; }
+        let start = w(g, v, 2);
+        let len = w(g, v, 3);
+        if findCheckedView(f, slot, gen, start, len) >= 0 { return; }
+        if findCheckedArray(f, slot, gen) >= 0 && findProvenView(f, slot, gen, start, len, true) >= 0 { return; }
+        missing = true;
+        return;
+    }
+    if findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 ||
+        findDirectArrayBySlot(f, slot) >= 0 { private_arg = true; return; }
+    if f.exported && (mode == 2 || mode == 3) && !knownMutable(g, f, v) { missing = true; return; }
+    if (mode == 1 || mode == 2) && findCheckedArray(f, slot, gen) >= 0 { return; }
+    if findCheckedGrow(f, slot, gen) < 0 && findCheckedPoolByHandle(f, slot, gen) < 0 { missing = true; }
+}
+
 // A generic or inlined body can copy a single site into many callers.
 // Recursive peer calls already enter the worker before this decision.
 fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::WorkerSpec&, direct: Vals,
@@ -7121,29 +7141,11 @@ fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::Work
     }
     var missing = false;
     var private_arg = false;
-    fn check(v: Val, mode: u8) {
-        let slot = w(g, v, 0);
-        let gen = w(g, v, 1);
-        if tagOf(g, v.ty) == wasmty::Tag.view {
-            if findWorkerV(g, f, slot, gen) >= 0 { private_arg = true; return; }
-            let start = w(g, v, 2);
-            let len = w(g, v, 3);
-            if findCheckedView(f, slot, gen, start, len) >= 0 { return; }
-            if findCheckedArray(f, slot, gen) >= 0 && findProvenView(f, slot, gen, start, len, true) >= 0 { return; }
-            missing = true;
-            return;
-        }
-        if findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 ||
-            findDirectArrayBySlot(f, slot) >= 0 { private_arg = true; return; }
-        if f.exported && (mode == 2 || mode == 3) && !knownMutable(g, f, v) { missing = true; return; }
-        if (mode == 1 || mode == 2) && findCheckedArray(f, slot, gen) >= 0 { return; }
-        if findCheckedGrow(f, slot, gen) < 0 && findCheckedPoolByHandle(f, slot, gen) < 0 { missing = true; }
-    }
     for i in 0..(direct.len as i64) {
         let mode = spec.param_modes[i];
-        if mode != 0 && mode != 4 { check(g.s.vals[direct.start + i], mode); }
+        if mode != 0 && mode != 4 { checkWorkerArg(g, f, g.s.vals[direct.start + i], mode, missing, private_arg); }
     }
-    for i in 0..(spec.leaves_len as i64) { check(checkedInputLeaf(g, f, direct, spec, i), 0); }
+    for i in 0..(spec.leaves_len as i64) { checkWorkerArg(g, f, checkedInputLeaf(g, f, direct, spec, i), 0, missing, private_arg); }
     return private_arg || !missing;
 }
 
