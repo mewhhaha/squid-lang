@@ -1,4 +1,4 @@
-// Which scalar operations have a machine instruction, and U32 constant
+// Which scalar operations have a machine instruction, and scalar constant
 // folding, for the checker's numeric and package proofs.
 namespace squid_check_scalar_ops;
 import .core;
@@ -44,6 +44,37 @@ fn foldU32(op:Op,a:u32,b:u32)->Fold,u32 {
   _=>{return Fold.none,0;},
  }
 }
+// Round each operation to binary32 before its caller uses the result.
+// Rule 6 canonicalizes arithmetic NaNs. Sign operations preserve the payload.
+fn foldF32(op: Op, a: u32, b: u32) -> u32, bool {
+ let x = squid_native::f32_from_bits(a);
+ let y = squid_native::f32_from_bits(b);
+ var result: f32 = 0.0;
+ match op {
+  add => { result = x + y; }, sub => { result = x - y; },
+  mul => { result = x * y; }, div => { result = x / y; },
+  neg => { return a ^ 0x80000000, true; },
+  abs => { return a & 0x7fffffff, true; },
+  ceil => { result = ceil(x); }, floor => { result = floor(x); },
+  trunc => { result = trunc(x); }, sqrt => { result = sqrt(x); },
+  min, max => {
+   if x != x || y != y { return 0x7fc00000, true; }
+   if x == 0.0 && y == 0.0 {
+    if op == Op.min { return a | b, true; }
+    return a & b, true;
+   }
+   if op == Op.min { result = min(x, y); }
+   else { result = max(x, y); }
+  },
+  from_bits => { return a, true; },
+  convert_u32_f32 => { result = a; },
+  convert_i32_f32 => { result = a as! i32; },
+  _ => { return 0, false; },
+ }
+ if result != result { return 0x7fc00000, true; }
+ return squid_native::f32_bits(result), true;
+}
+
 fn truncate(x:f32)->u32 {
  if x!=x||x<=0.0 {return 0;}
  if x>=4294967296.0 {return 0xffffffff;}

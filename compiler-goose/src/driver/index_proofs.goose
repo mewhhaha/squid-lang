@@ -14,6 +14,7 @@ import .index_scans;
 import .index_proof_workers;
 import check.core;
 import check.frozen_core_graph;
+import check.scalar_ops;
 import check.storage_types;
 import check.storage_ops;
 import direct.function;
@@ -22,6 +23,7 @@ import direct.writer;
 import check.types;
 import backend.collection_ops;
 import support.error;
+import support.native;
 
 type Module = core::Module;
 type Graph = squid_check_frozen_core_validation::Graph;
@@ -11437,38 +11439,106 @@ fn resizedPlace(m: const Module&, node: core::Node, id: u32) -> u32 {
     }
 }
 
-recursive fn constantF32Bits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, depth: i64 = 0) -> u32, bool {
-    if id == 0 || depth >= 64 { return 0, false; }
+// Follow scalar aliases such as `const floor = F32.floor`. For the generic
+// prelude helpers, match the actual projection or comparison and both arms.
+recursive fn constantF32Op(units: const Module[:], m: const Module&, id: u32, budget: i64&, comparison: bool = false) -> Op, u32, u32 {
+    let node = m.node(id);
+    if squid_direct_function::isScalarOrAssocOp(node) { return node.op, node.a, node.b; }
+    if node.tag != core::Tag.call && node.tag != core::Tag.apply { return core::Op.none, 0, 0; }
+    let start, _, count = applicationHead(units, m, id);
+    if count < 1 || count > 2 { return core::Op.none, 0, 0; }
+    let left = applicationArgument(m, id, count, 0);
+    let right = applicationArgument(m, id, count, 1);
+    var target = start;
+    while target.binding != 0 && budget > 0 {
+        budget--;
+        let owner .= units[target.unit - 1];
+        let alias, primitive = squid_direct_function::primitiveAlias(owner, target.binding);
+        if primitive {
+            let info = owner.primitive(alias);
+            if info.kind != core::PrimitiveKind.scalar || info.arity != count { break; }
+            return info.op, left, right;
+        }
+        let body .= owner.body(target.binding);
+        if !body || body.runtime { break; }
+        let root = squid_direct_function::forwardingRoot(owner, body.root);
+        let n = owner.node(root);
+        if !body.is_function && n.tag == core::Tag.reference {
+            target = referenceTarget(units, owner, owner.reference(root));
+            continue;
+        }
+        if comparison || !body.is_function || body.parameters.len != count || m.typeOf(left) != types::f32_type { break; }
+        let params = owner.bodyParameters(body);
+        let first = params[0].binding;
+        if count == 1 && n.tag == core::Tag.project && owner.projectionVariants(n.b).len == 0 &&
+            local(owner, n.a) == first && scalarMethod(units, owner, types::f32_type, owner.projection(n.b).field) == core::Op.abs {
+            return core::Op.abs, left, 0;
+        }
+        if count != 2 || n.tag != core::Tag.if_value { break; }
+        let second = params[1].binding;
+        if local(owner, squid_direct_function::unwrapSingleBody(owner, n.b)) != first ||
+            local(owner, squid_direct_function::unwrapSingleBody(owner, n.c)) != second { break; }
+        let cmp, a, b = constantF32Op(units, owner, n.a, budget, true);
+        if local(owner, a) != first || local(owner, b) != second { break; }
+        if cmp == core::Op.less || cmp == core::Op.greater { return cmp, left, right; }
+        break;
+    }
+    return core::Op.none, 0, 0;
+}
+
+// The same budget covers both operands and every module visited, including
+// repeated references to a shared expression. Unknown values retain checks.
+recursive fn constantF32Bits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32,
+    budget: i64&, depth: i64 = 0, ty: u32 = types::f32_type) -> u32, bool {
+    if id == 0 || depth >= 64 || budget <= 0 { return 0, false; }
+    budget--;
     let src = origin(m, definitions, id);
-    if src == 0 || m.typeOf(src) != types::f32_type { return 0, false; }
+    if src == 0 || m.typeOf(src) != ty { return 0, false; }
     let n = m.node(src);
     if n.tag == core::Tag.constant { return n.a, true; }
-    if n.tag == core::Tag.scalar && n.op == core::Op.neg {
-        let bits, known = constantF32Bits(units, m, definitions, n.a, depth + 1);
-        return bits ^ 0x80000000, known;
+    if ty == types::u32_type { return sameConstU32InUnits(units, m, definitions, src); }
+    if n.tag == core::Tag.reference {
+        let target = referenceTarget(units, m, m.reference(src));
+        if target.binding == 0 { return 0, false; }
+        let owner .= units[target.unit - 1];
+        if owner.binding(target.binding).kind != iface::Kind.global { return 0, false; }
+        let body .= owner.body(target.binding);
+        if !body || body.runtime || body.is_function { return 0, false; }
+        let root = squid_direct_function::forwardingRoot(owner, body.root);
+        return constantF32Bits(units, owner, [], root, budget, depth + 1, ty);
     }
-    if n.tag == core::Tag.scalar && n.op == core::Op.from_bits {
-        return sameConstU32InUnits(units, m, definitions, n.a);
+    if ty == types::i32_type {
+        if n.tag != core::Tag.scalar || n.op != core::Op.neg { return 0, false; }
+        let a, known = constantF32Bits(units, m, definitions, n.a, budget, depth + 1, ty);
+        let _, bits = squid_check_scalar_ops::foldU32(core::Op.sub, 0, a);
+        return bits, known;
     }
-    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
-        let target, _, count = applicationHead(units, m, src);
-        if target.binding != 0 && count == 1 {
-            let owner .= units[target.unit - 1];
-            let alias, found = squid_direct_function::primitiveAlias(owner, target.binding);
-            if found && owner.primitive(alias).op == core::Op.from_bits {
-                return sameConstU32InUnits(units, m, definitions, applicationArgument(m, src, count, 0));
-            }
-        }
+    var op, left, right = constantF32Op(units, m, src, budget);
+    if op == core::Op.none { return 0, false; }
+    var operand = types::f32_type;
+    if op == core::Op.numeric_convert {
+        if m.typeOf(left) == types::i32_type { op = core::Op.convert_i32_f32; }
+        else if m.typeOf(left) == types::u32_type { op = core::Op.convert_u32_f32; }
+        else { return 0, false; }
     }
-    if n.tag != core::Tag.reference { return 0, false; }
-    let target = referenceTarget(units, m, m.reference(src));
-    if target.binding == 0 { return 0, false; }
-    let owner .= units[target.unit - 1];
-    if owner.binding(target.binding).kind != iface::Kind.global { return 0, false; }
-    let body .= owner.body(target.binding);
-    if !body || body.runtime || body.is_function { return 0, false; }
-    let root = squid_direct_function::scratchReturned(owner, body.root);
-    return constantF32Bits(units, owner, [], root, depth + 1);
+    if op == core::Op.from_bits || op == core::Op.convert_u32_f32 { operand = types::u32_type; }
+    if op == core::Op.convert_i32_f32 { operand = types::i32_type; }
+    let a, known = constantF32Bits(units, m, definitions, left, budget, depth + 1, operand);
+    if !known { return 0, false; }
+    var b: u32 = 0;
+    if right != 0 {
+        let bits, ok = constantF32Bits(units, m, definitions, right, budget, depth + 1);
+        if !ok { return 0, false; }
+        b = bits;
+    }
+    // Prelude min/max select the second operand on ties and unordered inputs.
+    if op == core::Op.less || op == core::Op.greater {
+        let x = squid_native::f32_from_bits(a);
+        let y = squid_native::f32_from_bits(b);
+        if (op == core::Op.less && x < y) || (op == core::Op.greater && x > y) { return a, true; }
+        return b, true;
+    }
+    return squid_check_scalar_ops::foldF32(op, a, b);
 }
 
 fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], may_resize: bool) -> i32 {
@@ -11522,7 +11592,8 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor.tag { continue; }
         if core::isFloatInvariant(inv) {
-            let bits, known = constantF32Bits(units, m, definitions, slot_nodes[inv.lhs_slot]);
+            var budget: i64 = 256;
+            let bits, known = constantF32Bits(units, m, definitions, slot_nodes[inv.lhs_slot], budget);
             if known && !core::floatInvariantHolds(inv, bits) { return -1; }
             // Only the direct backend can discharge a float check.
             all_proven = 0;

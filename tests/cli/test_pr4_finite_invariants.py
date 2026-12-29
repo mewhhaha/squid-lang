@@ -332,6 +332,57 @@ io zero (raw: U32): U32 =>
                 self.traps("zero", [1, NEG_ZERO + 1, NAN])
                 self.expect("zero", NEG_ZERO, NEG_ZERO)
 
+    def test_constant_arithmetic(self):
+        zero = """@[invariant(abs x <= 0.0)]
+pub type Zero is data = $Zero { x: F32 }
+"""
+        entry = "io run (n: U32): U32 => F32.to_bits BAD.x\n"
+        named = zero + "pub const BAD = $Zero { x: A }\n"
+        for expr in ("0.5 + 0.5", "2.0 * 0.5", "0.0 / 0.0", "1.0 / 0.0", "F32.sqrt (-1.0)"):
+            scalar = f"pub const A: F32 = {expr}\n"
+            direct = zero + f"pub const BAD = $Zero {{ x: {expr} }}\n"
+            (self.source.parent / "scalar.sq").write_text(scalar)
+            (self.source.parent / "record.sq").write_text(direct)
+            for case, prefix in (
+                ("direct", direct),
+                ("local scalar", scalar + named),
+                ("imported scalar", 'import { A } from "./scalar"\n' + named),
+                ("imported record", 'import { Zero, BAD } from "./record"\n'),
+            ):
+                with self.subTest(expr=expr, case=case):
+                    source = prefix + entry
+                    self.strict_violation(source)
+                    result = self.compile(source)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.traps("run", [0])
+
+    def test_constant_float_operations(self):
+        def source(expr):
+            return f"""@[invariant(abs x <= 0.0)]
+type Zero is data = $Zero {{ x: F32 }}
+const VALUE = $Zero {{ x: {expr} }}
+io run (n: U32): U32 => F32.to_bits VALUE.x
+"""
+
+        for expr in ("abs (-1.0)", "floor (-0.5)", "ceil 0.5", "trunc 1.5",
+                     "U32.to_f32 1u32", "I32.to_f32 (-1i32)", "F32.min 1.0 2.0",
+                     "max 0.0 1.0", "F32.max 0.0 (0.0 / 0.0)"):
+            with self.subTest(expr=expr):
+                self.strict_violation(source(expr))
+
+        for expr, expected in (
+            ("0.5 - 0.5", 0),
+            # Rounding to binary32 after addition loses the low bit.
+            ("(16777216.0 + 1.0) - 16777216.0", 0),
+            ("I32.to_f32 (-1i32) + 1.0", 0),
+            ("F32.min (0.0 / 0.0) (-0.0)", NEG_ZERO),
+            ("max 0.0 (-0.0)", NEG_ZERO),
+        ):
+            with self.subTest(expr=expr):
+                result = self.compile(source(expr), strict=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.expect("run", 0, expected)
+
     def test_constant_field_sources(self):
         (self.source.parent / "input.sq").write_text("pub const VALUE: F32 = 0.5\n")
         source = """
