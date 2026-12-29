@@ -4738,26 +4738,37 @@ recursive fn scanInlineParamUses(g: Generator&, f: const Fn&, m: const Module&, 
     s.base = saved;
     s.count = mark;
 }
+// Keep a single traversal context per function. In the native Goose runtime
+// a capturing local visitor can allocate a process-lifetime closure per edge.
+struct ParamTraversal {
+    g: Generator&, m: const Module&, scan: ParamScan&, depth: u32, stream: bool
+}
 recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module&, id: u32, s: ParamScan&, branch: u32, looped: bool,
     depth: u32 = 0, consumed: bool = false, stream: bool = false) {
-    fn visit(child: u32, scope: u32, in_loop: bool, arg: bool = false) {
-        scanParamContainerUses(g, f, m, child, s, scope, in_loop, depth, arg, stream);
-    }
+    var ctx = ParamTraversal { g, m, s, depth, stream };
+    visitParam(ctx, f, id, branch, looped, consumed);
+}
+recursive fn visitParam(ctx: ParamTraversal&, f: const Fn&, id: u32, branch: u32, looped: bool, consumed: bool = false) {
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let s .= ctx.scan;
+    let depth = ctx.depth;
+    let stream = ctx.stream;
     if id == 0 || s.budget <= 0 { return; }
     s.budget -= 1;
     let n = m.node(id);
     match n.tag {
         if_stmt, if_value, comptime_if, logical => {
-            visit(n.a, branch, looped);
+            visitParam(ctx, f, n.a, branch, looped);
             let before = s.required;
-            visit(n.b, s.budget as u32, looped);
+            visitParam(ctx, f, n.b, s.budget as u32, looped);
             let yes = s.required;
             s.required = before;
-            if n.tag != core::Tag.logical { visit(n.c, s.budget as u32, looped); }
+            if n.tag != core::Tag.logical { visitParam(ctx, f, n.c, s.budget as u32, looped); }
             s.required &= yes;
         },
         match_ => {
-            for inp in m.matchInputs(id) { visit(inp, branch, looped); }
+            for inp in m.matchInputs(id) { visitParam(ctx, f, inp, branch, looped); }
             let before = s.required;
             var common: u64 = 0xffffffffffffffff;
             for arm in m.matchArms(id) {
@@ -4770,8 +4781,8 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
                     }
                 }
                 let scope = s.budget as u32;
-                visit(arm.guard_, scope, looped);
-                visit(arm.body, scope, looped);
+                visitParam(ctx, f, arm.guard_, scope, looped);
+                visitParam(ctx, f, arm.body, scope, looped);
                 common &= s.required;
             }
             if m.matchArms(id).len != 0 { s.required = common; }
@@ -4779,8 +4790,8 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
         loop_ => {
             s.has_loop = true;
             let info = m.loopInfo(id);
-            visit(info.first, branch, looped);
-            visit(info.end, branch, looped);
+            visitParam(ctx, f, info.first, branch, looped);
+            visitParam(ctx, f, info.end, branch, looped);
             if info.kind == core::LoopKind.array {
                 countParamUse(g, f, s, paramValue(g, f, m, s, info.first), branch, true);
             }
@@ -4791,9 +4802,9 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
                     break;
                 }
             }
-            visit(info.body, info.body, true);
+            visitParam(ctx, f, info.body, info.body, true);
         },
-        comptime_for => { visit(n.b, n.b, true); },
+        comptime_for => { visitParam(ctx, f, n.b, n.b, true); },
         storage, array_op => {
             let ch = m.children(id);
             if ch.len == 0 { return; }
@@ -4814,7 +4825,7 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
                 read = op == collections::Op.get || isDirectArraySimdLoadOp(op) || (array && (op == collections::Op.length || isDirectArraySimdStoreOp(op)));
             }
             if read || length_only { countParamUse(g, f, s, value, branch, looped, false, length_only); }
-            for child in ch { visit(child, branch, looped); }
+            for child in ch { visitParam(ctx, f, child, branch, looped); }
         },
         update => {
             let info = m.updateInfo(id);
@@ -4822,7 +4833,7 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
             for step in m.updateSelectors(id) {
                 if step.kind == core::UpdateKind.index {
                     countParamUse(g, f, s, value, branch, looped);
-                    visit(step.index, branch, looped);
+                    visitParam(ctx, f, step.index, branch, looped);
                     value = neverVal();
                 } else if value.len != 0 {
                     let rec = flatParamPayload(g, value);
@@ -4836,19 +4847,19 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
                     if e == Error.none { value = part; }
                 }
             }
-            visit(info.root, branch, looped);
-            visit(info.value, branch, looped);
+            visitParam(ctx, f, info.root, branch, looped);
+            visitParam(ctx, f, info.value, branch, looped);
         },
         bind, pattern_bind => {
-            visit(n.b, branch, looped);
+            visitParam(ctx, f, n.b, branch, looped);
             let value = paramValue(g, f, m, s, n.b);
             if n.tag == core::Tag.pattern_bind {
                 paramPattern(g, f, m, s, n.a, value);
-                visit(n.c, s.budget as u32, looped);
+                visitParam(ctx, f, n.c, s.budget as u32, looped);
             } else if n.c < 2 { addParamAlias(s, n.a, value); }
         },
         project => {
-            visit(n.a, branch, looped);
+            visitParam(ctx, f, n.a, branch, looped);
             let value = paramValue(g, f, m, s, n.a);
             if value.len >= 2 && tagOf(g, value.ty) == wasmty::Tag.array &&
                 readsLength(g, m, n.a, m.projection(n.b).field, f.env) {
@@ -4856,13 +4867,13 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
             }
         },
         return_ => {
-            visit(n.a, branch, looped);
+            visitParam(ctx, f, n.a, branch, looped);
             if depth == 0 && n.c == 0 { s.exits &= s.required; }
         },
-        construct => { visit(n.b, branch, looped); },
+        construct => { visitParam(ctx, f, n.b, branch, looped); },
         scalar, associated => {
-            visit(n.a, branch, looped);
-            visit(n.b, branch, looped);
+            visitParam(ctx, f, n.a, branch, looped);
+            visitParam(ctx, f, n.b, branch, looped);
         },
         call, apply => {
             var args: u32[8] = [0; 8];
@@ -4877,17 +4888,17 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
                     g.recordInlined(callee.unit, callee.binding);
                     let params = tm.bodyParameters(body);
                     for child, i in args[..count] {
-                        visit(child, branch, looped, drivesParam(tm, body.root, params[i].binding));
+                        visitParam(ctx, f, child, branch, looped, drivesParam(tm, body.root, params[i].binding));
                     }
                 } else {
-                    for child in args[..count] { visit(child, branch, looped); }
+                    for child in args[..count] { visitParam(ctx, f, child, branch, looped); }
                 }
                 scanInlineParamUses(g, f, m, callee, args[..count], s, branch, looped, depth, consumed);
                 return;
             }
             if n.tag == core::Tag.call {
                 let info = m.call(id);
-                for arg in info.arguments { visit(arg, branch, looped); }
+                for arg in info.arguments { visitParam(ctx, f, arg, branch, looped); }
                 if info.target.binding != 0 {
                     scanInlineParamUses(g, f, m, g.resolve(m, info.target), info.arguments, s, branch, looped, depth, consumed);
                 }
@@ -4897,10 +4908,10 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
             // body to a curried step callback supplied to the driver.
             if stream && m.node(n.a).tag == core::Tag.apply {
                 let _, _, callback = binaryStreamBody(m, m.node(n.a).b);
-                if callback != 0 { visit(callback, branch, true); }
+                if callback != 0 { visitParam(ctx, f, callback, branch, true); }
             }
-            visit(n.a, branch, looped);
-            visit(n.b, branch, looped);
+            visitParam(ctx, f, n.a, branch, looped);
+            visitParam(ctx, f, n.b, branch, looped);
             let project = m.node(n.a);
             if project.tag != core::Tag.project { return; }
             let value = paramValue(g, f, m, s, project.a);
@@ -4917,47 +4928,59 @@ recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module
             // A block exit discards facts even when the next block is
             // syntactically in the same arm.
             let scope = s.budget as u32;
-            for ch in m.children(id) { visit(ch, scope, looped); }
+            for ch in m.children(id) { visitParam(ctx, f, ch, scope, looped); }
         },
         contract_method, suite, use_batch, product, record, array => {
-            for ch in m.children(id) { visit(ch, branch, looped); }
+            for ch in m.children(id) { visitParam(ctx, f, ch, branch, looped); }
         },
-        break_ => { for ch in m.breakValues(id) { visit(ch, branch, looped); } },
+        break_ => { for ch in m.breakValues(id) { visitParam(ctx, f, ch, branch, looped); } },
         _ => {},
     }
+}
+
+struct ViewTraversal {
+    g: Generator&, m: const Module&, aliases: u32[64] = [0; 64], count: i64 = 1,
+    budget: i64&, used: bool = false, env: Env, calls: i64
+}
+fn isViewAlias(ctx: ViewTraversal&, node: u32) -> bool {
+    let m .= ctx.m;
+    var current = node;
+    while current != 0 && m.node(current).tag == core::Tag.storage {
+        let op, e = ops::opFromCode(m.node(current).c);
+        if e != err::Error.none || !ops::formsView(op) { return false; }
+        current = m.children(current)[0];
+    }
+    return inBindingSet(ctx.aliases, ctx.count, localRef(m, current));
 }
 
 // Only a consumer of a view may see its private (base, length) form.
 // Bare references in result, aggregate, capture and unknown positions fail
 // closed. A slice retains the same restriction until its last use.
-recursive fn checkedViewUses(g: Generator&, m: const Module&, id: u32, aliases: u32[64]&, count: i64&,
-    budget: i64&, used: bool&, env: Env, consumer: bool = false, calls: i64 = 0) -> bool {
+recursive fn checkedViewUses(g: Generator&, m: const Module&, id: u32, binding: u32,
+    budget: i64&, env: Env, calls: i64 = 0) -> bool {
+    var ctx = ViewTraversal { g: g, m: m, budget: budget, env: env, calls: calls, .. };
+    ctx.aliases[0] = binding;
+    return visitViewUse(ctx, id) && ctx.used;
+}
+recursive fn visitViewUse(ctx: ViewTraversal&, id: u32, consumer: bool = false) -> bool {
     if id == 0 { return true; }
-    if budget <= 0 { return false; }
-    budget -= 1;
+    if ctx.budget <= 0 { return false; }
+    ctx.budget -= 1;
+    let g .= ctx.g;
+    let m .= ctx.m;
+    let aliases .= ctx.aliases;
+    let count .= ctx.count;
     let n = m.node(id);
-    fn visit(child: u32, read: bool = false) -> bool {
-        return checkedViewUses(g, m, child, aliases, count, budget, used, env, read, calls);
-    }
-    fn alias(node: u32) -> bool {
-        var current = node;
-        while current != 0 && m.node(current).tag == core::Tag.storage {
-            let op, e = ops::opFromCode(m.node(current).c);
-            if e != err::Error.none || !ops::formsView(op) { return false; }
-            current = m.children(current)[0];
-        }
-        return inBindingSet(aliases, count, localRef(m, current));
-    }
     match n.tag {
         constant, panic => {},
         reference => {
-            if alias(id) { used = true; return consumer; }
+            if isViewAlias(ctx, id) { ctx.used = true; return consumer; }
         },
         bind => {
-            if alias(n.b) {
-                if n.c >= 2 || count >= 64 || !visit(n.b, true) { return false; }
+            if isViewAlias(ctx, n.b) {
+                if n.c >= 2 || count >= 64 || !visitViewUse(ctx, n.b, true) { return false; }
                 addBindingSet(aliases, count, n.a);
-            } else if !visit(n.b) { return false; }
+            } else if !visitViewUse(ctx, n.b) { return false; }
         },
         storage, array_op => {
             var read = false;
@@ -4969,17 +4992,17 @@ recursive fn checkedViewUses(g: Generator&, m: const Module&, id: u32, aliases: 
                 let op = m.arrayOperation(id);
                 read = op == collections::Op.get || op == collections::Op.length || isDirectArraySimdLoadOp(op);
             }
-            for child, i in m.children(id) { if !visit(child, read && i == 0) { return false; } }
+            for child, i in m.children(id) { if !visitViewUse(ctx, child, read && i == 0) { return false; } }
         },
         call => {
             let info = m.call(id);
             if (info.target.unit == 0 || info.target.unit == m.unit) && inBindingSet(aliases, count, info.target.binding) { return false; }
             for arg, i in info.arguments {
-                if !alias(arg) {
-                    if !visit(arg) { return false; }
+                if !isViewAlias(ctx, arg) {
+                    if !visitViewUse(ctx, arg) { return false; }
                     continue;
                 }
-                if !visit(arg, true) { return false; }
+                if !visitViewUse(ctx, arg, true) { return false; }
                 if info.arguments.len == 1 && info.target.binding != 0 {
                     let accessor = g.resolve(m, info.target);
                     if g.hasUnit(accessor.unit) {
@@ -4993,7 +5016,7 @@ recursive fn checkedViewUses(g: Generator&, m: const Module&, id: u32, aliases: 
                 }
                 // Follow only closed, non-recursive, non-inlined consumers.
                 // No raw wrapper is permitted for a private descriptor.
-                if calls >= 4 || g.module.has_host_ro || info.target.binding == 0 || info.arguments.len > 16 { return false; }
+                if ctx.calls >= 4 || g.module.has_host_ro || info.target.binding == 0 || info.arguments.len > 16 { return false; }
                 let target = g.resolve(m, info.target);
                 if !g.hasUnit(target.unit) || !g.s.ls_ready || g.s.recursive_globals.contains(emit::key64(target.unit, target.binding)) ||
                     requiresEvidence(g, target) || (g.s.rt_has_fork && !isBodyForkFree(g, target.unit, target.binding)) { return false; }
@@ -5014,38 +5037,34 @@ recursive fn checkedViewUses(g: Generator&, m: const Module&, id: u32, aliases: 
                     result = g.types.node(result).b;
                 }
                 if tagOf(g, view_ty) != wasmty::Tag.view || !requiredByConsumer(g, tm, body, i, view_ty, result) { return false; }
-                var nested: u32[64] = [0; 64];
-                nested[0] = tm.bodyParameters(body)[i].binding;
-                var len: i64 = 1;
-                var reads = false;
-                if !checkedViewUses(g, tm, body.root, nested, len, budget, reads, Env {}, false, calls + 1) || !reads { return false; }
+                if !checkedViewUses(g, tm, body.root, tm.bodyParameters(body)[i].binding, ctx.budget, Env {}, ctx.calls + 1) { return false; }
                 g.recordInlined(target.unit, target.binding);
-                used = true;
+                ctx.used = true;
             }
         },
         if_stmt, if_value => {
-            if !visit(n.a) || !visit(n.b) || !visit(n.c) { return false; }
+            if !visitViewUse(ctx, n.a) || !visitViewUse(ctx, n.b) || !visitViewUse(ctx, n.c) { return false; }
             for merge in m.branchMerges(id) {
                 if inBindingSet(aliases, count, merge.then_binding) || inBindingSet(aliases, count, merge.else_binding) { return false; }
             }
         },
         loop_ => {
             let info = m.loopInfo(id);
-            if !visit(info.first, info.kind == core::LoopKind.array) || !visit(info.end) || !visit(info.body) { return false; }
+            if !visitViewUse(ctx, info.first, info.kind == core::LoopKind.array) || !visitViewUse(ctx, info.end) || !visitViewUse(ctx, info.body) { return false; }
             for carry in m.loopCarries(id) {
                 if inBindingSet(aliases, count, carry.incoming) || inBindingSet(aliases, count, carry.backedge) { return false; }
             }
         },
         suite, block_, product, record, array, break_ => {
-            for child in m.children(id) { if !visit(child) { return false; } }
+            for child in m.children(id) { if !visitViewUse(ctx, child) { return false; } }
         },
-        return_ => { return visit(n.a); },
+        return_ => { return visitViewUse(ctx, n.a); },
         project => {
-            let length = alias(n.a) && readsLength(g, m, n.a, m.projection(n.b).field, env);
-            return visit(n.a, length);
+            let length = isViewAlias(ctx, n.a) && readsLength(g, m, n.a, m.projection(n.b).field, ctx.env);
+            return visitViewUse(ctx, n.a, length);
         },
-        construct => { return visit(n.b); },
-        scalar, logical, associated, apply => { return visit(n.a) && visit(n.b); },
+        construct => { return visitViewUse(ctx, n.b); },
+        scalar, logical, associated, apply => { return visitViewUse(ctx, n.a) && visitViewUse(ctx, n.b); },
         _ => { return false; },
     }
     return true;
@@ -5132,12 +5151,8 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&, allow_d
         }
         if tagOf(g, value.ty) != wasmty::Tag.view || (own & (1 << (pi as u32))) != 0 ||
             !guestWorkerParam(g, key, pi, value) { continue; }
-        var aliases: u32[64] = [0; 64];
-        aliases[0] = param.binding;
-        var count: i64 = 1;
         var budget: i64 = 4096;
-        var used = false;
-        if checkedViewUses(g, m, body.root, aliases, count, budget, used, inst.env) && used { spec.param_modes[pi] = 5; }
+        if checkedViewUses(g, m, body.root, param.binding, budget, inst.env) { spec.param_modes[pi] = 5; }
     }
     for value, i in scan.leaves[..scan.used] {
         if spec.leaves_len == 24 { break; }

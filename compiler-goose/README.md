@@ -237,6 +237,30 @@ every module-level value. Each file produces a JSON summary with the number of
 checked declarations and missing signatures. A missing signature exits with
 status 1. Run the normal project build to check bodies and imported types.
 
+## Measuring retained project memory
+
+Run the same sequence against two release compilers with `--compiler PATH`.
+The default workload adds and removes a callee to force fresh emission.
+Drive can change a float literal or replace an arithmetic operator.
+
+```sh
+python3 scripts/integration/measure_project_memory.py --cycles 100
+python3 scripts/integration/measure_project_memory.py --drive literal --frontend-workers 4
+python3 scripts/integration/measure_project_memory.py --drive operator --frontend-workers 4
+```
+
+Each cycle builds unchanged, edits and undoes the edit. The driver checks
+every Wasm digest against the corresponding clean build. It reports elapsed
+time through the complete reply with profiling off, module counts and
+the selected backend path. On Linux it also samples coordinator RSS,
+anonymous RSS and peak RSS in KiB. These exclude child processes. Compare
+the same point after each undo, allowing for allocator warmup.
+
+The native Goose runtime can retain captured local functions until process
+exit, independently of the compiler's pools. In recursive walks, pass the
+shared traversal state explicitly to a module-level function. This keeps
+the state local to one invocation even on a long-running project server.
+
 ## Finding a pooled owner that is not released
 
 The `memory` field of a compilation record counts the compiler's pooled
