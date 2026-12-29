@@ -798,6 +798,20 @@ flat face rolls away on each side to a darker return. The outer
 uprights sit about 47 mm behind the centre one. Tests sample the
 width of the slats and the openings at both levels of detail.
 
+Below each headlamp a rubber base follows the wing and a polished
+flange carries the amber [front indicator](https://www.trabantwelt.de/Blinker-vollstaendig-orange-Trabant-601-1.1/20470).
+The [separate cover](https://www.trabantwelt.de/Blinkerkappe-orange-Trabant-601-1.1-IFA/25221)
+has broad flutes in the centre and small diamond prisms at the sides.
+The prisms lie behind the smooth outer face. They catch reflected
+light and fade into an average as the individual cells shrink below
+a pixel. The modelled cover measures about 112 by 54 mm, estimated
+from the cream and [blue](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
+saloons and the 1986 road car. Both screw heads sit in open notches,
+as shown in the [bulb replacement instructions, p. 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52).
+The small levers under the two headlight rims face the same way.
+These fixed levers represent the lower reflector setting shown in
+[figures 17 and 18](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=16).
+
 The bonnet rolls down to a single joint with the surround. The
 [Sachsenring emblem](https://www.trabantwelt.de/Sachsenring-S-Emblem-Motorhaube-Original-IFA-Trabant-601/20363)
 has a tapered centre stroke and an open ring. The ring spans about

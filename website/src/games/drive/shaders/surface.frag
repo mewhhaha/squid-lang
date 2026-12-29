@@ -575,6 +575,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,lid,0.0,0.003);
       joint(edge,q.y,0.740,0.003*step(q.z,-2.047)*step(side,0.681));
     }
+    if (trabi && q.z > 1.608 && q.y < 0.658 && m.z > 0.4) {
+      // The join between the front apron and wing enters the
+      // headlamp surround just above the indicator gasket.
+      float join_at = mix(0.582,0.590,smoothstep(0.476,0.649,q.y));
+      joint(edge,side,join_at,0.00114*step(0.424,q.y));
+    }
     if (golf && q.z > 1.80 && q.y < 0.430) {
       // The seam curves under the end of each narrow bumper and
       // separates the pressed lower intake from the front wing.
@@ -1362,7 +1368,12 @@ void main() {
     float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
     float centre = exp(-2.7 * dot(q,q));
     float lens = (0.49 + 0.51 * rim) * (facets + 0.35 * centre);
-    if (extra > 0.5) {
+    if (badge.w == 6.0 && lens_at.z > 1.5) {
+      vec3 viewer = -incidence()*mat3(model);
+      s.tint *= saloon_indicator(q,viewer,sign(lens_at.x));
+      s.rough = 0.155-0.047*rim;
+      s.stuff = 0.32;
+    } else if (extra > 0.5) {
       s.glow = colour.rgb * lens * (1.14 + 2.22 * centre);
       s.stuff = 4.0;
     } else {

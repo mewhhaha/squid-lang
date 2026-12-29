@@ -83,13 +83,13 @@ pub func slats (out: own Shape) -> (end: F32): Shape =>
     let depth = if i == 0 then -0.003 else 0.004
     let finish = if i == 0 then seat else aluminium
     let edge = out.count
-    for j in 0u32..9u32:
-      let x = (j.to_f32-4.0)*0.108
+    for j in 0u32..7u32:
+      let x = (j.to_f32-3.0)*0.144
       for dy in #[-1.0,1.0]:
         let h = y + dy*half
         let p = grille (x*(1.0-0.369*h)) h depth end
         out := corner self p front x h finish
-    out := weave self edge 9 2 true
+    out := weave self edge 7 2 true
   return out
 
 func inlet (out: own Shape) -> (end: F32): Shape =>
@@ -235,17 +235,79 @@ pub func nose (out: own Shape) -> (car: Chassis): Shape =>
     stroke #[40] faces black black black
   return registration out (vec 0.0 0.383 (end + 0.010)) 1.0
 
+// The indicator has a shallow arch along each long edge. A pair
+// of screw seats cut in from the ends behind the raised front face.
+// Sample one quarter counterclockwise from the middle of a screw recess.
+func signal_point (i: U32) -> (socket: F32) -> (simple: Bool): (F32,F32) =>
+  if simple:
+    let at = #[
+      (0.055,0.014),(0.042,0.025),(-0.042,0.025),(-0.055,0.014),
+      (-0.055,-0.014),(-0.042,-0.025),(0.042,-0.025),(0.055,-0.014),
+    ]
+    return at[i%8]
+  let at = #[
+    (44.0,0.0),(44.8,3.0),(46.7,5.1),(49.2,6.1),(52.5,6.7),
+    (55.0,7.3),(55.9,8.6),(55.8,11.9),(54.6,16.3),(52.5,19.7),
+    (49.3,21.9),(44.3,23.5),(35.5,24.8),(24.5,25.9),(12.8,26.6),(0.0,26.8),
+  ]
+  let quarter = (i/15)%4
+  let k = if quarter%2 == 0 then i%15 else 15-i%15
+  let (x,y) = at[k]
+  let u = if k < 6 then lerp (56.1-0.0026*y*y) x socket else x
+  let a = if quarter == 0 or quarter == 3 then 0.001 else -0.001
+  return (a*u, (if quarter < 2 then 0.001 else -0.001)*y)
+
+func signal (out: own Shape) -> (way: F32) -> (p: Vec3) -> (simple: Bool): Shape =>
+  let right = (left-front*(way*0.127)).normalized
+  let n = (vec (way*0.127) (-0.084) 1.0).normalized
+  let vertical = n.cross right
+  if not simple:
+    // The gasket seats on the raked wing. The lens stands more
+    // upright, with a narrow polished flange behind the amber edge.
+    out := shape.oriented self (p-n*0.010) right vertical 0.063 0.032 0.022 0.023 0.0 6 seal
+    out := shape.oriented self (p+n*0.012) right vertical 0.060 0.0296 0.003 0.020 0.0 6 silver
+  let first = out.count
+  let steps = if simple then 8u32 else 60u32
+  // Axial depth, notch depth, transverse scale and side weight of the normal.
+  let rings = if simple then #[(-0.022,0.0,1.05,1.0),(0.032,0.0,1.0,0.44)] else #[
+    (0.014,0.0,1.0,1.0),(0.017,0.0,1.0,1.0),(0.018,0.87,1.0,1.0),(0.0195,1.0,1.0,1.0),
+    (0.031,1.0,0.987,1.0),(0.033,1.0,0.971,0.70),(0.034,1.0,0.939,0.22),(0.0358,1.0,0.625,0.064),
+  ]
+  for j in 0..rings.length:
+    let (z,notch,span,side) = rings[j]
+    for i in 0..steps+1:
+      let (x,y) = signal_point i notch simple
+      let (a,b) = signal_point (i+steps-1) notch simple
+      let (c,d) = signal_point (i+1) notch simple
+      let lateral = (right*(d-b) - vertical*(c-a)).normalized
+      let pos = p + right*(x*span) + vertical*(y*span) + n*z
+      let seat = if not simple and (j == 1 or j == 2) then 0.97*(1.0-smoothstep 0.0 0.009 (abs y)) else 0.0
+      let normal = lateral*(side*(1.0-seat))+n*(1.0-side+seat+0.07)
+      out := corner self pos normal (0.5+x*span/0.112) (0.5+y*span/0.0536) amber
+  out := weave self first rings.length (steps+1) false
+  let centre = out.count
+  let edge = centre - (steps+1)
+  out := corner self (p+n*(if simple then 0.034 else 0.0369)) n 0.5 0.5 amber
+  for i in 0..steps:
+    out := shape.triangle self centre (edge+i) (edge+i+1)
+  if simple: return out
+  for side in #[-1.0,1.0]:
+    let pin = p + right*(side*0.0506) + n*0.0179
+    let head = pin + n*0.0028
+    out := rod self pin (head-n*0.001) 0.00485 0.00455 12 seal
+    out := rod self (head-n*0.001) head 0.0044 0.0036 12 zinc
+    out := rod self head (head+n*0.0004) 0.0036 0.0 12 silver
+    out := box self (head+n*0.00043) (right*0.0029) (vertical*0.00053) (n*0.00022) black
+  return out
+
 // The bright strip follows the common seam between wing and bonnet,
 // then runs into the chromed bezel. The formed shell supplies the rest
 // of the surface all the way to the front of the wing.
 pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y: F32) -> (simple: Bool): Shape =>
   let end = car.length * 0.5
-  let right = (vec 1.0 0.0 (way*(-0.249))).normalized
-  let n = (vec (way*0.249) (-0.215) 1.0).normalized
-  let face_up = n.cross right
-  let p = vec x 0.520 (end-0.082)
-  if simple:
-    return box out (p+n*0.011) (right*0.062) (face_up*0.029) (n*0.018) amber
+  let p = vec (x-way*0.0118) 0.528 (end-0.071)
+  out := signal self way p simple
+  if simple: return out
   let cut = coach.profile car.id
   let prev = coach.wing_line car way cut.sill_z
   for i in 1u32..33u32:
@@ -262,15 +324,21 @@ pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y
   out := rod self lamp (lamp + front * 0.016) 0.116 0.115 48 body
   out := rod self (lamp + front * 0.016) (lamp + front * 0.019) 0.115 0.112 48 seal
   out := rod self (lamp + front * 0.019) (lamp + front * 0.024) 0.112 0.109 48 silver
-  // Amber indicators sit under the headlights, turned out a little
-  // with the wing. Each ribbed cover has two retaining screws.
-  out := shape.oriented self (p-n*0.005) right face_up 0.065 0.032 0.019 0.021 0.0 5 seal
-  out := shape.oriented self (p+n*0.014) right face_up 0.062 0.030 0.004 0.018 0.0 5 silver
-  out := shape.oriented self (p+n*0.021) right face_up 0.058 0.027 0.012 0.017 0.0 5 amber
-  for side in #[-1.0,1.0]:
-    let pin = p + right * (side * 0.046) + n * 0.033
-    out := rod self pin (pin + n * 0.001) 0.0048 0.0 10 seal
-    out := rod self (pin + n * 0.001) (pin + n * 0.003) 0.0037 0.0 10 silver
+  // The headlamp levelling levers both point to the car's right at
+  // the lower setting (handbook figures 17 and 18). The socket tucks
+  // into the underside of the ring.
+  let boss = lamp - left*0.019 - up*0.107 + front*0.004
+  let stem = boss - left*0.006 - up*0.013
+  let knob = boss - left*0.012 - up*0.027 - front*0.001
+  out := rod self boss stem 0.0092 0.0061 10 seal
+  out := beading self stem knob 0.0058 0.0051 10 black
+  // Two small fasteners flank the indicator where the front panel
+  // joins the wing. Their heads follow the rake of the pressing.
+  let axis = (vec (way*0.22) (-0.227) 1.0).normalized
+  for (side,h,z) in #[(0.590,0.470,0.085),(0.594,0.578,0.062)]:
+    let screw = vec (way*side) h (end-z)
+    out := rod self (screw-axis*0.004) screw 0.0039 0.0037 10 seal
+    out := rod self screw (screw+axis*0.0007) 0.0036 0.0 10 zinc
   return out
 
 // The C pillar carries a pressed, screw-on air outlet. Its four edges

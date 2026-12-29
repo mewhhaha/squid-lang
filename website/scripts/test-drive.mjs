@@ -1965,6 +1965,60 @@ function checkEscortPressings(points, indices, distant) {
   }
 }
 
+// Sight each front indicator along its mounting normal. The bulb
+// cover arches out from the gasket, with the two screws visible
+// in separate wells. The coarser lens keeps the same footprint.
+function checkSaloonIndicators(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (const sign of [-1, 1]) {
+    const faces = [];
+    const turn = 0.127 * sign;
+    const run = Math.hypot(turn, 1),
+      length = Math.hypot(run, 0.084);
+    const local = (index) => {
+      const i = 8 * index;
+      const x = points[i] - sign * 0.5797,
+        y = points[i + 1] - 0.528,
+        z = points[i + 2] - 1.684;
+      const along = (x * turn + z) / run;
+      return [
+        (x - z * turn) / run,
+        (0.084 * along + run * y) / length,
+        (along * run - 0.084 * y) / length,
+      ];
+    };
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8;
+      if (
+        sign * points[i] < 0.46 ||
+        points[i + 2] < 1.55 ||
+        points[i + 1] > 0.69 ||
+        points[i + 1] < 0.39
+      )
+        continue;
+      faces.push([
+        (packed[i + 7] >>> 16) & 255,
+        local(indices[k]),
+        local(indices[k + 1]),
+        local(indices[k + 2]),
+      ]);
+    }
+    const [lens, depth] = sampleFace(faces, 1, 0, 0);
+    assert(lens === 30 && depth > 0.033 && depth < 0.038, "601 amber cover");
+    for (const direction of [-1, 1]) {
+      assert.equal(visibleFace(faces, 1, 0.052 * direction, 0.012), 30);
+      assert.equal(visibleFace(faces, 1, 0, 0.024 * direction), 30);
+      assert.notEqual(visibleFace(faces, 1, 0, 0.028 * direction), 30);
+      if (distant) continue;
+      const x = 0.0506 * direction;
+      const [material, seat] = sampleFace(faces, 1, x, 0);
+      assert(material === 0 && seat > 0.019 && seat < 0.022, "601 recessed screw");
+      const [rim, lip] = sampleFace(faces, 1, x, 0.011);
+      assert(rim === 30 && lip - seat > 0.011, "601 moulded lens return");
+    }
+  }
+}
+
 // The handbook quotes 155 mm under the saloon. Check the rigid floor
 // and its fittings at the design ride height, excluding the flexible
 // flaps, tow loop and independently posed cockpit pieces.
@@ -2072,6 +2126,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkSaloonWings(points, indices);
     checkSaloonExhaust(points, indices, distant);
     checkSaloonFloor(points, indices, distant);
+    checkSaloonIndicators(points, indices, distant);
     checkChannels(points, indices, distant);
     if (!distant) {
       checkOutlets(points, indices);

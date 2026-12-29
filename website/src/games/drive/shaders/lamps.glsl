@@ -186,6 +186,44 @@ vec2 rim_area(vec2 p, vec2 scale) {
   return width*(u*u*u*(1.0-0.5*u));
 }
 
+// The front 601 indicator is an unlit amber lens over a silver cup.
+// Broad rectangular flutes cover the bulb. On either side a diamond
+// lattice breaks up its reflection. Measure on the inner surface of
+// the cover, allowing for refraction through about 3 mm of acrylic.
+float saloon_indicator(vec2 q, vec3 eye_dir, float side) {
+  vec2 xy = abs(q);
+  float outer = max(xy.x+0.075*xy.y*xy.y,xy.y+0.187*xy.x*xy.x);
+  vec2 slope = eye_dir.xy - vec2(0.127*side,-0.084)*eye_dir.z;
+  vec2 p = vec2(56.0,26.8)*q - 3.0*slope*inversesqrt(2.22-dot(slope,slope));
+  vec2 pixel = fwidth(p);
+  float span = max(pixel.x,pixel.y);
+  float inner = 1.0-smoothstep(16.8-0.43*span,18.3+0.43*span,abs(p.x));
+  vec2 bank = p / vec2(11.6,6.65) + vec2(0.5,0.0);
+  vec2 cell = fract(bank);
+  vec2 u = (abs(p)-vec2(17.5,0.0))/vec2(10.7,5.6);
+  vec2 rays = vec2(u.x+u.y,u.x-u.y);
+  vec2 prism = fract(rays)-0.5;
+  float fade = 1.0-smoothstep(0.75,2.95,span);
+  float fine = 1.0-smoothstep(0.22,0.71,max(fwidth(rays.x),fwidth(rays.y)));
+  vec2 tilt = sign(prism)*vec2(0.5,0.27);
+  float flash = dot(tilt,vec2(0.29,0.53)+side*slope*0.53);
+  float shoulder = 1.05 + fine*(flash+0.37*(abs(prism.x)+abs(prism.y)-0.5));
+  // The reflected filament recess shifts behind the central flutes
+  // as the viewer moves. Keep the acrylic surface normals smooth.
+  vec2 axis = (p - 19.0*slope) / vec2(19.0,16.0);
+  float bowl = exp(-1.06*dot(axis,axis));
+  vec2 gap = min(cell,1.0-cell);
+  vec2 bevel = 1.0-smoothstep(vec2(0.003),vec2(0.064,0.118)+0.02*span,gap);
+  float field = 0.88-0.29*bowl + fade*(0.39*(cell.y-0.5)+0.11*(cell.x-0.5)+
+                0.34*bevel.x+0.22*bevel.y-0.04);
+  // The return around the cover is plain amber and has a narrow
+  // polished lip. Keep the diamond field off the screw seats.
+  float socket = length(vec2(max(0.0,0.91-xy.x)*2.09,xy.y));
+  float face = (1.0-smoothstep(0.79,0.924,outer))*smoothstep(0.244,0.35,socket);
+  float border = 0.63+0.19*fade*cos(22.0*outer);
+  return mix(border,mix(shoulder,field,inner),face);
+}
+
 // View through a moulded acrylic cover. The small prisms on its
 // inside spread the image of the bulb across a rectangular face.
 // Each colour has its own pitch. Keep the raised grid in the panel
