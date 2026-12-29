@@ -371,6 +371,44 @@ io noop (): Unit => ()
             cli("build", src, "--function", "missing", status=2)
             self.assertEqual(wasm.read_bytes(), original)
 
+    def test_discovery_does_not_hide_failures_behind_spacing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "control.sq").write_text('test "control" => true\n')
+            (root / "ordinary.sq").write_text('test   "hidden" => false\n')
+            (root / "expected.sq").write_text('test   expect_trap  "missing trap" => true\n')
+            (root / "export.sq").write_text('io  test_export (): Bool => false\n')
+            (root / "binding.sq").write_text('io let test_binding = func (): Bool => false\n')
+            # Similar text in a comment must not pull an unrelated helper into the suite.
+            (root / "helper.sq").write_text('// test   "example" => true\nimport * as x from "./missing"\n')
+            args = ["test", root, "--jobs", "2", "--json"]
+            report = json.loads(cli(*args, status=1))
+            self.assertEqual((report["testsPassed"], report["testsFailed"]), (1, 4))
+            for name in ("hidden", "missing trap", "test_export", "test_binding"):
+                self.assertTrue(any(name in failure for failure in report["failures"]))
+            focused = json.loads(cli(*args, "--filter", "hidden", status=1))
+            self.assertEqual((focused["testsPassed"], focused["testsFailed"]), (0, 1))
+            self.assertIn("hidden", focused["failures"][0])
+
+    def test_discovery_across_comments_and_constant_function_bindings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "control.sq").write_text('test "control" => true\n')
+            (root / "ordinary.sq").write_text('test // split\n  "ordinary" => false\n')
+            (root / "expected.sq").write_text('test // split\n  expect_trap // split\n    "missing" => true\n')
+            (root / "binding.sq").write_text('io // split\n  let // split\n    test_split = func (): Bool => false\n')
+            (root / "constant.sq").write_text('io const test_bound = func (): Bool => false\n')
+            (root / "trap.sq").write_text('io const trap_bound = func (): Bool => true\n')
+            (root / "helper.sq").write_text('// test "example" => false\nimport * as x from "./missing"\n')
+            args = ["test", root, "--jobs", "4", "--json"]
+            report = json.loads(cli(*args, status=1))
+            self.assertEqual((report["testsPassed"], report["testsFailed"]), (1, 5))
+            for label in ("ordinary", "missing", "test_split", "test_bound", "trap_bound"):
+                self.assertTrue(any(f" :: {label}:" in failure for failure in report["failures"]))
+            (root / "invalid.sq").write_text('test   "unterminated\n')
+            report = json.loads(cli(*args, "--filter", "invalid.sq", status=1))
+            self.assertIn("invalid.sq: compile failed", report["failures"][0])
+
     def test_suite_options_and_reuse(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
             root = Path(tmp)
