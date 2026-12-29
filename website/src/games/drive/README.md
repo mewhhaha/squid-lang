@@ -1440,6 +1440,14 @@ pillars, screens, bumper returns and lamps. Both of the Trueno’s lamp
 pockets follow the four planes in [recess.sq](recess.sq). Even the short
 hinged assemblies have room to fold below the bonnet.
 
+The screen pillars meet the roof along four short strips at each corner.
+Each body has a different slope at the front and back of the roof.
+[sideglass.sq](sideglass.sq) combines these estimated slopes with the
+section through the corner. The roof and pillar use the same surface
+normal there, so reflections cross the joint continuously at either
+level of detail. The 601 uses its own rolled edge around the rear glass.
+It follows the extractor pillar before turning under the gutter.
+
 The small car keeps two bucket seats, cage, harness, helmet, steering
 wheel and the driver's arms. They use the close model's joints, so the
 hands follow the rim and the driver can look into the next turn. Each

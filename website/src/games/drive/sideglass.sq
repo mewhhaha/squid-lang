@@ -281,6 +281,35 @@ pub func rim (id: U32) -> (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
   if id == fleet.trueno: return liftback.rim way front i
   return if id == fleet.peugeot then peugeot_rim way front i else escort_rim way front i
 
+// The last four strips over each screen continue onto the roof.
+// Both meshes evaluate this tangent at their common stations, even
+// at mirror detail. 'run' is the sideways flare, 'fall' the vertical
+// drop per metre of longitudinal travel at the top of each pillar.
+pub func highlight (id: U32) -> (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  let before = rim id way front (max 1 i - 1)
+  let after = rim id way front (min 4 (i+1))
+  let sign = if front then 1.0 else -1.0
+  let (run,fall) = if id == fleet.golf then (0.12, if front then 0.48 else 0.40)
+    else if id == fleet.bmw then (0.05, if front then 0.42 else 0.40)
+    else if id == fleet.trueno then (0.03, if front then 0.54 else 0.38)
+    else if id == fleet.peugeot then (0.04, if front then 0.80 else 0.70)
+    else (0.05, if front then 0.70 else 0.26)
+  let along = vec (way*run) (0.0-fall) sign
+  return ((along.cross (after-before))*(way*sign)).normalized
+
+// On the E30 and early Golf the steel turns back under the drip rail.
+// This crease runs out at the Golf hatch.
+pub func lip_normal (id: U32) -> (way: F32): Vec3 =>
+  if id == fleet.golf: return golf_window.hem way
+  return vec way (if id == fleet.bmw then -0.46 else 0.27) 0.0
+
+pub func finish (id: U32) -> (way: F32) -> (front: Bool) -> (k: F32) -> (index: U32) -> (normal: Vec3): Vec3 =>
+  if k <= 0.79: return normal
+  if index > 4 and id != fleet.bmw and (not front or id != fleet.golf): return normal
+  let f = smoothstep 0.79 1.0 k
+  let end = if index > 4 then (lip_normal id way).normalized else highlight id way front index
+  return normal.normalized*(1.0-f) + end*f
+
 // The 601 saloon tapers quickly behind the quarter glass. Its
 // pressed pillar and the outlet share a common mounting plane.
 pub const taper: F32 = 0.36

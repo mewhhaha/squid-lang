@@ -1179,12 +1179,26 @@ function checkPillars(points, indices, car, front, distant) {
 // The aluminium strip goes around the windscreen, along the doors
 // and stops at both C pillars. Only the detailed model has sleeves.
 function checkChannels(points, indices, distant) {
-  const { traits } = meshNormals(points);
+  const { traits, position } = meshNormals(points);
+  // Below the fold under the drip rail the backlight surround and
+  // the top of the extractor post meet in one pressed surface.
+  const roll = new Map(),
+    post = new Map();
   let front = 0;
   const ends = new Set(),
     sleeves = new Set();
   for (const index of indices) {
     const i = index * 8;
+    if (
+      ((traits[i + 7] >>> 16) & 255) === 3 &&
+      points[i + 1] > 1.25 &&
+      points[i + 1] < 1.3 &&
+      points[i + 2] < -0.92 &&
+      Math.abs(points[i]) > 0.53
+    ) {
+      if (points[i + 5] === 2) roll.set(position(i), traits[i + 3]);
+      if (points[i + 5] === 0) post.set(position(i), traits[i + 3]);
+    }
     if (points[i + 1] < 1.31) continue;
     const x = points[i],
       z = points[i + 2],
@@ -1204,6 +1218,9 @@ function checkChannels(points, indices, distant) {
       sleeves.add(Math.sign(x));
     }
   }
+  const joint = [...roll.keys()].filter((p) => post.has(p));
+  assert.equal(joint.length, distant ? 2 : 4);
+  for (const p of joint) assert.equal(roll.get(p), post.get(p), "601 pillar reflection " + p);
   assert(front > 0.53 && front < 0.55, "601 front channel");
   assert.equal(ends.size, 2);
   assert.equal(sleeves.size, distant ? 0 : 2);
@@ -1631,6 +1648,7 @@ function checkWings(points, indices, car) {
 function checkRoofPressing(points, indices, car, distant) {
   const { traits, position, checkFacing } = meshNormals(points);
   const surface = new Map(),
+    posts = new Map(),
     boundary = new Set(),
     surrounds = new Set();
   const rails = [new Map(), new Map()];
@@ -1641,13 +1659,20 @@ function checkRoofPressing(points, indices, car, distant) {
       const rail = rails[Number(points[i] > 0)];
       rail.set(points[i + 4], points[i + 1]);
     }
-    if (
-      ((traits[i + 7] >>> 16) & 255) === 3 &&
-      points[i] === points[i + 4] &&
-      points[i + 2] === points[i + 5]
-    )
-      surface.set(i, position(i));
+    if (((traits[i + 7] >>> 16) & 255) !== 3) continue;
+    if (points[i] === points[i + 4] && points[i + 2] === points[i + 5]) surface.set(i, position(i));
+    if (points[i + 4] === 1 && points[i + 5] === 0 && points[i + 1] > 1.26)
+      posts.set(position(i), traits[i + 3]);
   }
+  // Light should cross all four pillar joints without a jump. Compare
+  // the packed normals at matching points on both levels of detail.
+  let shared = 0;
+  for (const [i, spot] of surface) {
+    if (!posts.has(spot)) continue;
+    assert.equal(traits[i + 3], posts.get(spot), "pillar reflection " + car + " " + spot);
+    shared++;
+  }
+  assert.equal(shared, 4 * (distant ? 3 : 5));
   if (car === 3)
     for (const rail of rails) {
       const line = Array.from(rail).toSorted(([a], [b]) => a - b);
@@ -1739,30 +1764,13 @@ function checkGolfGutters(points, indices, distant) {
   const channel = (i) =>
     traits[i + 6] === 0xff191614 && points[i + 1] > 0.88 && Math.abs(points[i]) > 0.52;
   const lines = [new Map(), new Map()];
-  const posts = new Map(),
-    roof = new Map();
   for (let i = 0; i < points.length; i += 8) {
-    if (((traits[i + 7] >>> 16) & 255) === 3 && points[i + 1] > 1.31) {
-      if (points[i + 4] === 1 && points[i + 5] === 0) posts.set(position(i), traits[i + 3]);
-      if (points[i] === points[i + 4] && points[i + 2] === points[i + 5])
-        roof.set(position(i), traits[i + 3]);
-    }
     if (!channel(i) || points[i + 5] !== (distant ? -12 : -6)) continue;
     const curve = lines[Number(points[i] > 0)];
     const spot = position(i);
     const count = curve.get(spot)?.count ?? 0;
     curve.set(spot, { i, count: count + 1 });
   }
-  // Light must cross the junctions between both pillars and the
-  // roof without a jump, even on the abbreviated mirror mesh.
-  let shared = 0;
-  for (const [spot, normal] of posts) {
-    if (roof.has(spot)) {
-      assert.equal(normal, roof.get(spot), "Golf pillar reflection " + spot);
-      shared++;
-    }
-  }
-  assert.equal(shared, 4 * (distant ? 3 : 5));
   for (const curve of lines) {
     const samples = [...curve.values()];
     assert.equal(samples.length, distant ? 13 : 49);

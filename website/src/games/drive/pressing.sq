@@ -7,7 +7,7 @@ import * as fleet from "./fleet"
 import * as golf_window from "./golf_window"
 import * as escort_roof from "./escort_roof"
 import { header_edge } from "./glazing"
-import { rim } from "./sideglass"
+import { rim, highlight, lip_normal } from "./sideglass"
 import { Shape, corner, stuff, triangle, weave } from "./shape"
 
 const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
@@ -84,7 +84,7 @@ func return_edge (out: own Shape) -> (id: U32) -> (top: #[Vec3]) -> (way: F32) -
   let last = top.length-1
   // The GTI and E30 lips roll back under the gutter. The inside
   // return faces down, even where the exterior crown faces up.
-  let n = if id == fleet.golf then golf_window.hem way else vec way (if id == fleet.bmw then -0.46 else 0.27) 0.0
+  let n = lip_normal id way
   for p in top:
     let roll = if id == fleet.bmw or id == fleet.golf then vec way 0.10 0.0 else if id != fleet.escort then vec way 0.73 0.0 else n
     out := corner self p roll p.z 0.0 paint
@@ -153,9 +153,9 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
         else:
           if id != fleet.escort and (j == 0 or j+1 == width):
             normal := self.normalized + vec (if j == 0 then -1.0 else 1.0) 0.0 0.0
-          if id == fleet.golf and (i == 0 or i == steps):
+          if i == 0 or i == steps:
             let inset = min j (width-1-j) * (if simple then 2 else 1)
-            if inset <= 4: normal := golf_window.turn (if p.x < 0.0 then -1.0 else 1.0) (i == steps) (4-inset)
+            if inset <= 4: normal := highlight id (if p.x < 0.0 then -1.0 else 1.0) (i == steps) (4-inset)
           out := corner self p normal p.x p.z paint
     out := weave self start (steps+1) width (not inner)
   for way in #[-1.0,1.0]:

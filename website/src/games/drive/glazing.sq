@@ -461,11 +461,7 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
     let roll = (func (side: F32) -> (run: F32): Vec3 =>
       return a + (x*w + drop)*side - z*(run*w))
     let lip = v + x*0.003 + z*0.011
-    let finish = (func (index: U32) -> (normal: Vec3): Vec3 =>
-      if id != fleet.golf or k <= 0.79 or (not front and index > 4): return normal
-      let f = smoothstep 0.79 1.0 k
-      let end = if index > 4 then (golf_window.hem way).normalized else golf_window.turn way front index
-      return normal.normalized*(1.0-f) + end*f)
+    let finish = sideglass.finish id way front k
     out := corner self a (finish 0 s.face) k 0.0 skin
     if not simple: out := corner self (tip 1 (roll 0.397 0.048)) (finish 1 (s.face+n*0.18)) k 0.0 skin
     out := corner self (tip 2 (roll 0.710 0.217)) (finish 2 (s.face+n*0.73)) k 0.0 skin
@@ -481,6 +477,15 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
   if id == fleet.golf and front: out := golf_window.gutter self way ridge true simple
   if simple: return shape.weave out first 7 4 (way*sign < 0.0)
   return shape.bands out first (rows+1) #[7,2] (way*sign < 0.0)
+
+// The return on the 601 rear window turns towards the side as it
+// passes the extractor. Match the pressed face over that curve, then
+// keep the short fold beneath the rain channel.
+func pillar_roll (way: F32) -> (p: Vec3) -> (normal: Vec3): Vec3 =>
+  let blend = smoothstep 1.153 1.250 p.y * (1.0 - smoothstep 1.292 1.320 p.y)
+  if blend <= 0.0: return normal
+  let outward = vec way 0.23 (-0.20)
+  return normal.normalized*(1.0-blend) + outward.normalized*blend
 
 // Both corners of the 601 roll continuously into the pillars. The
 // front meets a narrow door post, the back carries the extractor.
@@ -518,6 +523,7 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
       edge := v + z*0.010 - x*0.0036
     let face = ((m-a).cross (high-low))*(way*sign)
     let roll = (face.normalized+n).normalized
+    if not front: face := pillar_roll way a face
     out := corner self a face k 0.0 skin
     if not simple:
       out := corner self (a*0.49 + m*0.42 + b*0.09) (face.normalized*0.7+roll*0.3) k 0.0 skin
@@ -567,6 +573,7 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
     let flat = ((turn-toe).cross along).normalized
     let roll = ((end-turn).cross along).normalized
     let middle = flat+roll
+    if s.wrap and (i == 0 or i == cols): roll := pillar_roll (if end.x < 0.0 then -1.0 else 1.0) end roll
     if s.peugeot and j == 0:
       let (_,a) = tailgate toe flat 1.0 0.0
       let (bend,b) = tailgate turn middle 1.0 (-0.002)

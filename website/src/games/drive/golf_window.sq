@@ -28,17 +28,6 @@ pub func rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
   let (x,y,z) = if front then nose else tail
   return vec (x*way) y z
 
-// The screen pillars and the roof share four short strips of steel
-// at each top corner. Use the same tangent across these strips, even
-// when the mirror omits the intermediate samples.
-pub func turn (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
-  let before = rim way front (max 1 i - 1)
-  let after = rim way front (min 4 (i+1))
-  let sign = if front then 1.0 else -1.0
-  let fall = if front then 0.48 else 0.40
-  let along = vec (way*0.12) (0.0-fall) sign
-  return ((along.cross (after-before))*(way*sign)).normalized
-
 // Between the gutter and the rear window the underside of the
 // pressing faces slightly downward. The rubber starts at its lip.
 pub func hem (way: F32): Vec3 => vec way (-0.46) 0.0

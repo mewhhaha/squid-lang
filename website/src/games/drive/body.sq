@@ -187,22 +187,23 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
       let join = sideglass.rim id way (sign > 0.0) j
       if i == 8: return join
       if j == 5: return v+x*0.003+z*0.008+vertical*0.002
-      if j == 0: return join + x*0.002 - vertical*0.012 - z*0.004
+      if j == 0: return join + x*0.002 - vertical*0.012 + z*0.004
       if j == 2: return join + x*0.002 - vertical*0.006 + z*0.010
       return join + x*0.002 - vertical*0.006 + z*0.006)
     let lip = at 0 (axis - x*0.014 + face*0.009)
+    let finish = sideglass.finish id way (sign > 0.0) k
     if i >= start: inner := self.push lip
     if simple:
-      out := corner self lip normal k 0.0 metal
-      out := corner self (at 2 (axis + x*0.002 + face*0.024)) (normal+n*0.15) k 0.0 metal
-      out := corner self (at 4 (axis + x*0.025 - z*0.006)) (n+normal*0.17) k 0.0 metal
+      out := corner self lip (finish 0 normal) k 0.0 metal
+      out := corner self (at 2 (axis + x*0.002 + face*0.024)) (finish 2 (normal+n*0.15)) k 0.0 metal
+      out := corner self (at 4 (axis + x*0.025 - z*0.006)) (finish 4 (n+normal*0.17)) k 0.0 metal
       out := corner self v n k 0.0 metal
       continue
-    out := corner self lip normal k 0.0 metal
-    out := corner self (at 1 (axis - x * 0.009 + face * 0.022)) normal k 0.0 metal
-    out := corner self (at 2 (axis + x * 0.002 + face * 0.024)) (normal + n * 0.15) k 0.0 metal
-    out := corner self (at 3 (axis + x * 0.018 + face * 0.017)) (normal + n) k 0.0 metal
-    out := corner self (at 4 (axis + x * 0.025 - z * 0.006)) (n + normal * 0.17) k 0.0 metal
+    out := corner self lip (finish 0 normal) k 0.0 metal
+    out := corner self (at 1 (axis - x * 0.009 + face * 0.022)) (finish 1 normal) k 0.0 metal
+    out := corner self (at 2 (axis + x * 0.002 + face * 0.024)) (finish 2 (normal + n * 0.15)) k 0.0 metal
+    out := corner self (at 3 (axis + x * 0.018 + face * 0.017)) (finish 3 (normal + n)) k 0.0 metal
+    out := corner self (at 4 (axis + x * 0.025 - z * 0.006)) (finish 4 (n + normal * 0.17)) k 0.0 metal
     out := corner self (at 5 (v + x * 0.002 + z * 0.010)) n k 0.0 metal
     out := corner self v n k 0.0 metal
     out := corner self v (n - z) k 0.0 seal
