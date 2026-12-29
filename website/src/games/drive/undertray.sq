@@ -42,6 +42,11 @@ pub func guard (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let axle = fleet.axle_mid car + car.wheelbase*0.5
   let width = coach.tunnel car-0.033
   let nose = min (car.length*0.5-axle-0.15) 0.457
+  // Fit the guard to the 601's static 155 mm ground clearance.
+  // Only the reinforcing beads reach down to the height of the rails.
+  let saloon = car.id == fleet.trabant
+  let channel = saloon and not simple
+  let raise_by = if saloon then 0.019 else 0.0
   let start = out.count
   let profile = #[
     (-0.339,0.192,0.748,-1.27), (-0.282,0.156,0.850,-0.39),
@@ -53,24 +58,33 @@ pub func guard (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   for (z,h,w,slope) in profile:
     for (r,fold,gradient) in #[
       (-1.0,0.085,-5.7), (-0.967,0.037,-1.28), (-0.923,0.022,-0.46),
-      (-0.804,0.008,-0.19),(-0.541,0.002,-0.042),(0.0,0.0,0.0),
+      (-0.804,0.008,-0.19),(-0.541,0.002,-0.042),(-0.15,0.0,-0.012),
+      (0.0,0.0,0.0),(0.15,0.0,0.012),
       (0.541,0.002,0.042),(0.804,0.008,0.19),(0.923,0.022,0.46),
       (0.967,0.037,1.28),(1.0,0.085,5.7),
     ]:
       let curve = 0.035*r*r*smoothstep 0.105 nose z
-      let p = vec (r*width*w) (h+fold) (axle+z-curve)
-      out := corner self p (vec gradient (-1.0) slope) r z plate
-  out := shape.weave self start profile.length 11 false
+      if not channel and abs r == 0.15: continue
+      // Hold the centre flat under the 35 mm pipe. Only the ends
+      // of the trailing edge turn up towards the mounting rails.
+      let drop = if channel and z < 0.0 then max 0.0 (h+raise_by-0.160) else 0.0
+      let low = abs r <= 0.15 and drop > 0.0
+      let depth = if low then 0.160 else h+raise_by+fold
+      let tilt = if low then 0.0 else slope
+      let p = vec (r*width*w) depth (axle+z-curve)
+      let round = if saloon and abs r <= 0.541 then r*drop*5.2 else 0.0
+      out := corner self p (vec (gradient+round) (-1.0) tilt) r z plate
+  out := shape.weave self start profile.length (if channel then 13 else 11) false
   if simple: return out
   for side in #[-1.0,1.0]:
     // Two shallow reinforcing ribs and the washers on four fasteners.
     let x = width*side
-    let a = vec (x*0.32) 0.148 (axle-0.223)
-    let b = vec (x*0.32) 0.145 (axle+0.098)
-    let c = vec (x*0.32) 0.155 (axle+0.187)
+    let a = vec (x*0.32) (0.148+raise_by) (axle-0.223)
+    let b = vec (x*0.32) (0.145+raise_by) (axle+0.098)
+    let c = vec (x*0.32) (0.155+raise_by) (axle+0.187)
     out := shape.beading self a b 0.008 0.009 8 strap
     out := shape.beading self b c 0.009 0.003 8 strap
-    for p in #[vec (x*0.615) 0.153 (axle-0.219), vec (x*0.682) 0.151 (axle+0.121)]:
+    for p in #[vec (x*0.615) (0.153+raise_by) (axle-0.219), vec (x*0.682) (0.151+raise_by) (axle+0.121)]:
       let seat = p-y*0.006
       let top = seat-y*0.005
       out := rod self p seat 0.018 0.016 12 strap

@@ -9,6 +9,12 @@ pub const peugeot: U32 = 4
 pub const trabant: U32 = 5
 pub const count: U32 = 6
 
+// Sine and cosine of the outlet angle to the left of the rearward
+// axis. The 601's pipe points out under the wing, ahead of the blade.
+// The silencer, rolled rim and exhaust pulses use this same angle.
+@[inline] pub func outlet_angle (id: U32): (F32,F32) =>
+  return if id == trabant then (0.57357644,0.81915204) else (0.0,1.0)
+
 // Tooth counts, driven then driving. A zero pair is a direct coupling.
 // Use the same pairs for the wheel solver and for the sound of each
 // mesh. The reverse idler changes direction but cancels in the ratio.

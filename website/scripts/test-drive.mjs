@@ -1588,7 +1588,7 @@ function checkSaloonWings(points, indices) {
         }
       }
       assert(mount > (front ? 0.3 : 0.35), "601 mudflap has no attachment");
-      assert(Math.abs(crown - (front ? 0.677 : 0.617)) < 0.008, "601 arch height");
+      assert(Math.abs(crown - (front ? 0.682 : 0.619)) < 0.002, "601 arch height");
       assert(width > maxReach && width < 0.756, "601 arch width");
     }
   }
@@ -1849,10 +1849,13 @@ function checkWingSpans(points, indices, car) {
     const i = index * 8;
     const kind = (traits[i + 7] >>> 16) & 255;
     const colour = traits[i + 6] & 0xffffff;
-    if (kind !== 3 && !(kind === 0 && colour === 0x1e1c1c) && !(kind === 39 && colour === 0xc4c4bf))
-      continue;
     const offset = points[i + 2] - axleOffsets[car];
     const distance = Math.abs(Math.abs(offset) - wheelbases[car] / 2);
+    // On the 601 the polished edging shares a shader with the bumper
+    // caps. Select it by its position on the arch so the colour and
+    // roughness of the metal can change independently of the width.
+    const archTrim = car === 5 && kind === 39 && points[i + 1] < 0.73 && distance < 0.39;
+    if (kind !== 3 && !(kind === 0 && colour === 0x1e1c1c) && !archTrim) continue;
     if (distance > 0.475 || points[i + 1] > 0.9) continue;
     const side = points[i] < 0 ? 1 : 0;
     const x = Math.abs(points[i]) * 1000;
@@ -1962,6 +1965,88 @@ function checkEscortPressings(points, indices, distant) {
   }
 }
 
+// The handbook quotes 155 mm under the saloon. Check the rigid floor
+// and its fittings at the design ride height, excluding the flexible
+// flaps, tow loop and independently posed cockpit pieces.
+function checkSaloonFloor(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const channel = [],
+    pipe = [],
+    guard = [];
+  let lowest = Infinity;
+  // Rotate a vertical section into the depth axis of sampleFace.
+  const at = (index) => [points[8 * index], points[8 * index + 2], -points[8 * index + 1]];
+  for (let k = 0; k < indices.length; k += 3) {
+    const off = indices[k] * 8;
+    const tag = (packed[off + 7] >>> 16) & 255;
+    if (tag !== 0 && tag !== 3) continue;
+    const a = at(indices[k]),
+      b = at(indices[k + 1]),
+      c = at(indices[k + 2]);
+    const low = -Math.max(a[2], b[2], c[2]);
+    lowest = Math.min(lowest, low);
+    if (
+      distant ||
+      low > 0.224 ||
+      Math.min(a[0], b[0], c[0]) > 0.02 ||
+      Math.max(a[0], b[0], c[0]) < -0.02
+    )
+      continue;
+    const paint = packed[off + 6] & 0xffffff;
+    const faces =
+      paint === 0x545e64 ? guard : paint === 0x767677 || paint === 0x969e9f ? pipe : channel;
+    faces.push([tag, a, b, c]);
+  }
+  assert(Math.abs(lowest - 0.155) < 0.0001, "601 static ground clearance");
+  if (distant) return;
+
+  // Include both clamps and the point where the pipe rises over the
+  // guard. A clear underside alone would miss a pipe buried in the floor.
+  for (const z of [-0.814, -0.41, 0, 0.627, 0.735, 0.809, 0.859, 0.902, 0.94]) {
+    const x = -0.00215;
+    const bottom = -sampleFace(pipe, 1, x, z)[1];
+    const top = sampleFace(pipe, -1, x, z)[1];
+    const ceiling = -sampleFace(channel, 1, x, z)[1];
+    assert(top - bottom > 0.034 && top - bottom < 0.043, "601 centre pipe section");
+    assert(ceiling - top > 0.003 && ceiling - top < 0.012, "601 exhaust tunnel");
+    if (z > 0.846) {
+      const shield = -sampleFace(guard, 1, x, z)[1];
+      assert(bottom - shield > 0.003 && bottom - shield < 0.009, "601 exhaust above guard");
+    }
+  }
+}
+
+// The 601 exhaust ends under the left wing. Measure a cross-section
+// through the actual mouth, including the bore on the detailed car.
+// A pipe running straight back would be hidden from the front quarter.
+function checkSaloonExhaust(points, indices, distant) {
+  const angle = (35 * Math.PI) / 180;
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  const lip = new Set(),
+    bore = new Set(),
+    root = new Set();
+  for (const index of indices) {
+    const i = index * 8;
+    const x = points[i] - 0.71,
+      y = points[i + 1] - 0.236,
+      z = points[i + 2] + 1.481;
+    const depth = c * z - s * x;
+    if (depth < -0.001 || depth > 0.153 || Math.abs(y) > 0.018) continue;
+    const u = c * x + s * z;
+    const radius = Math.hypot(u, y);
+    const rim = Math.abs(radius - 0.0175) < 0.00005;
+    const sector = Math.round(Math.atan2(y, u) * 100);
+    // The full model rolls the outer edge into the bore over 2 mm.
+    if (rim && Math.abs(depth - (distant ? 0 : 0.002)) < 0.00005) lip.add(sector);
+    if (Math.abs(depth) < 0.00005 && Math.abs(radius - 0.0155) < 0.00005) bore.add(sector);
+    if (rim && Math.abs(depth - 0.152) < 0.00005) root.add(sector);
+  }
+  const sides = distant ? 7 : 18;
+  assert(lip.size >= sides && root.size >= sides, "601 angled 35 mm pipe");
+  if (!distant) assert(bore.size >= sides, "601 open tailpipe");
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
   checkBumperFaces(points, indices, car);
   checkWingSpans(points, indices, car);
@@ -1985,6 +2070,8 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkSaloonGrille(points, indices, distant);
     checkSaloonLenses(points, indices, distant);
     checkSaloonWings(points, indices);
+    checkSaloonExhaust(points, indices, distant);
+    checkSaloonFloor(points, indices, distant);
     checkChannels(points, indices, distant);
     if (!distant) {
       checkOutlets(points, indices);

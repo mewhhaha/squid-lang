@@ -90,7 +90,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     1 => if sign > 0.0 then 0.477 else 0.481
     2 => if sign > 0.0 then 0.456 else 0.506
     4 => if sign > 0.0 then 0.486 else 0.485
-    5 => if sign > 0.0 then 0.383 else 0.373
+    5 => if sign > 0.0 then 0.383 else 0.369
     3 => 0.452
     _ => if sign > 0.0 then 0.443 else 0.388
   let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
@@ -114,8 +114,10 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
       turn: 0.141, sweep: 0.016, corner: 0.107 }
   if tips:
     // The rear blade bows away from the lamps at its black end caps.
-    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-inset, nose: end, height,
-      turn: min gap 0.213, sweep: if sign < 0.0 then 0.047 else 0.024, corner: 0.081 }
+    let reach = if sign < 0.0 then 0.202 else 0.213
+    let edge = if sign < 0.0 then 0.016 else inset
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-edge, nose: end, height,
+      turn: min gap reach, sweep: if sign < 0.0 then 0.055 else 0.024, corner: 0.081 }
   let until = if car.id == fleet.peugeot then gap + 0.026 else if car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, lean: if car.id == fleet.peugeot then 0.555 else 0.0, flare: 0.0, half: half - inset, nose: end, height, turn: until,

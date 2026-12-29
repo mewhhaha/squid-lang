@@ -752,9 +752,8 @@ func mess (state: own State) -> (dt: F32): State =>
         state.wake := wake.grind self car i dt
       let count = body.pipes car.chassis
       for n in 0..count:
-        let tip = body.outlet car.chassis n
-        let end = tip.z + dents.tail_shift car.damage car.chassis tip.x
-        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * end
+        let tip = dents.outlet car.damage car.chassis (body.outlet car.chassis n)
+        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * tip.z
         state.wake := wake.exhaust self car place t.ahead t.left n count dt
       for n in 0u32..4u32:
         let tyre = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d

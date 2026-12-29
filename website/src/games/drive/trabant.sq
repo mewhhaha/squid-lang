@@ -477,18 +477,45 @@ pub func handle (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
 pub const pipe_radius: F32 = 0.0175
 
 pub func silencer (out: own Shape) -> (tip: Vec3) -> (simple: Bool): Shape =>
-  let can = tip + vec (-0.134) 0.0 0.262
+  let (s,c) = fleet.outlet_angle fleet.trabant
+  let along = vec (0.0-s) 0.0 c
+  let across = vec c 0.0 s
+  let can = tip - across*0.134 + along*0.224
   let plate = stuff 0x777676 0.48 0.73 shape.plain 0.72
   if simple:
-    return shape.oriented out can left front 0.172 0.096 0.052 0.040 0.0 2 plate
+    // In the mirrors keep the clipped corners of the case, but
+    // make each of its two pressed halves a single flat lid.
+    let first = out.count
+    let edge = #[
+      (0.171,0.058),(0.134,0.095),(-0.134,0.095),(-0.171,0.058),
+      (-0.171,-0.058),(-0.134,-0.095),(0.134,-0.095),(0.171,-0.058),
+    ]
+    let h = up*0.052
+    let at = (func (i: U32): Vec3 =>
+      let (x,z) = edge[min 7 i]
+      return can + across*x + along*z)
+    for i in 0..edge.length:
+      let pos = at i
+      out := corner self (pos-h) (up*(-1.0)) 0.0 0.0 plate
+      out := corner self (pos+h) up 0.0 0.0 plate
+    let p = at 7
+    for i in 0..edge.length:
+      let q = at i
+      out := shape.quad self (p-h) (p+h) (q+h) (q-h) plate
+      p := q
+      if i >= 2:
+        let b = first + i*2
+        out := shape.triangle self first (b-2) b
+        out := shape.triangle self (first+1) (b+1) (b-1)
+    return out
   let seam = stuff 0x9f9e96 0.43 0.72 shape.plain 0.87
-  out := shape.oriented self can left front 0.177 0.101 0.004 0.041 0.0 5 seam
+  out := shape.oriented self can across along 0.177 0.101 0.004 0.041 0.0 5 seam
   for side in #[-1.0,1.0]:
     let y = up * side
-    out := shape.oriented self (can + y*0.026) left front 0.171 0.095 0.026 0.037 0.0 5 plate
+    out := shape.oriented self (can + y*0.026) across along 0.171 0.095 0.026 0.037 0.0 5 plate
     for pad in #[-0.092,0.0,0.092]:
-      out := shape.oriented self (can + y*0.052 + left*pad) left front 0.034 0.057 0.002 0.011 0.0 3 plate
-    let x = left * side
+      out := shape.oriented self (can + y*0.052 + across*pad) across along 0.034 0.057 0.002 0.011 0.0 3 plate
+    let x = across * side
     let tab = can + x*0.176
     out := block self tab 0.016 0.003 0.019 plate
     out := block self (tab + x*0.014 + up*0.019) 0.002 0.022 0.019 plate
@@ -496,18 +523,30 @@ pub func silencer (out: own Shape) -> (tip: Vec3) -> (simple: Bool): Shape =>
     out := rod self (mount-x*0.012) (mount+x*0.008) 0.007 0.007 6 zinc
     out := rod self (mount+x*0.008) (mount+x*0.009) 0.007 0.0 6 zinc
     out := block self (mount - x*0.004 + up*0.057) 0.005 0.066 0.014 seal
-  let neck = can + vec (-0.132) 0.0 0.085
-  let bend = neck + front * 0.075
-  let turn = bend + vec (-0.014) (-0.002) 0.053
-  let joint = turn + vec (-0.142) (-0.042) 0.249
-  let end = joint + vec (-0.008) (-0.016) 0.092
+  // A strap just inboard of the mouth runs up to the boot floor.
+  let band = tip + along*0.089
+  out := rod self (band-along*0.007) (band+along*0.007) 0.0195 0.0195 12 seam
+  out := block self (band+up*0.027) 0.004 0.010 0.007 plate
+  out := block self (band+up*0.072) 0.006 0.037 0.008 seal
+  let neck = can - across*0.132 + along*0.085
+  let bend = neck + along*0.075
+  let turn = bend + vec (-0.049) (-0.024) 0.054
+  let joint = turn + vec (-0.191) (-0.033) 0.188
+  let end = joint + vec (-0.034) (-0.003) 0.090
   let r = pipe_radius
   for (a,b) in #[(neck,bend),(bend,turn),(turn,joint),(joint,end)]:
     out := beading self a b r r 10 plate
-  let pipe = vec end.x 0.150 1.128
-  out := rod self end pipe r r 10 plate
-  for z in #[end.z+0.062,0.627]:
-    let clip = vec end.x 0.150 z
-    out := rod self (clip-front*0.011) (clip+front*0.011) 0.021 0.021 10 seam
+  // A 21 mm clamp clears the road by 155 mm. Lift the pipe
+  // slightly as it passes above the trailing edge of the shield.
+  let middle = vec end.x end.y 0.676
+  let rise = vec end.x 0.1825 0.803
+  let inlet = vec end.x 0.1825 1.052
+  out := rod self end middle r r 12 plate
+  for (a,b) in #[(middle,rise),(rise,inlet),(inlet,vec end.x 0.227 1.126)]:
+    out := beading self a b r r 12 plate
+  // Both hanger tabs land on the underside of the raised floor.
+  for z in #[-0.814,0.627]:
+    let clip = vec end.x end.y z
+    out := rod self (clip-front*0.011) (clip+front*0.011) 0.021 0.021 12 seam
     out := block self (clip+vec 0.020 0.015 0.0) 0.004 0.018 0.009 seam
   return out

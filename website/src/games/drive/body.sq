@@ -567,11 +567,12 @@ func back_up (out: own Shape) -> (car: Chassis) -> (detail: Bool): Shape =>
 pub func pipes (car: Chassis): U32 => if car.id == fleet.bmw then 2 else 1
 
 pub func outlet (car: Chassis) -> (n: U32): Vec3 =>
+  if car.id == fleet.trabant: return vec 0.710 0.236 (-1.481)
   if car.id == fleet.golf: return vec 0.470 0.279 (car.length * (-0.5) - 0.014)
   let pair = if car.id == fleet.bmw then (if n == 0 then -0.037 else 0.037) else 0.0
-  let side = fleet.panel_width car * 0.5 - (if car.id == fleet.trabant then 0.342 else if car.id == fleet.bmw then 0.245 else 0.294)
-  let reach = if car.id == fleet.trabant then 0.018 else if car.id == fleet.bmw then 0.006 else if car.id == fleet.peugeot then 0.011 else if car.id == fleet.escort then 0.010 else 0.052
-  return vec (side + pair) (if car.id == fleet.trabant then 0.208 else if car.id == fleet.escort then 0.281 else if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else 0.237) (car.length * (-0.5) - reach)
+  let side = fleet.panel_width car * 0.5 - (if car.id == fleet.bmw then 0.245 else 0.294)
+  let reach = if car.id == fleet.bmw then 0.006 else if car.id == fleet.peugeot then 0.011 else if car.id == fleet.escort then 0.010 else 0.052
+  return vec (side + pair) (if car.id == fleet.escort then 0.281 else if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else 0.237) (car.length * (-0.5) - reach)
 
 func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * (-0.5)
@@ -592,24 +593,27 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   else:
     out := trueno.rear self end false
   let radius = if car.id == fleet.trabant then trabant.pipe_radius else if car.id == fleet.trueno then 0.038 else 0.028
+  let (sine,cosine) = fleet.outlet_angle car.id
+  let axis = vec (0.0-sine) 0.0 cosine
+  let across = vec cosine 0.0 sine
   for n in 0..pipes car:
     let pipe = outlet car n
     let bore = radius - (if car.id == fleet.trabant then 0.002 else 0.003)
-    let neck = if car.id == fleet.trabant then 0.192 else 0.29
-    out := rod self (pipe + vec 0.0 0.0 neck) (pipe + vec 0.0 0.0 0.002) radius radius 18 steel
-    out := rod self (pipe + vec 0.0 0.0 0.002) pipe radius bore 18 steel
+    let neck = if car.id == fleet.trabant then 0.152 else 0.29
+    out := rod self (pipe + axis * neck) (pipe + axis * 0.002) radius radius 18 steel
+    out := rod self (pipe + axis * 0.002) pipe radius bore 18 steel
     let inside = out.count
     for ring in 0u32..19u32:
       let (s,c) = sin_cos (U32.to_f32 ring * 0.34906585)
-      let inward = vec c s 0.0
+      let inward = across*c + vertical*s
       let wall = pipe - inward * bore
       out := corner self wall inward 0.0 0.0 gun
-      out := corner self (wall + vec 0.0 0.0 0.023) inward 0.0 0.0 dark
+      out := corner self (wall + axis * 0.023) inward 0.0 0.0 dark
     out := weave self inside 19 2 false
     // Close the recess with a triangle fan. A strip with a repeated
     // centre would put a zero-area triangle in every sector.
     let cap = out.count
-    out := corner self (pipe + vec 0.0 0.0 0.037) (vec 0.0 0.0 (-1.0)) 0.0 0.0 dark
+    out := corner self (pipe + axis * 0.037) (axis * (-1.0)) 0.0 0.0 dark
     for ring in 0u32..18u32:
       let a = inside+ring*2+1
       out := shape.triangle self a cap (a+2)
@@ -755,15 +759,27 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     // continuous box at this height used to cut through the footwells.
     // The central floor rises into the front shield and the rear
     // cradle, between the mounting points on the two rails.
-    out := shape.rounded self (vec 0.0 0.195 mid) (belly-0.007) 0.021 (axle+0.053) 0.020 dark
+    if car.id == fleet.trabant:
+      // The centre pipe and its two clamps run in a shallow tunnel
+      // between the floor pressings. The tunnel ends at the engine.
+      let inside = 0.048
+      let outside = belly-0.007
+      for sign in #[-1.0,1.0]:
+        let side = vec ((outside+inside)*0.5*sign) 0.195 mid
+        out := shape.rounded self side ((outside-inside)*0.5) 0.021 (axle+0.053) 0.018 dark
+      let back = mid-axle-0.053
+      let edge = mid+0.775
+      out := block self (vec 0.0 0.211 ((back+edge)*0.5)) 0.068 0.007 ((edge-back)*0.5) dark
+    else:
+      out := shape.rounded self (vec 0.0 0.195 mid) (belly-0.007) 0.021 (axle+0.053) 0.020 dark
     let front = if car.id == fleet.trabant then 0.775 else max 0.872 reach
     for side in #[-1.0,1.0]:
       let edge = if side < 0.0 then reach - mid else front + mid
       let length = (end - inset - edge)*0.5
       // A 601 carries its petrol under the bonnet. Leave the space
-      // below the rear floor for the transverse silencer.
+      // below the rear floor for the angled silencer.
       let clear = side < 0.0 and car.id == fleet.trabant
-      let rise = if clear then 0.031 else 0.0
+      let rise = if clear then 0.046 else 0.0
       let centre = vec 0.0 (0.365+rise) (side*(edge+length))
       out := shape.rounded self centre (belly-0.002) (0.153-rise) length 0.073 dark
       if side < 0.0 and not clear:
@@ -776,8 +792,9 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     out := undertray.floor self car reach
   out := block self (vec 0.0 0.227 mid) (half - 0.108) 0.020 reach pan
   out := undertray.guard self car simple
+  let rail = if car.id == fleet.trabant then 0.178 else 0.172
   for way in #[-1.0,1.0]:
-    let middle = vec (way * (belly - 0.048)) 0.172 0.0
+    let middle = vec (way * (belly - 0.048)) rail 0.0
     let length = min (end - inset - 0.068) (axle+0.133)
     if simple:
       out := block self middle 0.043 0.023 length pan
@@ -825,8 +842,11 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     let pipe = outlet car n
     if simple:
       let bore = if car.id == fleet.trabant then trabant.pipe_radius else if car.id == fleet.trueno then 0.038 else 0.028
-      out := rod self pipe (pipe + vec 0.0 0.0 0.23) bore bore 7 steel
-      out := rod self pipe (pipe + vec 0.0 0.0 0.001) bore 0.0 7 dark
+      let (s,c) = fleet.outlet_angle car.id
+      let axis = vec (0.0-s) 0.0 c
+      let neck = if car.id == fleet.trabant then 0.152 else 0.23
+      out := rod self pipe (pipe + axis*neck) bore bore 7 steel
+      out := rod self pipe (pipe + axis*0.001) bore 0.0 7 dark
   if not simple and car.id != fleet.trabant:
     let over = vec (tip.x - 0.21) 0.205 (mid - axle)
     let bend = vec (tip.x - 0.21) 0.163 (mid + 0.35 - axle)

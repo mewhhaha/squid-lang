@@ -546,6 +546,16 @@ func check_dents (): Unit ! { test.Test } =>
     use test.near "right exhaust" 0.00001 other.tail.right (dents.tail_shift other car (0.0-x))
     use test.near "middle of rear cross-member" 0.00001 ((other.tail.left+other.tail.right)*0.5) (dents.tail_shift other car 0.0)
     use test.eq "straight exhaust" 0.0 (dents.tail_shift bent car x)
+    let mouth = body.outlet car 0
+    let corner_hit = dents.impact dents.fresh car x mouth.y mouth.z 0.6 (-0.8) 36.0
+    let moved = dents.outlet corner_hit car mouth
+    let stroke = dents.tail_shift corner_hit car moved.x
+    if id == fleet.trabant:
+      use test.holds "outlet carried in by the rear wing" (moved.x < mouth.x and moved.x > mouth.x-0.009)
+      use test.near "601 pipe ahead of bumper" 0.0001 (stroke*0.6253063) (moved.z-mouth.z)
+    else:
+      use test.eq "outlet clear of wing" mouth.x moved.x
+      use test.near "pipe travels with the beam" 0.0001 stroke (moved.z-mouth.z)
     let fresh = dents.describe #[] dents.fresh car
     let shape = dents.describe #[] bent car
     use test.eq "undamaged row" 32u32 fresh.length
@@ -1120,6 +1130,11 @@ func check_exhaust (): Unit ! { test.Test } =>
         if at + 10 < first.length:
           use test.holds "rearward jet" (first[at+2] <= tip.z and first[at+10] < 0.0)
           use test.eq "two-stroke burns oil" (id == fleet.trabant) (first[at+4] == 7.0)
+          if id == fleet.trabant:
+            use test.holds "601 exhaust clears the side" (first[at] >= tip.x and first[at+8] > 0.40)
+            use test.near "angled pipe" 0.191 0.0 (first[at+8] + first[at+10]*0.70020754)
+          else:
+            use test.holds "straight exhaust pulses" (abs first[at+8] <= 0.191)
       for _ in 0u32..40u32:
         gas := spray.advance self road 0.05
       use test.eq "gas dissipates" 0u32 gas.particles.length

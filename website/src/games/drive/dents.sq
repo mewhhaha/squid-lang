@@ -1,6 +1,7 @@
 // Permanent set in the two bumper mounts and three painted panels
 // per side. The collision solver always sees the original rigid hull.
 import * as fleet from "./fleet"
+import { Vec3 } from "std/vector"
 
 pub type End is data = $End { left: F32, right: F32 }
 pub type Panel is data = $Panel { y: F32, z: F32, depth: F32 }
@@ -83,7 +84,33 @@ pub func describe (out: own #[F32]) -> (d: Damage) -> (car: fleet.Chassis): #[F3
       out := self.extend #[panel.y, panel.z, fleet.axle_mid car, panel.depth]
   return out
 
-// The exhaust tips sit below the sill, behind the bumper. At those
-// points the shell follows the full stroke of the cross-member.
+// Longitudinal stroke of the rear cross-member between its mounts.
 pub func tail_shift (d: Damage) -> (car: fleet.Chassis) -> (x: F32): F32 =>
   return lerp d.tail.right d.tail.left (0.5 + x / car.width)
+
+// Keep the smoke on the rim while the rear suspension and wing move.
+// Most pipes extend past the beam. The 601 exits under the left wing,
+// where solid.vert still blends the beam stroke into the tyre opening.
+pub func outlet (d: Damage) -> (car: fleet.Chassis) -> (tip: own Vec3): Vec3 =>
+  if not d.bent: return tip
+  if car.id != fleet.trabant:
+    tip.z := self + tail_shift d car tip.x
+    return tip
+  let axle = car.wheelbase*0.5 - fleet.axle_mid car
+  let along = 0.0-tip.z
+  let half = car.length*0.5
+  let start = axle + car.radius + 0.080
+  let panel = d.left.rear
+  if panel.depth > 0.0:
+    // Only the rear corner reaches this point. It is below the
+    // wheel centre and already on the flat part of the wing.
+    let y = (tip.y-panel.y)*3.28
+    let z = (tip.z-panel.z)/(0.42+4.0*panel.depth)
+    let wall = max 0.0 (1.0-y*y-z*z)
+    let rib = max 0.0 (1.0-y*y*16.81)
+    let sill = smoothstep 0.155 0.280 tip.y
+    let fold = panel.depth*wall*wall*(0.82+0.18*rib*rib)
+    tip.x := self - fold*sill
+  let transfer = smoothstep start (half-0.067) along
+  tip.z := self + transfer * tail_shift d car tip.x
+  return tip

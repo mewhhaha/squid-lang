@@ -867,10 +867,11 @@ The shape of each wing is an estimate from the photos. The front opening
 follows the round housing while the rear wing curves over the tyre. Its
 shallower crown and steeper ends also appear on the
 [1989 saloon in profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg).
-The bright strips reach about 677 and 617 mm above the ground at the
-front and rear. Their folded edges turn back towards the tread, and the
-mudflaps attach behind them. The test checks the actual triangles for at least
-3 mm of clearance around the moving wheel. It uses a sphere containing
+The bright strips on the 1986 car reach about 682 and 619 mm above
+the ground at the front and rear. Both levels of detail keep their
+folded edges, which turn back towards the tread above the mudflaps.
+The test checks the actual triangles for at least 3 mm of clearance
+around the moving wheel. It uses a sphere containing
 the tread through any steering angle, and also checks the outside limit
 of the rear sidewall at maximum camber. The flange above each screen
 curves up by 37 mm at the centre, following the domed roof. The lower
@@ -912,11 +913,29 @@ Following the slope of each lamp brings the centre of its brake lens
 71 mm lower, 14 mm forward and 7 mm inward from the running lamp.
 
 The [rear silencer](https://www.trabantwelt.de/Nachschalldaempfer-Trabant-601-TW1-Originalausfuehrung/10020)
-has a transverse case made from two pressed halves and a 35 mm outlet.
-The seam, pipe bends, clamps and position under the boot are estimated
-from the [assembly](https://www.trabantwelt.de/Abgasanlage-Sparset-TW1-Originalausfuehrung-Trabant-601/20533)
-and the exhaust drawing in _Reparaturhandbuch Trabant 601_, 12th
-edition, section 4.7. The 601 carries its fuel under the bonnet.
+has two pressed halves and a 35 mm outlet. The seam, pipe bends and
+clamps follow the [assembly](https://www.trabantwelt.de/Abgasanlage-Sparset-TW1-Originalausfuehrung-Trabant-601/20533)
+and the drawing in _Reparaturhandbuch Trabant 601_, 12th edition,
+section 4.7. The 601 carries its fuel under the bonnet.
+
+The [1986 601 S](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG)
+shows the tailpipe just behind the left rear tyre. Two more views of
+one 1989 car, [in profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg)
+and [from the front left](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_III.jpg),
+help place it under the wing. The model puts the mouth 710 mm left
+of centre, 236 mm above the road and 274 mm forward of the bumper,
+angled 35° left of straight back. These are estimates from photos.
+The smoke follows that axis and moves with the outlet under a blow
+to the wing or the rear bumper.
+
+The [155 mm ground clearance](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66)
+applies to rigid parts at the design ride height. The rails, pressed
+ribs under the guard and two clamps reach this height. The flexible
+mudflaps and tow strap hang lower. The intermediate pipe rises inside
+a channel as it reaches the engine. A vertical section through the
+model leaves about 4 mm between the tube and the floor and 5 mm
+between the tube and the guard. The channel and guard are estimates
+for the rally conversion.
 
 [glazing.sq](glazing.sq) builds a curved windscreen and rear window
 for each body. A tapered grid rounds into four corners with a radius
