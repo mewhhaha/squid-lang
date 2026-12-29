@@ -2686,12 +2686,31 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
         # A failed proof cannot advance the revision or patch its bytes.
         with self.session() as server:
             first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
             rejected = server.build(sources=unsafe)
             self.assertFalse(rejected.success)
             self.assertEqual(rejected.diagnostics[0]["code"], "index_proof_required")
             self.assertEqual(rejected.revision, first.revision)
             edit = server.build(sources={self.entry: scaled})
+            self.assertTrue(edit.success, edit.diagnostics)
             self.assertEqual(edit.stats["relocatedOperands"], 1)
+            with self.session() as cold:
+                self.assertEqual(edit.wasm, cold.build(sources={self.entry: scaled}).wasm)
+            self.wasm.write_bytes(edit.wasm)
+            bits, = struct.unpack("<I", struct.pack("<f", 4 * 0.057))
+            self.assertEqual(cli("run", self.wasm, "scale", "7"), str(bits))
+            self.assertTrue(edit.stats["analysis"]["proofsRestored"])
+            self.assertEqual(first.stats["analysis"]["proofSites"], 1)
+            self.assertEqual(edit.stats["analysis"]["proofSites"], 1)
+            # Changing both the multiplier and the mask needs a new proof,
+            # even if the same site is still provably safe.
+            mixed = {self.entry: source.replace("i & 3", "i & 1")}
+            checked = server.build(sources=mixed)
+            self.assertTrue(checked.success, checked.diagnostics)
+            self.assertEqual(checked.stats["analysis"]["inputs"], "literals")
+            self.assertFalse(checked.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(checked.wasm, cold.build(sources=mixed).wasm)
             self.assertEqual(server.build().wasm, first.wasm)
         # Runtime checks permit the new source, but the access needs a
         # guard, even though all edited literals still have the same width.
@@ -2705,6 +2724,80 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
             with self.session(runtime_index_checks=True) as cold:
                 self.assertEqual(edit.wasm, cold.build(sources=unsafe).wasm)
             self.assertEqual(server.build().wasm, first.wasm)
+
+    def check_strict_literal_dependency(self, server, path, valid, invalid, code):
+        first = server.build()
+        self.assertTrue(first.success, first.diagnostics)
+        checked = server.build(sources={path: valid})
+        self.assertTrue(checked.success, checked.diagnostics)
+        self.assertEqual(checked.stats["analysis"]["inputs"], "literals")
+        self.assertFalse(checked.stats["analysis"]["proofsRestored"])
+        rejected = server.build(sources={path: invalid})
+        self.assertFalse(rejected.success)
+        self.assertEqual(rejected.revision, checked.revision)
+        self.assertEqual(rejected.diagnostics[0]["code"], code)
+        with self.session() as cold:
+            self.assertEqual(rejected.diagnostics, cold.build(sources={path: invalid}).diagnostics)
+        recovered = server.build()
+        self.assertTrue(recovered.success, recovered.diagnostics)
+        self.assertFalse(recovered.stats["analysis"]["proofsRestored"])
+        self.assertEqual(recovered.wasm, first.wasm)
+
+    def test_strict_f32_sentinel_edits(self):
+        # All literals have the same rounded F32 range. An out-of-bounds
+        # index must still select a value that fails the comparison.
+        cases = [
+            ("i < xs.length then 0.9 else 0.6", "value > 0.7", "0.6", "0.8"),
+            ("i >= xs.length then 0.6 else 0.9", "0.7 < value", "0.7", "0.55"),
+        ]
+        for choice, comparison, old, bad in cases:
+            with self.subTest(comparison=comparison):
+                source = f"""io run (i: U32): U32 =>
+  let xs = #[1u32, 2, 3]
+  let value = if {choice}
+  if {comparison}:
+    return xs[i]
+  return 0
+"""
+                self.entry.write_text(source)
+                with self.session() as server:
+                    self.check_strict_literal_dependency(server, self.entry, source.replace(old, "0.65"),
+                                                         source.replace(old, bad), "index_proof_required")
+
+    def test_strict_f32_imported_constant_edits(self):
+        scalar = self.tmp / "scalar.sq"
+        source = "pub const OFFSET: F32 = 4.5\n"
+        scalar.write_text(source)
+        # The proof reads a literal in the defining module. The caller's
+        # source and the constant's public type stay unchanged.
+        cases = {
+            "index_proof_required": """io run (i: U32): U32 =>
+  let xs = #[1u32, 2, 3, 4, 5]
+  return xs[F32.to_u32 OFFSET] + i
+""",
+            "array_bounds": """@[invariant(abs x <= 4.9)]
+type Sample is data = $Sample { x: F32 }
+io run (i: U32): U32 =>
+  let value = $Sample { x: OFFSET }
+  return F32.to_bits value.x + i
+""",
+        }
+        for code, body in cases.items():
+            with self.subTest(code=code):
+                caller = ('import { OFFSET } from "./scalar"\n' + body +
+                          'io scale (i: U32): F32 => U32.to_f32 i * 0.058\n')
+                self.entry.write_text(caller)
+                with self.session() as server:
+                    self.check_strict_literal_dependency(server, scalar, source.replace("4.5", "4.6"),
+                                                         source.replace("4.5", "5.5"), code)
+                    # The dependency belongs to scalar.sq. An unrelated
+                    # literal in the caller can still reuse the proof.
+                    edits = {self.entry: caller.replace("0.058", "0.057")}
+                    edit = server.build(sources=edits)
+                    self.assertTrue(edit.success, edit.diagnostics)
+                    with self.session() as cold:
+                        self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
+                    self.assertTrue(edit.stats["analysis"]["proofsRestored"])
 
     def test_f32_relocation_in_a_process_step(self):
         source = """func start (n: U32): U32 => n

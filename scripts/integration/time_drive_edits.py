@@ -24,7 +24,11 @@ def main():
     parser.add_argument("--frontend-workers", type=int, default=1)
     parser.add_argument("--cycles", type=int, default=3)
     parser.add_argument("--runtime-index-checks", action="store_true")
+    parser.add_argument("--require-restored", action="store_true",
+                        help="fail if an edit or undo re-runs strict index proofs")
     args = parser.parse_args()
+    if args.require_restored and args.runtime_index_checks:
+        parser.error("--require-restored measures strict proofs")
     if args.cycles < 1:
         parser.error("--cycles must be positive")
 
@@ -38,6 +42,8 @@ def main():
                    prelude=ROOT / "std/prelude.sq", frontend_workers=args.frontend_workers,
                    runtime_index_checks=args.runtime_index_checks, profile_backend=True)
     references = {}
+    validation = []
+    restored = []
 
     def record(session, step, sources):
         start = time.perf_counter_ns()
@@ -54,9 +60,16 @@ def main():
                              cachedModules=stats["cachedModules"], freshModules=stats["freshModules"],
                              backendUs=stats["phaseProfile"]["phases"]["backend"]["us"],
                              validationUs=analysis["validationUs"], inputs=analysis["inputs"],
+                             proofSites=analysis["proofSites"], proofsRestored=analysis["proofsRestored"],
+                             summaryBytes=analysis["summaryBytes"],
                              relocatedOperands=stats.get("relocatedOperands"), sha256=digest)), flush=True)
-        if step in ("edit", "undo") and analysis["inputs"] != "literals":
-            raise RuntimeError("The frontend did not supply a retained literal edit")
+        if step in ("edit", "undo"):
+            if analysis["inputs"] != "literals":
+                raise RuntimeError("The frontend did not supply a retained literal edit")
+            validation.append(analysis["validationUs"])
+            restored.append(analysis["proofsRestored"])
+            if args.require_restored and not restored[-1]:
+                raise RuntimeError(f"{step} did not restore strict proofs")
         return elapsed
 
     edits, undos = [], []
@@ -69,7 +82,8 @@ def main():
         record(fresh, "fresh-edit", changed)
     if references[False] == references[True]:
         raise RuntimeError("The grille edit must change the generated module")
-    print(json_text(dict(cycles=args.cycles, medianEditMs=median(edits), medianUndoMs=median(undos))))
+    print(json_text(dict(cycles=args.cycles, medianEditMs=median(edits), medianUndoMs=median(undos),
+                         medianValidationUs=median(validation), restoredBuilds=sum(restored))))
 
 
 if __name__ == "__main__":

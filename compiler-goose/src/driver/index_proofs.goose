@@ -2029,7 +2029,7 @@ fn bodyIsBoolNot(defining: const Module&, binding: u32) -> bool {
         }
         let tb = defining.node(tb_id);
         let eb = defining.node(eb_id);
-        if tb.tag == core::Tag.constant && tb.a == 0 && eb.tag == core::Tag.constant && eb.a == 1 { return true; }
+        if tb.tag == core::Tag.constant && literalWord(defining, tb) == 0 && eb.tag == core::Tag.constant && literalWord(defining, eb) == 1 { return true; }
     }
     return false;
 }
@@ -2560,13 +2560,13 @@ fn sentinelImpliedBranch(units: const Module[:], m: const Module&, definitions: 
     let e_src = origin(m, definitions, unwrapSingleExpr(m, expr_n.c));
     if e_src != 0 && m.node(e_src).tag == core::Tag.constant {
         let en = m.node(e_src);
-        let res, ok = evalScalarConstCmp(m, ty, cmp_op, en.a, en.b, k_n.a, k_n.b);
+        let res, ok = evalScalarConstCmp(m, ty, cmp_op, literalWord(m, en), en.b, literalWord(m, k_n), k_n.b);
         if ok && res != truth { return expr_n.a, true; }
     }
     let t_src = origin(m, definitions, unwrapSingleExpr(m, expr_n.b));
     if t_src != 0 && m.node(t_src).tag == core::Tag.constant {
         let tn = m.node(t_src);
-        let res, ok = evalScalarConstCmp(m, ty, cmp_op, tn.a, tn.b, k_n.a, k_n.b);
+        let res, ok = evalScalarConstCmp(m, ty, cmp_op, literalWord(m, tn), tn.b, literalWord(m, k_n), k_n.b);
         if ok && res != truth { return expr_n.a, false; }
     }
     return 0, false;
@@ -11507,7 +11507,7 @@ recursive fn constantF32Bits(units: const Module[:], m: const Module&, definitio
     let src = origin(m, definitions, id);
     if src == 0 || m.typeOf(src) != ty { return 0, false; }
     let n = m.node(src);
-    if n.tag == core::Tag.constant { return n.a, true; }
+    if n.tag == core::Tag.constant { return literalWord(m, n), true; }
     if ty == types::u32_type { return sameConstU32InUnits(units, m, definitions, src); }
     if n.tag == core::Tag.reference {
         let target = referenceTarget(units, m, m.reference(src));
@@ -11979,9 +11979,29 @@ fn describeRequirement(units: const Module[:], failure: Failure, origin_path: co
     else { message.append(". Check the length before calling."); }
 }
 
-fn check(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
+// Strict proofs can follow a constant into a different unit. Record the
+// defining unit, even on a failed inference or a speculative path. Every
+// read of a constant payload that can be F32 must go through literalWord.
+// The project server checks the other Core fields and all non-F32 words.
+var strict_inputs: u32[>..<] = [];
+var recording_inputs = false;
+let reads_f32: u32 = 1;
+let skipped_unit: u32 = 2;
+
+inline fn literalWord(m: const Module&, n: core::Node) -> u32 {
+    if recording_inputs && n.ty == types::f32_type { strict_inputs[m.unit - 1] |= reads_f32; }
+    return n.a;
+}
+
+fn check(units: const Module[:], skip: const bool[:], track: bool = false) -> Failure, err::Error {
     squid_direct_proven::reset();
+    if track {
+        strict_inputs.clear();
+        for _, i in units { strict_inputs.push(if skip.len != 0 && skip[i] { skipped_unit } else { 0 }); }
+    }
+    recording_inputs = track;
     let failure, error = checkProject(units, skip);
+    recording_inputs = false;
     // Marks from the first pass are conditional until all callers pass.
     if failure.node != 0 || error != err::Error.none { squid_direct_proven::reset(); }
     return failure, error;
