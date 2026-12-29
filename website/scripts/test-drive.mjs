@@ -778,9 +778,20 @@ function checkRubber(rim, x, y, id, side) {
   assert(inside, side + " rubber misses the glass on " + id);
 }
 
-// Millimetres normal to the spindle line, positive to the right.
-const frontElbow = (id) => (id === 5 ? 42 : id === 1 ? 60 : id === 0 ? 49 : id === 3 ? 74 : 0);
-const wiperMount = (id, arm) => (id === 3 && !arm ? 0.162 : 0);
+// Positions on the glass in mm, passenger spindle first. Offsets
+// point across the strip and mounting angles are relative to the motor.
+const linkages = [
+  { pins: [-79, 23, 447, 41], elbow: 49, angle: 0 },
+  { pins: [-84, 32, 437, 35], elbow: 60, angle: 0 },
+  { pins: [-52, 0, 548, 28], elbow: 56, angle: 0.056 },
+  { pins: [-49, 8, 531, 42], elbow: 74, angle: 0.162 },
+  { pins: [-50, 22, 385, 38], elbow: 0, angle: 0 },
+  { pins: [-154, 40, 288, 40], elbow: 42, angle: 0 },
+];
+const fromSpindle = new Map(linkages.map(({ pins }, id) => [pins[0], id]));
+assert.equal(fromSpindle.size, linkages.length);
+const frontElbow = (id) => linkages[id].elbow;
+const wiperMount = (id, arm) => (arm ? 0 : linkages[id].angle);
 
 function checkFrontWipers(id, pins, centre, swing) {
   const rim = windscreenRims.get(id);
@@ -2035,6 +2046,35 @@ function checkSideGlass(car, points, indices) {
         "liftback side lights",
       );
       assert(lower - upper > 0.14 && lower - upper < 0.17, "roof must narrow above the doors");
+    }
+  }
+  if (car === 2) {
+    // The early Type 19 has a fixed quarter light at each front corner.
+    // Compare its width halfway up the glass with the height of the
+    // tilted pane. The outline includes the bow beside the A pillar.
+    for (const panes of lights) {
+      const vent = [...panes].toSorted((a, b) => points[b + 2] - points[a + 2])[0];
+      const edges = [];
+      for (let k = 0; k < indices.length; k += 3)
+        if (8 * indices[k] === vent) edges.push([8 * indices[k + 1], 8 * indices[k + 2]]);
+      const ys = edges.map(([b]) => points[b + 1]);
+      const xs = edges.map(([b]) => points[b]);
+      const base = Math.min(...ys);
+      const rise = Math.max(...ys) - base;
+      const length = Math.hypot(rise, Math.max(...xs) - Math.min(...xs));
+      assert(Math.abs(base - 0.921) < 0.005 && Math.abs(length - 0.362) < 0.009, "Golf vent");
+      const mid = base + rise / 2;
+      const cuts = [];
+      for (const [b, c] of edges) {
+        const y = points[b + 1],
+          h = points[c + 1];
+        if (y < mid === h < mid) continue;
+        cuts.push(points[b + 2] + ((mid - y) * (points[c + 2] - points[b + 2])) / (h - y));
+      }
+      assert.equal(cuts.length, 2);
+      const width = Math.abs(cuts[0] - cuts[1]);
+      assert(Math.abs(width / length - 0.47) < 0.015, "Golf quarter light taper");
+      assert(Math.abs(Math.min(...cuts) - 0.272) < 0.007, "Golf division bar");
     }
   }
   checkHatchWiper(car, points, hatch);
@@ -3969,16 +4009,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             // linkage by the left spindle, then undo the elbow to
             // check both the radius and angle in blade coordinates.
             const spindleX = condition[FRONT_WIPERS];
-            const linkage =
-              spindleX === -154
-                ? 5
-                : spindleX === -84
-                  ? 1
-                  : spindleX === -79
-                    ? 0
-                    : spindleX === -49
-                      ? 3
-                      : 2;
+            const linkage = fromSpindle.get(spindleX);
+            assert.notEqual(linkage, undefined, "unknown wiper spindle");
             const elbow = frontElbow(linkage);
             const along = Math.sqrt(r * r - elbow * elbow);
             assert(
@@ -4300,28 +4332,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     const mount = FRONT_WIPERS + 6 * car;
     const [farX, farY, nearX, nearY, centre, swing] = condition.subarray(mount, mount + 6);
-    const pins =
-      id === 5
-        ? [-154, 40, 288, 40]
-        : id === 1
-          ? [-84, 32, 437, 35]
-          : id === 0
-            ? [-79, 23, 447, 41]
-            : id === 3
-              ? [-49, 8, 531, 42]
-              : [-50, 22, 385, 38];
+    const { pins } = linkages[id];
     assert(farX === pins[0] && farY === pins[1] && nearX === pins[2] && nearY === pins[3]);
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.462, -1.552, -1.43, -1.33][id]) < 0.00001);
-    assert(
-      Math.abs(
-        centre +
-          swing -
-          (id === 5 ? 0.378 : id === 1 ? 0.052 : id === 0 ? 0.084 : id === 3 ? -0.145 : 0.258),
-      ) < 0.00001,
-    );
+    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.548, -1.552, -1.43, -1.33][id]) < 0.00001);
+    assert(Math.abs(centre + swing - [0.084, 0.052, -0.204, -0.145, 0.258, 0.378][id]) < 0.00001);
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     const waist = [0.882, 0.893, 0.912, 0.948, 0.847, 0.905][id];
@@ -4352,6 +4369,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       if (id === 5) assert(Math.abs(length - 300) < 0.001);
+      if (id === 2) assert(Math.abs(length - 450) < 0.001);
       if (id === 0) assert(Math.abs(length - (arm ? 450 : 425)) < 0.001);
       if (id === 3) assert(Math.abs(length - (arm ? 400 : 375)) < 0.001);
       const top =

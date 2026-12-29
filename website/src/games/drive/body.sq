@@ -231,7 +231,9 @@ pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
 // The steel support splits the spring load across four claw clips.
 // Each clip pinches the thin backing strip, leaving a gap beneath
 // the yokes. Only the rubber lip at z = 0 touches the glass.
-func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32) -> (offset: F32) -> (bright: Bool): Shape =>
+func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32) -> (offset: F32) -> (id: U32): Shape =>
+  let bright = id == fleet.escort
+  let foil = if bright then 0.078 else if id == fleet.golf and slot != 0.5 then 0.106 else 0.0
   let rail = if bright then stuff 0xa2a5a8 0.26 0.81 shape.wiper slot else stuff 0x383c41 0.30 0.42 shape.wiper slot
   let edge = stuff 0x11151a 0.61 0.0 shape.wiper slot
   let bolt = stuff 0x8e8984 0.27 0.79 shape.wiper slot
@@ -247,10 +249,13 @@ func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32) -> (offs
   out := rod self (n * 0.024) (n * 0.029) 0.013 0.008 12 rail
   out := rod self (n * 0.029) (n * 0.033) 0.007 0.007 6 bolt
   out := rod self (n * 0.033) (n * 0.034) 0.007 0.0 6 bolt
-  let start = n * (if bright then 0.026 else 0.021)
+  // A taller spindle clears the upturned scuttle of the early
+  // Golf. Only the two front arms use this raised hinge.
+  let raised = id == fleet.golf and slot != 0.5
+  let start = n * (if raised then 0.029 else if bright then 0.026 else 0.021)
   // The elbow raises the contact edge above the lower seal. The
   // hinge bends the other way for a mirrored arm or hatch.
-  let hinge = if not bent then vec 0.004 0.074 0.031 else if offset < 0.0 then vec (-0.037) 0.063 0.032 else vec 0.027 0.066 (if bright then 0.037 else 0.032)
+  let hinge = if not bent then vec 0.004 0.074 0.031 else if offset < 0.0 then vec (-0.037) 0.063 0.032 else vec 0.027 0.066 (if raised then 0.042 else if bright then 0.037 else 0.032)
   let elbow = if not bent then vec 0.016 (mid - 0.058) 0.035 else if offset < 0.0 then vec (offset-0.007) 0.200 0.044 else vec (offset+0.006) (mid-0.054) 0.039
   let end = vec offset mid 0.028
   let cross = if bent then (vec hinge.y (0.0-hinge.x) 0.0).normalized else axis
@@ -261,16 +266,17 @@ func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32) -> (offs
     let middle = hinge + run + cross * (side * 0.005)
     out := box self middle (cross * 0.001) run (n * 0.004) rail
   out := box self (hinge + run + n * 0.0025) (cross * 0.005) run (n * 0.0015) rail
-  if bright and slot == 1.0:
+  if foil > 0.0 and slot == 1.0:
     // The short anti-lift foil bolts to the driver's arm. Its
     // folded edge rises away from the screen, clear of the yoke.
     let along = run.normalized
     let across = (along.cross n).normalized
     let wing = (across*0.68 + (across.cross along)*0.733).normalized
-    let foot = elbow - along*0.084
-    out := shape.oriented self (foot + wing*0.014) wing along 0.014 0.078 0.0016 0.004 (-0.045) 4 rail
-    let lip = foot + wing*0.028
-    out := beading self (lip - along*0.076) (lip + along*0.076) 0.0015 0.0015 6 strip
+    let foot = elbow - along*(foil+0.006)
+    let depth = if id == fleet.golf then 0.021 else 0.014
+    out := shape.oriented self (foot + wing*depth) wing along depth foil 0.0016 0.004 (-0.045) 4 rail
+    let lip = foot + wing*(2.0*depth)
+    out := beading self (lip - along*(foil-0.002)) (lip + along*(foil-0.002)) 0.0015 0.0015 6 strip
     for side in #[-1.0,1.0]:
       let at = foot + along*(side*0.061)
       out := rod self (at+n*0.003) (at+n*0.007) 0.004 0.003 8 bolt
@@ -390,11 +396,11 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     // solid.vert reflects the RHD arm around its local axis to
     // preserve winding. Bend it in the opposite direction here.
     let bend = if car.id == fleet.trueno then -0.001 else 0.001
-    out := blade self (if right then 1.0 else 0.0) mid blade_half (rubber.offset*bend) (car.id == fleet.escort)
+    out := blade self (if right then 1.0 else 0.0) mid blade_half (rubber.offset*bend) car.id
   if rear_wiper car:
     let rubber = rain.rear_linkage car.id (rear_tip car)
     let rear = 0.0005 * (rubber.heel+rubber.tip)
-    out := blade self 0.5 rear (rear - 0.001*rubber.heel) (rubber.offset*0.001) false
+    out := blade self 0.5 rear (rear - 0.001*rubber.heel) (rubber.offset*0.001) car.id
     if car.id == fleet.peugeot:
       out := peugeot.jet self sill lintel
   return out

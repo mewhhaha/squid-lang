@@ -101,10 +101,11 @@ vec2 wiper_pin(vec4 spindles,float slot) {
   return 0.001*mix(spindles.xy,spindles.zw,slot);
 }
 
-// Mounting angle relative to the motor. The lower edge of the
-// Mk I screen rises away from the driver's side at park.
+// The passenger arms on the Escort and Golf park a few degrees
+// higher on the spindle. Match the rubber in rain.linkage.
 float mounting_angle(float number, float slot) {
-  return number == 18.0 && slot < 0.25 ? 0.162 : 0.0;
+  if (slot >= 0.25) return 0.0;
+  return number == 18.0 ? 0.162 : number == 9.0 ? 0.056 : 0.0;
 }
 
 // Rear blade in pane coordinates. The motor angles come from rain.sq.

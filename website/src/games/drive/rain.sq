@@ -32,6 +32,7 @@ pub func limits (id: U32): (F32,F32) =>
   if id == fleet.trabant: return (-0.476,0.854)
   if id == fleet.bmw: return (-0.725,0.777)
   if id == fleet.escort: return (-0.8485,0.7035)
+  if id == fleet.golf: return (-0.876,0.672)
   let park = if id == fleet.peugeot then -1.430 else -1.462
   let end = 0.258
   return ((end+park)*0.5,(end-park)*0.5)
@@ -58,6 +59,15 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
     // elbow lifts the lower edge over the broad seal at the scuttle.
     let tip = if right then 557.0 else 562.0
     return $wiper.Blade { angle: 0.0, heel: tip-510.0, tip, x: if right then 437.0 else -84.0, y: if right then 35.0 else 32.0, offset: 60.0 }
+  if glass.id == fleet.golf:
+    // The Type 19 has equal 18-inch blades and a 600 mm pitch.
+    // The passenger spindle sits at the foot of the scuttle. Its
+    // arm starts 3.2 degrees higher on the splines to clear the seal.
+    let tip = if right then 586.0 else 617.0
+    return $wiper.Blade {
+      x: if right then 548.0 else -52.0, y: if right then 28.0 else 0.0,
+      heel: tip - 450.0, tip, offset: 56.0, angle: if right then 0.0 else 0.056,
+    }
   if glass.id == fleet.escort:
     // The Mk I has a wide pitch and a cranked passenger arm.
     // The two strips park on different parts of the bowed scuttle.

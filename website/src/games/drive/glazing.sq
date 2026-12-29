@@ -25,7 +25,7 @@ type Cut is data = $Cut {
 func profile (id: U32) -> (front: Bool): Cut => case id of
   1 => if front then $Cut { radius: 0.077, border: 0.055, arch: 0.003, sink: 0.009, bead: 0.023 }
     else $Cut { radius: 0.053, border: 0.096, arch: 0.023, sink: 0.011, bead: 0.023 }
-  2 => if front then $Cut { radius: 0.053, border: 0.067, arch: 0.022, sink: 0.014, bead: 0.022 }
+  2 => if front then $Cut { radius: 0.033, border: 0.063, arch: 0.000, sink: -0.052, bead: 0.022 }
     else $Cut { radius: 0.042, border: 0.127, arch: 0.016, sink: -0.041, bead: 0.022 }
   3 => if front then $Cut { radius: 0.058, border: 0.037, arch: -0.019, sink: -0.075, bead: 0.020 }
     else $Cut { radius: 0.063, border: 0.052, arch: 0.019, sink: -0.008, bead: 0.022 }
@@ -171,6 +171,11 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
     x := self - t*(1.0-v)*(if lead then 0.002 else 0.018)
     low := self + (if lead then 0.097 else 0.057)
     top := self - (if lead then 0.006 else 0.029)
+  if s.id == fleet.golf and s.face.z > 0.0:
+    // The glass sits above a narrow scuttle. The ends lift where
+    // the lower seal turns towards the two thin screen pillars.
+    x := self - t*(1.0-v)*0.007
+    low := self + 0.057
   if s.golf:
     // The light sits in a wide painted return. Its lower edge lifts
     // towards the corners to offset the bow of the tilted backlight.

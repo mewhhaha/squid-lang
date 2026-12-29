@@ -1087,6 +1087,18 @@ rear glass, black surround and roof spoiler. The hatch angle, radii,
 badge positions and wiper geometry are estimates from these views.
 The number boards, cage and mud flaps belong to the game.
 
+The front quarter lights retain the early plain seals. Compare the
+[left clear assembly](https://www.heritagepartscentre.com/uk/191845241-front-door-quarter-light-with-plain-seal-clear-left.html)
+and the [right tinted assembly](https://www.heritagepartscentre.com/uk/191845242b-front-quarter-light-with-plain-seal-green-tinted-right.html).
+At half height the opening is about 47% as wide as the pane is tall.
+The leading edge bows beside the pillar. The division bar leans a
+little towards the nose. The
+[1983 three-door](https://commons.wikimedia.org/wiki/File:1983_Volkswagen_Golf_GTi_%2854039%29.jpg)
+and [1984 GTI](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_GTi.jpg)
+show how the low screen meets the door and the waist rises towards
+the rear. We estimated the pillar positions, glass outlines and seal
+widths from these views and the rear photographs above.
+
 [crew.sq](crew.sq) fits the exterior model's front cage legs to each
 windscreen. The tube centres sit 77 mm behind the plane of the posts
 measured along its normal. The lower bends on the 601 sit another
@@ -2229,8 +2241,16 @@ spindles turn through the same 81°. At reversal the spill from low on
 the passenger blade crosses the driver's return arc. Water farther up
 the blade stays beyond its tip.
 
-The Golf arms park at about 6° and the Peugeot pair at 8°.
-These are rally fitments. [rain.sq](rain.sq) supplies
+The Golf uses two [nominal 18-inch Valeo blades](https://www.heritagepartscentre.com/uk/191998003-valeo-18-inch-wiper-blade.html)
+with 450 mm strips. The driver's arm carries a spoiler. The driver
+and passenger blades park about 1° and 4.5° above horizontal. The
+600 mm spindle spacing, offsets and 77° throw are estimates using
+the parked pair in B2025NR00401 and the
+[1984 GTI](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_GTi_1.8.jpg),
+accounting for steering side. Only part of a spill near the passenger
+heel lies within reach of the other blade at the top stop.
+
+The Peugeot's rally blades park at about 8°. [rain.sq](rain.sq) supplies
 the pivots and sweep both to the simulation and to the shaders.
 The browser test projects the contact edges of both strips onto
 each pane at 201 angles. It checks that every section stays at least
