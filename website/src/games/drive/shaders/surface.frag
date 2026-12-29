@@ -527,19 +527,22 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         }
       }
       if (escort) {
-        float height = q.y + 0.006*q.z;
-        float trim = box(vec2(q.z,height),vec2(-0.02,0.560),vec2(1.748,0.104),0.032);
-        float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.017,0.005));
-        // The narrow border turns above the wheel and clears the rolled edge.
+        // The broad RS band rises over the rear wing. The key line
+        // stops at the rolled arches and resumes beyond each wheel.
+        float lift = 0.018*smoothstep(0.32,1.08,-q.z);
+        float drop = 0.023*smoothstep(1.47,1.89,q.z)
+                   + 0.030*smoothstep(1.19,1.85,-q.z);
+        float height = q.y - 0.010*q.z - lift + drop;
+        float trim = box(vec2(q.z,height),vec2(0.009,0.578),vec2(1.849,0.086),0.046);
+        float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.016,0.006));
         float offset = q.z - (q.z > 0.0 ? 1.389 : -1.011);
         float k = offset/0.3662;
         float cap = max(0.0,1.0-k*k);
         float lip = q.z > 0.0 ? 0.013*cap : (0.071-0.017*k)*cap*cap;
         float arch = length(vec2(offset,max(0.0,q.y-0.285+lip)));
-        // A narrow unpainted band and key line follow the actual cut-outs.
-        float archEdge = line(arch,0.408,0.0045);
-        float field = smoothstep(0.422,0.427,arch);
-        strip = mark * max(field,archEdge) * smoothstep(0.34,0.63,flank);
+        float cut = q.z > 0.0 ? 0.399 : 0.381;
+        float field = smoothstep(cut-0.002,cut+0.002,arch);
+        strip = mark * field * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {
         float belt = french ? 0.494-0.002*q.z : munich ? 0.516-0.006*q.z : 0.486+0.004*q.z;
@@ -558,12 +561,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (escort && q.z < -1.478 && q.y > 0.635) {
       // The boot opens across the rear face, then up both wings
       // and back across the scuttle just behind the ventilation slots.
-      float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.784),vec2(0.584,0.280),0.041);
       joint(edge,lid,0.0,0.0026);
-      joint(edge,q.y,0.705,0.003*step(q.z,-1.889)*step(side,0.583));
+      joint(edge,q.y,0.705,0.003*step(q.z,-1.847)*step(side,0.583));
       // The blue or charcoal stripe runs behind the separate cast letters.
-      if (q.z < -1.900) {
-        float field = box(vec2(q.x,q.y),vec2(0,0.751),vec2(0.644,0.033),0.024);
+      if (q.z < -1.858) {
+        float field = box(vec2(q.x,q.y),vec2(0,0.750-0.007*q.x*q.x),vec2(0.658,0.033),0.024);
         strip = max(1.0-smoothstep(-0.001,0.001,field),line(field,0.010,0.003));
       }
     }
@@ -593,20 +596,20 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
       joint(edge,side,shut,0.003);
     }
-    if (m.y > 0.40 || (escort && q.z > 1.909 && q.y > 0.709 && side < 0.433)) {
+    if (m.y > 0.40 || (escort && q.z > 1.863 && q.y > 0.709 && side < 0.433)) {
       if (panda) {
         float seam = 0.687 - 0.010 * smoothstep(0.97,1.839,q.z);
         joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.839));
         joint(edge,q.z,2.024-0.017*q.x*q.x,0.0025*step(side,0.386));
       } else if (escort) {
-        float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.92,q.z));
-        joint(edge,side,radius,0.0028*step(0.752,q.z)*step(q.z,1.927));
+        float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.874,q.z));
+        joint(edge,side,radius,0.0028*step(0.752,q.z)*step(q.z,1.881));
         if (q.z > 0.896) {
           // Unroll the leading face to carry the border down the return.
           float roll = 0.75 * max(0.0,0.782-q.y);
           vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x + roll);
-          float panel = box(pos,vec2(0.0,1.416),vec2(radius-0.043,0.624),0.067);
-          float insert = box(pos,vec2(0.0,1.350),vec2(radius-0.076,0.520),0.058);
+          float panel = box(pos,vec2(0.0,1.395),vec2(radius-0.034,0.597),0.067);
+          float insert = box(pos,vec2(0.0,1.345),vec2(radius-0.060,0.544),0.058);
           float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
         }
@@ -738,9 +741,9 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
   float coat_mud = mix(condition.z, condition.y, smoothstep(-0.15,0.15,q.x));
   float axle = trabi ? 1.01 : munich ? 1.285 : golf ? 1.2375 : french ? 1.210 : 1.2;
   float end = trabi ? 1.755 : munich ? 2.1625 : golf ? 1.9925 :
-              french ? 1.8525 : escort ? 1.989 : 2.1025;
+              french ? 1.8525 : escort ? 1.992 : 2.1025;
   float width = trabi ? 1.505 : munich ? 1.645 : golf ? 1.665 :
-                french || escort ? 1.572 : 1.625;
+                french ? 1.572 : escort ? 1.608 : 1.625;
   // Spray starts at each wheel, while the texture wraps at the
   // bumpers. Subtract the same axle midpoint as the body press.
   float station = q.z - (trabi ? 0.175 : munich ? 0.1185 : golf ? -0.051 :

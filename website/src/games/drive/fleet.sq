@@ -40,6 +40,12 @@ pub type Chassis is data = $Chassis {
   torque: F32, peak: F32, kw: F32, rated: F32, limit: F32,
 }
 
+// The RS2000's widest fittings stand proud of the steel wings.
+// Use the span across the rear axle to lay out the panels and cabin.
+// The full width still applies to vehicle contact and clipping runs.
+pub func panel_width (car: Chassis): F32 =>
+  return if car.id == escort then 1.572 else car.width
+
 // In the coachbuilder's frame z = 0 bisects the overall length.
 // Wheel centre lines can sit well ahead of it. Positive is forward.
 // Half the difference between rear and front overhang, see README.
@@ -80,11 +86,11 @@ pub func spec (id: U32): Chassis => case id of
     fourth: teeth 35.0 31.0, fifth: teeth 42.0 47.0,
     torque: 150.0, peak: 3500.0, kw: 82.0, rated: 5500.0, limit: 6400.0,
   }
-  // Escort Mk I RS2000, Pinto.
+  // Escort Mk I RS2000, Pinto. RAC form 5566, p. 5, in metric units.
   3 => $Chassis {
     id, cup: false, mass: 900.0, centre: 0.485, front: 0.54,
-    length: 3.978, width: 1.572, height: 1.391, wheelbase: 2.400,
-    track: 0.655, rear: 0.656, radius: 0.285, tyre: 0.165,
+    length: 3.984, width: 1.608, height: 1.391, wheelbase: 2.400,
+    track: 0.6465, rear: 0.6565, radius: 0.285, tyre: 0.165,
     spring: 27900.0, damper: 2460.0, drag: 0.445,
     front_drive: false, gears: 4, final: axle id, primary: teeth 34.0 18.0, reverse: teeth 31.0 16.0,
     first: teeth 29.0 15.0, second: teeth 25.0 24.0, third: teeth 21.0 29.0,

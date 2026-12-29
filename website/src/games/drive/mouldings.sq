@@ -81,7 +81,7 @@ type Bar is data = $Bar {
 
 func bend (car: Chassis) -> (sign: F32): Bar =>
   let end = car.length * 0.5
-  let half = car.width * 0.5
+  let half = fleet.panel_width car * 0.5
   let inset = if car.id == fleet.escort or car.id == fleet.trabant or car.id == fleet.peugeot then 0.008 else 0.021
   let coupe = car.id == fleet.trueno
   let tips = car.id == fleet.trabant
@@ -110,8 +110,8 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   if car.id == fleet.escort:
     // The full-width rear blade curls under each quarter panel then
     // terminates just behind the end of the broad vinyl stripe.
-    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end+0.042, height,
-      turn: 0.173, sweep: 0.016, corner: 0.107 }
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end, height,
+      turn: 0.141, sweep: 0.016, corner: 0.107 }
   if tips:
     // The rear blade bows away from the lamps at its black end caps.
     return $Bar { tips, lean: 0.0, flare: 0.0, half: half-inset, nose: end, height,

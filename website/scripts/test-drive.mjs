@@ -871,14 +871,14 @@ function lensFaces(points, indices, distant = false) {
   return (lamp, x, y) =>
     visibleFace(faces, lamp === 21 ? 1 : -1, x, y, distant ? undefined : lamp) === lamp;
 }
-const frontOverhangs = [0.835, 0.759, 0.806, 0.6, 0.68, 0.57];
-const rearOverhangs = [0.97, 0.996, 0.704, 0.978, 0.605, 0.92];
+const frontOverhangs = [0.835, 0.759, 0.806, 0.603, 0.68, 0.57];
+const rearOverhangs = [0.97, 0.996, 0.704, 0.981, 0.605, 0.92];
 const axleOffsets = rearOverhangs.map((rear, i) => (rear - frontOverhangs[i]) / 2);
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
 const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
-const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
-const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
+const lengths = [4.205, 4.325, 3.985, 3.984, 3.705, 3.51];
+const bodyWidths = [1.625, 1.645, 1.665, 1.608, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) =>
   heights[car] -
@@ -894,8 +894,8 @@ const glassTop = (car) =>
             ? 0.06
             : 0.042);
 
-const frontHubs = [0.6775, 0.7035, 0.7135, 0.655, 0.6965, 0.603];
-const rearHubs = [0.6725, 0.7075, 0.711, 0.656, 0.664, 0.6275];
+const frontHubs = [0.6775, 0.7035, 0.7135, 0.6465, 0.6965, 0.603];
+const rearHubs = [0.6725, 0.7075, 0.711, 0.6565, 0.664, 0.6275];
 // Verify the actual metal and trim against the swept tyre, including each chord
 // of the arch. A supporting plane that clears all three corners of a
 // triangle clears every point on it through the entire bump travel.
@@ -1356,7 +1356,7 @@ function checkSaloonBadges(points, indices) {
 
 // In the close view a lens may have extra layers of glass. Otherwise
 // resolve the nearest outward-facing surface in the chosen elevation.
-function visibleFace(faces, sign, x, y, only) {
+function sampleFace(faces, sign, x, y, only) {
   const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
   let first = -Infinity,
     visible = 0;
@@ -1368,7 +1368,7 @@ function visibleFace(faces, sign, x, y, only) {
     const area = u + v + w;
     if (Math.abs(area) <= 1e-10 || (Math.min(u, v, w) < -1e-7 && Math.max(u, v, w) > 1e-7))
       continue;
-    if (only !== undefined) return kind;
+    if (only !== undefined) return [kind];
     // A correctly placed bulb can still be buried under the grille.
     // Test which outward-facing surface wins the depth comparison.
     if (area * sign <= 0) continue;
@@ -1378,7 +1378,11 @@ function visibleFace(faces, sign, x, y, only) {
       visible = kind;
     }
   }
-  return visible;
+  return [visible, first];
+}
+
+function visibleFace(faces, sign, x, y, only) {
+  return sampleFace(faces, sign, x, y, only)[0];
 }
 
 function wingView([x, y, z]) {
@@ -1790,7 +1794,104 @@ function checkGolfGutters(points, indices, distant) {
   }
 }
 
+// Sample the bumper itself. A tailpipe, tow strap, plate or lamp may
+// project beyond it. The RS2000 has two short blades flanking the slots.
+function checkBumperFaces(points, indices, car) {
+  const { traits } = meshNormals(points);
+  for (const sign of [-1, 1]) {
+    const split = car === 3 && sign > 0;
+    let reach = -Infinity;
+    for (const index of indices) {
+      const i = index * 8;
+      const x = Math.abs(points[i]),
+        y = points[i + 1];
+      if (split ? x < 0.363 || x > 0.461 : x > 0.1) continue;
+      if (y < 0.302 || y > (split || car === 5 ? 0.436 : 0.583)) continue;
+      const kind = (traits[i + 7] >>> 16) & 255;
+      if (kind === 3 || kind === 39) reach = Math.max(reach, points[i + 2] * sign);
+    }
+    // The thin rubber strip on the E30 sits 11 mm behind the grille.
+    assert(
+      Math.abs(reach - lengths[car] / 2) < (car === 3 ? 0.0002 : 0.012),
+      "bumper on car " + car + " at " + reach * sign,
+    );
+  }
+}
+
+function checkEscortPressings(points, indices, distant) {
+  const { traits, checkFacing } = meshNormals(points);
+  // Page 5 of RAC 5566 measures the body across each axle separately
+  // from its overall width. Both meshes have a station at each hub.
+  const widths = [0, 0, 0, 0];
+  let handle = 0;
+  for (const index of indices) {
+    const i = index * 8;
+    const x = Math.abs(points[i]),
+      y = points[i + 1],
+      z = points[i + 2];
+    const kind = (traits[i + 7] >>> 16) & 255;
+    if (kind === 39 && Math.abs(z) < 0.18 && y > 0.775 && y < 0.85) handle = Math.max(handle, x);
+    if (kind !== 3 || Math.abs(Math.abs(z - axleOffsets[3]) - wheelbases[3] / 2) > 0.0001) continue;
+    const slot = (z < 0 ? 2 : 0) + (points[i] < 0 ? 1 : 0);
+    widths[slot] = Math.max(widths[slot], x);
+  }
+  for (const [j, span] of widths.entries())
+    assert(Math.abs(span - (j < 2 ? 0.775 : 0.786)) < 0.0005, "RS2000 wing " + j);
+  if (!distant) assert(Math.abs(handle * 2 - bodyWidths[3]) < 0.001);
+  const nose = [],
+    quarter = [],
+    wing = [];
+  const at = (i) => points.subarray(8 * i, 8 * i + 3);
+  for (let k = 0; k < indices.length; k += 3) {
+    const i = 8 * indices[k];
+    const kind = (traits[i + 7] >>> 16) & 255;
+    if (points[i + 2] > 1.76 && points[i + 1] < 0.72)
+      nose.push([traits[i + 6] & 0xffffff, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
+    if (points[i] < -0.62 && points[i + 2] < -1.32 && points[i + 1] > 0.59) {
+      if (Math.hypot(points[i + 1] - 0.804, points[i + 2] + 1.582) < 0.063) {
+        checkFacing(i, 8 * indices[k + 1], 8 * indices[k + 2]);
+      }
+      const face = [
+        traits[i + 6] & 0xffffff,
+        wingView(at(indices[k])),
+        wingView(at(indices[k + 1])),
+        wingView(at(indices[k + 2])),
+      ];
+      quarter.push(face);
+      if (kind === 3) wing.push(face);
+    }
+  }
+  for (const sign of [-1, 1]) {
+    for (const x of [0.062, 0.181, 0.3]) {
+      const [paint, lip] = sampleFace(nose, 1, x * sign, 0.342);
+      assert.equal(paint, 0xffffff);
+      for (const y of [0.355, 0.368, 0.381]) {
+        const [colour, depth] = sampleFace(nose, 1, x * sign, y);
+        assert.equal(colour, distant ? 0x090606 : 0x060505, "buried RS2000 cooling slot");
+        if (!distant) {
+          const recess = lip + (y - 0.342) * 0.484 - depth;
+          assert(recess > 0.018 && recess < 0.026, "RS2000 slot depth " + recess);
+        }
+      }
+    }
+  }
+  // The key cylinder sits above the depressed floor in the right wing.
+  const [trim, key] = sampleFace(quarter, -1, 1.582, 0.804);
+  assert.equal(trim, distant ? 0xe8eceb : 0xa9aead, "buried filler");
+  if (distant) return;
+  const [paint, floor] = sampleFace(wing, -1, 1.582, 0.804);
+  assert.equal(paint, 0xffffff);
+  assert(key - floor > 0.025 && key - floor < 0.031, "filler depth " + (key - floor));
+  for (const sign of [-1, 1]) {
+    const [rim, height] = sampleFace(wing, -1, 1.582 + sign * 0.058, 0.804);
+    assert.equal(rim, 0xffffff);
+    assert(height - floor > 0.012 && height - floor < 0.031, "missing filler rim");
+  }
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
+  checkBumperFaces(points, indices, car);
+  if (car === 3) checkEscortPressings(points, indices, distant);
   checkWings(points, indices, car);
   checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
@@ -1902,7 +2003,17 @@ function checkPanelRims(points, indices, car, distant = false) {
     for (let j = 0; j < 3; j++) {
       const first = 8 * indices[k + j];
       const second = 8 * indices[k + ((j + 1) % 3)];
-      if (Math.min(Math.abs(points[first + 2]), Math.abs(points[second + 2])) < length / 2 - 0.0771)
+      const filler =
+        car === 3 &&
+        points[first] < -0.65 &&
+        points[second] < -0.65 &&
+        Math.min(points[first + 1], points[second + 1]) > 0.69 &&
+        Math.max(points[first + 1], points[second + 1]) < 0.88 &&
+        Math.max(Math.abs(points[first + 2] + 1.582), Math.abs(points[second + 2] + 1.582)) < 0.14;
+      if (
+        !filler &&
+        Math.min(Math.abs(points[first + 2]), Math.abs(points[second + 2])) < length / 2 - 0.0771
+      )
         continue;
       if (Math.max(points[first + 1], points[second + 1]) < 0.165) continue;
       const start = position(first);
@@ -3410,7 +3521,7 @@ for (let batch = 0; batch < 64; batch++) {
           const radius = outerRadii[id],
             reach = wheelbases[id] * 0.5;
           const flaps = Array.from({ length: 4 }, () => new Map());
-          // All six inner lock stops are below 45 degrees (44.64 at
+          // All six inner lock stops are below 45 degrees (44.45 at
           // most on the RS2000). Use this upper bound along the axle
           // for every point of the sump guard, at any bump height.
           const lockSpan = (radius + 0.004 + sections[id] * 0.5 + 0.024) * Math.SQRT1_2;
@@ -3426,6 +3537,8 @@ for (let batch = 0; batch < 64; batch++) {
               y = points[j + 1],
               z = points[j + 2];
             const index = (x > 0 ? 0 : 1) + (z > 0 ? 0 : 2);
+            if (id === 3 && index >= 2)
+              assert(Math.abs(x) < 0.7541, "RS2000 rear flap through wing");
             const strip = flaps[index];
             if (!strip.has(y)) strip.set(y, []);
             strip.get(y).push(z - points[j + 5]);
@@ -3436,6 +3549,10 @@ for (let batch = 0; batch < 64; batch++) {
             assert(axleOffsets[id] + Math.sign(z) * reach - z > envelope + 0.018);
           }
           assert(tray >= 99);
+          if (id === 3) {
+            for (const flap of flaps.slice(2))
+              assert(Math.max(...flap.keys()) > 0.32, "RS2000 rear flap below apron");
+          }
           for (const strip of flaps) {
             // The skin offset restores one neutral plane through both faces.
             const plane = Array.from(strip.values()).flat();
@@ -3694,7 +3811,7 @@ for (let batch = 0; batch < 64; batch++) {
             [2014, 2075],
             [2064, 2160],
             [1981, 1967],
-            [2015, 2014],
+            [1972, 1975],
             [1751, 1832],
             [1786, 1726],
           ];
@@ -5098,7 +5215,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     if (id === 3) assert(Math.abs(backup - 0.568) < 0.0001);
     assert(Math.abs(height - [0.697, 0.664, 0.882, 0.536, 0.585, 0.496][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, -0.057974, 0.04, -0.022, 0.004][id]) <
+      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, -0.057974, -0.002, -0.022, 0.004][id]) <
         1e-4,
     );
     assert(flux >= 0 && flux <= 1);
@@ -5278,7 +5395,7 @@ const factoryLock = [
   [3.70447, 38.5, 33.5],
   [4, 41.3, 33.9],
   [3.83, 39, 33.3],
-  [3.5, 44.645, 32.689],
+  [3.5, 44.445, 32.689],
   [3.8, 35.933, 27.086],
   [2.5, 35, 26.279],
 ];

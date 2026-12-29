@@ -561,7 +561,7 @@ to watch the driver pass the rim between hands.
 | [Trueno A-5275](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) |         18.6 |              ≈3.70 |        38.5° |         33.5° |
 | [325i A-5292](https://historicdb.fia.com/car/bmw-325-i-0)                              |         21.4 |                  4 |       ≈41.3° |        ≈33.9° |
 | [Golf A-5212](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   |         20.8 |               3.83 |          39° |         33.3° |
-| [Escort No. 5566](https://historicdb.fia.com/car/ford-escort-rs-2000)                  |       ≈16.63 |                3.5 |       ≈44.6° |        ≈32.7° |
+| [Escort No. 5566](https://historicdb.fia.com/car/ford-escort-rs-2000)                  |       ≈16.66 |                3.5 |       ≈44.4° |        ≈32.7° |
 | [205 A-5213](https://historicdb.fia.com/car/peugeot-205-gti-0)                         |         22.1 |                3.8 |       ≈35.9° |        ≈27.1° |
 | 601                                                                                    |         17.8 |                2.5 |          35° |        ≈26.3° |
 
@@ -742,15 +742,15 @@ flaps, wheel tubs and deformation all use the same conversion.
 | [Trueno GT three-door, A-5275 p. 2](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)          |        835 |           2400 |       970 |
 | [325i two-door, A-5292 p. 2](https://historicdb.fia.com/car/bmw-325-i-0)                                            |        759 |           2570 |       996 |
 | [Golf GTI, A-5212 p. 2](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                                      |        806 |           2475 |       704 |
-| [Escort RS2000 Mk I, 5566 p. 5](https://historicdb.fia.com/car/ford-escort-rs-2000)                                 |       ~600 |           2400 |      ~978 |
+| [Escort RS2000 Mk I, 5566 p. 5](https://historicdb.fia.com/car/ford-escort-rs-2000)                                 |       ~603 |           2400 |      ~981 |
 | [205 GTI, A-5213 p. 2](https://historicdb.fia.com/car/peugeot-205-gti-0)                                            |        680 |           2420 |       605 |
 | [601 S saloon, handbook p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66) |       ~570 |           2020 |      ~920 |
 
 The Golf uses Volkswagen's 3985 mm road length. The FIA sheet gives
 807 and 705 mm on a 3987 mm example, so the model takes 1 mm off each
 end. The Escort split comes from the side photograph on the form,
-scaled to the road car. The 601 uses the 3510 mm saloon from the later
-handbook. The earlier factory repair manual, figure T 1 on page 8, shows
+scaled to its 2400 mm wheelbase and 3984 mm overall length. The 601
+uses the 3510 mm saloon from the later handbook. The earlier factory repair manual, figure T 1 on page 8, shows
 615 and 920 mm on the longer car. The front projection here is estimated
 from the [later saloon in profile](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg).
 
@@ -1100,9 +1100,24 @@ the centre 818 mm off the car's centre line are estimates from the
 photographs. The cockpit and exterior use the same fitting.
 
 The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
-show the two-door Mk I from three angles. The 2400 mm wheelbase sets
-the scale. The centre pillar starts about 230 mm behind the body
-midpoint. A separate triangular vent sits ahead of the roll-down
+show the two-door Mk I from three angles. On page 5 the metric figures
+give 3984 × 1608 × 1391 mm and a 2400 mm wheelbase. The front and
+rear tracks are 1293 and 1313 mm. Across the same axles the steel
+wings measure 1550 and 1572 mm. The model puts the widest points at
+the door buttons, excluding the mirrors. The 900 kg running mass
+allows for fuel and tools above the 865 kg without them on the form.
+
+The chrome quarter bumpers and rear blade set the length. The pair
+of slots below the front plate turn into the sloping apron. At the
+rear, look above the right-hand stripe for the circular filler
+recess. The model estimates a 96 mm opening and a 72 mm cap, with
+the lock and the painted surround on the same inclined axis.
+The two blue-on-white cars linked below have slightly different
+vinyl layouts. The in-game stripes follow the leading edge of the
+bonnet and the rise over the rear wing in those views.
+
+The centre pillar starts about 230 mm behind the body midpoint.
+A separate triangular vent sits ahead of the roll-down
 window. The three panes on each side total about 0.34 m² in the game.
 
 The windscreen bows forward between the wings. The scuttle and
@@ -1593,7 +1608,7 @@ each chassis. The sump guard, straps and ribs are rally additions for
 both classes. The test projects a tyre enlarged by 4 mm radially and
 24 mm on each side at 45 degrees of steering. The edge of the guard
 must clear this projection by 12 mm at every height. The tightest
-inside angle among these six steering racks is 44.64 degrees on the
+inside angle among these six steering racks is 44.45 degrees on the
 Escort.
 
 The four rubber mud flaps bend under the local air speed, fore-and-aft

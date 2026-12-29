@@ -180,7 +180,7 @@ func console (out: own Shape) -> (side: F32): Shape =>
   return panel out (cubby-up*0.052+back*0.014) 0.124 0.009 0.019 0.006 frame
 
 pub func side_wall (car: Chassis): F32 =>
-  return car.width*0.5 - (if car.id == fleet.trabant then 0.072 else 0.088)
+  return fleet.panel_width car*0.5 - (if car.id == fleet.trabant then 0.072 else 0.088)
 
 pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
   let half = side_wall car + 0.001

@@ -3179,7 +3179,7 @@ io test_alignment (): test.Report => test.run check_alignment
 // knuckles. The two lock angles and the ratio at centre are distinct.
 func check_linkages (): Unit ! { test.Test } =>
   let rad = 0.017453293
-  for (id,gain,turns) in #[(0u32,18.6,3.70447),(1,21.4,4.0),(2,20.8,3.83),(3,16.63063,3.5),(4,22.1,3.8),(5,17.8,2.5)]:
+  for (id,gain,turns) in #[(0u32,18.6,3.70447),(1,21.4,4.0),(2,20.8,3.83),(3,16.66423,3.5),(4,22.1,3.8),(5,17.8,2.5)]:
     let car = fleet.spec id
     let box = rack.steering car
     let last = 0.0
