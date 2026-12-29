@@ -973,7 +973,14 @@ function checkArchTrim(points, indices, car) {
         const angle = (i * Math.PI) / 32;
         const x = (radius + 0.001) * Math.sin(angle);
         const y = (radius + 0.001) * Math.cos(angle);
-        assert.equal(visibleFace(faces, side, x, y), 0x1e1c1c, "exposed paint at arch " + car);
+        // On the 205 the inner ends stop at the rubbing strip,
+        // about 16 mm higher than the ends next to the bumpers.
+        const lower = car === 4 && i === 12 * axle;
+        assert.equal(
+          visibleFace(faces, side, x, y),
+          lower ? 0xffffff : 0x1e1c1c,
+          lower ? "paint below 205 side guard" : "exposed paint at arch " + car,
+        );
       }
     }
   }
@@ -1292,6 +1299,48 @@ function visibleFace(faces, sign, x, y, only) {
     }
   }
   return visible;
+}
+
+function wingView([x, y, z]) {
+  return [-z, y, x];
+}
+
+// Sample the assembled front end, including the metal in front
+// of each recess. A straight chord on the small mesh used to hide
+// both lower lenses even with their light sources correctly placed.
+function checkPeugeotLamps(points, indices) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const point = (i) => points.subarray(i * 8, i * 8 + 3);
+  const faces = [],
+    returnFaces = [];
+  for (let j = 0; j < indices.length; j += 3) {
+    const a = point(indices[j]),
+      b = point(indices[j + 1]),
+      c = point(indices[j + 2]);
+    if (Math.max(a[2], b[2], c[2]) < 1.53 || Math.min(a[1], b[1], c[1]) > 0.72) continue;
+    const type = packed[8 * indices[j] + 7] >>> 16;
+    faces.push([type, a, b, c]);
+    returnFaces.push([type, wingView(a), wingView(b), wingView(c)]);
+  }
+  for (const sign of [-1, 1]) {
+    const lens = (x, y) => visibleFace(faces, 1, sign * x, y);
+    for (const y of [0.316, 0.344, 0.372]) {
+      for (const x of [0.518, 0.57, 0.622])
+        assert.equal(lens(x, y), 21 + (64 << 8), "205 driving lamp");
+    }
+    for (const y of [0.575, 0.629, 0.681]) {
+      const lean = y - 0.629;
+      for (const x of [0.401 + 0.29 * lean, 0.514, 0.626])
+        assert.equal(lens(x, y), 21 + (32 << 8), "205 headlamp");
+      for (const x of [0.659, 0.681]) assert.equal(lens(x, y) & 255, 30, "205 indicator");
+      for (const z of [1.681, 1.708])
+        assert.equal(
+          visibleFace(returnFaces, sign, 0.41 * lean - z, y) & 255,
+          30,
+          "205 wing return",
+        );
+    }
+  }
 }
 
 // Retain the local geometry until the actual garage hinge arrives.
@@ -1633,6 +1682,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkGolfGrille(points, indices, distant);
     checkGolfLamps(points, indices);
   }
+  if (car === 4) checkPeugeotLamps(points, indices);
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
     checkSaloonLenses(points, indices, distant);
@@ -3425,7 +3475,7 @@ for (let batch = 0; batch < 64; batch++) {
             [2064, 2160],
             [1981, 1967],
             [2015, 2014],
-            [1854, 1832],
+            [1751, 1832],
             [1786, 1726],
           ];
           assert(
@@ -3438,7 +3488,7 @@ for (let batch = 0; batch < 64; batch++) {
             [67, 67, 146, 71],
             [89, 89, 134, 47],
             [90, 90, 56, 41],
-            [142, 78, 62, 49],
+            [139, 71, 62, 49],
             [92, 92, 45, 48],
           ];
           for (let k = 0; k < 4; k++)
@@ -4817,8 +4867,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     if (id === 0) assert(Math.abs(lampsOut - 0.533) < 1e-4);
     if (id === 1) assert(Math.abs(lampsOut - 0.582) < 1e-4);
+    if (id === 4) assert(Math.abs(lampsOut - 0.514) < 1e-4);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.688, 0.642, 0.64, 0.616, 0.636, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.688, 0.642, 0.64, 0.616, 0.629, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);

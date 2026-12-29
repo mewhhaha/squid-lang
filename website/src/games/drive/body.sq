@@ -468,7 +468,7 @@ func head_out (car: Chassis): F32 =>
   let inset = case car.id of
     1 => 0.2405
     2 => 0.228
-    4 => 0.257
+    4 => 0.272
     5 => 0.161
     _ => 0.215
   return car.width * 0.5 - inset
@@ -476,6 +476,7 @@ func head_out (car: Chassis): F32 =>
 func head_up (p: Profile) -> (id: U32): F32 =>
   if id == fleet.bmw: return p.nose - 0.097
   if id == fleet.escort: return p.nose - 0.140
+  if id == fleet.peugeot: return p.nose - 0.102
   return p.nose + (if id == fleet.trueno then 0.064 else if id == fleet.trabant then -0.112 else -0.115)
 
 pub func lift (car: Chassis) -> (garage: Bool) -> (seconds: F32) -> (dt: F32): #[F32] =>
@@ -601,8 +602,14 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
       let wall = pipe - inward * bore
       out := corner self wall inward 0.0 0.0 gun
       out := corner self (wall + vec 0.0 0.0 0.023) inward 0.0 0.0 dark
-      out := corner self (pipe + vec 0.0 0.0 0.037) (vec 0.0 0.0 (-1.0)) 0.0 0.0 dark
-    out := weave self inside 19 3 false
+    out := weave self inside 19 2 false
+    // Close the recess with a triangle fan. A strip with a repeated
+    // centre would put a zero-area triangle in every sector.
+    let cap = out.count
+    out := corner self (pipe + vec 0.0 0.0 0.037) (vec 0.0 0.0 (-1.0)) 0.0 0.0 dark
+    for ring in 0u32..18u32:
+      let a = inside+ring*2+1
+      out := shape.triangle self a cap (a+2)
   out := back_up self car true
   out := mouldings.tow self car
   return mouldings.bumper out car (-1.0) false

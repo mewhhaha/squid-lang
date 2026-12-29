@@ -237,6 +237,11 @@ pub func mould (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32)
 // Press into a plane defined by two perpendicular unit axes. The same
 // frame orients the rolled rim, shading normals and reading direction.
 pub func oriented (out: own Shape) -> (p: Vec3) -> (right: Vec3) -> (up: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (taper: F32) -> (per_corner: U32) -> (made: Stuff): Shape =>
+  return skew out p right up x y z radius taper 0.0 per_corner made
+
+// Independent rake for the two upright edges. The horizontal
+// centre of each row shifts by its height times the shear.
+pub func skew (out: own Shape) -> (p: Vec3) -> (right: Vec3) -> (up: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (taper: F32) -> (shear: F32) -> (per_corner: U32) -> (made: Stuff): Shape =>
   let front = right.cross up
   let r = min (min x y * 0.99) radius
   let bevel = min (r * 0.83) (z * 0.62)
@@ -255,7 +260,7 @@ pub func oriented (out: own Shape) -> (p: Vec3) -> (right: Vec3) -> (up: Vec3) -
       let dx = (if quarter == 0 or quarter == 3 then x - r else r - x) + rad * c
       let dy = (if quarter < 2 then y - r else r - y) + rad * s
       let n = if flat then vec (c * 0.09) (s * 0.09) face else vec c s (face * 0.11)
-      let lean = taper * dx / x
+      let lean = taper * dx / x - shear
       let q = p + right * (dx - lean * dy) + up * dy + front * (face * h)
       let normal = right * n.x + up * (n.y + n.x * lean) + front * n.z
       out := corner self q normal (0.5 + 0.5 * dx / x * face) (0.5 + 0.5 * dy / y) made

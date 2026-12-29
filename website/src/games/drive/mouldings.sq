@@ -76,7 +76,7 @@ pub func plate (out: own Shape) -> (p: Vec3) -> (x: Vec3) -> (y: Vec3) -> (half:
   return weave out first 4 2 true
 
 type Bar is data = $Bar {
-  tips: Bool, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32, flare: F32,
+  tips: Bool, lean: F32, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32, flare: F32,
 }
 
 func bend (car: Chassis) -> (sign: F32): Bar =>
@@ -97,28 +97,28 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   if coupe and sign < 0.0:
     // The thin painted lip runs right round to the wheel opening.
     // The face below it rolls under towards the recovery bracket.
-    return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.004, height,
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end-0.004, height,
       turn: gap, sweep: 0.014, corner: 0.095 }
   if coupe:
     // The horizontal blade stands just proud of the two amber units.
-    return $Bar { tips, flare: 0.0, half: half-0.0175, nose: end-0.007, height,
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.0175, nose: end-0.007, height,
       turn: gap+0.022, sweep: 0.010, corner: 0.163 }
   if car.id == fleet.bmw and sign > 0.0:
     // The European chrome bumper curves away at both ends.
-    return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.017, height,
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end-0.017, height,
       turn: gap-0.017, sweep: 0.048, corner: 0.111 }
   if car.id == fleet.escort:
     // The full-width rear blade curls under each quarter panel then
     // terminates just behind the end of the broad vinyl stripe.
-    return $Bar { tips, flare: 0.0, half: half-0.017, nose: end+0.042, height,
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end+0.042, height,
       turn: 0.173, sweep: 0.016, corner: 0.107 }
   if tips:
     // The rear blade bows away from the lamps at its black end caps.
-    return $Bar { tips, flare: 0.0, half: half-inset, nose: end, height,
+    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-inset, nose: end, height,
       turn: min gap 0.213, sweep: if sign < 0.0 then 0.047 else 0.024, corner: 0.081 }
   let until = if car.id == fleet.peugeot then gap + 0.026 else if car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
-    tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
+    tips, lean: if car.id == fleet.peugeot then 0.555 else 0.0, flare: 0.0, half: half - inset, nose: end, height, turn: until,
     sweep: 0.019, corner: 0.119,
   }
 
@@ -171,6 +171,14 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
     let cap = if bar.tips and (i < centre-8 or i > centre+8) then 0.003 else 0.0
     let at = a + up * lift + n * (front+cap)
     let h = up * (tall+cap)
+    if bar.lean > 0.0:
+      // Cut both ends back on the tangent of the GTI wheel opening.
+      // The coloured insert stops just before the turned edge.
+      let j = if i < centre then centre-i else i-centre
+      let taper = smoothstep 20.0 28.0 j.to_f32
+      let along = vec 0.0 0.0 (sign*taper)
+      at := self + along*(if front > 0.0 then 0.017 else -0.003)
+      h := self - along*(bar.lean*tall)
     if stripe:
       out := corner self (at - h) n 0.0 0.0 coat
       out := corner self (at + h) n 0.0 0.0 coat
@@ -202,7 +210,7 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
     for j in 0u32..width:
       let at = (start+j)*8
       let v = vec (real out.points at) (real out.points (at+1)) (real out.points (at+2))
-      out := corner self v (vec 0.0 0.0 (0.0-sign)) 0.0 0.0 coat
+      out := corner self v (vec 0.0 (0.0-bar.lean) (0.0-sign)) 0.0 0.0 coat
     for j in 1u32..width-1:
       out := if reverse then triangle self k (k+j+1) (k+j) else triangle self k (k+j) (k+j+1)
   return out
@@ -251,7 +259,7 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     // The lower lip runs below the extended air inlet at the front.
     if sign > 0.0:
       let lip = $Bar {
-        tips: false, flare: 0.075, half: 0.742, nose: bar.nose-0.052, height: 0.203,
+        tips: false, lean: 0.0, flare: 0.075, half: 0.742, nose: bar.nose-0.052, height: 0.203,
         turn: bar.turn-0.057, sweep: 0.011, corner: 0.154,
       }
       out := sweep self lip sign 0.0 0.0 0.039 0.067 0.012 rubber simple
@@ -265,21 +273,14 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     out := sweep self bar sign (-0.003) 0.003 0.034 0.021 0.009 black simple
     return sweep out bar sign (-0.004) 0.005 0.029 0.017 0.008 rubber simple
   if car.id == fleet.peugeot:
-    if not simple and sign > 0.0:
-      let chin = $Bar {
-        tips: false, flare: 0.0, half: 0.697, nose: bar.nose-0.057, height: 0.255,
-        turn: bar.turn-0.054, sweep: 0.019, corner: 0.122,
-      }
-      out := sweep self chin sign 0.0 0.0 0.016 0.062 0.009 enamel simple
-      if not simple: out := sweep self chin sign 0.013 (-0.002) 0.003 0.047 0.002 black simple
-    out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber simple
+    out := sweep self bar sign 0.0 0.0 0.062 (if sign > 0.0 then 0.110 else 0.078) 0.015 rubber simple
     if not simple: out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black simple
     return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red simple
   if sign > 0.0:
     // The shallow chin below the fog lamps follows its own tighter
     // radius. The ends finish just short of the front wheel openings.
     let apron = $Bar {
-      tips: false, flare: 0.0, half: 0.769, nose: bar.nose-0.052, height: 0.243,
+      tips: false, lean: 0.0, flare: 0.0, half: 0.769, nose: bar.nose-0.052, height: 0.243,
       turn: bar.turn-0.059, sweep: 0.067, corner: 0.129,
     }
     out := sweep self apron 1.0 0.0 0.0 0.054 0.089 0.023 rubber simple
@@ -307,8 +308,18 @@ func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F3
     let edge = (func (t: F32) -> (amount: F32): Vec3 =>
       let h = y + t * tall * (if at then 0.82 else 1.0)
       let raised = if at then -0.003 else depth * amount
-      return vec (way * (coach.across car h z + raised)) h z)
+      let along = z
+      if car.id == fleet.peugeot:
+        let arm = z - fleet.axle_mid car
+        let w = smoothstep 0.755 0.864 (abs arm)
+        let incline = (h-y)*0.593 - (if tall < 0.01 then 0.014 else 0.0)
+        along := self + (if arm < 0.0 then -w else w) * incline
+      return vec (way * (coach.across car h along + raised)) h along)
     let n = if at then side + vec 0.0 0.0 (if i == 0 then -1.0 else 1.0) else side
+    if at and car.id == fleet.peugeot and abs (z-fleet.axle_mid car) > 0.795:
+      // A sloping outer end blends into the wheel arch. Keep the
+      // normal closer to the flank than at a square door cut.
+      n := side + vec 0.0 (-0.12) (n.z*0.21)
     out := corner self (edge (-1.0) (-0.38)) (n - up * 2.1) 0.0 0.0 made
     out := corner self (edge (-0.84) 0.76) (n - up * 0.62) 0.0 0.0 made
     out := corner self (edge (-0.67) 1.0) (n - up * 0.07) 0.0 0.0 made
@@ -325,8 +336,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
   let centre = if coupe then 0.504 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.494 else 0.486
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.002 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
-  let left = fleet.axle_mid car - inside - (if gti then 0.032 else 0.0)
-  let right = fleet.axle_mid car + inside + (if gti then 0.032 else 0.0)
+  let left = fleet.axle_mid car - inside - (if gti then 0.003 else 0.0)
+  let right = fleet.axle_mid car + inside + (if gti then 0.003 else 0.0)
   let r = if gti then 0.053 else if coupe then 0.022 else 0.027
   let finish = if coupe then enamel else rubber
   if simple:
@@ -366,11 +377,11 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
 // Local frame of the lamp. The amber corners at the front of the
 // 205 lean with the main beam and narrow towards the bonnet.
 pub type Turn is data = $Turn {
-  pivot: Vec3, outwards: Vec3, rise: Vec3, front: Vec3, radius: F32, flare: F32,
+  pivot: Vec3, outwards: Vec3, rise: Vec3, front: Vec3, radius: F32, flare: F32, arc: F32, taper: F32,
 }
 
 pub func rear_corner (pivot: Vec3) -> (way: F32) -> (radius: F32): Turn =>
-  return $Turn { pivot, outwards: vec way 0.0 0.0, rise: up, front: vec 0.0 0.0 (-1.0), radius, flare: 0.0 }
+  return $Turn { pivot, outwards: vec way 0.0 0.0, rise: up, front: vec 0.0 0.0 (-1.0), radius, flare: 0.0, arc: 1.57079632, taper: 0.0 }
 
 // The red and amber prisms continue around the corner as one moulding.
 // Each horizontal section has its own rolled edge and dark separator.
@@ -386,7 +397,10 @@ pub func corner_lens (out: own Shape) -> (bend: Turn) -> (over: F32) -> (dark: B
   for i in 0u32..18u32:
     if simple and i != 17 and i%4 != 0: continue
     let k = U32.to_f32 (min 16 i)
-    let (a,b) = sin_cos (k * 0.09817477)
+    // The return on the 205 front indicator stops short of a full
+    // quarter circle. Its trailing edge follows the angled wing.
+    let (a,b) = sin_cos (k * (bend.arc/16.0))
+    y := bend.rise - bend.outwards*(bend.taper*a*a)
     let radial = bend.outwards * a + bend.front * b
     let tilt = if i == 17 then bend.flare else if i == 16 then 0.5 * bend.flare else 0.0
     let facing = radial + bend.front * tilt

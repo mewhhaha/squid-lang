@@ -620,9 +620,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float grate = mix(lip,0.45,smoothstep(0.18,0.55,fwidth(slot)));
         strip = max(strip, (1.0-smoothstep(-0.005,0.001,intake))*(0.19+0.76*grate));
       } else if (french) {
-        float seam = 0.663 - 0.042*smoothstep(0.696,1.771,q.z);
-        joint(edge,side,seam,0.0028*step(0.693,q.z)*step(q.z,1.795));
-        joint(edge,q.z,1.793-0.040*side*side,0.0025*step(side,0.623));
+        float seam = 0.663 - 0.027*smoothstep(0.696,1.683,q.z);
+        float rim = 1.744 - 0.028*side*side - 0.052*pow(side/0.638,6.0);
+        joint(edge,side,seam,0.0028*step(0.693,q.z)*step(q.z,rim));
+        joint(edge,q.z,rim,0.0025*step(side,0.637));
       } else if (trabi) {
         float seam = mix(0.670,0.5915,smoothstep(0.82,1.674,q.z));
         joint(edge,side,seam,0.003 * step(0.776,q.z)*step(q.z,1.685));
@@ -1307,8 +1308,8 @@ void main() {
     // on the car, including the small fog lamps on the 205.
     float unit = badge.w == 23.0 ? 0.067
                : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
-    float radius = circular ? unit : amber ? 0.085 : badge.w == 21.0 ? 0.132 : 0.097;
-    float height = circular ? 1.0 : (amber ? 0.046 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
+    float radius = circular ? unit : amber ? 0.069 : badge.w == 21.0 ? 0.131 : 0.097;
+    float height = circular ? 1.0 : (amber ? 0.041 : badge.w == 21.0 ? 0.074 : 0.065)/radius;
     vec3 viewer = -incidence()*mat3(model);
     vec3 face = normalize(face_local);
     float power = badge.w == 86.0 ? pod_axis.z : 1.0;

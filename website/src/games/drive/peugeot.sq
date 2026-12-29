@@ -16,42 +16,75 @@ const grille = stuff 0x16181b 0.39 0.0 shape.mesh 0.0
 const zinc = stuff 0xb9bdbb 0.30 0.77 shape.plain 0.92
 const chrome = stuff 0xc3c6c8 0.20 0.91 shape.plain 0.98
 const amber = stuff 0xff740a 0.15 0.0 shape.indicator 0.0
-const lens = stuff 0xffe6b8 0.06 0.0 shape.headlamp 0.0
+const lens = stuff 0xffe6b8 0.06 0.0 shape.headlamp 0.125
 const yellow = stuff 0xffd21a 0.09 0.0 shape.headlamp 0.25
 const label = stuff 0xdddcd5 0.29 0.51 shape.badge 0.6
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
-func lamp (out: own Shape) -> (p: Vec3) -> (way: F32) -> (simple: Bool): Shape =>
-  // The face of each lamp follows both the bonnet slope and the
-  // curve of the front wing. Continue the turn on the amber corner.
-  let right = (vec 1.0 0.0 (way * (-0.124))).normalized
-  let up = (y - (right.cross y) * 0.157).normalized
+func lamp (out: own Shape) -> (face: Vec3) -> (way: F32) -> (simple: Bool): Shape =>
+  // The GTI's glass slopes in two planes. The inner edge also
+  // sweeps outward towards the bonnet, while the seam against the
+  // indicator stays almost vertical when seen from the front.
+  let right = (vec 1.0 (way*0.019) (way*(-0.19))).normalized
+  let rise = y - right*right.y - right.cross y * 0.443
+  let up = rise.normalized
   let n = right.cross up
+  let lean = way*0.206
   if simple:
-    out := shape.box self (p-n*0.016) (right*0.147) (up*0.090) (n*0.023) seal
-    out := mouldings.plate self (p+n*0.016) right up 0.132 0.078 0.011 lens
+    let base = face - n*0.010
+    let a = base + (up+right*lean)*0.081
+    let b = base - (up+right*lean)*0.081
+    let above = right*0.126
+    let below = right*0.150
+    out := shape.quad self (b-below) (b+below) (a+above) (a-above) seal
+    let top = face + (up+right*lean)*0.074
+    let foot = face - (up+right*lean)*0.074
+    out := shape.quad self (foot-right*0.142) (foot+right*0.142) (top+right*0.120) (top-right*0.120) lens
   else:
-    out := oriented self (p - n * 0.022) right up 0.147 0.090 0.023 0.012 0.139 5 seal
-    out := oriented self (p + n * 0.001) right up 0.139 0.084 0.008 0.009 0.142 5 zinc
-    out := oriented self (p + n * 0.009) right up 0.132 0.078 0.007 0.008 0.147 4 lens
+    out := shape.skew self (face-n*0.044) right up 0.141 0.083 0.029 0.016 0.145 lean 6 seal
+    out := shape.skew self (face-n*0.016) right up 0.136 0.078 0.008 0.012 0.148 lean 5 zinc
+    out := shape.skew self (face-n*0.007) right up 0.131 0.074 0.007 0.010 0.149 lean 5 lens
   let outwards = right * way
+  let front = (vec (way*0.187) 0.0 1.0).normalized
   let edge = $mouldings.Turn {
-    pivot: p + outwards * 0.145 - n * 0.045,
-    outwards, rise: up - outwards * 0.139, front: n, radius: 0.051, flare: 0.244,
+    pivot: face + outwards * 0.134 - front*0.068 - y*0.003,
+    outwards: vec (way*front.z) 0.0 (-0.187*front.z),
+    rise: vec (way*(-0.063)) 1.0 (-0.411), front, radius: 0.059, flare: 0.352, arc: 1.232, taper: 0.092,
   }
-  if simple: return mouldings.corner_lens out edge 0.062 false 0.084 0.008 amber true
-  out := mouldings.lens self edge 0.069 true 0.090 0.0 seal
-  return mouldings.lens out edge 0.062 false 0.084 0.008 amber
+  if simple: return mouldings.corner_lens out edge 0.005 false 0.070 0.008 amber true
+  out := mouldings.lens self edge 0.012 true 0.078 0.0 seal
+  return mouldings.lens out edge 0.005 false 0.070 0.008 amber
 
 func driving (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   let right = (vec 1.0 0.0 (way * (-0.136))).normalized
   let n = right.cross y
-  out := oriented self (p - n * 0.022) right y 0.103 0.067 0.044 0.015 0.0 5 paint
-  out := oriented self (p + n * 0.004) right y 0.099 0.058 0.013 0.011 0.0 5 trim
-  out := oriented self (p + n * 0.017) right y 0.091 0.051 0.006 0.009 0.0 5 chrome
-  return oriented out (p + n * 0.023) right y 0.085 0.046 0.005 0.008 0.0 5 yellow
+  // The driving light sits back in a black, sloped aperture in
+  // the skirt. A pair of horizontal screws retain its yellow lens.
+  out := oriented self (p-n*0.024) right y 0.094 0.056 0.017 0.017 (-0.092) 5 black
+  out := oriented self (p-n*0.016) right y 0.080 0.050 0.012 0.011 0.0 5 trim
+  out := oriented self (p-n*0.006) right y 0.074 0.046 0.005 0.008 0.0 5 chrome
+  out := oriented self p right y 0.069 0.041 0.005 0.006 0.0 5 yellow
+  for sign in #[-1.0,1.0]:
+    let at = p+right*(0.068*sign)
+    out := rod self at (at+n*0.006) 0.007 0.005 10 seal
+    out := rod self (at+n*0.006) (at+n*0.007) 0.003 0.0026 8 zinc
+  return out
+
+// The front tow eye is a horizontal loop tucked under the offside
+// driving light. Sweep the rod all the way back into the spoiler.
+func tow_eye (out: own Shape) -> (p: Vec3): Shape =>
+  let first = out.count
+  for i in 0u32..25u32:
+    let (a,b) = sin_cos ((i%24).to_f32*0.261799388)
+    let at = p + x*(a*0.024) + z*(b*0.029)
+    let radial = (x*(a*0.029) + z*(b*0.024)).normalized
+    for j in 0u32..9u32:
+      let (s,c) = sin_cos ((j%8).to_f32*0.78539816)
+      let n = y*s + radial*c
+      out := corner self (at+n*0.005) n 0.0 0.0 trim
+  return shape.weave out first 25 9 true
 
 // The early grille carries a bright outline on a black insert.
 // Points measured in mm in the inclined plane of the three bars.
@@ -80,27 +113,30 @@ func crest (out: own Shape) -> (p: Vec3) -> (up: Vec3): Shape =>
   return out
 
 pub func nose (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32): Shape =>
-  let p = vec 0.0 height (end - 0.006)
-  let up = (y - z * 0.138).normalized
+  let p = vec 0.0 height (end - 0.054)
+  let up = (y - z * 0.439).normalized
   let n = x.cross up
-  out := oriented self (p - n * 0.021) x up 0.403 0.091 0.024 0.014 (-0.117) 4 seal
-  out := oriented self (p - n * 0.001) x up 0.389 0.083 0.007 0.007 (-0.116) 4 black
+  out := oriented self (p - n * 0.021) x up 0.397 0.081 0.024 0.014 (-0.253) 4 seal
+  out := oriented self (p - n * 0.001) x up 0.385 0.075 0.007 0.007 (-0.254) 4 black
   for i in 0u32..3u32:
     let k = U32.to_f32 i - 1.0
-    let at = p + n * 0.010 + up * (k * 0.052)
-    out := oriented self at x up (0.394 + k * 0.010) 0.013 0.007 0.004 0.0 3 paint
+    let at = p + n * 0.010 + up * (k * 0.049)
+    out := oriented self at x up (0.369 + k * 0.013) 0.012 0.007 0.004 0.0 3 paint
   out := oriented self (p + n * 0.021) x up 0.054 0.068 0.010 0.007 0.0 4 trim
   out := crest self (p + n*0.032) up
-  let air = vec 0.0 0.336 (end - 0.037)
-  out := tapered self air 0.462 0.074 0.026 0.019 (-0.38) seal
-  out := tapered self (air + z * 0.026) 0.443 0.058 0.006 0.013 (-0.35) grille
-  for v in #[-0.03,0.0,0.03]:
-    out := block self (air + y * v + z * 0.034) (0.443 + v * 0.36) 0.004 0.009 trim
+  let air = vec 0.0 0.393 (end - 0.033)
+  out := tapered self air 0.343 0.058 0.018 0.016 (-0.249) seal
+  out := tapered self (air + z * 0.017) 0.336 0.052 0.004 0.012 (-0.253) grille
+  for v in #[-0.024,0.0,0.024]:
+    out := block self (air + y * v + z * 0.023) (0.336 + v * 0.252) 0.003 0.004 trim
+  // A second wide slot runs across the spoiler below the plate.
+  out := tapered self (vec 0.0 0.301 (end-0.071)) 0.459 0.020 0.015 0.010 0.781 black
   for way in #[-1.0,1.0]:
-    out := lamp self (p + x * (width * way) - z * 0.002) way false
-    out := driving self (vec (way * 0.558) 0.338 (end - 0.023)) way
-  let mark = vec 0.0 0.403 (end + 0.023)
-  out := tapered self mark 0.264 0.082 0.025 0.019 (-0.16) trim
+    out := lamp self (p + x * (width * way) - z * 0.014) way false
+    out := driving self (vec (way * 0.570) 0.344 (end - 0.048)) way
+  out := tow_eye self (vec 0.477 0.266 (end-0.014))
+  let mark = vec 0.0 0.418 (end + 0.023)
+  out := tapered self mark 0.251 0.071 0.025 0.019 (-0.16) trim
   return mouldings.number out fleet.peugeot (mark + z * 0.026) 0.004 true
 
 // The little washer jet is fixed to the painted area below the pane,
@@ -318,29 +354,32 @@ pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
 // Keep the three separate blades, full width lamp clusters and short
 // upper spoiler when the car is leading or seen in a puddle.
 pub func distant (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32) -> (rear_y: F32) -> (lintel: Vec3): Shape =>
-  let p = vec 0.0 height (end-0.040)
-  let up = (y-z*0.138).normalized
+  let p = vec 0.0 height (end-0.088)
+  let up = (y-z*0.439).normalized
   let n = x.cross up
-  out := shape.box self (p-n*0.013) (x*0.403) (up*0.091) (n*0.021) seal
+  let top = p+n*0.006+up*0.081
+  let base = p+n*0.006-up*0.081
+  out := shape.quad self (base-x*0.378) (base+x*0.378) (top+x*0.410) (top-x*0.410) seal
   for k in #[-1.0,0.0,1.0]:
-    let at = p+n*0.017+up*(k*0.052)
-    let w = x*(0.394+k*0.010)
-    let h = up*0.013
+    let at = p+n*0.017+up*(k*0.049)
+    let w = x*(0.369+k*0.013)
+    let h = up*0.012
     out := shape.quad self (at-w-h) (at+w-h) (at+w+h) (at-w+h) paint
   out := mouldings.plate self (p+n*0.030) x up 0.054 0.068 0.007 trim
-  out := mouldings.plate self (vec 0.0 0.336 (end-0.038)) x y 0.443 0.058 0.016 black
+  out := mouldings.plate self (vec 0.0 0.393 (end-0.044)) x y 0.341 0.055 0.016 black
+  out := mouldings.plate self (vec 0.0 0.301 (end-0.074)) x y 0.456 0.020 0.011 black
   let rear = 0.029-end
   out := block self (vec 0.0 rear_y (rear+0.006)) 0.518 0.088 0.023 seal
   for way in #[-1.0,1.0]:
-    out := lamp self (p + x*(width*way) - z*0.002) way true
+    out := lamp self (p + x*(width*way) - z*0.014) way true
     let along = (x - z*(way*0.136)).normalized
-    let low = vec (way*0.558) 0.338 (end-0.057)
-    out := shape.box self low (along*0.102) (y*0.060) (z*0.022) trim
-    out := mouldings.plate self (low+z*0.028) along y 0.085 0.046 0.008 yellow
+    let low = vec (way*0.570) 0.344 (end-0.095)
+    out := shape.box self low (along*0.094) (y*0.055) (z*0.008) trim
+    out := mouldings.plate self (low+z*0.018) along y 0.069 0.041 0.006 yellow
     out := cluster self rear way rear_y true
     let fog = vec (way*0.394) 0.358 (rear+0.004)
     out := block self fog 0.082 0.040 0.008 (stuff 0x9e1009 0.19 0.2 shape.tail 0.54)
   out := block self (vec 0.0 0.358 (rear+0.025)) 0.277 0.076 0.025 trim
   out := spoiler self lintel true
-  out := mouldings.number self fleet.peugeot (vec 0.0 0.403 (end+0.015)) 0.004 false
+  out := mouldings.number self fleet.peugeot (vec 0.0 0.418 (end+0.015)) 0.004 false
   return mouldings.number out fleet.peugeot (vec 0.0 0.358 (rear-0.004)) 0.005 false

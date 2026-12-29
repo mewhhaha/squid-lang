@@ -1202,6 +1202,17 @@ driving lamps from the cover. The rear glass ends above a ribbed insert
 and wraparound amber lights. Brochure scan 8 shows the twelve circular
 openings, four bolt recesses and flush centre on the 14-inch alloy.
 
+The grille and lights follow the cover, first spread and low front
+view in the brochure, plus the 1985 and two 1986 photographs linked
+below. Register the front wheels, plate, badge and lamp corners across
+the six views. The top of the main glass sits about 65 mm behind
+the bottom. Most of the taper is at the grille end. Its centre sits
+514 mm off the centreline and 629 mm above the road. These are photo
+estimates. The same centre locates the light source in [elements.ts](elements.ts).
+The amber lens wraps back under the wing. Look for the two screw heads on
+each yellow lamp and the horizontal towing eye below the left one.
+Both meshes keep the lower pair in the recesses beside the intake.
+
 [The dimensions on scan 8](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 give a 3705 × 1572 mm body on a 2420 mm wheelbase and 1393 / 1328 mm
 tracks. The FIA overhangs locate both wheels in the side elevation.

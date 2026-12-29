@@ -27,7 +27,7 @@ pub func profile (id: U32): Profile => case id of
   1 => $Profile { id, nose: 0.739, waist: 0.893, tail: 0.897, drop: 0.024, rake: 0.83, sill_z: 0.908, screen_z: 0.332, roof_z: -0.927, hatch_z: -1.488, narrow: 0.568 }
   2 => $Profile { id, nose: 0.755, waist: 0.912, tail: 0.945, drop: 0.0, rake: 0.57, sill_z: 0.770, screen_z: 0.277, roof_z: -1.464, hatch_z: -1.840, narrow: 0.602 }
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.333, roof_z: -0.848, hatch_z: -1.366, narrow: 0.578 }
-  4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.214, roof_z: -1.157, hatch_z: -1.617, narrow: 0.587 }
+  4 => $Profile { id, nose: 0.731, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.214, roof_z: -1.157, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.571 }
   _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.150, roof_z: -0.904, hatch_z: -1.783, narrow: 0.583 }
 
@@ -156,7 +156,7 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     let under = 1.0-smoothstep 0.247 0.432 y
     let lights = smoothstep 0.508 0.566 y*(1.0-smoothstep 0.689 0.745 y)
     let cut = smoothstep (if z > 0.0 then 1.654 else 1.689) 1.775 (abs z)
-    return width-0.038*at*under - 0.045*cut*lights
+    return width-(if z > 0.0 then 0.019 else 0.038)*at*under - (if z > 0.0 then 0.017 else 0.045)*cut*lights
   if car.id == fleet.golf:
     let at = smoothstep 1.481 1.913 (abs z)
     let under = 1.0-smoothstep 0.232 0.447 y
@@ -492,6 +492,19 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
 // valance. Start the rake behind the tyre and keep a flatter centre
 // section for the number plate. All four edges share this return.
 func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
+  if car.id == fleet.peugeot and z > 1.535:
+    // The amber corners lean aft and follow the curvature of
+    // the bonnet in plan. Carry that contour into the upper
+    // valance, keeping the outermost column on the same jamb.
+    let f = clamp 0.0 1.0 ((z-1.535)/(car.length*0.5-margin-1.535))
+    let lead = f*f*(2.45-1.45*f)
+    let side = across*across
+    let rake = clamp 0.0 0.147 (y-0.555)
+    let wing = 0.002 + side*(0.005+0.083*side*side)
+    let fold = 1.0 - 0.27*smoothstep 0.679 0.706 y
+    let cut = (wing+0.436*rake*fold)*smoothstep 0.472 0.551 y
+    let lip = smoothstep 0.244 0.258 y * (1.0-smoothstep 0.263 0.281 y)
+    return (0.007*lip-cut)*lead
   if car.id == fleet.trueno and z > 1.702:
     let k = smoothstep 1.702 (car.length*0.5-margin) z
     let sweep = across*across
@@ -684,7 +697,15 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let shield = turn*lerp (0.34+0.307*high) edge roll
     let lamps = smoothstep 0.500 0.543 y * (1.0-smoothstep 0.676 (top-0.018) y)
     let apron = smoothstep (valance car z) 0.314 y * (1.0-smoothstep 0.416 0.463 y)
-    delta := shield-(1.0-smoothstep 0.875 1.0 t)*(0.053*lamps+0.059*apron)
+    let pocket = if z < 0.0 then 0.053*lamps else 0.034*smoothstep 0.500 0.549 y*(1.0-smoothstep 0.669 0.709 y)
+    let holes = 0.059*apron
+    if z > 0.0:
+      let slot = 1.0-smoothstep 0.295 0.330 y
+      let extra = smoothstep 0.459 0.514 (abs x*t)
+      let grille = 1.0-smoothstep 0.311 0.371 (abs x*t)
+      let cut = max extra (max (0.532*grille) slot)
+      holes := 0.055*cut*smoothstep 0.267 0.294 y*(1.0-smoothstep 0.394 0.436 y)
+    delta := shield-(1.0-smoothstep (if z > 0.0 then 0.947 else 0.875) 1.0 t)*(pocket+holes)
   if car.id == fleet.golf:
     let high = smoothstep (valance car z) 0.436 y
     if z > 0.0:
@@ -790,6 +811,58 @@ func underside (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
       out := if way * sign > 0.0 then triangle self centre a (a + 1) else triangle self centre (a + 1) a
   return out
 
+// The 1.6 GTI's arch extensions end at the underside of the
+// mouldings. Below them the painted apron and sill are exposed.
+// The last three stations ease from a radial bead to a level foot.
+func gti_guard (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
+  let first = out.count
+  let r = arch car
+  let front = centre > 0.0
+  for i in 6u32..31u32:
+    if simple and i%2 != 0: continue
+    let (a,y) = tub car front i
+    let z = centre+a
+    let radial = vec 0.0 (y-car.radius) a / r
+    let sign = if a < 0.0 then -1.0 else 1.0
+    let steps = min i (corners-i) - 6
+    let foot = 1.0 - smoothstep 0.0 3.0 steps.to_f32
+    let outer = front == (sign > 0.0)
+    let low = if outer then (if front then 0.424 else 0.423) else 0.441-0.002*z
+    let edge = (func (t: F32) -> (extra: F32): Vec3 =>
+      let band = 0.062*t
+      let h = y + radial.y*band + foot*(low - (car.radius+0.38268343*(r+band)))
+      let dz = sqrt (max 0.0 ((r+band)*(r+band) - (h-car.radius)*(h-car.radius)))
+      let w = if steps >= 3 then a + radial.z*band else sign*dz
+      let width = height car p d (centre+w) h
+      return vec (way*min 0.785 (width+extra)) h (centre+w))
+    let norm = facing car p d z y way
+    let inner = radial*(-1.0)
+    if simple:
+      out := corner self (edge 0.0 0.012) (norm + inner*0.52) 0.0 0.0 trim
+      out := corner self (edge 1.0 0.006) (norm + radial*0.61) 0.0 0.0 trim
+      continue
+    out := corner self (edge 0.0 (-0.004)) (inner+norm*0.24) 0.0 0.0 trim
+    out := corner self (edge 0.0 0.004) (inner+norm*0.31) 0.0 0.0 trim
+    out := corner self (edge 0.054 0.011) (inner+norm*0.97) 0.0 0.0 trim
+    out := corner self (edge 0.147 0.013) (norm+inner*0.33) 0.0 0.0 trim
+    out := corner self (edge 0.61 0.012) (norm+radial*0.14) 0.0 0.0 trim
+    out := corner self (edge 0.88 0.009) (norm+radial*0.27) 0.0 0.0 trim
+    out := corner self (edge 0.973 0.006) (norm+radial*0.76) 0.0 0.0 trim
+    out := corner self (edge 1.0 (-0.004)) (norm+radial*1.52) 0.0 0.0 trim
+  if simple: return weave out first 13 2 (way < 0.0)
+  out := weave self first 25 8 (way < 0.0)
+  // Close the shelf over the painted sill. Give the lower face
+  // a separate normal so the rounded edge retains its highlight.
+  let down = vec 0.0 (-1.0) 0.0
+  for (row,sign) in #[(0u32,-1.0),(24u32,1.0)]:
+    let base = out.count
+    for j in 1u32..8u32:
+      let v = position out (first+8*row+j)
+      out := corner self v down 0.0 0.0 trim
+      out := corner self (v-vec (way*0.018) 0.0 0.0) down 0.0 0.0 trim
+    out := weave self base 7 2 (way*sign > 0.0)
+  return out
+
 func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
   let inset = tunnel car
   if not simple:
@@ -807,7 +880,9 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   // narrower black edge runs into the dark band over the doors.
   let lining = out.count
   let coupe = car.id == fleet.trueno
-  let guard = car.id == fleet.golf or car.id == fleet.peugeot or coupe
+  let guard = car.id == fleet.golf or coupe
+  let gti = car.id == fleet.peugeot
+  if simple and gti: return gti_guard out car p d way centre true
   let bright = car.id == fleet.trabant
   if simple and not (guard or bright): return out
   let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.119 0.96 shape.trim 0.97 else skin
@@ -842,6 +917,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     out := corner self (vec (way * (x-lining_x)) top (centre+well)) inner 0.0 0.0 seal
     let fold = vec (way * (x-reveal)) y z
     out := corner self fold inner 0.0 0.0 seal
+    if gti: continue
     out := corner self fold (inner + norm * 0.24) 0.0 0.0 lip
     if bright:
       // The polished return faces the tread. The weather strip
@@ -867,6 +943,9 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
     out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
   if simple: return weave out lining (corners/2+1) 2 (way < 0.0)
+  if gti:
+    out := weave self lining (corners+1) 3 (way < 0.0)
+    return gti_guard out car p d way centre false
   if guard: return shape.bands out lining (corners+1) #[3,7] (way < 0.0)
   if bright: return shape.bands out lining (corners+1) #[3,8,3] (way < 0.0)
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
@@ -892,8 +971,20 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let z = (car.length*0.5-margin)*sign
   let first = out.count
   let at = (func (k: U32) -> (row: U32): Vec3 => end_point car p d way z k row)
-  for k in #[0u32,5u32,9u32,width-1]:
-    for row in #[0u32,10u32,middle+1,ranks-1]:
+  // Keep the 205's driving lights visible. Across the two extra
+  // rows take the corners of the stamped pockets, with the original
+  // four points along the floor, bumper and bonnet.
+  let slots = car.id == fleet.peugeot and sign > 0.0
+  for column in #[0u32,5u32,9u32,width-1]:
+    for row in #[0u32,3u32,7u32,10u32,middle+1,ranks-1]:
+      let k = column
+      if row == 3 or row == 7:
+        if not slots: continue
+        k := case column of
+          0 => 3
+          5 => 8
+          9 => 11
+          _ => width-1
       let u = (at (min (width-1) (k+1)) row) - (at (max k 1-1) row)
       let v = (at k (min (ranks-1) (row+1))) - (at k (max row 1-1))
       if car.id == fleet.bmw and sign > 0.0:
@@ -906,7 +997,12 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
         if row == ranks-1: v := at k row - at k (middle+1)
       let normal = v.cross u * (way*sign)
       out := corner self (at k row) normal 0.0 0.0 skin
-  out := weave self first 4 4 (sign*way < 0.0)
+  let flip = sign*way < 0.0
+  out := weave self first 4 (if slots then 6 else 4) flip
+  if slots:
+    for i in #[1u32,2u32]:
+      let a = first+i
+      out := if flip then triangle self first a (a+1) else triangle self first (a+1) a
   // Follow the lower perimeter around the return, across the sill
   // and down the well wall to the same floor as the door sections.
   let edge = out.count

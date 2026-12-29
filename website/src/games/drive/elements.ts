@@ -80,6 +80,7 @@ export function lensBounds(points: Uint32Array) {
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
   let front = 0,
     rear = 0;
+  let reflector = 0;
   let outside = 0,
     inside = 0,
     innerFace = 0;
@@ -96,6 +97,10 @@ export function lensBounds(points: Uint32Array) {
     // from the two poles of the glass, in body coordinates.
     if (kind === 21) {
       if (xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
+        // The 205 marks its raked main lenses with 1/8 (byte 32).
+        // Use the forward fan centre. The low inboard corner is
+        // another 55 mm ahead of the bulb.
+        if (lamp === 32) reflector = Math.max(reflector, xyz[i + 2]!);
         if (lamp === 255) outside = Math.abs(xyz[i]!);
         if (lamp === 191) {
           inside = Math.abs(xyz[i]!);
@@ -128,6 +133,7 @@ export function lensBounds(points: Uint32Array) {
       high[k] = Math.max(high[k]!, extent);
     }
   }
+  if (reflector) front = reflector;
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
   const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
   const pair =
