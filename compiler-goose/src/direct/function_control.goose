@@ -6551,6 +6551,7 @@ fn match3F32CtorExpr(
     p_bs: const u32[3]&,
     v_bs: const u32[3]&,
 ) -> bool, Op {
+    if invariantOwner(g, outer_ty).unit != 0 || invariantOwner(g, payload_ty).unit != 0 { return false, core::Op.none; }
     let vn = m.node(val_id);
     if vn.tag != core::Tag.construct || m.constructor(vn.a).tag != 0 { return false, core::Op.none; }
     var inner_id = vn.b;
@@ -9233,6 +9234,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if tested != Error.none { return neverVal(), tested; }
                 }
             }
+            // Alternative rows share bindings and cannot use one row's facts.
+            for pattern in patterns { patternRangeF32(g, f, m, pattern); }
             if arm.guard_ == 0 && patterns.len == 1 {
                 let pat = m.pattern(patterns[0]);
                 if move_payload && (pat.tag == core::PatternTag.constructor || pat.tag == core::PatternTag.product ||
@@ -18055,7 +18058,7 @@ recursive fn scanScalarFloatDeferBody(
 // from the entry interval until the transfer maps it into itself. Reject
 // other exits, including continue, before using that interval at the join.
 fn carryRangeF32(g: Generator&, f: Fn&, m: const Module&, info: core::LoopInfo, carry: core::LoopCarry) -> F32Range {
-    if !activeF32(f) || info.kind != core::LoopKind.range || carry.backedge == 0 ||
+    if !activeF32(f) || (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) || carry.backedge == 0 ||
         f.finite_f32_len >= f.finite_f32.len { return F32Range {}; }
     let n = m.node(unwrapSingleBody(m, info.body));
     if n.tag != core::Tag.bind || n.a != carry.backedge || n.c >= 2 || m.typeOf(n.b) != types::f32_type { return F32Range {}; }
@@ -18064,6 +18067,16 @@ fn carryRangeF32(g: Generator&, f: Fn&, m: const Module&, info: core::LoopInfo, 
     if cell || returnsEarlyOrRegion(m, n.b, false, check) { return F32Range {}; }
     let mark = f.finite_f32_len;
     var bound = lookupF32(f.finite_f32[..mark], carry.incoming);
+    // For acc +/- term, bound term without assuming anything about acc.
+    // At 2^k the next larger F32 is 2^(k-23) away. A step at most
+    // 2^(k-25) rounds back to the endpoint, so neither sign can escape.
+    let op_, left, right = primitiveF32(g, m, n.b);
+    if isBoundedFiniteF32(bound) && (op_ == core::Op.add || op_ == core::Op.sub) && localRef(m, left) == carry.iteration {
+        var budget: i64 = 96;
+        let term = exprRangeF32(g, m, right, f.finite_f32[..mark], budget, 0);
+        let limit = max(magnitudeF32(bound), magnitudeF32(term) + 25);
+        if term.ordered && limit < f32_limit { return F32Range { -limit, limit, true }; }
+    }
     for pass in 0..3 {
         if !isBoundedFiniteF32(bound) { break; }
         recordFiniteF32(g, f, carry.iteration, bound);
@@ -23748,6 +23761,7 @@ recursive fn emitLoopCore(
                     noteCallbackElement(g, f, info.first, item, id);
                 }
                 let tested = test_(g, f, info.pattern, item, false, 0, id);
+                if tested == Error.none { patternRangeF32(g, f, m, info.pattern); }
                 if tested != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return tested; }
             }
         }
@@ -30521,7 +30535,56 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
     return res, true, rerr;
 }
 
+// Attach facts to the new scalar bindings, never to an unwrapped
+// structural record (which may subsequently change independently).
+fn patternRangeF32(g: Generator&, f: Fn&, m: const Module&, pattern_id: u32) {
+    if !activeF32(f) || pattern_id == 0 || update_wb_depth != 0 { return; }
+    let pat = m.pattern(pattern_id);
+    if pat.tag != core::PatternTag.constructor || pat.b == 0 { return; }
+    let ctor = m.constructor(pat.a);
+    let identity = m.nominal(ctor.nominal).identity;
+    let unit = if identity.unit == 0 { m.unit } else { identity.unit };
+    let found = declaredInvariants(g, unit, identity.decl);
+    if found.unit == 0 { return; }
+    let owner .= g.units[found.unit - 1];
+    let ctors = owner.nominalConstructors(found.nominal);
+    let declared = owner.types.node(owner.constructor(ctors[ctor.tag]).payload);
+    let payload = m.pattern(pat.b);
+    let record = m.types.node(storage::unwrapShared(m.types, payload.ty));
+    if record.tag != types::Tag.record || declared.tag != types::Tag.record { return; }
+    let list = if payload.tag == core::PatternTag.record_payload { payload.b } else { pat.b };
+    if list == 0 { return; }
+    for i in 0..record.b {
+        var child = list;
+        if m.pattern(list).tag == core::PatternTag.product {
+            let children = m.patternChildren(list);
+            if i >= children.len { return; }
+            child = children[i];
+        } else if record.b != 1 { return; }
+        let bind = m.pattern(child);
+        if bind.tag != core::PatternTag.bind { continue; }
+        let value, bound = bindGet(g, f, bind.a);
+        let _, cell = withCellType(g, f, bind.a);
+        if !bound || cell || value.ty != wasmty::f32_ { continue; }
+        let name = m.fieldSpelling(m.types.recordField(record, i).name);
+        if !name.present { continue; }
+        for slot in 0..declared.b {
+            let label = owner.fieldSpelling(owner.types.recordField(declared, slot).name);
+            if !label.present || label.value != name.value { continue; }
+            recordFiniteF32(g, f, bind.a, fieldRangeF32(owner, found.nominal, ctor.tag, slot));
+            break;
+        }
+    }
+}
 recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {}) -> Val, Error {
+    let result, error = emitPatternBind(g, f, id, supplied);
+    if error == Error.none && result.ty != wasmty::never {
+        let m .= g.units[f.unit - 1];
+        patternRangeF32(g, f, m, m.node(id).a);
+    }
+    return result, error;
+}
+recursive fn emitPatternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     {
         let pm .= g.units[f.unit - 1];

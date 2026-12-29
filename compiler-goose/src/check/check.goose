@@ -4625,6 +4625,24 @@ fn validateInvariantTerm(self_: Engine&, rec: types::Node, term: ast::InvariantT
  }
  return Error.none;
 }
+fn floatInvariantProblem(self_: const Engine&, rec: types::Node, atom: ast::ParsedInvariant) -> const u8[:] {
+ for fi in 0..rec.b {
+  let field = self_.types.recordField(rec, fi);
+  if field.name != atom.lhs.field { continue; }
+  if self_.types.head(field.ty, 0) != types::f32_type {
+   return "Float @[invariant(...)] requires an F32 field";
+  }
+  let valid = ast::validFloatBounds(atom.cmp_op, atom.rhs1.const_val, atom.rhs2.const_val);
+  if atom.cmp_op == ast::inv_abs && (!atom.rhs1.valid || !valid) {
+   return "abs in @[invariant(...)] requires a finite nonnegative F32 bound";
+  }
+  if atom.cmp_op == ast::inv_range && (!atom.rhs2.valid || !valid) {
+   return "An F32 range in @[invariant(...)] requires finite bounds with lo <= hi";
+  }
+  return "";
+ }
+ return "Unknown field in F32 @[invariant(...)]";
+}
 fn validateInvariantAttr(self_: Engine&, nominal: Nominal, ctor_tag: i64, attr_id: u32) -> Error {
  let payload_expr = self_.tree.node(attr_id).a;
  if payload_expr == 0 || self_.tree.node(payload_expr).tag != ast::tag_apply {
@@ -4635,13 +4653,6 @@ fn validateInvariantAttr(self_: Engine&, nominal: Nominal, ctor_tag: i64, attr_i
  }
  let arg_expr = self_.tree.node(payload_expr).b;
  var atoms: ast::ParsedInvariant[32] = [ast::ParsedInvariant {}; 32];
- var atom_len: i64 = 0;
- if !ast::collectInvariantAtoms(self_.tree, self_.pool, arg_expr, atoms[..], atom_len, 0) || atom_len == 0 {
-  let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
-  if derr != Error.none { return derr; }
-  self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("Invalid @[invariant(...)]: expected comparison or conjunction of field/length arithmetic relations"));
-  return Error.none;
- }
  let ctors = self_.types.list(nominal.constructors);
  let ci_start: i64 = if ctor_tag < 0 { 0 } else { ctor_tag };
  let ci_end: i64 = if ctor_tag < 0 { ctors.len } else { min(ctor_tag + 1, ctors.len) };
@@ -4655,7 +4666,24 @@ fn validateInvariantAttr(self_: Engine&, nominal: Nominal, ctor_tag: i64, attr_i
    self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("@[invariant(...)] requires a record constructor payload"));
    return Error.none;
   }
+  let fields = self_.types.extra.items[rec.a..rec.a + rec.b * 2];
+  var atom_len: i64 = 0;
+  if !ast::collectInvariantAtoms(self_.tree, self_.pool, arg_expr, atoms[..], atom_len, 0, fields) || atom_len == 0 {
+   let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
+   if derr != Error.none { return derr; }
+   self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("Invalid @[invariant(...)]: expected a field/length comparison, is_finite x, abs x <= C or x >= lo and x <= hi with finite F32 bounds"));
+   return Error.none;
+  }
   for i in 0..atom_len {
+   if atoms[i].cmp_op >= ast::inv_finite {
+    let problem = floatInvariantProblem(self_, rec, atoms[i]);
+    if problem.len != 0 {
+     let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
+     if derr != Error.none { return derr; }
+     self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText(problem));
+    }
+    continue;
+   }
    let is_all = atoms[i].cmp_op == 8 || atoms[i].cmp_op == 9;
    let e1 = validateInvariantTerm(self_, rec, atoms[i].lhs, attr_id, is_all);
    if e1 != Error.none { return e1; }

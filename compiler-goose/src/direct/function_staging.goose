@@ -904,19 +904,11 @@ fn stageScalar(s: Stage&, op: core::Op, left: StageValue, right: StageValue, res
         let y = squid_native::f32_from_bits(b);
         let cmp, compared = compareStage(op, x, y);
         if compared { return cmp; }
-        var result: f32 = 0.0;
-        match op {
-            add => { result = x + y; }, sub => { result = x - y; },
-            mul => { result = x * y; }, div => { result = x / y; },
-            neg => { return StageValue {a ^ 0x80000000, left.ty, 0}; },
-            abs => { return StageValue {a & 0x7fffffff, left.ty, 0}; },
-            ceil => { result = ceil(x); }, floor => { result = floor(x); },
-            trunc => { result = trunc(x); }, sqrt => { result = sqrt(x); },
-            bits => { return StageValue {a, types::u32_type, 0}; },
-            convert_f32_u32 => { return StageValue {squid_check_scalar_ops::truncate(x), types::u32_type, 0}; },
-            _ => { return stopStage(s, "#run does not support this floating-point operation"); },
-        }
-        return StageValue {if result != result { 0x7fc00000 } else { squid_native::f32_bits(result) }, left.ty, 0};
+        if op == core::Op.bits { return StageValue {a, types::u32_type, 0}; }
+        if op == core::Op.convert_f32_u32 { return StageValue {squid_check_scalar_ops::truncate(x), types::u32_type, 0}; }
+        let bits, known = squid_check_scalar_ops::foldF32(op, a, b);
+        if !known { return stopStage(s, "#run does not support this floating-point operation"); }
+        return StageValue {bits, left.ty, 0};
     }
     let cmp, compared = compareStage(op, a, b);
     if compared { return cmp; }
@@ -1189,6 +1181,11 @@ fn stageInvariantsHold(g: Generator&, s: const Stage&, unit: u32, decl: u32, tag
         let value = s.parts.items[start].value;
         if value.ty != stage_aggregate || s.aggregates.items[value.bits].kind != core::Tag.record { return false; }
         let payload = s.aggregates.items[value.bits];
+        if core::isFloatInvariant(inv) {
+            let raw, known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, false, 0);
+            if !known || !core::floatInvariantHolds(inv, raw as u32) { return false; }
+            continue;
+        }
         if inv.cmp_op == 7 {
             let left, left_known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const);
             if !left_known { return false; }

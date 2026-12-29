@@ -746,6 +746,10 @@ struct InvariantTerm {
  node_id: Id = 0,
  valid: bool = false,
 }
+// Shared with Core. Float bounds occupy the existing constant words as F32 bits.
+let inv_finite: u8 = 10;
+let inv_abs: u8 = 11;
+let inv_range: u8 = 12;
 struct ParsedInvariant {
  cmp_op: u8 = 0, // 1==, 2!=, 3<, 4<=, 5>, 6>=, 7=pow2, 8=all_lt, 9=all_le
  rhs_op: u8 = 0, // 0=none, 1=add, 2=sub, 3=mul, 4=shr_add
@@ -959,19 +963,96 @@ fn invariantParseAll(tree: const Tree&, pool: const squid_parse_symbols::Pool&, 
  if (r1.field == param_sym && r1.field != 0) || (r2.field == param_sym && r2.field != 0) { return false, ParsedInvariant {}; }
  return true, ParsedInvariant { cmp_op: all_cmp, rhs_op: rop, lhs: col, rhs1: r1, rhs2: r2, rhs2_shift: rsh };
 }
-recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, out: ParsedInvariant[:], out_len: i64&, depth: i64 = 0) -> bool {
- if depth >= 16 { return false; }
+// Both checking and lowering read bounds from syntax. Follow only transparent,
+// parameterless aliases in this module, with a finite walk even for cycles.
+fn invariantF32Annotation(tree: const Tree&, pool: const squid_parse_symbols::Pool&, annotation: Id) -> bool {
+ if annotation == 0 { return true; }
+ var id = invariantUnwrap(tree, annotation);
+ for _ in 0..(tree.roots.items.len + 1) {
+  if id == 0 || node(tree, id).tag != tag_type_name { return false; }
+  let name = node(tree, id).a;
+  if pool.get(name) == "F32" { return true; }
+  id = 0;
+  for root in tree.roots.items {
+   let decl = node(tree, root);
+   if decl.tag != tag_type_alias_decl || decl.a != name { continue; }
+   if declaration_traits(tree, root).is_opaque || tree.extra.items[decl.c + 1] != 0 { return false; }
+   id = invariantUnwrap(tree, decl.b);
+   break;
+  }
+ }
+ return false;
+}
+fn invariantFloatBound(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, fields: const u32[:]) -> InvariantTerm {
+ var id = invariantUnwrap(tree, raw);
+ var sign: u32 = 0;
+ // A literal, or a local const initialized with one. Both the use and
+ // the initializer can have a unary minus. Never coerce an F64 literal.
+ for depth in 0..2 {
+  if id != 0 && node(tree, id).tag == tag_unary && pool.get(node(tree, id).a) == "-" {
+   sign ^= 0x80000000;
+   id = invariantUnwrap(tree, node(tree, id).b);
+  }
+  if id == 0 { break; }
+  let n = node(tree, id);
+  if n.tag == tag_float {
+   return InvariantTerm { const_val: sign | n.a, node_id: raw, valid: true, .. };
+  }
+  if depth != 0 || n.tag != tag_name { break; }
+  // As with integer terms, a field shadows a module constant. Record
+  // storage is a sequence of (name, type) pairs.
+  for i in 0..(fields.len / 2) {
+   if fields[2 * i] == n.a { return InvariantTerm {}; }
+  }
+  id = 0;
+  for root in tree.roots.items {
+   if node(tree, root).tag != tag_value_decl || node(tree, root).a != n.a { continue; }
+   let decl = value_decl(tree, root);
+   if decl.runtime || decl.function_declaration { break; }
+   if !invariantF32Annotation(tree, pool, decl.annotation) { break; }
+   id = invariantUnwrap(tree, decl.body);
+   break;
+  }
+ }
+ return InvariantTerm {};
+}
+fn validFloatBounds(cmp: u8, first: u32, second: u32) -> bool {
+ if cmp == inv_finite { return first == 0 && second == 0; }
+ if (first & 0x7fffffff) >= 0x7f800000 { return false; }
+ if cmp == inv_abs { return second == 0 && squid_native::f32_from_bits(first) >= 0.0; }
+ return cmp == inv_range && (second & 0x7fffffff) < 0x7f800000 &&
+  squid_native::f32_from_bits(first) <= squid_native::f32_from_bits(second);
+}
+fn invariantFloatField(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, name: const u8[:]) -> InvariantTerm {
+ let id = invariantUnwrap(tree, raw);
+ if id == 0 || node(tree, id).tag != tag_apply { return InvariantTerm {}; }
+ let head = invariantUnwrap(tree, node(tree, id).a);
+ if head == 0 || node(tree, head).tag != tag_name || pool.get(node(tree, head).a) != name { return InvariantTerm {}; }
+ let term = invariantParseSimple(tree, pool, node(tree, id).b);
+ if term.field == 0 || term.is_len { return InvariantTerm {}; }
+ return term;
+}
+recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, out: ParsedInvariant[:], out_len: i64&, depth: i64 = 0, fields: const u32[:] = []) -> bool {
+ // Even a fully left-associated chain can use two comparisons per range.
+ // The output capacity below limits facts independently of grouping.
+ if depth >= 2 * out.len { return false; }
  let id = invariantUnwrap(tree, raw);
  if id == 0 { return false; }
  let n = node(tree, id);
  if n.tag == tag_product {
   for child in children(tree, id) {
-   if !collectInvariantAtoms(tree, pool, child, out, out_len, depth + 1) { return false; }
+   if !collectInvariantAtoms(tree, pool, child, out, out_len, depth + 1, fields) { return false; }
   }
   return children(tree, id).len != 0;
  }
  if n.tag == tag_apply {
   if out_len >= out.len { return false; }
+  let field = invariantFloatField(tree, pool, id, "is_finite");
+  if field.valid {
+   out[out_len] = ParsedInvariant { cmp_op: inv_finite, lhs: field, .. };
+   out_len += 1;
+   return true;
+  }
   let ok_all, atom_all = invariantParseAll(tree, pool, id);
   if ok_all {
    out[out_len] = atom_all;
@@ -983,10 +1064,40 @@ recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_sy
  if n.tag != tag_binary { return false; }
  let op_s = pool.get(n.a);
  if op_s == "and" {
-  return collectInvariantAtoms(tree, pool, n.b, out, out_len, depth + 1) &&
-   collectInvariantAtoms(tree, pool, n.c, out, out_len, depth + 1);
+  return collectInvariantAtoms(tree, pool, n.b, out, out_len, depth + 1, fields) &&
+   collectInvariantAtoms(tree, pool, n.c, out, out_len, depth + 1, fields);
  }
  let cmp = invariantCmpCode(op_s);
+ // Join adjacent endpoints after flattening conjunctions, regardless of
+ // how the parser grouped the surrounding integer and float atoms.
+ if cmp == 4 {
+  let arg = invariantFloatField(tree, pool, n.b, "abs");
+  if arg.valid && out_len < out.len {
+   let bound = invariantFloatBound(tree, pool, n.c, fields);
+   out[out_len] = ParsedInvariant { cmp_op: inv_abs, lhs: arg, rhs1: bound, .. };
+   out_len += 1;
+   return true;
+  }
+  if out_len != 0 && out[out_len - 1].cmp_op == inv_range && !out[out_len - 1].rhs2.valid {
+   let field = invariantParseSimple(tree, pool, n.b);
+   if field.is_len || field.field != out[out_len - 1].lhs.field { return false; }
+   let bound = invariantFloatBound(tree, pool, n.c, fields);
+   if !bound.valid { return false; }
+   out[out_len - 1].rhs2 = bound;
+   return true;
+  }
+ }
+ if cmp == 6 && out_len < out.len {
+  let field = invariantParseSimple(tree, pool, n.b);
+  if field.field != 0 && !field.is_len {
+   let bound = invariantFloatBound(tree, pool, n.c, fields);
+   if bound.valid {
+    out[out_len] = ParsedInvariant { cmp_op: inv_range, lhs: field, rhs1: bound, .. };
+    out_len += 1;
+    return true;
+   }
+  }
+ }
  if cmp == 0 || out_len >= out.len { return false; }
  if cmp == 1 {
   let lb_s = invariantParseSimple(tree, pool, n.b);

@@ -2850,15 +2850,21 @@ func resize (board: own Board) -> (width: U32) -> (height: U32): Board =>
 ```
 
 A fact compares a field, or the `length` of an array field, with a constant,
-another field, or two of them combined with `+`, `-` or `*`. The fields must be
-`U8`, `U16`, `U32` or an `Index`. Join several facts with `and`. In a type with several
-constructors, write the attribute in front of the constructor it belongs to.
+another field, or two of them combined with `+`, `-` or `*`. These comparisons use
+`U8`, `U16`, `U32` or an `Index`. For an `F32` field use `is_finite x`,
+`abs x <= 1.0` or `x >= -1.0 and x <= 1.0`. Join facts with commas or `and`.
+In a type with several constructors, put the attribute in front of the
+constructor it belongs to.
 
 The compiler relies on these facts, so it checks them whenever a value is built
 and whenever a field they name changes, also deep inside another record or an
-array. It leaves the check out where it can prove the fact. A value that breaks
-one stops the program, or the build if `#run` or constants make it. `flat.decode`
-gives `$Nothing` for words that break one.
+array. It leaves the check out where it can prove the fact. Construction and
+field updates trap on a violation. By default the compiler rejects a constructor
+when its constant fields prove a violation. With `--runtime-index-checks` that
+check happens at runtime instead. A violation during `#run` fails the build.
+
+`flat.decode`, `flat.decode_wire` and `flat.decode_batch` return `$Nothing` if
+any invariant fails, even inside a nested record or one element of a batch.
 
 Two fields that depend on each other can't change one at a time: take the value
 apart and build it again, as `resize` does. Do the same to write at an index that

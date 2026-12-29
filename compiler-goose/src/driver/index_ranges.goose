@@ -392,6 +392,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
             let du .= units[bound.inv_unit - 1];
             if (bound.inv_index as i64) < du.invariants.len {
                 let inv = du.invariants[bound.inv_index];
+                if core::isFloatInvariant(inv) { continue; }
                 if inv.rhs_op == 0 && !inv.lhs_is_len && bound.inv_lhs_b == binding && inv.rhs1_slot == 0xffffffff {
                     value = constrainInterval(value, Interval { inv.rhs1_const as u64, inv.rhs1_const as u64 }, invariantCmpOp(inv.cmp_op));
                 }
