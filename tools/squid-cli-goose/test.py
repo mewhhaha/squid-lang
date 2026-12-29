@@ -390,6 +390,25 @@ io noop (): Unit => ()
             self.assertEqual((focused["testsPassed"], focused["testsFailed"]), (0, 1))
             self.assertIn("hidden", focused["failures"][0])
 
+    def test_discovery_across_comments_and_constant_function_bindings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "control.sq").write_text('test "control" => true\n')
+            (root / "ordinary.sq").write_text('test // split\n  "ordinary" => false\n')
+            (root / "expected.sq").write_text('test // split\n  expect_trap // split\n    "missing" => true\n')
+            (root / "binding.sq").write_text('io // split\n  let // split\n    test_split = func (): Bool => false\n')
+            (root / "constant.sq").write_text('io const test_bound = func (): Bool => false\n')
+            (root / "trap.sq").write_text('io const trap_bound = func (): Bool => true\n')
+            (root / "helper.sq").write_text('// test "example" => false\nimport * as x from "./missing"\n')
+            args = ["test", root, "--jobs", "4", "--json"]
+            report = json.loads(cli(*args, status=1))
+            self.assertEqual((report["testsPassed"], report["testsFailed"]), (1, 5))
+            for label in ("ordinary", "missing", "test_split", "test_bound", "trap_bound"):
+                self.assertTrue(any(f" :: {label}:" in failure for failure in report["failures"]))
+            (root / "invalid.sq").write_text('test   "unterminated\n')
+            report = json.loads(cli(*args, "--filter", "invalid.sq", status=1))
+            self.assertIn("invalid.sq: compile failed", report["failures"][0])
+
     def test_suite_options_and_reuse(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
             root = Path(tmp)

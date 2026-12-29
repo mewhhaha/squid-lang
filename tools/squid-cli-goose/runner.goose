@@ -284,20 +284,22 @@ fn check_build(suite: Suite, build: Build, status: i64, report: Text) {
 }
 
 // The source check is only a prefilter. Keep the common spellings cheap,
-// but let the compiler lexer recognize other spacing and io let bindings.
+// but let the compiler lexer recognize comments, spacing and io bindings.
 // The compiled test metadata and ABI decide which cases actually run.
 fn may_have_tests(s: Text) -> bool {
-    if find(s,"test \"") >= 0 || find(s,"test expect_trap ") >= 0 || find(s,"io test_") >= 0 || find(s,"io trap_") >= 0 { return true; }
     if find(s,"test") < 0 && find(s,"trap_") < 0 { return false; }
+    if starts_with(s,"test \"") || find(s,"\ntest \"") >= 0 { return true; }
     var words: Word[>..] = [];
     var layout: u32[>..] = [];
     if !scan(s,words,layout) { return true; }
     for word,i in words {
         if word.text == "test" {
-            let label = if at(words,i+1) == "expect_trap" { i+2 } else { i+1 };
+            let next = next_code_word(words,i+1);
+            let label = if at(words,next) == "expect_trap" { next_code_word(words,next+1) } else { next };
             if starts_with(at(words,label),"\"") { return true; }
         } else if word.text == "io" {
-            let name = if at(words,i+1) == "let" { at(words,i+2) } else { at(words,i+1) };
+            let next = next_code_word(words,i+1);
+            let name = if one_of(at(words,next),"let const") { at(words,next_code_word(words,next+1)) } else { at(words,next) };
             if starts_with(name,"test_") || starts_with(name,"trap_") { return true; }
         }
     }
