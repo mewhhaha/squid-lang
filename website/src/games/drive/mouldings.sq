@@ -86,7 +86,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let coupe = car.id == fleet.trueno
   let tips = car.id == fleet.trabant
   let height = case car.id of
-    0 => if sign > 0.0 then 0.439 else 0.457
+    0 => if sign > 0.0 then 0.466 else 0.457
     1 => if sign > 0.0 then 0.477 else 0.481
     2 => if sign > 0.0 then 0.456 else 0.506
     4 => if sign > 0.0 then 0.486 else 0.485
@@ -99,6 +99,10 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     // The face below it rolls under towards the recovery bracket.
     return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.004, height,
       turn: gap, sweep: 0.014, corner: 0.095 }
+  if coupe:
+    // The horizontal blade stands just proud of the two amber units.
+    return $Bar { tips, flare: 0.0, half: half-0.0175, nose: end-0.007, height,
+      turn: gap+0.022, sweep: 0.010, corner: 0.163 }
   if car.id == fleet.bmw and sign > 0.0:
     // The European chrome bumper curves away at both ends.
     return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.017, height,
@@ -108,11 +112,11 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     // terminates just behind the end of the broad vinyl stripe.
     return $Bar { tips, flare: 0.0, half: half-0.017, nose: end+0.042, height,
       turn: 0.173, sweep: 0.016, corner: 0.107 }
-  let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
+  let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
     sweep: if tips then 0.024 else 0.019,
-    corner: if tips then 0.081 else if coupe then 0.136 else 0.119,
+    corner: if tips then 0.081 else 0.119,
   }
 
 const centre = 28u32
@@ -226,11 +230,19 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
       out := sweep self bar sign 0.047 0.001 0.007 0.026 0.005 black false
     return sweep out bar sign 0.071 0.004 0.018 0.089 0.009 enamel simple
   if coupe:
-    out := sweep self bar sign 0.0 0.0 0.096 0.084 0.021 rubber simple
-    if simple: return sweep out bar sign 0.018 0.002 0.028 0.013 0.005 enamel simple
-    out := sweep self bar sign 0.064 0.009 0.019 0.031 0.010 black simple
-    out := sweep self bar sign 0.018 0.002 0.028 0.013 0.005 enamel simple
-    return sweep out bar sign (-0.065) 0.002 0.007 0.012 0.005 black simple
+    // Split the face at the lamps. The lower flange and upper blade
+    // wrap around the nose. Only the returns have a painted stripe.
+    if simple:
+      out := sweep self bar sign 0.015 0.0 0.078 0.082 0.019 rubber true
+    else:
+      // The plate bracket sits just under the roll of the rubber.
+      out := sweep self bar sign (-0.036) 0.0 0.028 0.082 0.018 rubber false
+      out := sweep self bar sign 0.083 0.007 0.017 0.088 0.009 black false
+    for (a,b) in #[(0u32,centre-8),(centre+8,centre*2)]:
+      if not simple:
+        out := section self a b bar sign 0.028 0.0 0.043 0.078 0.006 rubber false
+      out := section self a b bar sign 0.030 0.003 0.027 0.068 0.007 enamel simple
+    return out
   if car.id == fleet.golf:
     // The 1984 GTI carries two plain, narrow textured bumpers.
     // The lower lip runs below the extended air inlet at the front.

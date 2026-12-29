@@ -9,11 +9,11 @@ import * as shape from "./shape"
 const liner = stuff 0x08090a 0.63 0.0 shape.plain 0.25
 const lip = stuff 0x16161a 0.40 0.0 shape.plain 0.62
 pub const tray: F32 = 0.464
-const centre: F32 = 0.5515
-pub const aft: F32 = 1.5705
-const fore: F32 = 2.003
-const root: F32 = 0.160
-const tip: F32 = 0.146
+pub const centre: F32 = 0.533
+pub const aft: F32 = 1.839
+const fore: F32 = 2.024
+const root: F32 = 0.144
+const tip: F32 = 0.147
 pub type Node is data = $Node { index: U32, p: Vec3, n: Vec3 }
 
 // The coarse sweep uses the same four planes as the clipped sheet.

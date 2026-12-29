@@ -29,7 +29,7 @@ pub func profile (id: U32): Profile => case id of
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.264, roof_z: -0.835, hatch_z: -1.198, narrow: 0.596 }
   4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.141, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.571 }
-  _ => $Profile { id, nose: 0.648, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.147, roof_z: -0.904, hatch_z: -1.783, narrow: 0.621 }
+  _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.147, roof_z: -0.904, hatch_z: -1.783, narrow: 0.621 }
 
 // The 601 saloon narrows towards the rear window. Carry the same
 // taper through the C pillars, the glazing, the roof and the liner.
@@ -79,7 +79,8 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
     // The wedge falls continuously from the windscreen. A second,
     // steeper radius turns the foreedge down over the pop-up lamps.
     let f = clamp 0.0 1.0 ((z-p.sill_z)/(end-margin-p.sill_z))
-    return lerp belt p.nose (f*(0.39+0.61*f))
+    let tip = smoothstep 1.853 2.025 z
+    return lerp belt (p.nose+0.024) (f*(0.39+0.61*f)) - 0.024*tip*tip
   return lerp belt p.nose (sweep p.sill_z end z)
 
 // Line of maximum breadth, radius of the rolled shoulder, tuck under
@@ -359,6 +360,23 @@ func fraction (k: U32): F32 => case k of
   11 => 0.592
   _ => U32.to_f32 (16 - k) * 0.12
 
+// Track the narrow bonnet rib between stations. Ease the columns
+// back to the shared cross-section at the screen and lamp cut-outs.
+func liftback_rib (run: F32): F32 => lerp 0.429 0.519 (clamp 0.0 1.0 run)
+
+func liftback_column (k: U32) -> (run: F32) -> (z: F32) -> (t: F32): F32 =>
+  if k < 10 or k > 15 or run <= 0.0 or z >= recess.aft: return t
+  let rib = liftback_rib run
+  let u = case k of
+    10 => rib + 0.117
+    11 => rib + 0.052
+    12 => rib + 0.010
+    13 => rib - 0.022
+    14 => rib - 0.070
+    _ => (rib - 0.070) * 0.5
+  let weight = smoothstep 0.0 0.132 run * (1.0-smoothstep 1.759 recess.aft z)
+  return lerp t u weight
+
 func round_end (t: F32): F32 =>
   let ridge = max 0.0 (1.0 - (1.0 - t) / 0.16)
   return 0.039 * sqrt (max 0.0 (1.0 - ridge * ridge)) + 0.015 * (1.0 - t * t)
@@ -418,8 +436,11 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let distance = z-p.sill_z
     let rise = 0.007+0.026*smoothstep 0.0 0.097 distance
     let lip = smoothstep 1.828 2.031 z
-    let flute = smoothstep 0.58 0.67 t*(1.0-smoothstep 0.67 0.831 t)
-    let ridge = 0.008*flute*smoothstep 0.0 0.22 distance*(1.0-smoothstep 1.49 1.595 z)
+    // The pair of bonnet ribs fades into the inboard corners of
+    // the two pop-up lights. The outside flanks are nearly flat.
+    let rib = liftback_rib distance
+    let flute = smoothstep (rib-0.049) rib t*(1.0-smoothstep rib (rib+0.129) t)
+    let ridge = 0.0075*flute*smoothstep 0.0 0.19 distance*(1.0-smoothstep 1.756 1.837 z)
     return (rise-0.017*lip)*(1.0-t*t)+ridge
   if car.id == fleet.trabant and z > 0.0:
     // The bonnet is a shallow dome between two raised shoulders. Its
@@ -465,6 +486,15 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
 // valance. Start the rake behind the tyre and keep a flatter centre
 // section for the number plate. All four edges share this return.
 func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
+  if car.id == fleet.trueno and z > 1.702:
+    let k = smoothstep 1.702 (car.length*0.5-margin) z
+    let sweep = across*across
+    let chin = 1.0-smoothstep 0.306 0.404 y
+    // Draw the bottom of the apron back into the arch, leaving a
+    // narrow blade below the intake. The edge rolls under the car.
+    let bead = 0.019*smoothstep 0.235 0.256 y*(1.0-smoothstep 0.260 0.286 y)
+    let under = (0.014+0.041*sweep*sweep)*chin-bead
+    return (0.0-under)*k
   if car.id == fleet.bmw and z > 1.804:
     // The bonnet and the front wing carry the same sweep as the
     // headlamp panels. Ease it in from the front wheel opening.
@@ -513,11 +543,19 @@ func lid (height: F32) -> (t: F32) -> (end: F32): (F32,F32) =>
   let weight = smoothstep 0.760 0.806 height * (1.0 - smoothstep 0.765 0.940 t)
   return (lerp end (-1.678 + 0.013*t*t + 8.0*b*b) weight,weight)
 
+// At each lamp the front pressing steps down behind the moving
+// lip. The bonnet, nose panel and shadow mesh share the same edge.
+func step_down (at: Vec3): Vec3 =>
+  let stripe = smoothstep 0.343 0.397 (abs at.x)*(1.0-smoothstep 0.658 0.696 (abs at.x))
+  let nose = smoothstep 2.011 2.025 at.z
+  return at - vec 0.0 (0.052*stripe*nose*smoothstep 0.476 0.622 at.y) 0.0
+
 func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32): (Vec3,Vec3) =>
   let end = car.length * 0.5
   let top = shoulder p end z
   let breadth = height car p d z top
   let t = fraction k
+  if car.id == fleet.trueno: t := liftback_column k (z-p.sill_z) z self
   let sign = if z < 0.0 then -1.0 else 1.0
   // A short hatch has only a few centimetres between the tailgate
   // and the apron. Keep the rear edge under the lower window gasket.
@@ -531,6 +569,7 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   let inset = plan d end nose - plan d end z
   let h = top + press car p d z t
   let point = vec (way * t * (breadth - inset)) h (nose + apron_offset car z h t)
+  if car.id == fleet.trueno and z > 1.99: point := step_down self
   let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
   let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
   let normal = vec (tilt * way) 1.0 (rise p end z + slope)
@@ -666,8 +705,13 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
       delta := lerp under flat (smoothstep 0.535 0.633 y) - 0.025*plate - 0.025*pocket*seat
   if car.id == fleet.trueno:
     let slope = smoothstep 0.435 0.689 y
-    let inset = if z < 0.0 then 0.21 else 0.24
-    delta := turn * (0.14+0.44*smoothstep (valance car z) 0.408 y-inset*slope-(0.40-inset)*roll)
+    if z < 0.0:
+      delta := turn * (0.14+0.44*smoothstep (valance car z) 0.408 y-0.21*slope-0.19*roll)
+    else:
+      let lift = smoothstep (valance car z) 0.413 y
+      let nose = 0.14+0.39*lift
+      let slot = 0.033*smoothstep 0.261 0.294 y*(1.0-smoothstep 0.350 0.388 y)
+      delta := turn*lerp nose 0.18 (smoothstep 0.465 0.562 y) - slot*(1.0-smoothstep 0.653 0.819 t)
   let nose = if z < 0.0 then z - delta else z + delta
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
@@ -677,6 +721,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let gap = abs ((x-inset)*t-0.470)
     h := self + 0.037*(1.0-smoothstep 0.025 0.075 gap)*(1.0-smoothstep 0.294 0.362 h)
   let point = vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
+  if car.id == fleet.trueno and z > 1.99: point := step_down self
   if car.id == fleet.trabant and z > 0.0:
     // The slot behind the bowed aluminium grille is wider than the
     // opening. Shape it at the final panel height, after the return
@@ -894,6 +939,8 @@ func pocket (out: own Shape) -> (car: Chassis) -> (way: F32) -> (start: U32) -> 
     let (z,a,b) = recess.mouth wing.z way
     let (l,n) = bonnet car z a
     let (r,t) = bonnet car z b
+    l := step_down self
+    r := step_down self
     let floor = vec a recess.tray z
     let edge = vec b recess.tray z
     out := corner self ridge up 0.0 0.0 skin

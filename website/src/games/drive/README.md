@@ -921,6 +921,11 @@ quarter light. The E30 reverses the rake of the rear window at the sill.
 
 The [two-tone rails](mouldings.sq), bonnet, [lifting lamps](trueno.sq)
 and tail lenses follow Toyota’s Japanese Sprinter Trueno catalogue.
+[Pages 4–5](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=4)
+show the closed covers, two thin upper slats, amber indicators and
+raised name between the upright fins. The
+[early three-door in daylight](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex.jpg)
+helps locate the ends of the blade and the separate wing repeaters.
 [Pages 6–7](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6)
 show the dark arch trim and narrow painted rail.
 [Pages 8–9](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=8)
@@ -944,6 +949,13 @@ Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
 event keeps the position of the lamps. They stay up on the stage.
 Photo mode freezes the mechanism and bulb temperature with the car.
+
+[Page 18](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=18)
+shows a lamp straight on and both covers from above. The model uses a
+194 × 130 mm glass face, 533 mm each side of the centre line and 688 mm
+above the road at rest. These are estimates from the photographs.
+A turned-down lip shades the glass at the open stop and seals the
+slot behind the brow when the lamp folds down.
 
 [The light wells](recess.sq) cut through the triangles of the bonnet.
 The vertical returns start at the cut edges. The moving assembly

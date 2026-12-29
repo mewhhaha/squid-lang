@@ -630,11 +630,42 @@ function checkLift(sine, cosine, vertical, along) {
       c = Math.cos((i * travel) / 60);
     for (const [across, y, z] of movingLamps) {
       const height = vertical + (y - vertical) * c - (z - along) * s;
-      if (height >= 0.789) continue;
       const at = along + (y - vertical) * s + (z - along) * c;
-      const width = 0.16 - (0.014 * (at - 1.5705)) / (2.003 - 1.5705);
-      assert(at > 1.572 && at < 2.0015 && height > 0.466, "Trueno light well");
-      assert(Math.abs(Math.abs(across) - 0.5515) < width - 0.002, "Trueno wing");
+      const width = 0.144 + 0.003 * Math.max(0, Math.min(1, (at - 1.839) / 0.185));
+      const x = Math.abs(across);
+      assert(at > 1.837 && at < 2.05 && height > 0.466, "Trueno light well");
+      assert(Math.abs(x - 0.533) < width - 0.002, "Trueno wing");
+      if (at < 1.841) {
+        const crown = 0.726 - 0.07 * (x - 0.393) + 0.3 * (1.839 - at);
+        assert(height > crown + 0.0015, "Trueno rear fold");
+      }
+      if (at > 2.022) assert(height > 0.61, "Trueno light sill");
+    }
+  }
+  assert.equal(lightWells.size, 2);
+  for (const faces of lightWells.values()) {
+    // Look down the closed slots at the glass. Projecting the folded
+    // assembly along each sightline also checks the fixed baffles.
+    const shut = ([x, y, z, moving]) =>
+      moving
+        ? [
+            x,
+            vertical + (y - vertical) * cosine - (z - along) * sine,
+            along + (y - vertical) * sine + (z - along) * cosine,
+          ]
+        : [x, y, z];
+    for (const slope of [0.4, 0.66, 0.95]) {
+      const project = (point) => {
+        const [x, y, z] = shut(point);
+        return [x, y - z * slope, z];
+      };
+      const view = faces.map(([tag, a, b, c]) => [tag, project(a), project(b), project(c)]);
+      for (const x of [0.449, 0.533, 0.617]) {
+        for (const y of [0.634, 0.688, 0.742]) {
+          const [, row] = project([x, y, 2.014, true]);
+          assert.notEqual(visibleFace(view, 1, x, row), 21, "Trueno covered lens");
+        }
+      }
     }
   }
 }
@@ -1043,6 +1074,34 @@ function visibleFace(faces, sign, x, y, only) {
   return visible;
 }
 
+// Retain the local geometry until the actual garage hinge arrives.
+const lightWells = new Map();
+function checkTruenoNose(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const faces = [];
+  const at = (index) => {
+    const off = 8 * index;
+    return [points[off], points[off + 1], points[off + 2], packed[off + 3] >>> 30];
+  };
+  for (let k = 0; k < indices.length; k += 3) {
+    const off = 8 * indices[k];
+    if (points[off + 2] < 1.77 || points[off + 1] < 0.38) continue;
+    const type = packed[off + 7] >>> 16;
+    faces.push([type, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
+  }
+  // Sample the glass, including its lower corners behind the sill.
+  // The early liftback has a full amber indicator under each lamp.
+  for (const sign of [-1, 1]) {
+    for (const x of [0.451, 0.533, 0.615]) {
+      for (const y of [0.636, 0.688, 0.74])
+        assert.equal(visibleFace(faces, 1, sign * x, y), 21, "Trueno raised lens");
+    }
+    for (const x of [0.448, 0.518, 0.588])
+      assert.equal(visibleFace(faces, 1, sign * x, 0.495), 30, "Trueno amber lens");
+  }
+  lightWells.set(distant, faces);
+}
+
 // The aluminium insert is bowed. A correct outline still leaves
 // room for the corners or the upper rows to sink into the body.
 function checkSaloonGrille(points, indices, distant) {
@@ -1175,6 +1234,7 @@ function checkSaloonWings(points, indices) {
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
+  if (car === 0) checkTruenoNose(points, indices, distant);
   if (car !== 5) checkCornerSeals(points, indices, car);
   if (car === 2) {
     checkGolfGrille(points, indices, distant);
@@ -2511,7 +2571,7 @@ for (let batch = 0; batch < 64; batch++) {
               assert.equal(id, 0);
               assert.equal(moving(j), 1);
               assert(points[j * 8 + 2] > 1.47 && Math.abs(points[j * 8]) > 0.36);
-              if (!simple) movingLamps.push(points.slice(j * 8, j * 8 + 3));
+              movingLamps.push(points.slice(j * 8, j * 8 + 3));
               tagged++;
             }
             if (id === 0 && ((words[i + 4 + 8 * j + 7] >>> 16) & 255) === 21) assert(moving(j));
@@ -2808,7 +2868,7 @@ for (let batch = 0; batch < 64; batch++) {
               "reverse lens extent " + car,
             );
           const surfaces = [
-            [1971, 2075],
+            [2014, 2075],
             [2064, 2160],
             [1981, 1967],
             [2015, 2014],
@@ -4196,9 +4256,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(reflection.every(Number.isFinite));
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
+    if (id === 0) assert(Math.abs(lampsOut - 0.533) < 1e-4);
     if (id === 1) assert(Math.abs(lampsOut - 0.582) < 1e-4);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.785, 0.642, 0.64, 0.616, 0.636, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.688, 0.642, 0.64, 0.616, 0.636, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
@@ -5553,9 +5614,9 @@ for (const fps of [20, 60]) {
   for (let i = 0; i < 2 * fps; i++) {
     const { cut, buckets: lift } = frame(0, i === 0 ? 4096 : 0, false, 0, 0, 1 / fps);
     const [a, b, c, d, h, z, power, phase] = lift;
-    assert(Math.abs(a * a + b * b - 1) < 1e-6 && a >= 0 && a < 0.52);
+    assert(Math.abs(a * a + b * b - 1) < 1e-6 && a >= 0 && a < 0.7);
     if (i === 0) {
-      assert(cut && a > 0.46 && h > 0.751 && h < 0.756 && Math.abs(z - 1.5345) < 0.0001);
+      assert(cut && a > 0.69 && Math.abs(h - 0.714) < 0.0001 && Math.abs(z - 1.832) < 0.0001);
       checkLift(a, b, h, z);
     }
     const [last, cosine] = cut ? lift : previous;

@@ -583,9 +583,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     }
     if (m.y > 0.40 || (escort && q.z > 1.909 && q.y > 0.709 && side < 0.433)) {
       if (panda) {
-        float seam = 0.687 + 0.0245 * smoothstep(0.97,1.58,q.z);
-        joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.578));
-        joint(edge,q.z,2.020-0.017*q.x*q.x,0.0025*step(side,0.406));
+        float seam = 0.687 - 0.010 * smoothstep(0.97,1.839,q.z);
+        joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.839));
+        joint(edge,q.z,2.024-0.017*q.x*q.x,0.0025*step(side,0.386));
       } else if (escort) {
         float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.92,q.z));
         joint(edge,side,radius,0.0028*step(0.752,q.z)*step(q.z,1.927));

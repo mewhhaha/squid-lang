@@ -9,6 +9,7 @@ import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as trueno from "./trueno"
+import * as recess from "./recess"
 import * as peugeot from "./peugeot"
 import * as golf from "./golf"
 import * as escort from "./escort"
@@ -402,8 +403,8 @@ func tail_out (car: Chassis): F32 => case car.id of
   _ => car.width * 0.5 - 0.086
 
 func head_out (car: Chassis): F32 =>
+  if car.id == fleet.trueno: return recess.centre
   let inset = case car.id of
-    0 => 0.261
     1 => 0.2405
     2 => 0.228
     4 => 0.257
@@ -414,7 +415,7 @@ func head_out (car: Chassis): F32 =>
 func head_up (p: Profile) -> (id: U32): F32 =>
   if id == fleet.bmw: return p.nose - 0.097
   if id == fleet.escort: return p.nose - 0.140
-  return p.nose + (if id == fleet.trueno then 0.137 else if id == fleet.trabant then -0.112 else -0.115)
+  return p.nose + (if id == fleet.trueno then 0.064 else if id == fleet.trabant then -0.112 else -0.115)
 
 pub func lift (car: Chassis) -> (garage: Bool) -> (seconds: F32) -> (dt: F32): #[F32] =>
   if garage and car.id == fleet.trueno:
@@ -621,7 +622,9 @@ func beams (out: own Shape) -> (car: Chassis) -> (y: F32) -> (simple: Bool): Sha
 func pin (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let end = car.length * 0.5
   let z = end - 0.470
-  let (mid,up) = coach.bonnet car z (way * car.width * 0.208)
+  // Keep the entire washer inboard of the Trueno’s pressed ribs.
+  let x = if car.id == fleet.trueno then 0.258 else car.width * 0.208
+  let (mid,up) = coach.bonnet car z (way * x)
   let r = vec way (0.0 - abs (up.x / up.y)) 0.0
   let f = up.cross r * (0.0 - way)
   let washer = mid + up * 0.004
