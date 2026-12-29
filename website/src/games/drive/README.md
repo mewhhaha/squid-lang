@@ -725,7 +725,7 @@ exterior and distant views. All six exterior cases collect rain and
 road spray.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
-Each body has its own plan taper, shoulder, rocker, wheel flare and
+Each body has its own plan taper, shoulder, rocker, front and rear flares and
 bonnet crown. The lip, opening and wheelhouse all follow the same arch.
 The shader uses surface normals sampled across the curved sheet so
 reflections follow the wings as the car moves. The panel profiles are
@@ -745,6 +745,23 @@ flaps, wheel tubs and deformation all use the same conversion.
 | [Escort RS2000 Mk I, 5566 p. 5](https://historicdb.fia.com/car/ford-escort-rs-2000)                                 |       ~603 |           2400 |      ~981 |
 | [205 GTI, A-5213 p. 2](https://historicdb.fia.com/car/peugeot-205-gti-0)                                            |        680 |           2420 |       605 |
 | [601 S saloon, handbook p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66) |       ~570 |           2020 |      ~920 |
+
+Width at the wheels is a separate measurement from track. Sections 203
+and 204 of the forms above give the spans across the wings. The
+Trueno measures 1610 mm at the front axle and 1625 mm at the rear.
+The 325i has 1632 / 1640 mm at the axles and reaches 1645 mm on the
+rear arch. The early Golf's black extensions take it to 1676 / 1680 mm
+on the 1665 mm panel layout, within [Volkswagen’s range for the
+GTI](https://www.volkswagen-newsroom.com/en/vehicle-data-golf-2-gti-profile-19503).
+The Escort has 1550 / 1572 mm wings and reaches 1608 mm at the door
+buttons. The shape between sections is estimated from photographs.
+
+The 205 follows [the 1985 road brochure](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
+at 1572 mm overall. A-5213 records a wider example at 1589 / 1576 mm.
+The 601 follows the handbook at 1505 mm over the bright trim. For these
+two cars the test checks overall width without assuming separate figures
+at the hubs. It measures the geometry of the wings in both meshes and
+on both sides, clear of mirrors and flexible mud flaps.
 
 The Golf uses Volkswagen's 3985 mm road length. The FIA sheet gives
 807 and 705 mm on a 3987 mm example, so the model takes 1 mm off each

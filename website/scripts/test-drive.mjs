@@ -878,7 +878,7 @@ const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
 const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
 const lengths = [4.205, 4.325, 3.985, 3.984, 3.705, 3.51];
-const bodyWidths = [1.625, 1.645, 1.665, 1.608, 1.572, 1.505];
+const bodyWidths = [1.625, 1.645, 1.68, 1.608, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) =>
   heights[car] -
@@ -1818,11 +1818,52 @@ function checkBumperFaces(points, indices, car) {
   }
 }
 
+// The race forms distinguish width at each axle (204) from overall
+// width (203). Measure both flanks on the actual exported meshes, including
+// the edge trim but excluding the mirrors and flexible rally mud flaps.
+function checkWingSpans(points, indices, car) {
+  const { traits } = meshNormals(points);
+  // Half spans in mm at the front and rear hub stations. The road
+  // brochures for the 205 and 601 specify only the overall width.
+  const stations = [
+    [805, 812.5],
+    [816, 820],
+    [838, 840],
+    [775, 786],
+  ][car];
+  const widths = [0, 0, 0, 0];
+  const maxima = [0, 0];
+  for (const index of indices) {
+    const i = index * 8;
+    const kind = (traits[i + 7] >>> 16) & 255;
+    const colour = traits[i + 6] & 0xffffff;
+    if (kind !== 3 && !(kind === 0 && colour === 0x1e1c1c) && !(kind === 39 && colour === 0xc4c4bf))
+      continue;
+    const offset = points[i + 2] - axleOffsets[car];
+    const distance = Math.abs(Math.abs(offset) - wheelbases[car] / 2);
+    if (distance > 0.475 || points[i + 1] > 0.9) continue;
+    const side = points[i] < 0 ? 1 : 0;
+    const x = Math.abs(points[i]) * 1000;
+    maxima[side] = Math.max(maxima[side], x);
+    if (distance > 0.0001) continue;
+    const slot = (offset < 0 ? 2 : 0) + side;
+    widths[slot] = Math.max(widths[slot], x);
+  }
+  if (stations)
+    for (const [j, span] of widths.entries())
+      assert(
+        Math.abs(span - stations[j >> 1]) < 0.5,
+        car + " wing at hub " + j + " measures " + span + " mm",
+      );
+  // The Mk I is widest at the door buttons. The E30 is widest
+  // on the arch away from the axle plane.
+  const limit = car === 3 ? 786 : 500 * bodyWidths[car];
+  for (const span of maxima)
+    assert(Math.abs(span - limit) < 0.5, car + " maximum wing span " + span + " mm from centre");
+}
+
 function checkEscortPressings(points, indices, distant) {
   const { traits, checkFacing } = meshNormals(points);
-  // Page 5 of RAC 5566 measures the body across each axle separately
-  // from its overall width. Both meshes have a station at each hub.
-  const widths = [0, 0, 0, 0];
   let handle = 0;
   for (const index of indices) {
     const i = index * 8;
@@ -1831,12 +1872,7 @@ function checkEscortPressings(points, indices, distant) {
       z = points[i + 2];
     const kind = (traits[i + 7] >>> 16) & 255;
     if (kind === 39 && Math.abs(z) < 0.18 && y > 0.775 && y < 0.85) handle = Math.max(handle, x);
-    if (kind !== 3 || Math.abs(Math.abs(z - axleOffsets[3]) - wheelbases[3] / 2) > 0.0001) continue;
-    const slot = (z < 0 ? 2 : 0) + (points[i] < 0 ? 1 : 0);
-    widths[slot] = Math.max(widths[slot], x);
   }
-  for (const [j, span] of widths.entries())
-    assert(Math.abs(span - (j < 2 ? 0.775 : 0.786)) < 0.0005, "RS2000 wing " + j);
   if (!distant) assert(Math.abs(handle * 2 - bodyWidths[3]) < 0.001);
   const nose = [],
     quarter = [],
@@ -1891,6 +1927,7 @@ function checkEscortPressings(points, indices, distant) {
 
 function checkPanelRims(points, indices, car, distant = false) {
   checkBumperFaces(points, indices, car);
+  checkWingSpans(points, indices, car);
   if (car === 3) checkEscortPressings(points, indices, distant);
   checkWings(points, indices, car);
   checkArches(points, indices, car);

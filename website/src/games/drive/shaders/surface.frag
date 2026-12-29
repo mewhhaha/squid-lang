@@ -742,7 +742,7 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
   float axle = trabi ? 1.01 : munich ? 1.285 : golf ? 1.2375 : french ? 1.210 : 1.2;
   float end = trabi ? 1.755 : munich ? 2.1625 : golf ? 1.9925 :
               french ? 1.8525 : escort ? 1.992 : 2.1025;
-  float width = trabi ? 1.505 : munich ? 1.645 : golf ? 1.665 :
+  float width = trabi ? 1.505 : munich ? 1.645 : golf ? 1.680 :
                 french ? 1.572 : escort ? 1.608 : 1.625;
   // Spray starts at each wheel, while the texture wraps at the
   // bumpers. Subtract the same axle midpoint as the body press.

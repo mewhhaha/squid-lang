@@ -104,16 +104,17 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
 // and a much deeper roll under the doors than the two GTIs.
 type Die is data = $Die {
   seam: F32, roll: F32, tuck: F32, taper: F32,
-  waist: F32, flare: F32, reach: F32, crown: F32,
+  // Amount by which each wing flares over its wheel, front then rear.
+  waist: F32, flare: (F32,F32), reach: F32, crown: F32,
 }
 
 func die (id: U32): Die => case id of
-  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: 0.032, reach: 0.113, crown: 0.023 }
-  2 => $Die { seam: 0.150, roll: 0.066, tuck: 0.057, taper: 0.063, waist: 0.027, flare: 0.021, reach: 0.112, crown: 0.025 }
-  3 => $Die { seam: 0.174, roll: 0.085, tuck: 0.083, taper: 0.068, waist: 0.022, flare: 0.023, reach: 0.123, crown: 0.033 }
-  4 => $Die { seam: 0.078, roll: 0.050, tuck: 0.056, taper: 0.056, waist: 0.028, flare: 0.020, reach: 0.094, crown: 0.030 }
-  5 => $Die { seam: 0.112, roll: 0.064, tuck: 0.031, taper: 0.061, waist: 0.014, flare: 0.011, reach: 0.089, crown: 0.042 }
-  _ => $Die { seam: 0.081, roll: 0.055, tuck: 0.067, taper: 0.075, waist: 0.029, flare: 0.032, reach: 0.122, crown: 0.026 }
+  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: (0.023,0.0248), reach: 0.113, crown: 0.023 }
+  2 => $Die { seam: 0.150, roll: 0.066, tuck: 0.057, taper: 0.063, waist: 0.027, flare: (0.021,0.021), reach: 0.112, crown: 0.025 }
+  3 => $Die { seam: 0.174, roll: 0.085, tuck: 0.083, taper: 0.068, waist: 0.022, flare: (0.0137,0.0209), reach: 0.123, crown: 0.033 }
+  4 => $Die { seam: 0.078, roll: 0.050, tuck: 0.056, taper: 0.056, waist: 0.028, flare: (0.0217,0.0210), reach: 0.094, crown: 0.030 }
+  5 => $Die { seam: 0.112, roll: 0.064, tuck: 0.031, taper: 0.061, waist: 0.014, flare: (0.011,0.011), reach: 0.089, crown: 0.042 }
+  _ => $Die { seam: 0.081, roll: 0.055, tuck: 0.067, taper: 0.075, waist: 0.029, flare: (0.0235,0.0295), reach: 0.122, crown: 0.026 }
 
 const base: F32 = 0.164
 const margin: F32 = 0.077
@@ -161,7 +162,11 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let offset = abs (z - fleet.axle_mid car) - car.wheelbase * 0.5
   let radius = sqrt (rise * rise + offset * offset) - arch car
   let relief = (1.0 - smoothstep 0.016 d.reach radius) * smoothstep 0.028 0.106 depth
-  let swell = relief * (d.flare + 0.72 * tuck)
+  let (front,rear) = d.flare
+  // The E30's maximum section falls on the rear arch, off the
+  // axle plane where the width is 5 mm smaller (A-5292, 203–204).
+  let bulge = if car.id == fleet.bmw and z < 0.0 then 0.0025*smoothstep 0.012 0.148 (abs offset)*(1.0-smoothstep 0.206 0.384 (abs offset)) else 0.0
+  let swell = relief * ((if z > 0.0 then front else rear + bulge) + 0.72 * tuck)
   let width = fleet.panel_width car * 0.5 - d.waist - plan d (mount car.id end z) z - tuck - rolled - recess + swell
   // The return of the E30 rear apron narrows below the steel blade
   // as it meets the sill, leaving room for the twin tailpipes.
@@ -176,12 +181,9 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     let under = 1.0-smoothstep 0.232 0.447 y
     return width-0.037*at*under
   if car.id == fleet.escort:
-    // Form 5566 gives 1550 mm across the front wings and 1572 at
-    // the rear axle. The front arch has the shallower flare.
-    let flare = if z > 0.0 then 0.0093 else 0.0021
     let at = if z > 0.0 then smoothstep 1.769 1.880 z else smoothstep 1.385 1.868 (0.0-z)
     let under = 1.0-smoothstep 0.286 0.484 y
-    return width - relief*flare - (if z > 0.0 then 0.041 else 0.056)*at*under
+    return width - (if z > 0.0 then 0.041 else 0.056)*at*under
   if car.id == fleet.bmw and z < -1.60:
     let fade = smoothstep 1.60 1.96 (abs z)
     let under = 1.0-smoothstep 0.280 0.439 y
@@ -873,12 +875,12 @@ func gti_guard (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
       let dz = sqrt (max 0.0 ((r+band)*(r+band) - (h-car.radius)*(h-car.radius)))
       let w = if steps >= 3 then a + radial.z*band else sign*dz
       let width = height car p d (centre+w) h
-      return vec (way*min 0.785 (width+extra)) h (centre+w))
+      return vec (way*min (0.5*fleet.panel_width car) (width+extra)) h (centre+w))
     let norm = facing car p d z y way
     let inner = radial*(-1.0)
     if simple:
-      out := corner self (edge 0.0 0.012) (norm + inner*0.52) 0.0 0.0 trim
-      out := corner self (edge 1.0 0.006) (norm + radial*0.61) 0.0 0.0 trim
+      out := corner self (edge 0.0 0.013) (norm + inner*0.52) 0.0 0.0 trim
+      out := corner self (edge 1.0 0.008) (norm + radial*0.61) 0.0 0.0 trim
       continue
     out := corner self (edge 0.0 (-0.004)) (inner+norm*0.24) 0.0 0.0 trim
     out := corner self (edge 0.0 0.004) (inner+norm*0.31) 0.0 0.0 trim
@@ -903,12 +905,13 @@ func gti_guard (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   return out
 
 const escort_lip = 0.008
+const bmw_lip = 0.003
 
-// Keep the full jounce clearance behind the lower Mk I lip. The
-// painted opening stays on the hem, independently of this lining.
+// Allow for chord loss at the crown of the liner at full jounce.
+// Keep the painted opening on the hem, independently of the lining.
 func cavity (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
   let (a,y) = tub car front i
-  if car.id != fleet.escort: return (a,y)
+  if car.id != fleet.escort and car.id != fleet.trueno and car.id != fleet.bmw: return (a,y)
   return (a,y + 0.003*smoothstep 0.380 0.604 y)
 
 func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
@@ -935,7 +938,12 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   if simple and not (guard or bright): return out
   let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.119 0.96 shape.trim 0.97 else skin
   let fold_over = bright or car.id == fleet.escort
-  let offset = if coupe then 0.005 else if guard then 0.012 else if bright then 0.007 else if car.id == fleet.escort then escort_lip else 0.003
+  let offset = case car.id of
+    0 => 0.005
+    1 => bmw_lip
+    2 => if centre > 0.0 then 0.0179 else 0.01905
+    3 => escort_lip
+    _ => if bright then 0.0077 else 0.003
   let span = if coupe then 0.048 else if guard then 0.062 else if bright then 0.039 else 0.026
   for i in 0..corners + 1:
     if simple and i%2 != 0: continue
@@ -1215,11 +1223,12 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     for way in #[-1.0,1.0]:
       let floor = vec (way*inset) ceiling.y ceiling.z
       let (lip,n) = jamb car p d way z y 0
-      if housing and car.id == fleet.escort:
+      if housing and (car.id == fleet.escort or car.id == fleet.bmw):
         // Fold the raised lip into the silhouette in the mirrors.
         // Taper it to the common corner at the foot of the arch.
         let step = min (j-foot) (corners+foot-j)
-        lip.x := self + way*escort_lip*smoothstep 0.0 3.0 step.to_f32
+        let edge = if car.id == fleet.escort then escort_lip else bmw_lip
+        lip.x := self + way*edge*smoothstep 0.0 3.0 step.to_f32
       let inner = vec (way*inset) bottom.y bottom.z
       let wall = vec way 0.0 0.0
       if way < 0.0:
