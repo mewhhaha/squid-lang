@@ -100,7 +100,7 @@ fn lookupF32(facts: const F32Fact[:], binding: u32) -> F32Range {
     return F32Range {};
 }
 fn literalF32(m: const Module&, id: u32) -> F32Range {
-    reloc::unpatchableOperand(m.unit, id);
+    reloc::operand(m.unit, id, reloc::f32_range_offset);
     return bitsRangeF32(m.node(id).a);
 }
 fn bitsRangeF32(bits: u32) -> F32Range {

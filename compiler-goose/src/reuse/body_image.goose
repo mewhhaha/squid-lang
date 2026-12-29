@@ -225,6 +225,15 @@ fn canReuseReceipt(prev:const LayoutReceipt&,cur:squid_check_wire_schema::NonSta
     return true;
 }
 
+// Process handles bind only the config, command and reply schemas. The
+// process implementation digest is a reuse guard, never a Wasm operand.
+// A literal-only match fixes all Core coordinates and edges. Require the
+// same dependency list too, and never apply this exception to body replay.
+fn canRelocateProcess(prev:const LayoutReceipt&,cur:squid_check_wire_schema::NonStagedReceipt,deps:const u32[:])->bool {
+    return prev.valid && cur.process_count!=0 && cur.kernel_count==0 && cur.kernel_staging_sites_count==0 &&
+        squid_check_wire_schema::sameNonStagedLayout(prev.non_staged,cur) && prev.kernel_dep_units==deps;
+}
+
 struct Image {
     layout:reloc::Snapshot=reloc::Snapshot{},
     bytes:u8[:]=default<u8[:]>(),
@@ -267,7 +276,7 @@ fn isSafeF32Relocation(old_bits:u32,new_bits:u32)->bool {
     return old_bf==new_bf;
 }
 
-fn relocate(image:Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,edits:u32[>..<]&)->i64 {
+fn relocate(image:Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,edits:u32[>..<]&,f32_only:bool)->i64 {
     if image.bytes.len==0 { return -1; }
     var changed=squid_direct_map::U64Map{};
     for unit,i in next.units {
@@ -275,6 +284,7 @@ fn relocate(image:Image&,previous:const Prepared&,next:const Prepared&,replay:Re
         let old .= previous.units[i];
         for node,id in unit.nodes {
             if node.tag==core::Tag.constant && node.a!=old.nodes[id].a {
+                if f32_only && node.ty!=squid_check_types::f32_type { return -1; }
                 if node.ty==squid_check_types::f32_type && !isSafeF32Relocation(old.nodes[id].a,node.a) { return -1; }
                 changed.put(((unit.unit as u64)<<32) | id as u32,0);
             }
@@ -288,10 +298,17 @@ fn relocate(image:Image&,previous:const Prepared&,next:const Prepared&,replay:Re
         let key=((site.unit as u64)<<32) | site.node;
         let count,found=changed.get(key);
         if !found { continue; }
-        if site.offset<0 || site.offset>=image.bytes.len { return -1; }
-        let opcode=image.bytes[site.offset];
         let old_val=previous.units[site.unit-1].nodes[site.node].a;
         let new_val=next.units[site.unit-1].nodes[site.node].a;
+        if site.offset==reloc::f32_range_offset {
+            // A range read has no bytes to patch. It neither covers this
+            // literal nor excuses another use that requires re-emission.
+            if squid_direct_function::bitsRangeF32(old_val)!=squid_direct_function::bitsRangeF32(new_val) { return -1; }
+            continue;
+        }
+        if site.offset<0 || site.offset>=image.bytes.len { return -1; }
+        let opcode=image.bytes[site.offset];
+        if f32_only && opcode!=wasm::OP_f32_const { return -1; }
         if opcode==wasm::OP_f32_const && !isSafeF32Relocation(old_val,new_val) { return -1; }
         old_bytes.clear();new_bytes.clear();
         if !encode(old_bytes,opcode,old_val) { return -1; }

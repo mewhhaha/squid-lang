@@ -188,6 +188,15 @@ before comparing runs. The last two Wasm files should match byte for byte.
 Use `--profile` for phase counters. The [project protocol](../docs/compiler/PROJECT_PROTOCOL.md)
 describes invalidation and the first edit after a hit.
 
+For a retained edit on the bundled Drive game, run
+`python3 scripts/integration/time_drive_edits.py --cycles 3`. It changes
+a grille dimension in memory, undoes the edit, and checks both Wasm images
+against fresh builds. Each build reports the backend path, patched operand
+count, backend time (including validation), and wall time from request
+through response. The script uses one frontend worker by default and stops
+if the frontend cannot provide a retained literal edit. Compare binaries with
+`--compiler PATH` using the same build flags and `--frontend-workers` count.
+
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
