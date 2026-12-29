@@ -34,10 +34,7 @@ func consistent (stack: Stack): Bool =>
 io const test_forks = func (): Unit ! { test.Test } =>
   use original <- test.fork_invariant "probe" (start ()) probe
   use test.eq "probe rollback" #[42, 7] original.items
-  use (
-    after,
-    _
-  ) <- test.explore_state "stack" (test.default_prop_config ()) 20 original action_at push consistent
+  use after <- test.explore_state "stack" (test.default_prop_config ()) 20 original action_at push consistent
   use test.eq "exploration rollback" #[42, 7] after.items
   let failed = test.run (func () =>
     use restored <- test.fork_invariant "failed probe"
@@ -47,8 +44,6 @@ io const test_forks = func (): Unit ! { test.Test } =>
     return ())
   use test.eq "failed probe reported once" (failure 1 "failed probe" "expected condition to hold" "true" "false") failed
   return ()
-
-func shrink_values (xs: #[U32]): #[#[U32]] => test.shrink_array xs test.shrink_u32
 
 func small (xs: #[U32]): Bool =>
   for x in xs:
@@ -75,7 +70,7 @@ io const test_shrinks = func (): Unit ! { test.Test } =>
     return ())
   use test.eq "minimal unsigned" (failure 0 "limit" "seed=42, trial=3, shrinks=28" "property holds" "17") unsigned
   let arrays = test.run (func () =>
-    use test.forall "small" config (test.gen_array_u32 20 100) shrink_values small
+    use test.forall "small" config (test.gen_array_u32 20 100) (test.shrink_array test.shrink_u32) small
     return ())
   use test.eq "minimal array" (failure 0 "small" "seed=42, trial=1, shrinks=4" "property holds" "[10]") arrays
   return ()
@@ -101,14 +96,14 @@ func ordering (xs: #[U32]): Bool =>
 io const test_properties = func (): Unit ! { test.Test } =>
   let config = test.default_prop_config ()
   use test.forall "U32 addition" config triple test.no_shrink addition
-  use test.forall "range" config (test.gen_u32_range 7 31) test.shrink_u32
+  use test.forall "range" config (test.gen_u32_range 7 31) (test.shrink_u32_range 7 31)
     (func x => x >= 7 and x < 31)
   use test.forall "signed round trip" config test.gen_i32 test.shrink_i32
     (func x => x.to_u32.to_i32 == x)
   use test.forall "finite" config test.gen_f32_finite test.no_shrink is_finite
   use test.forall "IEEE round trip" config test.gen_f32_ieee test.no_shrink
     (func x => (F32.from_bits x.to_bits).to_bits == x.to_bits)
-  use test.forall "sort and reverse" config (test.gen_array_u32 48 100) shrink_values ordering
+  use test.forall "sort and reverse" config (test.gen_array_u32 48 100) (test.shrink_array test.shrink_u32) ordering
   return ()
 
 @[test.suite]
@@ -172,10 +167,7 @@ func safe (stack: Stack): Bool =>
   return true
 
 func broken (): Unit ! { test.Test } =>
-  use (
-    after,
-    _
-  ) <- test.explore_state "pair" (test.prop_config 42u64 65 64) 20 (start ()) trigger push safe
+  use after <- test.explore_state "pair" (test.prop_config 42u64 65 64) 20 (start ()) trigger push safe
   use test.eq "shrink rollback" #[42, 7] after.items
   return ()
 
@@ -184,10 +176,7 @@ io const test_state_failure = func (): Unit ! { test.Test } =>
   let expected = failure 1 "pair" "seed=42, trial=64, shrinks=3, length=2" "invariant holds" "[1, 2]"
   use test.eq "minimal trace and restored stack" expected (test.run broken)
   let invalid = test.run (func () =>
-    use (
-      after,
-      _
-    ) <- test.explore_state "initial" (test.prop_config 42u64 1 4) 0 (start ()) trigger push
+    use after <- test.explore_state "initial" (test.prop_config 42u64 1 4) 0 (start ()) trigger push
       (func s => s.items.length == 0)
     use test.eq "initial preserved" #[42, 7] after.items
     return ())
@@ -211,11 +200,17 @@ io const test_shrink_limits = func (): Unit ! { test.Test } =>
     return ())
   use test.eq "one round" (failure 0 "limit" "seed=42, trial=3, shrinks=1" "property holds" "1073741823") limited
   let too_long = test.run (func () =>
-    use test.forall "length" (test.prop_config 42u64 64 64) (test.gen_array_u32 8 1) shrink_values small
+    use test.forall_array "length" (test.prop_config 42u64 64 64) (test.gen_array_u32 8 1) test.shrink_u32 small
     return ())
   use test.eq "minimal length" (failure 0 "length" "seed=42, trial=2, shrinks=5" "property holds" "[0, 0, 0]") too_long
   let (_, full) = test.gen_array_u32 80 math.U32_MAX 2 (rand.from_seed 0u64)
-  use test.eq "bounded candidates" 64 (shrink_values full).length
+  let bounded = test.shrink_array test.shrink_u32 full
+  use test.eq "bounded candidates" 64 bounded.length
+  let tail = false
+  for candidate in bounded:
+    if candidate.length == 80 and candidate[79] == 0:
+      tail := true
+  use test.holds "cap still reaches the final index" tail
   return ()
 
 func random_failure (seed: U64): test.Report =>
@@ -250,21 +245,184 @@ func two_lengths (stack: Stack): Bool =>
 @[test.suite]
 io const test_shortest = func (): Unit ! { test.Test } =>
   let report = test.run (func () =>
-    use (
-      after,
-      _
-    ) <- test.explore_state "gap" (test.prop_config 42u64 1 64) 4 (start ()) action_at push two_lengths
+    use after <- test.explore_state "gap" (test.prop_config 42u64 1 64) 4 (start ()) action_at push two_lengths
     use test.eq "search rollback" #[42, 7] after.items
     return ())
   let expected = failure 1 "gap" "seed=42, trial=0, shrinks=1, length=2" "invariant holds" "[0, 3]"
   use test.eq "shorter subsequence" expected report
   let raw = test.run (func () =>
-    use (
-      after,
-      _
-    ) <- test.explore_state "gap" (test.prop_config 42u64 1 0) 8 (start ()) action_at push two_lengths
+    use after <- test.explore_state "gap" (test.prop_config 42u64 1 0) 8 (start ()) action_at push two_lengths
     use test.eq "unshrunk rollback" #[42, 7] after.items
     return ())
   let prefix = failure 1 "gap" "seed=42, trial=0, shrinks=0, length=4" "invariant holds" "[0, 1, 2, 3]"
   use test.eq "zero budget keeps first failing prefix" prefix raw
+  return ()
+
+@[test.suite]
+io const test_range_shrinking = func (): Unit ! { test.Test } =>
+  let shrink: U32 -> #[U32] = test.shrink_u32_range 7 31
+  use test.eq "below" #[] (shrink 6)
+  use test.eq "lower bound" #[] (shrink 7)
+  use test.eq "exclusive upper bound" #[] (shrink 31)
+  use test.eq "toward lower bound" #[7, 18, 24, 27, 28, 29] (shrink 30)
+  use test.eq "near U32_MAX" #[0xffff_fffc, 0xffff_fffd]
+    (test.shrink_u32_range 0xffff_fffc math.U32_MAX 0xffff_fffe)
+  let division = test.run (func () =>
+    use test.forall "divide" (test.default_prop_config ()) (test.gen_u32_range 7 31) shrink
+      (func x => 7 / x == 0)
+    return ())
+  use test.eq "no out-of-domain divisor" (failure 0 "divide" "seed=21912952870, trial=0, shrinks=0" "property holds" "7") division
+  let upper = test.run (func () =>
+    use test.forall "lower" (test.prop_config 42u64 1 4)
+      (func _ -> rng => test.gen_u32_range 7 31 1 rng) shrink (func x => 7 / x > 1)
+    return ())
+  use test.eq "30 shrinks to 7" (failure 0 "lower" "seed=42, trial=0, shrinks=1" "property holds" "7") upper
+  return ()
+
+io trap_empty_shrink_range (): Unit =>
+  let _ = test.shrink_u32_range 31 7 20
+  return ()
+
+@[test.suite]
+io const test_random_edges = func (): Unit ! { test.Test } =>
+  let rng = rand.from_seed 1330u64
+  let (_, bits) = rand.next_u32 rng
+  use test.eq "raw negative signaling NaN" 0xffb6_f11c bits
+  for seed in #[95u64, 633u64, 1330u64]:
+    let (_, value) = test.gen_f32_ieee 8 (rand.from_seed seed)
+    use test.eq "canonical random NaN" 0x7fc0_0000 value.to_bits
+  let (_, full) = test.gen_array_u32 4 0 2 rng
+  use test.eq "zero maximum" #[0, 0, 0, 0] full
+  let (_, random) = test.gen_array_u32 32 0 3 rng
+  for value in random:
+    use test.eq "zero random values" 0 value
+  return ()
+
+func no_elements (_: U32): #[U32] => @panic "unexpected element shrink"
+
+func large (_: U32) -> (rng: rand.Rng): (rand.Rng, #[U32]) =>
+  test.gen_array_u32 131072 1 2 rng
+
+@[test.suite]
+io const test_array_candidates = func (): Unit ! { test.Test } =>
+  let edits = test.shrink_array test.shrink_u32 #[1, 2, 3]
+  use test.eq "unique edits in round-robin order"
+    #[
+      #[],
+      #[1],
+      #[2, 3],
+      #[1, 3],
+      #[1, 2],
+      #[0, 2, 3],
+      #[1, 0, 3],
+      #[1, 2, 0],
+      #[1, 1, 3],
+      #[1, 2, 1],
+      #[1, 2, 2]
+    ] edits
+  use test.eq "equal halves and repeated drops" #[#[], #[1, 1], #[1, 1, 1]]
+    (test.shrink_array test.no_shrink #[1, 1, 1, 1])
+  let many = test.shrink_array test.shrink_u32 #[math.U32_MAX, math.U32_MAX, 3]
+  use test.holds "tail gets its first reduction"
+    (Eq.eq (many.at 6) #[math.U32_MAX, math.U32_MAX, 0])
+  let (_, xs) = large 0 (rand.from_seed 0u64)
+  let eager = test.shrink_array no_elements xs
+  use test.eq "large eager cap and equal halves" #[0, 65536] #[row.length | row <- eager]
+  let streamed = test.run (func () =>
+    use test.forall_array "large" (test.prop_config 42u64 1 17) large no_elements
+      (func values => values.length == 0)
+    return ())
+  use test.eq "streamed halving" (failure 0 "large" "seed=42, trial=0, shrinks=17" "property holds" "[1]") streamed
+  return ()
+
+// Zero pops, and the two original items are reserved. Popping 1 corrupts
+// the sentinel. An unmatched pop is invalid, including during shrinking.
+func stack_step (stack: own Stack) -> (action: U32): Maybe Stack =>
+  if action != 0:
+    stack.items := self.push action
+    return $Just stack
+  if stack.items.length <= 2:
+    return $Nothing
+  let (rest, top) = stack.items.pop
+  stack.items := rest
+  if top == 1 and stack.items.length > 0:
+    stack.items[0] := 0
+  return $Just stack
+
+func stack_action (index: U32) -> (rng: rand.Rng): (rand.Rng, U32) =>
+  return case index of
+    0 => (rng, 0)
+    1 => (rng, 8)
+    2 => (rng, 1)
+    3 => (rng, 0)
+    _ => @panic "generated past failure"
+
+@[test.suite]
+io const test_partial = func (): Unit ! { test.Test } =>
+  let report = test.run (func () =>
+    use after <- test.explore_state_checked "pop" (test.prop_config 42u64 2 10) 10
+      (start ()) stack_action stack_step (func s => s.items.at 0 == 42)
+    use test.eq "checked rollback" #[42, 7] after.items
+    return ())
+  let expected = failure 1 "pop" "seed=42, trial=1, shrinks=1, length=2" "invariant holds" "[1, 0]"
+  use test.eq "unmatched pop ends trial and rejects shrink" expected report
+  return ()
+
+func once (index: U32) -> (rng: rand.Rng): (rand.Rng, U32) =>
+  if index > 0:
+    @panic "generated after failed first action"
+  return (rng, 3)
+
+func never (_: U32) -> (_: rand.Rng): (rand.Rng, U32) => @panic "unexpected generation"
+
+@[test.suite]
+io const test_stop = func (): Unit ! { test.Test } =>
+  let report = test.run (func () =>
+    use after <- test.explore_state "first" (test.prop_config 42u64 64 64) math.U32_MAX
+      (start ()) once push (func s => s.items.length == 2)
+    use test.eq "first failure rollback" #[42, 7] after.items
+    return ())
+  let expected = failure 1 "first" "seed=42, trial=0, shrinks=0, length=1" "invariant holds" "[3]"
+  use test.eq "stop at step zero" expected report
+  let empty = test.prop_config 42u64 0 64
+  use test.forall "no trials" empty never test.no_shrink (always false)
+  use idle <- test.explore_state "no state trials" empty 20 (start ()) never push consistent
+  use still <- test.explore_state "no steps" (test.prop_config 42u64 math.U32_MAX 64) 0 idle never push consistent
+  use test.eq "unchanged" #[42, 7] still.items
+  return ()
+
+func long_trace (length: U32): Bool =>
+  let report = test.run (func () =>
+    use after <- test.explore_state "long" (test.prop_config 42u64 1 64) length (start ()) action_at push
+      (func s => s.items.length < length + 2)
+    use test.eq "long trace rollback" #[42, 7] after.items
+    return ())
+  let message = text.concat "seed=42, trial=0, shrinks=0, length=" (text.from_u32 length)
+  let actions = #[i | i <- 0..length]
+  return Eq.eq report (failure 1 "long" message "invariant holds" (text.format actions))
+
+@[test.suite]
+io const test_bounded_trace = func (): Unit ! { test.Test } =>
+  use test.holds "2048 indispensable actions" (long_trace 2048)
+  use test.holds "8192 indispensable actions" (long_trace 8192)
+  return ()
+
+func distinct (_: U32) -> (rng: rand.Rng): (rand.Rng, #[U32]) =>
+  return (rng, #[i | i <- 1..6001])
+
+func only_tail (x: U32): #[U32] =>
+  if x == 6000:
+    return #[0]
+  return #[]
+
+@[test.suite]
+io const test_stream_rejections = func (): Unit ! { test.Test } =>
+  let report = test.run (func () =>
+    use test.forall_array "tail" (test.prop_config 42u64 1 1) distinct only_tail
+      (func values => values.length < 6000)
+    return ())
+  let xs = #[i | i <- 1..6000]
+  xs := self.push 0
+  let expected = failure 0 "tail" "seed=42, trial=0, shrinks=1" "property holds" (text.format xs)
+  use test.holds "all drops rejected before shrinking tail" (Eq.eq expected report)
   return ()
