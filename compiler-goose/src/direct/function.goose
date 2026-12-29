@@ -497,6 +497,28 @@ struct Fn {
     excl_merge_depths: u32[64] = [0; 64],
     excl_merge_base: i64 = 0,
     excl_merge_len: i64 = 0,
+    // Active mutually-exclusive if/match arms at the active loop depth.
+    excl_arm_ctrl: u32[32] = [0; 32],
+    excl_arm_active: u32[32] = [0; 32],
+    excl_arm_depth: u32[32] = [0; 32],
+    excl_arm_idx: u32[32] = [0; 32],
+    excl_arm_base: i64 = 0,
+    excl_arm_len: i64 = 0,
+    // Already-finished diverging if/match arm subtrees that cannot have run on the continuing path.
+    dead_subtrees: u32[64] = [0; 64],
+    dead_subtrees_depth: u32[64] = [0; 64],
+    dead_subtrees_base: i64 = 0,
+    dead_subtrees_len: i64 = 0,
+    // Currently-active if/match arms whose every path exits the function (return/panic).
+    exiting_arm_ctrl: u32[16] = [0; 16],
+    exiting_arm_body: u32[16] = [0; 16],
+    exiting_arm_depth: u32[16] = [0; 16],
+    exiting_arm_base: i64 = 0,
+    exiting_arm_len: i64 = 0,
+    // Current project node whose copiedBox pointer is consumed immediately without escaping.
+    non_escaping_project_node: u32 = 0,
+    // Most recent project node that snapshotted a pure-data copiedBox into a fresh stack block.
+    last_snapshot_box_node: u32 = 0,
     // Outer curried parameters of an inlined multi-arg lambda proven not captured in its peeled body.
     inlined_uncaptured: u32[8] = [0; 8],
     inlined_uncaptured_len: i64 = 0,
@@ -3648,7 +3670,13 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             f.pending_dest_used = false;
             f.inplace_carry_bind = 0;
         }
+        var prev_non_esc = f.non_escaping_project_node;
+        if n.c < 2 && m.node(n.b).tag == core::Tag.project && handlerStateRoot(g, f, m, n.b) == 0 &&
+            localBoxBindingNeverEscapes(g, f, m, n.a, n.b) {
+            f.non_escaping_project_node = n.b;
+        }
         let evaluated, eval_err = stmt(g, f, n.b);
+        f.non_escaping_project_node = prev_non_esc;
         if use_carry_dest {
             f.pending_dest_val = saved_dv;
             f.pending_dest_node = saved_dn;
@@ -3687,7 +3715,9 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let bty = m.binding(n.a).ty;
         if bty > types::never { refine(g, f, bty, value.ty); }
         if value.ty > wasmty::never {
-            if !had_noop && isFreshBoxedRhs(g, f, m, n.b, value.ty) {
+            if !had_noop && n.b != 0 && n.b == f.last_snapshot_box_node && value.len == 1 && !bindingCaptured(g, f, n.a) {
+                intmap::put(g.s.map_pool, f.unique_boxed, n.a, f.loop_depth + 1);
+            } else if !had_noop && isFreshBoxedRhs(g, f, m, n.b, value.ty) {
                 let bflags: u32 = if m.node(n.b).tag == core::Tag.update && had_copied {
                     0
                 } else {
@@ -3701,7 +3731,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     m.updateInfo(n.b).value
                 } else { n.b };
                 if cberr == Error.none && is_cb && checkedOwnerResult(g, f, m, call_rhs) {
-                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
+                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) || directTypeMayHoldOwned(g, value.ty, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
                     intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | UNIQUE_BOXED_PREEXISTING | cp_flag);
                 }
             }
@@ -3806,6 +3836,10 @@ fn isUniqueBoxedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: 
 }
 fn isUniqueBoxed(g: const Generator&, f: const Fn&, binding: u32) -> bool {
     return isUniqueBoxedAt(g, f, binding, f.loop_depth);
+}
+fn isUniqueBoxedAnyDepth(g: const Generator&, f: const Fn&, binding: u32) -> bool {
+    let val, present = intmap::get(g.s.map_pool, f.unique_boxed, binding);
+    return present && (val & ~UNIQUE_BOXED_FLAGS) > 0 && (val & ~UNIQUE_BOXED_FLAGS) <= f.loop_depth + 1;
 }
 fn exclMergeUses(f: const Fn&, binding: u32) -> u32 {
     var count: u32 = 0;

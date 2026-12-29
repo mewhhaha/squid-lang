@@ -1101,7 +1101,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             if !mayFork(g, f) && isUniqueOwned(g, f, ab) && ownedTotalUses(g, f, ab) == 1 {
                 unique_arg_mask |= ((1 as u32) << (pi as u32));
             }
-            if isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
+            if canReuseBoxedRoot(g, f, cm, chain_args[chain_len - 1 - pi], ab) {
                 unique_boxed_mask |= ((1 as u32) << (pi as u32));
                 if isUniqueBoxedPreexisting(g, f, ab) {
                     unique_boxed_pre_mask |= ((1 as u32) << (pi as u32));
@@ -1122,6 +1122,14 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
     let saved_excl_merge_base = f.excl_merge_base;
     let saved_excl_merge_len = f.excl_merge_len;
+    let saved_excl_arm_base = f.excl_arm_base;
+    let saved_excl_arm_len = f.excl_arm_len;
+    let saved_dead_base = f.dead_subtrees_base;
+    let saved_dead_len = f.dead_subtrees_len;
+    let saved_exit_base = f.exiting_arm_base;
+    let saved_exit_len = f.exiting_arm_len;
+    let saved_non_esc_proj = f.non_escaping_project_node;
+    let saved_last_snap = f.last_snapshot_box_node;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -1233,6 +1241,11 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
     f.excl_merge_base = f.excl_merge_len;
+    f.excl_arm_base = f.excl_arm_len;
+    f.dead_subtrees_base = f.dead_subtrees_len;
+    f.exiting_arm_base = f.exiting_arm_len;
+    f.non_escaping_project_node = 0;
+    f.last_snapshot_box_node = 0;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -1481,6 +1494,14 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
     f.excl_merge_len = saved_excl_merge_len;
     f.excl_merge_base = saved_excl_merge_base;
+    f.excl_arm_len = saved_excl_arm_len;
+    f.excl_arm_base = saved_excl_arm_base;
+    f.dead_subtrees_len = saved_dead_len;
+    f.dead_subtrees_base = saved_dead_base;
+    f.exiting_arm_len = saved_exit_len;
+    f.exiting_arm_base = saved_exit_base;
+    f.non_escaping_project_node = saved_non_esc_proj;
+    f.last_snapshot_box_node = saved_last_snap;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;
@@ -1684,6 +1705,14 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
     let saved_excl_merge_base = f.excl_merge_base;
     let saved_excl_merge_len = f.excl_merge_len;
+    let saved_excl_arm_base = f.excl_arm_base;
+    let saved_excl_arm_len = f.excl_arm_len;
+    let saved_dead_base = f.dead_subtrees_base;
+    let saved_dead_len = f.dead_subtrees_len;
+    let saved_exit_base = f.exiting_arm_base;
+    let saved_exit_len = f.exiting_arm_len;
+    let saved_non_esc_proj = f.non_escaping_project_node;
+    let saved_last_snap = f.last_snapshot_box_node;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -1739,6 +1768,11 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
     f.excl_merge_base = f.excl_merge_len;
+    f.excl_arm_base = f.excl_arm_len;
+    f.dead_subtrees_base = f.dead_subtrees_len;
+    f.exiting_arm_base = f.exiting_arm_len;
+    f.non_escaping_project_node = 0;
+    f.last_snapshot_box_node = 0;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -1829,6 +1863,14 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
     f.excl_merge_len = saved_excl_merge_len;
     f.excl_merge_base = saved_excl_merge_base;
+    f.excl_arm_len = saved_excl_arm_len;
+    f.excl_arm_base = saved_excl_arm_base;
+    f.dead_subtrees_len = saved_dead_len;
+    f.dead_subtrees_base = saved_dead_base;
+    f.exiting_arm_len = saved_exit_len;
+    f.exiting_arm_base = saved_exit_base;
+    f.non_escaping_project_node = saved_non_esc_proj;
+    f.last_snapshot_box_node = saved_last_snap;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;
@@ -2981,6 +3023,13 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         }
     }
     let values = g.reserveVals(arguments.len);
+    var pure_non_esc_call = false;
+    if arguments.len > 0 && coreCallTypeIsPure(m, info.callee_type, arguments.len) {
+        let call_res_ty, cr_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
+        if cr_ok && !typeMayHoldBoxPtr(g, f, call_res_ty, 0, false) {
+            pure_non_esc_call = true;
+        }
+    }
     // Building a function value has no effects, so one whose type the other
     // arguments still determine is built after them.
     var deferred = false;
@@ -2994,7 +3043,12 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
             (elide_vector_args && (isF32x4CoreExpr(m, argument) || isF64x2CoreExpr(m, argument))) {
             f.elide_f32_nan_node = argument;
         }
+        if pure_non_esc_call && m.node(argument).tag == core::Tag.project &&
+            laterArgsPureNoUpdate(m, arguments, at + 1) {
+            f.non_escaping_project_node = argument;
+        }
         let value, error = expr(g, f, argument);
+        f.non_escaping_project_node = 0;
         f.elide_f32_nan_node = 0;
         if error != Error.none { return value, error; }
         g.s.vals[values.start + at] = value;
@@ -3199,7 +3253,7 @@ fn markSafeBoxedCallArgs(g: Generator&, f: Fn&, m: const Module&, arg_nodes: con
     var needs_check_path = false;
     for arg_node, at in arg_nodes {
         let ref_b = localRef(m, arg_node);
-        if ref_b == 0 || !isUniqueBoxed(g, f, ref_b) { continue; }
+        if ref_b == 0 || !isUniqueBoxedAnyDepth(g, f, ref_b) { continue; }
         if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
             intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, arg_node, 2);
             continue;
@@ -3215,7 +3269,12 @@ fn markSafeBoxedCallArgs(g: Generator&, f: Fn&, m: const Module&, arg_nodes: con
             }
         }
         if ret_safe {
-            if needs_check_path { markUniqueBoxedCheckPath(g, f, ref_b); }
+            if needs_check_path {
+                let bv, bok = bindGet(g, f, ref_b);
+                if !bok || !directTypeMayHoldOwned(g, bv.ty, 0) {
+                    markUniqueBoxedCheckPath(g, f, ref_b);
+                }
+            }
             intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, arg_node, 1);
         }
     }
@@ -3638,6 +3697,441 @@ fn ensureLocalRefs(g: Generator&, m: const Module&) -> u32 {
         }
     }
     return base;
+}
+fn recordNodeParent(g: Generator&, base: i64, limit: i64, child: u32, parent: u32) {
+    if child != 0 && (child as i64) < limit {
+        g.s.node_parent_vals[base + (child as i64)] = parent;
+    }
+}
+fn ensureNodeParents(g: Generator&, m: const Module&) -> u32 {
+    let uid = (m.unit - 1) as i64;
+    while g.s.node_parent_base.len < g.units.len { g.s.node_parent_base.push(0xffffffff); }
+    var base = g.s.node_parent_base[uid];
+    if base == 0xffffffff {
+        base = g.s.node_parent_vals.len as u32;
+        g.s.node_parent_base[uid] = base;
+        let limit = m.nodes.len;
+        emit::growZerosU32(g.s.node_parent_vals, limit);
+        let b = base as i64;
+        for i in 0..limit {
+            let pid = i as u32;
+            let n = m.nodes[i];
+            match n.tag {
+                suite, use_batch, block_, product, record, array, array_op, storage, with_handle, handle => {
+                    for c in m.children(pid) { recordNodeParent(g, b, limit, c, pid); }
+                },
+                break_ => {
+                    for c in m.breakValues(pid) { recordNodeParent(g, b, limit, c, pid); }
+                },
+                loop_ => {
+                    let linfo = m.loopInfo(pid);
+                    recordNodeParent(g, b, limit, linfo.first, pid);
+                    recordNodeParent(g, b, limit, linfo.end, pid);
+                    recordNodeParent(g, b, limit, linfo.body, pid);
+                },
+                spark => {
+                    let sinfo = m.sparkInfo(pid);
+                    recordNodeParent(g, b, limit, sinfo.source, pid);
+                    recordNodeParent(g, b, limit, sinfo.end, pid);
+                    recordNodeParent(g, b, limit, sinfo.body, pid);
+                    recordNodeParent(g, b, limit, sinfo.init, pid);
+                    recordNodeParent(g, b, limit, sinfo.combine, pid);
+                },
+                bind, construct => { recordNodeParent(g, b, limit, n.b, pid); },
+                return_, project, result_associated, panic, trace => { recordNodeParent(g, b, limit, n.a, pid); },
+                flat_op => { if core::flatOpHasOperand(n.c) { recordNodeParent(g, b, limit, n.a, pid); } },
+                scalar, logical, associated, apply => {
+                    recordNodeParent(g, b, limit, n.a, pid);
+                    recordNodeParent(g, b, limit, n.b, pid);
+                },
+                pattern_bind => {
+                    recordNodeParent(g, b, limit, n.b, pid);
+                    recordNodeParent(g, b, limit, n.c, pid);
+                },
+                if_stmt, if_value => {
+                    recordNodeParent(g, b, limit, n.a, pid);
+                    recordNodeParent(g, b, limit, n.b, pid);
+                    recordNodeParent(g, b, limit, n.c, pid);
+                },
+                match_ => {
+                    for inp in m.matchInputs(pid) { recordNodeParent(g, b, limit, inp, pid); }
+                    for arm in m.matchArms(pid) {
+                        recordNodeParent(g, b, limit, arm.guard_, pid);
+                        recordNodeParent(g, b, limit, arm.body, pid);
+                    }
+                },
+                call => {
+                    for arg in m.call(pid).arguments { recordNodeParent(g, b, limit, arg, pid); }
+                },
+                update => {
+                    let u = m.updateInfo(pid);
+                    recordNodeParent(g, b, limit, u.root, pid);
+                    recordNodeParent(g, b, limit, u.value, pid);
+                    for sel in m.updateSelectors(pid) {
+                        if sel.kind == core::UpdateKind.index { recordNodeParent(g, b, limit, sel.index, pid); }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    return base;
+}
+fn nodeIsInside(g: Generator&, m: const Module&, node: u32, ancestor: u32) -> bool {
+    if node == 0 || ancestor == 0 { return false; }
+    let base = ensureNodeParents(g, m) as i64;
+    let limit = m.nodes.len;
+    var cur = node;
+    var steps: i64 = 0;
+    while cur != 0 && (cur as i64) < limit && steps < 128 {
+        if cur == ancestor { return true; }
+        cur = g.s.node_parent_vals[base + (cur as i64)];
+        steps += 1;
+    }
+    return false;
+}
+// Whether every path through `id` exits the enclosing function (via non-local
+// `return_` or `panic`) without falling through past `ctrl_id`.
+recursive fn stmtAlwaysExitsFn(g: Generator&, m: const Module&, id: u32, ctrl_id: u32, depth: i64) -> bool {
+    if id == 0 || depth > 32 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        panic => { return true; },
+        return_ => {
+            if n.c != 0 { return false; }
+            if n.b == 0 { return true; }
+            return n.b != ctrl_id && !nodeIsInside(g, m, n.b, ctrl_id);
+        },
+        suite => {
+            for c in m.children(id) {
+                if stmtAlwaysExitsFn(g, m, c, ctrl_id, depth + 1) { return true; }
+            }
+            return false;
+        },
+        block_ => {
+            if n.c != 0 { return false; }
+            for c in m.children(id) {
+                if stmtAlwaysExitsFn(g, m, c, ctrl_id, depth + 1) { return true; }
+            }
+            return false;
+        },
+        if_stmt, if_value => {
+            return n.c != 0 &&
+                stmtAlwaysExitsFn(g, m, n.b, ctrl_id, depth + 1) &&
+                stmtAlwaysExitsFn(g, m, n.c, ctrl_id, depth + 1);
+        },
+        match_ => {
+            let arms = m.matchArms(id);
+            if arms.len == 0 { return false; }
+            for arm in arms {
+                if !stmtAlwaysExitsFn(g, m, arm.body, ctrl_id, depth + 1) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+fn isDeadOrExclRef(g: Generator&, f: const Fn&, m: const Module&, rnode: u32) -> bool {
+    if rnode == 0 { return false; }
+    let has_dead = f.dead_subtrees_len > f.dead_subtrees_base;
+    let has_excl = f.excl_arm_len > f.excl_arm_base;
+    let has_exit = f.exiting_arm_len > f.exiting_arm_base;
+    if !has_dead && !has_excl && !has_exit { return false; }
+    let base = ensureNodeParents(g, m) as i64;
+    let limit = m.nodes.len;
+    var cur = rnode;
+    var steps: i64 = 0;
+    while cur != 0 && (cur as i64) < limit && steps < 128 {
+        if has_dead {
+            for di in f.dead_subtrees_base..f.dead_subtrees_len {
+                if f.dead_subtrees_depth[di] == f.loop_depth && f.dead_subtrees[di] == cur {
+                    return true;
+                }
+            }
+        }
+        let parent = g.s.node_parent_vals[base + (cur as i64)];
+        if parent == 0 { break; }
+        if has_excl {
+            for fi in f.excl_arm_base..f.excl_arm_len {
+                if f.excl_arm_depth[fi] != f.loop_depth || f.excl_arm_ctrl[fi] != parent { continue; }
+                if cur == f.excl_arm_active[fi] { break; }
+                let pn = m.node(parent);
+                if pn.tag == core::Tag.if_stmt || pn.tag == core::Tag.if_value {
+                    if cur == pn.b || cur == pn.c { return true; }
+                } else if pn.tag == core::Tag.match_ {
+                    let active_idx = f.excl_arm_idx[fi];
+                    for arm, ai in m.matchArms(parent) {
+                        if cur == arm.body && (ai as u32) != active_idx { return true; }
+                        if cur == arm.guard_ && (ai as u32) > active_idx { return true; }
+                    }
+                }
+                break;
+            }
+        }
+        cur = parent;
+        steps += 1;
+    }
+    if has_exit {
+        for ei in f.exiting_arm_base..f.exiting_arm_len {
+            if f.exiting_arm_depth[ei] != f.loop_depth { continue; }
+            let exit_ctrl = f.exiting_arm_ctrl[ei];
+            if nodeIsInside(g, m, rnode, exit_ctrl) { continue; }
+            var anc_p: u32[32] = [0; 32];
+            var anc_c: u32[32] = [0; 32];
+            var anc_len: i64 = 0;
+            var ec = exit_ctrl;
+            while ec != 0 && (ec as i64) < limit && anc_len < 32 {
+                let ep = g.s.node_parent_vals[base + (ec as i64)];
+                if ep == 0 { break; }
+                let ept = m.node(ep).tag;
+                if ept == core::Tag.closure || ept == core::Tag.loop_ || ept == core::Tag.spark { break; }
+                anc_p[anc_len] = ep;
+                anc_c[anc_len] = ec;
+                anc_len += 1;
+                ec = ep;
+            }
+            var rc = rnode;
+            var rsteps: i64 = 0;
+            while rc != 0 && (rc as i64) < limit && rsteps < 128 {
+                let rp = g.s.node_parent_vals[base + (rc as i64)];
+                if rp == 0 { break; }
+                let rpt = m.node(rp).tag;
+                if rpt == core::Tag.suite || rpt == core::Tag.block_ || rpt == core::Tag.use_batch {
+                    for ak in 0..anc_len {
+                        if anc_p[ak] == rp {
+                            var idx_e: i64 = -1;
+                            var idx_r: i64 = -1;
+                            for ch, ci in m.children(rp) {
+                                if ch == anc_c[ak] { idx_e = ci; }
+                                if ch == rc { idx_r = ci; }
+                            }
+                            if idx_e >= 0 && idx_r > idx_e { return true; }
+                        }
+                    }
+                }
+                if rpt == core::Tag.closure || rpt == core::Tag.loop_ || rpt == core::Tag.spark { break; }
+                rc = rp;
+                rsteps += 1;
+            }
+        }
+    }
+    return false;
+}
+recursive fn armHasOtherNonRefUse(m: const Module&, id: u32, binding: u32, f: const Fn&, budget: i64&) -> bool {
+    if id == 0 { return false; }
+    if budget <= 0 { return true; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, use_batch, block_, product, record, array, array_op, storage, with_handle, handle => {
+            for c in m.children(id) {
+                if armHasOtherNonRefUse(m, c, binding, f, budget) { return true; }
+            }
+            return false;
+        },
+        loop_ => {
+            for carry in m.loopCarries(id) {
+                if carry.incoming == binding || carry.backedge == binding { return true; }
+            }
+            let li = m.loopInfo(id);
+            return armHasOtherNonRefUse(m, li.first, binding, f, budget) ||
+                armHasOtherNonRefUse(m, li.end, binding, f, budget) ||
+                armHasOtherNonRefUse(m, li.body, binding, f, budget);
+        },
+        spark => { return true; },
+        if_stmt, if_value => {
+            var is_active = false;
+            for fi in f.excl_arm_base..f.excl_arm_len {
+                if f.excl_arm_ctrl[fi] == id { is_active = true; break; }
+            }
+            if !is_active {
+                for mg in m.branchMerges(id) {
+                    if mg.then_binding == binding || mg.else_binding == binding { return true; }
+                }
+            }
+            return armHasOtherNonRefUse(m, n.a, binding, f, budget) ||
+                armHasOtherNonRefUse(m, n.b, binding, f, budget) ||
+                armHasOtherNonRefUse(m, n.c, binding, f, budget);
+        },
+        match_ => {
+            var is_active = false;
+            for fi in f.excl_arm_base..f.excl_arm_len {
+                if f.excl_arm_ctrl[fi] == id { is_active = true; break; }
+            }
+            if !is_active {
+                for mg in m.branchMerges(id) {
+                    if mg.then_binding == binding || mg.else_binding == binding { return true; }
+                }
+            }
+            for inp in m.matchInputs(id) {
+                if armHasOtherNonRefUse(m, inp, binding, f, budget) { return true; }
+            }
+            for arm in m.matchArms(id) {
+                if armHasOtherNonRefUse(m, arm.guard_, binding, f, budget) ||
+                    armHasOtherNonRefUse(m, arm.body, binding, f, budget) { return true; }
+            }
+            return false;
+        },
+        bind, construct => { return armHasOtherNonRefUse(m, n.b, binding, f, budget); },
+        return_, project, result_associated, panic, trace => { return armHasOtherNonRefUse(m, n.a, binding, f, budget); },
+        scalar, logical, associated, apply => {
+            return armHasOtherNonRefUse(m, n.a, binding, f, budget) || armHasOtherNonRefUse(m, n.b, binding, f, budget);
+        },
+        pattern_bind => {
+            return armHasOtherNonRefUse(m, n.b, binding, f, budget) || armHasOtherNonRefUse(m, n.c, binding, f, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if armHasOtherNonRefUse(m, arg, binding, f, budget) { return true; }
+            }
+            return false;
+        },
+        update => {
+            let u = m.updateInfo(id);
+            if armHasOtherNonRefUse(m, u.root, binding, f, budget) || armHasOtherNonRefUse(m, u.value, binding, f, budget) { return true; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index && armHasOtherNonRefUse(m, sel.index, binding, f, budget) { return true; }
+            }
+            return false;
+        },
+        break_ => {
+            for c in m.breakValues(id) {
+                if armHasOtherNonRefUse(m, c, binding, f, budget) { return true; }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+fn exitingArmHasNoOtherNonRefUse(g: Generator&, f: const Fn&, m: const Module&, binding: u32) -> bool {
+    if f.exiting_arm_len <= f.exiting_arm_base { return false; }
+    let top = f.exiting_arm_len - 1;
+    if f.exiting_arm_depth[top] != f.loop_depth { return false; }
+    var budget: i64 = 128;
+    return !armHasOtherNonRefUse(m, f.exiting_arm_body[top], binding, f, budget);
+}
+recursive fn exprHasNoEffectsOrClosures(m: const Module&, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, constructor_function, primitive_function => { return true; },
+        project, return_, trace => { return exprHasNoEffectsOrClosures(m, n.a, budget); },
+        bind, construct => { return n.c < 2 && exprHasNoEffectsOrClosures(m, n.b, budget); },
+        scalar, logical, associated => {
+            return exprHasNoEffectsOrClosures(m, n.a, budget) && exprHasNoEffectsOrClosures(m, n.b, budget);
+        },
+        suite, block_, product, record, array, array_op => {
+            for c in m.children(id) {
+                if !exprHasNoEffectsOrClosures(m, c, budget) { return false; }
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            return exprHasNoEffectsOrClosures(m, n.a, budget) &&
+                exprHasNoEffectsOrClosures(m, n.b, budget) &&
+                exprHasNoEffectsOrClosures(m, n.c, budget);
+        },
+        call => {
+            let ci = m.call(id);
+            if !coreCallTypeIsPure(m, ci.callee_type, ci.arguments.len) { return false; }
+            for arg in ci.arguments {
+                if !exprHasNoEffectsOrClosures(m, arg, budget) { return false; }
+            }
+            return true;
+        },
+        update => {
+            let u = m.updateInfo(id);
+            if !exprHasNoEffectsOrClosures(m, u.root, budget) || !exprHasNoEffectsOrClosures(m, u.value, budget) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index && !exprHasNoEffectsOrClosures(m, sel.index, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+// Whether `let binding = proj_id` extracts a pure-data `copiedBox` from a
+// borrowed (non-`own`) parameter of the current function and never lets its
+// pointer escape (only scalar/non-box projections or pure non-box calls).
+fn localBoxBindingNeverEscapes(g: Generator&, f: Fn&, m: const Module&, binding: u32, proj_id: u32) -> bool {
+    if binding == 0 || proj_id == 0 || bindingCaptured(g, f, binding) { return false; }
+    var root = proj_id;
+    while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
+    let root_b = localRef(m, root);
+    if root_b == 0 || isUniqueBoxedAnyDepth(g, f, root_b) { return false; }
+    if m.binding(root_b).kind != iface::Kind.parameter { return false; }
+    let _, is_cell = withCellType(g, f, root_b);
+    if is_cell { return false; }
+    let ucnt = uses(g, f, binding);
+    if ucnt == 0 || ucnt > 512 { return false; }
+    let lbase = ensureLocalRefs(g, m);
+    let pbase = ensureNodeParents(g, m) as i64;
+    let limit = m.nodes.len;
+    var ref_count: u32 = 0;
+    var cur = g.s.local_refs_head[(lbase as i64) + (binding as i64)];
+    while cur != 0 {
+        let rnode = g.s.local_refs_node[(cur - 1) as i64];
+        cur = g.s.local_refs_next[(cur - 1) as i64];
+        ref_count += 1;
+        if rnode == 0 || (rnode as i64) >= limit { return false; }
+        var node = rnode;
+        var parent = g.s.node_parent_vals[pbase + (node as i64)];
+        while parent != 0 && (parent as i64) < limit &&
+            m.node(parent).tag == core::Tag.project && m.node(parent).a == node {
+            node = parent;
+            parent = g.s.node_parent_vals[pbase + (node as i64)];
+        }
+        if node != rnode {
+            let out_ty, ok_ty = lowerInEnv(g, m, m.typeOf(node), f.env);
+            if ok_ty {
+                let out_cb, ocb_err = copiedBox(g, f, out_ty, node);
+                if ocb_err == Error.none && !out_cb && !typeMayHoldBoxPtr(g, f, out_ty, 0, false) {
+                    continue;
+                }
+            }
+        }
+        if parent != 0 && (parent as i64) < limit && m.node(parent).tag == core::Tag.call {
+            let ci = m.call(parent);
+            if coreCallTypeIsPure(m, ci.callee_type, ci.arguments.len) {
+                let cres_ty, ok_r = lowerInEnv(g, m, m.typeOf(parent), f.env);
+                if ok_r && !typeMayHoldBoxPtr(g, f, cres_ty, 0, false) {
+                    continue;
+                }
+            }
+        }
+        return false;
+    }
+    return ucnt == ref_count;
+}
+recursive fn exprIsPureReadOnly(m: const Module&, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, constructor_function, primitive_function => { return true; },
+        project => { return exprIsPureReadOnly(m, n.a, budget); },
+        scalar, logical, associated => {
+            return exprIsPureReadOnly(m, n.a, budget) && exprIsPureReadOnly(m, n.b, budget);
+        },
+        product, record, construct => {
+            if n.tag == core::Tag.construct { return exprIsPureReadOnly(m, n.b, budget); }
+            for c in m.children(id) {
+                if !exprIsPureReadOnly(m, c, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+fn laterArgsPureNoUpdate(m: const Module&, arguments: const u32[:], start: i64) -> bool {
+    var budget: i64 = 64;
+    for i in start..arguments.len {
+        if !exprIsPureReadOnly(m, arguments[i], budget) { return false; }
+    }
+    return true;
 }
 recursive fn usesType(g: Generator&, f: Fn&, binding: u32, id: u32, depth: u32) -> Ty, bool, Error {
     let m .= g.units[f.unit - 1];
@@ -6301,6 +6795,31 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 let _ = precheckGuestView(g, f, v, step, id);
             }
         }
+        var call_arg_nodes: u32[16] = [0; 16];
+        var call_arg_len: i64 = 0;
+        if id != 0 {
+            let cm .= g.units[f.unit - 1];
+            if cm.node(id).tag == core::Tag.call {
+                let cargs = cm.call(id).arguments;
+                if cargs.len == (direct.len as i64) && cargs.len <= 16 {
+                    for ci in 0..cargs.len { call_arg_nodes[ci] = cargs[ci]; }
+                    call_arg_len = cargs.len;
+                }
+            } else if cm.node(id).tag == core::Tag.apply {
+                var rev_a: u32[16] = [0; 16];
+                var rev_n: i64 = 0;
+                var ap = id;
+                while cm.node(ap).tag == core::Tag.apply && rev_n < 16 {
+                    rev_a[rev_n] = cm.node(ap).b;
+                    rev_n += 1;
+                    ap = cm.node(ap).a;
+                }
+                if rev_n == (direct.len as i64) {
+                    for ci in 0..rev_n { call_arg_nodes[ci] = rev_a[rev_n - 1 - ci]; }
+                    call_arg_len = rev_n;
+                }
+            }
+        }
         let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || inline_operation || factory != 0 || inline_reader;
         if has_direct_array_arg { skip_inline_for_tco = false; }
         let max_inline_depth: u32 = if effective_force_inline { 20 } else if effective_cold { 1 } else { 3 };
@@ -6451,31 +6970,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
             }
             if !body.exported && !caller_inferring && evidence_context == 0 && f.call_spec_depth < 3 && id != 0 {
-                var cr_args: u32[16] = [0; 16];
-                var cr_len: i64 = 0;
-                if m.node(id).tag == core::Tag.call {
-                    let cargs = m.call(id).arguments;
-                    if cargs.len == (direct.len as i64) && cargs.len <= 16 {
-                        for ci in 0..cargs.len { cr_args[ci] = cargs[ci]; }
-                        cr_len = cargs.len;
-                    }
-                } else if m.node(id).tag == core::Tag.apply {
-                    var rev_a: u32[16] = [0; 16];
-                    var rev_n: i64 = 0;
-                    var ap = id;
-                    while m.node(ap).tag == core::Tag.apply && rev_n < 16 {
-                        rev_a[rev_n] = m.node(ap).b;
-                        rev_n += 1;
-                        ap = m.node(ap).a;
-                    }
-                    if rev_n == (direct.len as i64) {
-                        for ci in 0..rev_n { cr_args[ci] = rev_a[rev_n - 1 - ci]; }
-                        cr_len = rev_n;
-                    }
-                }
-                for ai in 0..cr_len {
+                for ai in 0..call_arg_len {
                     if call_spec.const_recs_len >= 4 { break; }
-                    let arg_n = cr_args[ai];
+                    let arg_n = call_arg_nodes[ai];
                     if arg_n == 0 || m.node(arg_n).tag != core::Tag.reference { continue; }
                     let cref = m.reference(arg_n);
                     var resolved_cr = BindingRef { 0, 0 };
@@ -7580,7 +8077,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                     if isUniqueOwned(g, f, ab) && (ownedTotalUses(g, f, ab) == 1 || lastOwnedRead(g, f, ab, call_info.arguments[ai])) {
                         unique_arg_mask |= ((1 as u32) << (ai as u32));
                     }
-                    if isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
+                    if canReuseBoxedRoot(g, f, cm, call_info.arguments[ai], ab) {
                         unique_boxed_mask |= ((1 as u32) << (ai as u32));
                         if isUniqueBoxedPreexisting(g, f, ab) {
                             unique_boxed_pre_mask |= ((1 as u32) << (ai as u32));
@@ -7605,6 +8102,14 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
     let saved_excl_merge_base = f.excl_merge_base;
     let saved_excl_merge_len = f.excl_merge_len;
+    let saved_excl_arm_base = f.excl_arm_base;
+    let saved_excl_arm_len = f.excl_arm_len;
+    let saved_dead_base = f.dead_subtrees_base;
+    let saved_dead_len = f.dead_subtrees_len;
+    let saved_exit_base = f.exiting_arm_base;
+    let saved_exit_len = f.exiting_arm_len;
+    let saved_non_esc_proj = f.non_escaping_project_node;
+    let saved_last_snap = f.last_snapshot_box_node;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -7832,6 +8337,11 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
     f.excl_merge_base = f.excl_merge_len;
+    f.excl_arm_base = f.excl_arm_len;
+    f.dead_subtrees_base = f.dead_subtrees_len;
+    f.exiting_arm_base = f.exiting_arm_len;
+    f.non_escaping_project_node = 0;
+    f.last_snapshot_box_node = 0;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -8117,6 +8627,14 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
     f.excl_merge_len = saved_excl_merge_len;
     f.excl_merge_base = saved_excl_merge_base;
+    f.excl_arm_len = saved_excl_arm_len;
+    f.excl_arm_base = saved_excl_arm_base;
+    f.dead_subtrees_len = saved_dead_len;
+    f.dead_subtrees_base = saved_dead_base;
+    f.exiting_arm_len = saved_exit_len;
+    f.exiting_arm_base = saved_exit_base;
+    f.non_escaping_project_node = saved_non_esc_proj;
+    f.last_snapshot_box_node = saved_last_snap;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;

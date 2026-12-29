@@ -4216,6 +4216,146 @@ recursive fn directSubfieldsOwnSafe(g: Generator&, f: const Fn&, ty: Ty, check_s
         _ => { return true; },
     }
 }
+// Over-approximation of whether Direct type `ty` may hold owned storage
+// (`#[T]`, `%[T]`, `~[T]`, ref, link). Used to decide when extracting a
+// pure-data `copiedBox` field must snapshot to forbid escaping interior pointers.
+recursive fn directTypeMayHoldOwned(g: Generator&, ty: Ty, depth: i64) -> bool {
+    if depth > 16 { return true; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array, packed, seq, ref, link => { return true; },
+        tuple => {
+            for at in 0..(n.b as i64) {
+                if directTypeMayHoldOwned(g, g.types.words[n.a + at], depth + 1) { return true; }
+            }
+            return false;
+        },
+        record => {
+            for idx in 0..(n.b as i64) {
+                if directTypeMayHoldOwned(g, g.types.recordField(ty, idx).ty, depth + 1) { return true; }
+            }
+            return false;
+        },
+        nominal => {
+            let is_rec, rerr = g.types.isRecursive(ty);
+            if rerr != Error.none || is_rec { return true; }
+            let cases, cerr = g.types.variants(ty);
+            if cerr != Error.none { return true; }
+            for ci in 0..(cases.len as i64) {
+                if directTypeMayHoldOwned(g, g.types.variant_payloads[cases.payloads + ci], depth + 1) { return true; }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+
+// Finds the RHS expression of a local `bind` for `binding` by walking enclosing
+// `suite`/`block_` nodes via the cached parent table.
+fn findLocalBindRhs(g: Generator&, m: const Module&, from_node: u32, binding: u32) -> u32 {
+    if from_node == 0 || binding == 0 { return 0; }
+    let pbase = ensureNodeParents(g, m) as i64;
+    var cur = from_node;
+    var depth: i64 = 0;
+    while cur != 0 && depth < 12 {
+        let p = g.s.node_parent_vals[pbase + (cur as i64)];
+        if p == 0 { break; }
+        let pn = m.node(p);
+        if pn.tag == core::Tag.suite || pn.tag == core::Tag.block_ || pn.tag == core::Tag.use_batch {
+            let ch = m.children(p);
+            var scanned: i64 = 0;
+            for child in ch {
+                if child == cur { break; }
+                scanned += 1;
+                if scanned > 128 { break; }
+                let cn = m.node(child);
+                if cn.tag == core::Tag.bind && cn.a == binding && cn.c < 2 && cn.b != 0 {
+                    return cn.b;
+                }
+            }
+        }
+        cur = p;
+        depth += 1;
+    }
+    return 0;
+}
+
+// Whether every use of `binding` is a read-only `project` (so the container
+// itself is never mutated in place or passed `own` to any callee).
+fn bindingOnlyProjected(g: Generator&, f: const Fn&, m: const Module&, binding: u32) -> bool {
+    let pbase = ensureNodeParents(g, m) as i64;
+    let base_r = ensureLocalRefs(g, m);
+    var ref_c: u32 = 0;
+    var cur_r = g.s.local_refs_head[(base_r as i64) + (binding as i64)];
+    while cur_r != 0 {
+        let rn = g.s.local_refs_node[(cur_r - 1) as i64];
+        cur_r = g.s.local_refs_next[(cur_r - 1) as i64];
+        ref_c += 1;
+        let p = g.s.node_parent_vals[pbase + (rn as i64)];
+        if p == 0 { return false; }
+        let pn = m.node(p);
+        if pn.tag != core::Tag.project || pn.a != rn { return false; }
+    }
+    return uses(g, f, binding) == ref_c;
+}
+
+// Whether an expression may alias a live mutable owned-storage container after
+// extracting or destructuring a field. Fresh rvalues (`call`, `product`,
+// `record`, `construct`, etc.) cannot be mutated through a separate root after
+// extraction, and any inner projections already upheld Rule X when constructed.
+recursive fn exprMayAliasLiveOwnedRoot(g: Generator&, f: const Fn&, m: const Module&, id: u32, depth: i64) -> bool {
+    if id == 0 || depth > 16 { return true; }
+    let n = m.node(id);
+    match n.tag {
+        call, apply, product, record, construct, array, constant, scalar => { return false; },
+        reference => {
+            let rb = localRef(m, id);
+            if rb != 0 && m.binding(rb).kind != iface::Kind.parameter && !bindingCaptured(g, f, rb) &&
+                (uses(g, f, rb) == 1 || bindingOnlyProjected(g, f, m, rb)) {
+                var init = m.binding(rb).initializer;
+                if init == 0 { init = findLocalBindRhs(g, m, id, rb); }
+                if init != 0 {
+                    return exprMayAliasLiveOwnedRoot(g, f, m, init, depth + 1);
+                }
+            }
+            return true;
+        },
+        suite, use_batch => {
+            let ch = m.children(id);
+            if ch.len == 0 { return false; }
+            return exprMayAliasLiveOwnedRoot(g, f, m, ch[ch.len - 1], depth + 1);
+        },
+        block_ => {
+            let ch = m.children(id);
+            if ch.len == 0 { return false; }
+            for i in 0..(ch.len - 1) {
+                let ct = m.node(ch[i]).tag;
+                if ct != core::Tag.bind && ct != core::Tag.pattern_bind && ct != core::Tag.update { return true; }
+            }
+            let last = m.node(ch[ch.len - 1]);
+            if last.tag == core::Tag.return_ && last.b == id && last.a != 0 {
+                return exprMayAliasLiveOwnedRoot(g, f, m, last.a, depth + 1);
+            }
+            return true;
+        },
+        if_value => {
+            return exprMayAliasLiveOwnedRoot(g, f, m, n.b, depth + 1) ||
+                exprMayAliasLiveOwnedRoot(g, f, m, n.c, depth + 1);
+        },
+        _ => { return true; },
+    }
+}
+
+// Whether extracting a `copiedBox` field `field_ty` from a boxed container of
+// type `container_ty` must snapshot into a fresh stack block so no interior
+// pointer into an owned-storage container can escape across an `own` spend.
+fn directNeedsOwnedExtractSnapshot(g: Generator&, f: const Fn&, container_ty: Ty, field_ty: Ty, id: u32) -> bool {
+    let fcb, fcberr = copiedBox(g, f, field_ty, id);
+    if fcberr != Error.none || !fcb { return false; }
+    if directCopiedBoxHoldsOwned(g, field_ty) { return false; }
+    return directTypeMayHoldOwned(g, container_ty, 0);
+}
+
 fn ownBoxedParamFlags(g: Generator&, f: const Fn&, m: const Module&, obligations: types::List, param_core_ty: TId, param_ty: Ty) -> u32, bool {
     let cb, cberr = copiedBox(g, f, param_ty, 0);
     if cberr != Error.none || !cb { return 0, false; }
@@ -4237,10 +4377,10 @@ fn ownBoxedParamFlags(g: Generator&, f: const Fn&, m: const Module&, obligations
         holds = directCopiedBoxHoldsOwned(g, param_ty);
     }
     if !holds { return 0, false; }
-    if directSubfieldsOwnSafe(g, f, param_ty, false, 0) {
-        return UNIQUE_BOXED_PREEXISTING, true;
-    }
-    return UNIQUE_BOXED_PREEXISTING | UNIQUE_BOXED_CHECK_PATH, true;
+    // Escaping pure-data `copiedBox` extractions from owned-storage containers
+    // are snapshotted at the extraction site, so no live interior pointer into
+    // `param_ty` can survive into this `own` parameter.
+    return UNIQUE_BOXED_PREEXISTING, true;
 }
 
 // From how many opened owners on a function gives them back around a new array of its result.

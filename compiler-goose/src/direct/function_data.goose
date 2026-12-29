@@ -45,16 +45,20 @@ fn canReuseBoxedRoot(g: Generator&, f: Fn&, m: const Module&, info_root: u32, ro
     if ucnt == 1 { return true; }
     if ucnt > 1 && ucnt <= 512 {
         let base = ensureLocalRefs(g, m);
+        var ref_count: u32 = 0;
         var cur = g.s.local_refs_head[(base as i64) + (root_binding as i64)];
         while cur != 0 {
             let rnode = g.s.local_refs_node[(cur - 1) as i64];
             cur = g.s.local_refs_next[(cur - 1) as i64];
+            ref_count += 1;
             if rnode != info_root {
+                if isDeadOrExclRef(g, f, m, rnode) { continue; }
                 let sval, ok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
                 if !ok || sval != 1 { return false; }
             }
         }
-        return true;
+        if ucnt <= ref_count + exclMergeUses(f, root_binding) { return true; }
+        return exitingArmHasNoOtherNonRefUse(g, f, m, root_binding);
     }
     return false;
 }
@@ -1508,8 +1512,21 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
         leaf_ty = g.types.recordField(next_rec_ty, npos).ty;
         cur_at += 1;
     }
-    let old, read_err = cachedFlatField(g, f, w(g, value, 0), total_offset, leaf_ty, id);
+    var old, read_err = cachedFlatField(g, f, w(g, value, 0), total_offset, leaf_ty, id);
     if read_err != Error.none { return neverVal(), read_err; }
+    if cur_at + 1 == steps {
+        let uinfo = m.updateInfo(id);
+        if uinfo.self_binding != 0 && uses(g, f, uinfo.self_binding) != 0 &&
+            directNeedsOwnedExtractSnapshot(g, f, value.ty, leaf_ty, id) {
+            var pbud: i64 = 128;
+            if f.lexical_len > 0 || bindingCaptured(g, f, uinfo.self_binding) ||
+                typeHoldsClosure(g, f, leaf_ty, 0) || !exprHasNoEffectsOrClosures(m, uinfo.value, pbud) {
+                let snap, serr = snapshotBox(g, f, old, id);
+                if serr != Error.none { return neverVal(), serr; }
+                old = snap;
+            }
+        }
+    }
     let prev_nested_noop = f.boxed_noop_alias;
     var replacement, error = updateAt(g, f, id, old, cur_at + 1);
     f.boxed_noop_alias = prev_nested_noop;
@@ -1696,8 +1713,20 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     lget(g, offset);
     op(g, OP_i32_add);
     lset(g, old_address);
-    let old, error = readFlat(g, f, old_address, 0, ty, id);
+    var old, error = readFlat(g, f, old_address, 0, ty, id);
     if error != Error.none { return neverVal(), error; }
+    let uinfo_s = m.updateInfo(id);
+    if at + 1 == max(m.updateSelectors(id).len, m.updatePath(id).len) &&
+        uinfo_s.self_binding != 0 && uses(g, f, uinfo_s.self_binding) != 0 &&
+        directNeedsOwnedExtractSnapshot(g, f, value.ty, ty, id) {
+        var pbud: i64 = 128;
+        if f.lexical_len > 0 || bindingCaptured(g, f, uinfo_s.self_binding) ||
+            typeHoldsClosure(g, f, ty, 0) || !exprHasNoEffectsOrClosures(m, uinfo_s.value, pbud) {
+            let snap, serr = snapshotBox(g, f, old, id);
+            if serr != Error.none { return neverVal(), serr; }
+            old = snap;
+        }
+    }
     var replacement, error = updateAt(g, f, id, old, at + 1);
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
@@ -3566,17 +3595,28 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     var name_symbol = projection.field;
     if variants.len == 1 && projection.nominal.decl == 0 && g.types.node(value.ty).tag == wasmty::Tag.tuple {
         if variants[0].field >= g.types.tupleItems(value.ty).len { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "tuple projection out of range"); }
-        let field_val, error = cachedTupleItem(g, f, value, variants[0].field, id);
+        var field_val, error = cachedTupleItem(g, f, value, variants[0].field, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
             recordOwnedField(g, f, m, id, field_val);
             if g.types.isDomain(field_val.ty) {
                 recordDomainMask(g, f, field_val);
             }
-            if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
+            var snapped = false;
+            if id != f.non_escaping_project_node && exprMayAliasLiveOwnedRoot(g, f, m, n.a, 0) &&
+                directNeedsOwnedExtractSnapshot(g, f, value.ty, field_val.ty, id) {
+                let snap, serr = snapshotBox(g, f, field_val, id);
+                if serr != Error.none { return neverVal(), BindingRef { 0, 0 }, false, serr; }
+                field_val = snap;
+                f.last_snapshot_box_node = id;
+                snapped = true;
+            }
+            if ref_b != 0 && isUniqueBoxedAnyDepth(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none {
-                    if is_cb { markUniqueBoxedCheckPath(g, f, ref_b); }
+                    if !snapped && is_cb && id != f.non_escaping_project_node && !directCopiedBoxHoldsOwned(g, field_val.ty) {
+                        markUniqueBoxedCheckPath(g, f, ref_b);
+                    }
                     intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
@@ -3611,7 +3651,14 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             name = resolved_name;
             cacheProjectionFieldName(g, m, n.b, name);
         }
-        let field_val, error = sharedField(g, f, value, n.b, name, id);
+        var field_val, error = sharedField(g, f, value, n.b, name, id);
+        if error == Error.none && id != f.non_escaping_project_node && exprMayAliasLiveOwnedRoot(g, f, m, n.a, 0) &&
+            directNeedsOwnedExtractSnapshot(g, f, value.ty, field_val.ty, id) {
+            let snap, serr = snapshotBox(g, f, field_val, id);
+            if serr != Error.none { return neverVal(), BindingRef { 0, 0 }, false, serr; }
+            field_val = snap;
+            f.last_snapshot_box_node = id;
+        }
         return field_val, BindingRef { 0, 0 }, false, error;
     }
     var name: u32 = cached;
@@ -3675,17 +3722,28 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     }
     let position = g.types.findField(record.ty, name);
     if position >= 0 {
-        let field_val, error = cachedRecordField(g, f, record, position, id);
+        var field_val, error = cachedRecordField(g, f, record, position, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
             recordOwnedField(g, f, m, id, field_val);
             if g.types.isDomain(field_val.ty) {
                 recordDomainMask(g, f, field_val);
             }
-            if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
+            var snapped = false;
+            if id != f.non_escaping_project_node && exprMayAliasLiveOwnedRoot(g, f, m, n.a, 0) &&
+                directNeedsOwnedExtractSnapshot(g, f, value.ty, field_val.ty, id) {
+                let snap, serr = snapshotBox(g, f, field_val, id);
+                if serr != Error.none { return neverVal(), BindingRef { 0, 0 }, false, serr; }
+                field_val = snap;
+                f.last_snapshot_box_node = id;
+                snapped = true;
+            }
+            if ref_b != 0 && isUniqueBoxedAnyDepth(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none {
-                    if is_cb { markUniqueBoxedCheckPath(g, f, ref_b); }
+                    if !snapped && is_cb && id != f.non_escaping_project_node && !directCopiedBoxHoldsOwned(g, field_val.ty) {
+                        markUniqueBoxedCheckPath(g, f, ref_b);
+                    }
                     intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
@@ -5050,17 +5108,28 @@ fn tryProjectNestedBoxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool, Erro
         }
         return cur, true, Error.none;
     }
-    let field_val, ferr = cachedFlatField(g, f, w(g, root_val, 0), total_offset, leaf_ty, id);
+    var field_val, ferr = cachedFlatField(g, f, w(g, root_val, 0), total_offset, leaf_ty, id);
     if ferr != Error.none { return neverVal(), true, ferr; }
     recordOwnedField(g, f, m, id, field_val);
     if g.types.isDomain(field_val.ty) {
         recordDomainMask(g, f, field_val);
     }
+    var snapped = false;
+    if id != f.non_escaping_project_node && exprMayAliasLiveOwnedRoot(g, f, m, cursor, 0) &&
+        directNeedsOwnedExtractSnapshot(g, f, root_val.ty, field_val.ty, id) {
+        let snap, serr = snapshotBox(g, f, field_val, id);
+        if serr != Error.none { return neverVal(), true, serr; }
+        field_val = snap;
+        f.last_snapshot_box_node = id;
+        snapped = true;
+    }
     let root_b = localRef(m, cursor);
-    if root_b != 0 && isUniqueBoxed(g, f, root_b) {
+    if root_b != 0 && isUniqueBoxedAnyDepth(g, f, root_b) {
         let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
         if cberr == Error.none {
-            if is_cb { markUniqueBoxedCheckPath(g, f, root_b); }
+            if !snapped && is_cb && id != f.non_escaping_project_node && !directCopiedBoxHoldsOwned(g, field_val.ty) {
+                markUniqueBoxedCheckPath(g, f, root_b);
+            }
             intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, cursor, 1);
         }
     }
@@ -5071,6 +5140,8 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false,
     f.pending_flat_sum_node = 0;
     let dest_here = f.pending_dest_node == id;
     f.pending_dest_node = 0;
+    let non_esc_here = f.non_escaping_project_node == id;
+    f.non_escaping_project_node = 0;
     let row_val, did_row, row_err = tryProjectLoopField(g, f, id);
     if row_err != Error.none { return row_val, row_err; }
     if did_row { return row_val, Error.none; }
@@ -5080,7 +5151,9 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false,
     let direct_val, did_direct, direct_err = tryProjectBoxedArrayElement(g, f, id);
     if direct_err != Error.none { return direct_val, direct_err; }
     if did_direct { return direct_val, Error.none; }
+    if non_esc_here { f.non_escaping_project_node = id; }
     let nested_val, did_nested, nested_err = tryProjectNestedBoxedField(g, f, id);
+    f.non_escaping_project_node = 0;
     if nested_err != Error.none { return nested_val, nested_err; }
     if did_nested { return nested_val, Error.none; }
     let m .= g.units[f.unit - 1];
@@ -5111,11 +5184,27 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false,
         let proj_mask = if elide_nan || f.defer_f32_nan { proj_always | proj_ret_safe } else { proj_always };
         if (proj_mask & 1) != 0 { f.elide_f32_nan_node = n.a; }
     }
+    if state_root == 0 && m.node(n.a).tag == core::Tag.project {
+        var child_non_esc = non_esc_here;
+        if !child_non_esc {
+            let out_ty, ok_ty = lowerInEnv(g, m, m.typeOf(id), f.env);
+            if ok_ty {
+                let out_cb, ocb_err = copiedBox(g, f, out_ty, id);
+                if ocb_err == Error.none && !out_cb && !typeMayHoldBoxPtr(g, f, out_ty, 0, false) {
+                    child_non_esc = true;
+                }
+            }
+        }
+        if child_non_esc { f.non_escaping_project_node = n.a; }
+    }
     var value, error = expr(g, f, n.a);
+    f.non_escaping_project_node = 0;
     f.elide_f32_nan_node = 0;
     f.place_read = saved_place_read;
     if error != Error.none { return value, error; }
+    if non_esc_here { f.non_escaping_project_node = id; }
     let field_val, target, is_method, error = projectFieldOrMethod(g, f, id, value);
+    f.non_escaping_project_node = 0;
     if error != Error.none { return neverVal(), error; }
     if !is_method {
         if !outermost { return field_val, Error.none; }

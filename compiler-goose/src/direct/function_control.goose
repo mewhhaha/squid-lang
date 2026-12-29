@@ -1382,7 +1382,26 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             f.excl_merge_len += 1;
         }
     }
+    let then_arm_mark = f.excl_arm_len;
+    let then_dead_mark = f.dead_subtrees_len;
+    let then_exit_mark = f.exiting_arm_len;
+    if f.excl_arm_len < 32 {
+        f.excl_arm_ctrl[f.excl_arm_len] = id;
+        f.excl_arm_active[f.excl_arm_len] = n.b;
+        f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+        f.excl_arm_idx[f.excl_arm_len] = 0;
+        f.excl_arm_len += 1;
+    }
+    if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, n.b, id, 0) {
+        f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+        f.exiting_arm_body[f.exiting_arm_len] = n.b;
+        f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+        f.exiting_arm_len += 1;
+    }
     var then, error = stmt(g, f, n.b);
+    f.exiting_arm_len = then_exit_mark;
+    f.dead_subtrees_len = then_dead_mark;
+    f.excl_arm_len = then_arm_mark;
     f.excl_merge_len = then_excl_mark;
     f.elide_f32_nan_node = 0;
     if is_split && error == Error.none {
@@ -1512,7 +1531,26 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                     f.excl_merge_len += 1;
                 }
             }
+            let else_arm_mark = f.excl_arm_len;
+            let else_dead_mark = f.dead_subtrees_len;
+            let else_exit_mark = f.exiting_arm_len;
+            if f.excl_arm_len < 32 {
+                f.excl_arm_ctrl[f.excl_arm_len] = id;
+                f.excl_arm_active[f.excl_arm_len] = n.c;
+                f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+                f.excl_arm_idx[f.excl_arm_len] = 1;
+                f.excl_arm_len += 1;
+            }
+            if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, n.c, id, 0) {
+                f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+                f.exiting_arm_body[f.exiting_arm_len] = n.c;
+                f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+                f.exiting_arm_len += 1;
+            }
             var otherwise, error = stmt(g, f, n.c);
+            f.exiting_arm_len = else_exit_mark;
+            f.dead_subtrees_len = else_dead_mark;
+            f.excl_arm_len = else_arm_mark;
             f.excl_merge_len = else_excl_mark;
             f.elide_f32_nan_node = 0;
             if error != Error.none { return otherwise, error; }
@@ -1765,6 +1803,15 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
         }
     }
+    if then_diverges && else_falls && n.b != 0 && f.dead_subtrees_len < 64 {
+        f.dead_subtrees[f.dead_subtrees_len] = n.b;
+        f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+        f.dead_subtrees_len += 1;
+    } else if !then_diverges && !else_falls && n.c != 0 && f.dead_subtrees_len < 64 {
+        f.dead_subtrees[f.dead_subtrees_len] = n.c;
+        f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+        f.dead_subtrees_len += 1;
+    }
     for merge, at in merges {
         if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         restoreSlotOwners(g, f, merged + (at as u32));
@@ -1808,6 +1855,24 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                     reused_same = true;
                 }
             }
+            if !propagated_da && !reused_same && bound_val.len == 1 && !isShadowVal(g, bound_val) {
+                let is_cb, cberr = copiedBox(g, f, bound_val.ty, id);
+                if cberr == Error.none && is_cb {
+                    let tv, tok = bindGet(g, f, merge.then_binding);
+                    let ev, eok = bindGet(g, f, merge.else_binding);
+                    if !then_diverges && else_falls && tok && eok && tv.len == 1 && ev.len == 1 &&
+                        w(g, tv, 0) == w(g, ev, 0) && tv.ty == bound_val.ty && w(g, tv, 0) < if_locals_mark {
+                        bound_val = tv;
+                        reused_same = true;
+                    } else if !then_diverges && !else_falls && tok && tv.len == 1 && tv.ty == bound_val.ty && w(g, tv, 0) < if_locals_mark {
+                        bound_val = tv;
+                        reused_same = true;
+                    } else if then_diverges && else_falls && eok && ev.len == 1 && ev.ty == bound_val.ty && w(g, ev, 0) < if_locals_mark {
+                        bound_val = ev;
+                        reused_same = true;
+                    }
+                }
+            }
             bindPut(g, f, merge.result, bound_val);
             propagateSlotMask(g, f, merged + (at as u32), if_locals_mark);
             let owner = isMutableOwnerTag(tagOf(g, bound_val.ty));
@@ -1846,12 +1911,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                     }
                 }
                 mergeOwnership(g, f, merge, !then_diverges, else_falls, !owner);
-                mergeUniqueBoxed(g, f, m, merge, !then_diverges, else_falls, bound_val);
                 if !owner && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
                 }
             }
+            mergeUniqueBoxed(g, f, m, merge, !then_diverges, else_falls, bound_val);
         }
     }
     if !falls { return neverVal(), Error.none; }
@@ -5142,7 +5207,11 @@ recursive fn comptimeMetaNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 !matchesComptimeFieldType(g, f, m, n.ty, g.types.tupleItems(val.ty)[cf.index]) {
                 return neverVal(), g.fail(m, id, "comptime projection has the wrong tuple field type");
             }
-            return tupleItem(g, f, val, cf.index as i64, id);
+            let item, ierr = tupleItem(g, f, val, cf.index as i64, id);
+            if ierr == Error.none && directNeedsOwnedExtractSnapshot(g, f, val.ty, item.ty, id) {
+                return snapshotBox(g, f, item, id);
+            }
+            return item, ierr;
         }
         var rec = val;
         if tagOf(g, val.ty) == wasmty::Tag.nominal {
@@ -5161,7 +5230,11 @@ recursive fn comptimeMetaNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if !matchesComptimeFieldType(g, f, m, n.ty, cf.field_ty) {
             return neverVal(), g.fail(m, id, "comptime projection has the wrong field type");
         }
-        return recordField(g, f, rec, pos, id);
+        let part, perr = recordField(g, f, rec, pos, id);
+        if perr == Error.none && directNeedsOwnedExtractSnapshot(g, f, val.ty, part.ty, id) {
+            return snapshotBox(g, f, part, id);
+        }
+        return part, perr;
     }
     if n.c == 1 {
         let fidx = findComptimeFrame(f, n.a);
@@ -5454,10 +5527,12 @@ fn mergeUniqueBoxed(g: Generator&, f: Fn&, m: const Module&, merge: core::Merge,
             let rnode = g.s.local_refs_node[(cur - 1) as i64];
             cur = g.s.local_refs_next[(cur - 1) as i64];
             ref_count += 1;
+            if isDeadOrExclRef(g, f, m, rnode) { continue; }
             let sval, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
             if !sok || (sval != 1 && (sval != 2 || same_arm_binding)) { return; }
         }
-        if uses(g, f, b) > ref_count + this_merge_uses + exclMergeUses(f, b) { return; }
+        if uses(g, f, b) > ref_count + this_merge_uses + exclMergeUses(f, b) &&
+            !exitingArmHasNoOtherNonRefUse(g, f, m, b) { return; }
         merged_flags |= uniqueBoxedFlags(g, f, b);
     }
     intmap::put(g.s.map_pool, f.unique_boxed, merge.result, (f.loop_depth + 1) | merged_flags);
@@ -7364,7 +7439,39 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     }
 
     if !skip_some {
+        let s_excl_mark = f.excl_merge_len;
+        if merges.len != 0 {
+            for merge in merges {
+                let sibling = if some_arm_idx == 0 { merge.else_binding } else { merge.then_binding };
+                let own_b = if some_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
+                if sibling != 0 && sibling != own_b && f.excl_merge_len < 64 {
+                    f.excl_merge_bindings[f.excl_merge_len] = sibling;
+                    f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                    f.excl_merge_len += 1;
+                }
+            }
+        }
+        let s_arm_mark = f.excl_arm_len;
+        let s_dead_mark = f.dead_subtrees_len;
+        let s_exit_mark = f.exiting_arm_len;
+        if f.excl_arm_len < 32 {
+            f.excl_arm_ctrl[f.excl_arm_len] = id;
+            f.excl_arm_active[f.excl_arm_len] = some_arm_body;
+            f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+            f.excl_arm_idx[f.excl_arm_len] = some_arm_idx as u32;
+            f.excl_arm_len += 1;
+        }
+        if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, some_arm_body, id, 0) {
+            f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+            f.exiting_arm_body[f.exiting_arm_len] = some_arm_body;
+            f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+            f.exiting_arm_len += 1;
+        }
         let s_body, s_err = stmt(g, f, some_arm_body);
+        f.exiting_arm_len = s_exit_mark;
+        f.dead_subtrees_len = s_dead_mark;
+        f.excl_arm_len = s_arm_mark;
+        f.excl_merge_len = s_excl_mark;
         if s_err != Error.none { return s_body, true, s_err; }
         if s_body.ty != wasmty::never {
             falls = true;
@@ -7414,7 +7521,39 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
         falls = true;
         armFalls(g, f);
     } else {
+        let n_excl_mark = f.excl_merge_len;
+        if merges.len != 0 {
+            for merge in merges {
+                let sibling = if null_arm_idx == 0 { merge.else_binding } else { merge.then_binding };
+                let own_b = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
+                if sibling != 0 && sibling != own_b && f.excl_merge_len < 64 {
+                    f.excl_merge_bindings[f.excl_merge_len] = sibling;
+                    f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                    f.excl_merge_len += 1;
+                }
+            }
+        }
+        let n_arm_mark = f.excl_arm_len;
+        let n_dead_mark = f.dead_subtrees_len;
+        let n_exit_mark = f.exiting_arm_len;
+        if f.excl_arm_len < 32 {
+            f.excl_arm_ctrl[f.excl_arm_len] = id;
+            f.excl_arm_active[f.excl_arm_len] = null_arm_body;
+            f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+            f.excl_arm_idx[f.excl_arm_len] = null_arm_idx as u32;
+            f.excl_arm_len += 1;
+        }
+        if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, null_arm_body, id, 0) {
+            f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+            f.exiting_arm_body[f.exiting_arm_len] = null_arm_body;
+            f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+            f.exiting_arm_len += 1;
+        }
         let n_body, n_err = stmt(g, f, null_arm_body);
+        f.exiting_arm_len = n_exit_mark;
+        f.dead_subtrees_len = n_dead_mark;
+        f.excl_arm_len = n_arm_mark;
+        f.excl_merge_len = n_excl_mark;
         if n_err != Error.none { return n_body, true, n_err; }
         if n_body.ty != wasmty::never {
             falls = true;
@@ -7447,6 +7586,18 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
         close(g, f);
     }
 
+    if !skip_some && ((some_arm_idx == 0 && !m_arm0_falls) || (some_arm_idx == 1 && !m_arm1_falls)) &&
+        some_arm_body != 0 && f.dead_subtrees_len < 64 {
+        f.dead_subtrees[f.dead_subtrees_len] = some_arm_body;
+        f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+        f.dead_subtrees_len += 1;
+    }
+    if !omit_done && ((null_arm_idx == 0 && !m_arm0_falls) || (null_arm_idx == 1 && !m_arm1_falls)) &&
+        null_arm_body != 0 && f.dead_subtrees_len < 64 {
+        f.dead_subtrees[f.dead_subtrees_len] = null_arm_body;
+        f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+        f.dead_subtrees_len += 1;
+    }
     for merge, at in merges {
         if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         restoreSlotOwners(g, f, merged + (at as u32));
@@ -7474,17 +7625,32 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
             if slot.present && !is_skipped_da {
                 let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
                 if found { bound_val = kept; }
+                if !found && bound_val.len == 1 && !isShadowVal(g, bound_val) {
+                    let is_cb, cberr = copiedBox(g, f, bound_val.ty, id);
+                    if cberr == Error.none && is_cb {
+                        let tv, tok = bindGet(g, f, merge.then_binding);
+                        let ev, eok = bindGet(g, f, merge.else_binding);
+                        if m_arm0_falls && m_arm1_falls && tok && eok && tv.len == 1 && ev.len == 1 &&
+                            w(g, tv, 0) == w(g, ev, 0) && tv.ty == bound_val.ty {
+                            bound_val = tv;
+                        } else if m_arm0_falls && !m_arm1_falls && tok && tv.len == 1 && tv.ty == bound_val.ty {
+                            bound_val = tv;
+                        } else if !m_arm0_falls && m_arm1_falls && eok && ev.len == 1 && ev.ty == bound_val.ty {
+                            bound_val = ev;
+                        }
+                    }
+                }
             }
             bindPut(g, f, merge.result, bound_val);
             if isMutableOwnerTag(tagOf(g, slot_ty)) || ownedAggregateCandidate(g, f, bound_val) {
                 let is_agg = !isMutableOwnerTag(tagOf(g, slot_ty));
                 mergeOwnership(g, f, merge, m_arm0_falls, m_arm1_falls, is_agg);
-                mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
                 if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
                 }
             }
+            mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
         }
     }
     if !falls { return neverVal(), true, Error.none; }
@@ -7762,7 +7928,40 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if tested != Error.none { return neverVal(), tested; }
                     }
                 }
-                let body, berr = stmt(g, f, body_id);
+                let lm_excl_mark = f.excl_merge_len;
+            if merges_len != 0 && arm_index < 2 {
+                let lm_m .= g.units[f.unit - 1];
+                for merge in lm_m.branchMerges(id) {
+                    let sibling = if arm_index == 0 { merge.else_binding } else { merge.then_binding };
+                    let own_b = if arm_index == 0 { merge.then_binding } else { merge.else_binding };
+                    if sibling != 0 && sibling != own_b && f.excl_merge_len < 64 {
+                        f.excl_merge_bindings[f.excl_merge_len] = sibling;
+                        f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                        f.excl_merge_len += 1;
+                    }
+                }
+            }
+            let lm_arm_mark = f.excl_arm_len;
+            let lm_dead_mark = f.dead_subtrees_len;
+            let lm_exit_mark = f.exiting_arm_len;
+            if f.excl_arm_len < 32 {
+                f.excl_arm_ctrl[f.excl_arm_len] = id;
+                f.excl_arm_active[f.excl_arm_len] = body_id;
+                f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+                f.excl_arm_idx[f.excl_arm_len] = arm_index as u32;
+                f.excl_arm_len += 1;
+            }
+            if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, g.units[f.unit - 1], body_id, id, 0) {
+                f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+                f.exiting_arm_body[f.exiting_arm_len] = body_id;
+                f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+                f.exiting_arm_len += 1;
+            }
+            let body, berr = stmt(g, f, body_id);
+            f.exiting_arm_len = lm_exit_mark;
+            f.dead_subtrees_len = lm_dead_mark;
+            f.excl_arm_len = lm_arm_mark;
+            f.excl_merge_len = lm_excl_mark;
                 if saved_tag_idx >= 0 && saved_tag_idx < f.checked_elems_len {
                     f.checked_elems[saved_tag_idx].known_tag = saved_tag_prev;
                 }
@@ -7887,7 +8086,40 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 op(g, OP_i32_eqz);
                 br(g, f, OP_br_if, next);
             }
+            let lm_excl_mark = f.excl_merge_len;
+            if merges_len != 0 && arm_index < 2 {
+                let lm_m .= g.units[f.unit - 1];
+                for merge in lm_m.branchMerges(id) {
+                    let sibling = if arm_index == 0 { merge.else_binding } else { merge.then_binding };
+                    let own_b = if arm_index == 0 { merge.then_binding } else { merge.else_binding };
+                    if sibling != 0 && sibling != own_b && f.excl_merge_len < 64 {
+                        f.excl_merge_bindings[f.excl_merge_len] = sibling;
+                        f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                        f.excl_merge_len += 1;
+                    }
+                }
+            }
+            let lm_arm_mark = f.excl_arm_len;
+            let lm_dead_mark = f.dead_subtrees_len;
+            let lm_exit_mark = f.exiting_arm_len;
+            if f.excl_arm_len < 32 {
+                f.excl_arm_ctrl[f.excl_arm_len] = id;
+                f.excl_arm_active[f.excl_arm_len] = body_id;
+                f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+                f.excl_arm_idx[f.excl_arm_len] = arm_index as u32;
+                f.excl_arm_len += 1;
+            }
+            if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, g.units[f.unit - 1], body_id, id, 0) {
+                f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+                f.exiting_arm_body[f.exiting_arm_len] = body_id;
+                f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+                f.exiting_arm_len += 1;
+            }
             let body, berr = stmt(g, f, body_id);
+            f.exiting_arm_len = lm_exit_mark;
+            f.dead_subtrees_len = lm_dead_mark;
+            f.excl_arm_len = lm_arm_mark;
+            f.excl_merge_len = lm_excl_mark;
             if saved_tag_idx >= 0 && saved_tag_idx < f.checked_elems_len {
                 f.checked_elems[saved_tag_idx].known_tag = saved_tag_prev;
             }
@@ -7931,6 +8163,16 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if !lm_exhaustive_end { op(g, OP_unreachable_); }
         close(g, f);
         let pm .= g.units[f.unit - 1];
+        if !lm_arm0_falls && pm.matchArms(id).len >= 1 && pm.matchArms(id)[0].body != 0 && f.dead_subtrees_len < 64 {
+            f.dead_subtrees[f.dead_subtrees_len] = pm.matchArms(id)[0].body;
+            f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+            f.dead_subtrees_len += 1;
+        }
+        if !lm_arm1_falls && pm.matchArms(id).len >= 2 && pm.matchArms(id)[1].body != 0 && f.dead_subtrees_len < 64 {
+            f.dead_subtrees[f.dead_subtrees_len] = pm.matchArms(id)[1].body;
+            f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+            f.dead_subtrees_len += 1;
+        }
         for merge, at in pm.branchMerges(id) {
             if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
             restoreSlotOwners(g, f, merged + (at as u32));
@@ -7955,15 +8197,32 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
                 if found { bound_val = kept; }
+                if !found && pm.matchArms(id).len == 2 && bound_val.len == 1 && !isShadowVal(g, bound_val) {
+                    let is_cb, cberr = copiedBox(g, f, bound_val.ty, id);
+                    if cberr == Error.none && is_cb {
+                        let tv, tok = bindGet(g, f, merge.then_binding);
+                        let ev, eok = bindGet(g, f, merge.else_binding);
+                        if lm_arm0_falls && lm_arm1_falls && tok && eok && tv.len == 1 && ev.len == 1 &&
+                            w(g, tv, 0) == w(g, ev, 0) && tv.ty == bound_val.ty {
+                            bound_val = tv;
+                        } else if lm_arm0_falls && !lm_arm1_falls && tok && tv.len == 1 && tv.ty == bound_val.ty {
+                            bound_val = tv;
+                        } else if !lm_arm0_falls && lm_arm1_falls && eok && ev.len == 1 && ev.ty == bound_val.ty {
+                            bound_val = ev;
+                        }
+                    }
+                }
                 bindPut(g, f, merge.result, bound_val);
                 if isMutableOwnerTag(tagOf(g, slot.value.ty)) || (pm.matchArms(id).len == 2 && ownedAggregateCandidate(g, f, bound_val)) {
                     let is_agg = !isMutableOwnerTag(tagOf(g, slot.value.ty));
                     mergeOwnership(g, f, merge, lm_arm0_falls, lm_arm1_falls, is_agg);
-                    mergeUniqueBoxed(g, f, pm, merge, lm_arm0_falls, lm_arm1_falls, bound_val);
                     if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                         !storage::isShared(pm.types, pm.binding(merge.result).ty) {
                         seedWritableLeaves(g, f, pm, pm.binding(merge.result).ty, bound_val);
                     }
+                }
+                if pm.matchArms(id).len == 2 {
+                    mergeUniqueBoxed(g, f, pm, merge, lm_arm0_falls, lm_arm1_falls, bound_val);
                 }
             }
         }
@@ -8583,11 +8842,33 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             let payload, uerr = unwrapVariant(g, f, in_val, ctag, id);
                             if uerr != Error.none { f.bindings = saved_b; return neverVal(), uerr; }
                             applyMatchedReturn(g, f, id, m.rowPatterns(m.armRows(arm)[0])[0], payload);
-                            let tested = test_(g, f, pat.b, payload, false, 0, id);
+                            let in_boxed, in_berr = isBoxed(g, f, in_val.ty, id);
+                            let in_may_alias = exprMayAliasLiveOwnedRoot(g, f, m, inputs[0], 0);
+                            let from_owned = in_may_alias && in_berr == Error.none && in_boxed && directTypeMayHoldOwned(g, in_val.ty, 0);
+                            let tested = test_(g, f, pat.b, payload, false, 0, id, false, from_owned, in_may_alias);
                             if tested != Error.none { f.bindings = saved_b; return neverVal(), tested; }
                         }
                     }
+                    let sw_arm_mark = f.excl_arm_len;
+                    let sw_dead_mark = f.dead_subtrees_len;
+                    let sw_exit_mark = f.exiting_arm_len;
+                    if f.excl_arm_len < 32 {
+                        f.excl_arm_ctrl[f.excl_arm_len] = id;
+                        f.excl_arm_active[f.excl_arm_len] = arm.body;
+                        f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+                        f.excl_arm_idx[f.excl_arm_len] = ai as u32;
+                        f.excl_arm_len += 1;
+                    }
+                    if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, arm.body, id, 0) {
+                        f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+                        f.exiting_arm_body[f.exiting_arm_len] = arm.body;
+                        f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+                        f.exiting_arm_len += 1;
+                    }
                     let body, berr = stmt(g, f, arm.body);
+                    f.exiting_arm_len = sw_exit_mark;
+                    f.dead_subtrees_len = sw_dead_mark;
+                    f.excl_arm_len = sw_arm_mark;
                     let arm_bindings = f.bindings;
                     f.bindings = saved_b;
                     if berr != Error.none { return body, berr; }
@@ -8678,6 +8959,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let can_test_sets = !has_flat_input && split_input.len == 0 && inputs.len == 1 && fbip_block == 0
         && tagOf(g, g.s.vals[values.start].ty) == wasmty::Tag.nominal;
     var arms_done: i64 = 0;
+    var seq_arm_diverged: bool[32] = [false; 32];
     for arm, arm_index in arms {
         if arm_index < arms_done { continue; }
         if arm_index > 0 {
@@ -8789,7 +9071,11 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let payload, uerr = unwrapVariant(g, f, g.s.vals[values.start], ctag, id);
                     if uerr != Error.none { return neverVal(), uerr; }
                     applyMatchedReturn(g, f, id, patterns[0], payload);
-                    let tested = test_(g, f, pat.b, payload, !is_final_irref, next, id);
+                    let in_v = g.s.vals[values.start];
+                    let in_boxed, in_berr = isBoxed(g, f, in_v.ty, id);
+                    let in_may_alias = exprMayAliasLiveOwnedRoot(g, f, m, inputs[0], 0);
+                    let from_owned = in_may_alias && in_berr == Error.none && in_boxed && directTypeMayHoldOwned(g, in_v.ty, 0);
+                    let tested = test_(g, f, pat.b, payload, !is_final_irref, next, id, false, from_owned, in_may_alias);
                     if tested != Error.none { return neverVal(), tested; }
                 }
             } else {
@@ -8799,7 +9085,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     } else if split_input.len != 0 {
                         testTupleFields(g, f, pattern, split_input, !is_final_irref, next, id, complete)
                     } else {
-                        test_(g, f, pattern, g.s.vals[values.start + at], !is_final_irref, next, id, complete)
+                        test_(g, f, pattern, g.s.vals[values.start + at], !is_final_irref, next, id, complete, false, exprMayAliasLiveOwnedRoot(g, f, m, inputs[at], 0))
                     };
                     if tested != Error.none { return neverVal(), tested; }
                 }
@@ -8836,7 +9122,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     } else if split_input.len != 0 {
                         testTupleFields(g, f, pattern, split_input, true, row_fail, id, last)
                     } else {
-                        test_(g, f, pattern, g.s.vals[values.start + at], true, row_fail, id, last)
+                        test_(g, f, pattern, g.s.vals[values.start + at], true, row_fail, id, last, false, exprMayAliasLiveOwnedRoot(g, f, m, inputs[at], 0))
                     };
                     if tested != Error.none { return neverVal(), tested; }
                 }
@@ -9010,13 +9296,46 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 f.reuse_preexisting = fbip_preexisting;
             }
         }
+        let match_excl_mark = f.excl_merge_len;
+        if merges.len != 0 && arm_index < 2 {
+            for merge in merges {
+                let sibling = if arm_index == 0 { merge.else_binding } else { merge.then_binding };
+                let own_b = if arm_index == 0 { merge.then_binding } else { merge.else_binding };
+                if sibling != 0 && sibling != own_b && f.excl_merge_len < 64 {
+                    f.excl_merge_bindings[f.excl_merge_len] = sibling;
+                    f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                    f.excl_merge_len += 1;
+                }
+            }
+        }
+        let match_arm_mark = f.excl_arm_len;
+        let match_dead_mark = f.dead_subtrees_len;
+        let match_exit_mark = f.exiting_arm_len;
+        if f.excl_arm_len < 32 {
+            f.excl_arm_ctrl[f.excl_arm_len] = id;
+            f.excl_arm_active[f.excl_arm_len] = arm.body;
+            f.excl_arm_depth[f.excl_arm_len] = f.loop_depth;
+            f.excl_arm_idx[f.excl_arm_len] = arm_index as u32;
+            f.excl_arm_len += 1;
+        }
+        if f.exiting_arm_len < 16 && stmtAlwaysExitsFn(g, m, arm.body, id, 0) {
+            f.exiting_arm_ctrl[f.exiting_arm_len] = id;
+            f.exiting_arm_body[f.exiting_arm_len] = arm.body;
+            f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
+            f.exiting_arm_len += 1;
+        }
         let body, error = stmt(g, f, arm.body);
+        f.exiting_arm_len = match_exit_mark;
+        f.dead_subtrees_len = match_dead_mark;
+        f.excl_arm_len = match_arm_mark;
+        f.excl_merge_len = match_excl_mark;
         f.reuse_nodes = prev_reuse_nodes;
         f.reuse_nodes_len = prev_reuse_nodes_len;
         f.reuse_block = prev_reuse_block;
         f.reuse_ty = prev_reuse_ty;
         f.reuse_preexisting = prev_reuse_preexisting;
         if error != Error.none { return body, error; }
+        if body.ty == wasmty::never && arm_index < 32 { seq_arm_diverged[arm_index] = true; }
         if body.ty != wasmty::never {
             falls = true;
             armFalls(g, f);
@@ -9129,6 +9448,15 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         f.checked_field_vals = match_join_fields;
         f.checked_field_vals_len = match_join_fields_len;
     }
+    if falls {
+        for arm, ai in arms {
+            if ai < 32 && seq_arm_diverged[ai] && arm.body != 0 && f.dead_subtrees_len < 64 {
+                f.dead_subtrees[f.dead_subtrees_len] = arm.body;
+                f.dead_subtrees_depth[f.dead_subtrees_len] = f.loop_depth;
+                f.dead_subtrees_len += 1;
+            }
+        }
+    }
     for merge, at in merges {
         if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         restoreSlotOwners(g, f, merged + (at as u32));
@@ -9153,15 +9481,32 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if found { bound_val = kept; }
+            if !found && arms.len == 2 && bound_val.len == 1 && !isShadowVal(g, bound_val) {
+                let is_cb, cberr = copiedBox(g, f, bound_val.ty, id);
+                if cberr == Error.none && is_cb {
+                    let tv, tok = bindGet(g, f, merge.then_binding);
+                    let ev, eok = bindGet(g, f, merge.else_binding);
+                    if m_arm0_falls && m_arm1_falls && tok && eok && tv.len == 1 && ev.len == 1 &&
+                        w(g, tv, 0) == w(g, ev, 0) && tv.ty == bound_val.ty {
+                        bound_val = tv;
+                    } else if m_arm0_falls && !m_arm1_falls && tok && tv.len == 1 && tv.ty == bound_val.ty {
+                        bound_val = tv;
+                    } else if !m_arm0_falls && m_arm1_falls && eok && ev.len == 1 && ev.ty == bound_val.ty {
+                        bound_val = ev;
+                    }
+                }
+            }
             bindPut(g, f, merge.result, bound_val);
             if isMutableOwnerTag(tagOf(g, slot.value.ty)) || (arms.len == 2 && ownedAggregateCandidate(g, f, bound_val)) {
                 let is_agg = !isMutableOwnerTag(tagOf(g, slot.value.ty));
                 mergeOwnership(g, f, merge, true, true, is_agg);
-                mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
                 if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
                 }
+            }
+            if arms.len == 2 {
+                mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
             }
         }
     }
@@ -9186,26 +9531,38 @@ recursive fn testTupleFields(g: Generator&, f: Fn&, pattern_id: u32, fields: Val
     return Error.none;
 }
 
-recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail: bool, fail: u32, id: u32, proven: bool = false) -> Error {
+recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail: bool, fail: u32, id: u32, proven: bool = false, from_owned_box: bool = false, may_alias_root: bool = true) -> Error {
     let m .= g.units[f.unit - 1];
     let pattern = m.pattern(pattern_id);
     if value.ty == wasmty::never { return Error.none; }
     match pattern.tag {
         wildcard => {},
         bind => {
+            var bound_val = value;
+            if from_owned_box && !directCopiedBoxHoldsOwned(g, value.ty) {
+                let is_cb, cberr = copiedBox(g, f, value.ty, id);
+                if cberr == Error.none && is_cb {
+                    let snap, serr = snapshotBox(g, f, value, id);
+                    if serr != Error.none { return serr; }
+                    bound_val = snap;
+                    if !bindingCaptured(g, f, pattern.a) {
+                        intmap::put(g.s.map_pool, f.unique_boxed, pattern.a, f.loop_depth + 1);
+                    }
+                }
+            }
             if update_wb_depth > 0 {
-                let hit_wb, wb_err = tryWriteUpdateWb(g, f, pattern.a, value, id);
+                let hit_wb, wb_err = tryWriteUpdateWb(g, f, pattern.a, bound_val, id);
                 if wb_err != Error.none { return wb_err; }
                 if hit_wb { return Error.none; }
             }
-            refine(g, f, m.binding(pattern.a).ty, value.ty);
-            bindPut(g, f, pattern.a, value);
-            if tagOf(g, value.ty) == wasmty::Tag.array && value.len >= 2 {
-                let da_i = findDirectArrayBySlot(f, w(g, value, 0));
+            refine(g, f, m.binding(pattern.a).ty, bound_val.ty);
+            bindPut(g, f, pattern.a, bound_val);
+            if tagOf(g, bound_val.ty) == wasmty::Tag.array && bound_val.len >= 2 {
+                let da_i = findDirectArrayBySlot(f, w(g, bound_val, 0));
                 if da_i >= 0 {
                     let da = f.direct_arrays[da_i];
                     recordDirectArray(f, pattern.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
-                    recordMutable(g, f, value);
+                    recordMutable(g, f, bound_val);
                 }
             }
         },
@@ -9266,18 +9623,20 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
         product => {
             let children = m.patternChildren(pattern_id);
             let shape = g.types.node(value.ty);
+            let val_boxed, vberr = isBoxed(g, f, value.ty, id);
+            let child_owned = from_owned_box || (may_alias_root && vberr == Error.none && val_boxed && directTypeMayHoldOwned(g, value.ty, 0));
             match shape.tag {
                 tuple => {
                     for child, index in children {
                         let item, error = cachedTupleItem(g, f, value, index, id);
                         if error != Error.none { return error; }
-                        let tested = test_(g, f, child, item, has_fail, fail, id, proven);
+                        let tested = test_(g, f, child, item, has_fail, fail, id, proven, child_owned, may_alias_root);
                         if tested != Error.none { return tested; }
                     }
                 },
                 unit => {},
                 // Children follow the pattern's Core record type order.
-                record => { return recordPattern(g, f, pattern_id, false, m.types.node(storage::unwrapShared(m.types, pattern.ty)), value, has_fail, fail, id); },
+                record => { return recordPattern(g, f, pattern_id, false, m.types.node(storage::unwrapShared(m.types, pattern.ty)), value, has_fail, fail, id, child_owned, may_alias_root); },
                 _ => {
                     g.failOpen(m, id);
                     g.put("product pattern on a ");
@@ -9347,26 +9706,30 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
                     let pb, pberr = isBoxed(g, f, payload.ty, id);
                     if pberr == Error.none && pb { noteAllocation(f); }
                 }
-                return test_(g, f, pattern.b, payload, has_fail, fail, id);
+                let val_boxed, vberr = isBoxed(g, f, value.ty, id);
+                let child_owned = from_owned_box || (may_alias_root && !is_pk && vberr == Error.none && val_boxed && directTypeMayHoldOwned(g, value.ty, 0));
+                return test_(g, f, pattern.b, payload, has_fail, fail, id, false, child_owned, may_alias_root);
             }
         },
         record_payload => {
             if g.types.node(value.ty).tag != wasmty::Tag.record { return g.fail(m, id, "record pattern on a non-record"); }
+            let val_boxed, vberr = isBoxed(g, f, value.ty, id);
+            let child_owned = from_owned_box || (may_alias_root && vberr == Error.none && val_boxed && directTypeMayHoldOwned(g, value.ty, 0));
             // One pattern for a wider record binds the whole payload as a
             // tuple in declared field order.
             let storage = m.types.node(storage::unwrapShared(m.types, pattern.ty));
             if m.pattern(pattern.b).tag != core::PatternTag.product && storage.tag == types::Tag.record && storage.b > 1 {
-                let declared, error = declaredTuple(g, f, storage, value, id);
+                let declared, error = declaredTuple(g, f, storage, value, id, child_owned);
                 if error != Error.none { return error; }
-                return test_(g, f, pattern.b, declared, has_fail, fail, id);
+                return test_(g, f, pattern.b, declared, has_fail, fail, id, false, child_owned, may_alias_root);
             }
             // A one-field record's child is always that field's own pattern
             // (even when that pattern is a tuple product pattern).
             if storage.tag == types::Tag.record && storage.b == 1 {
-                return recordPattern(g, f, pattern.b, true, storage, value, has_fail, fail, id);
+                return recordPattern(g, f, pattern.b, true, storage, value, has_fail, fail, id, child_owned, may_alias_root);
             }
-            if m.pattern(pattern.b).tag == core::PatternTag.product { return recordPattern(g, f, pattern.b, false, storage, value, has_fail, fail, id); }
-            return recordPattern(g, f, pattern.b, true, storage, value, has_fail, fail, id);
+            if m.pattern(pattern.b).tag == core::PatternTag.product { return recordPattern(g, f, pattern.b, false, storage, value, has_fail, fail, id, child_owned, may_alias_root); }
+            return recordPattern(g, f, pattern.b, true, storage, value, has_fail, fail, id, child_owned, may_alias_root);
         },
         collection => { return collectionPattern(g, f, pattern_id, value, has_fail, fail, id); },
         invalid => { return g.fail(m, id, "invalid pattern"); },
@@ -9479,7 +9842,7 @@ recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, raw_value
 }
 // The fields of record `value` as a tuple in the declared order of the Core
 // record type `storage`.
-fn declaredTuple(g: Generator&, f: Fn&, storage: types::Node, value: Val, id: u32) -> Val, Error {
+fn declaredTuple(g: Generator&, f: Fn&, storage: types::Node, value: Val, id: u32, from_owned_box: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     var items: Ty[>..<] = [];
     var collected: u32[>..<] = [];
@@ -9489,8 +9852,16 @@ fn declaredTuple(g: Generator&, f: Fn&, storage: types::Node, value: Val, id: u3
         if !has_fname { return neverVal(), g.fail(m, id, "record pattern field without a spelling"); }
         let position = g.types.findField(value.ty, fname);
         if position < 0 { return neverVal(), g.fail(m, id, "record pattern field missing"); }
-        let part, error = cachedRecordField(g, f, value, position, id);
+        var part, error = cachedRecordField(g, f, value, position, id);
         if error != Error.none { return neverVal(), error; }
+        if from_owned_box && !directCopiedBoxHoldsOwned(g, part.ty) {
+            let is_cb, cberr = copiedBox(g, f, part.ty, id);
+            if cberr == Error.none && is_cb {
+                let snap, serr = snapshotBox(g, f, part, id);
+                if serr != Error.none { return neverVal(), serr; }
+                part = snap;
+            }
+        }
         items.push(part.ty);
         for at in 0..(part.len as i64) { collected.push(g.s.words[part.start + at]); }
     }
@@ -9501,11 +9872,13 @@ fn declaredTuple(g: Generator&, f: Fn&, storage: types::Node, value: Val, id: u3
 }
 // Child `i` matches field `i` of the Core record type `storage`. The children
 // are those of product pattern `pattern_id`, or that pattern alone (`single`).
-recursive fn recordPattern(g: Generator&, f: Fn&, pattern_id: u32, single: bool, storage: types::Node, value: Val, has_fail: bool, fail: u32, id: u32) -> Error {
+recursive fn recordPattern(g: Generator&, f: Fn&, pattern_id: u32, single: bool, storage: types::Node, value: Val, has_fail: bool, fail: u32, id: u32, from_owned_box: bool = false, may_alias_root: bool = true) -> Error {
     let m .= g.units[f.unit - 1];
     var count: i64 = 1;
     if !single { count = m.patternChildren(pattern_id).len; }
     if storage.tag != types::Tag.record || storage.b < count { return g.fail(m, id, "record pattern without a record type"); }
+    let val_boxed, vberr = isBoxed(g, f, value.ty, id);
+    let child_owned = from_owned_box || (may_alias_root && vberr == Error.none && val_boxed && directTypeMayHoldOwned(g, value.ty, 0));
     for index in 0..count {
         var child = pattern_id;
         if !single { child = m.patternChildren(pattern_id)[index]; }
@@ -9516,7 +9889,7 @@ recursive fn recordPattern(g: Generator&, f: Fn&, pattern_id: u32, single: bool,
         if position < 0 { return g.fail(m, id, "record pattern field missing"); }
         let part, error = cachedRecordField(g, f, value, position, id);
         if error != Error.none { return error; }
-        let tested = test_(g, f, child, part, has_fail, fail, id);
+        let tested = test_(g, f, child, part, has_fail, fail, id, false, child_owned, may_alias_root);
         if tested != Error.none { return tested; }
     }
     return Error.none;
@@ -9574,11 +9947,12 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
     }
     return Error.none;
 }
-// assign, but a boxed carry's new value is copied into its slot.
-// A boxed product stores its fields inline, in memory layout order. Only
-// memory-bearing fields can pin the iteration. Record aligned inline
-// scalar alternatives as (byte offset, byte count, tag) exceptions.
-recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], exceptions: u32[:], used: i64&, depth: i64) -> Error {
+// Marks the owner-slot word (`base / 4`) of every `array`, `packed`, and `view`
+// field inside `ty`. Sets `exact = false` if any field can hold a raw stack
+// pointer (closures, sequences, refs/links, outlined/recursive/niche nominals)
+// or exceeds the mask buffer.
+recursive fn carryOwnerSlotMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], exact: bool&, slot_count: u32&, depth: i64) -> Error {
+    if !exact { return Error.none; }
     let holds, error = g.contentsHoldMemory(ty);
     if error != Error.none || !holds { return error; }
     let n = g.types.node(ty);
@@ -9591,49 +9965,215 @@ recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], ex
             };
             if err != Error.none { return err; }
             let field = if n.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.tupleItems(ty)[i] };
-            let nested = carryMemoryMask(g, field, base + offset, masks, exceptions, used, depth + 1);
-            if nested != Error.none { return nested; }
+            let nested = carryOwnerSlotMask(g, field, base + offset, masks, exact, slot_count, depth + 1);
+            if nested != Error.none || !exact { return nested; }
         }
         return Error.none;
     }
     if depth < 64 && n.tag == wasmty::Tag.nominal {
         let rec, err = g.types.isRecursive(ty);
         if err != Error.none { return err; }
+        if rec { exact = false; return Error.none; }
+        let is_niche, nerr = g.types.anyNiche(ty);
+        if nerr != Error.none { return nerr; }
+        if is_niche { exact = false; return Error.none; }
         let cases, cerr = g.types.variants(ty);
         if cerr != Error.none { return cerr; }
-        if !rec && cases.len == 1 {
-            let inner = g.types.variant_payloads[cases.payloads];
-            return carryMemoryMask(g, inner, base, masks, exceptions, used, depth + 1);
+        if cases.len == 1 {
+            let is_out, oerr = g.types.variantOutlined(ty, 0);
+            if oerr != Error.none { return oerr; }
+            if is_out { exact = false; return Error.none; }
+            return carryOwnerSlotMask(g, g.types.variant_payloads[cases.payloads], base, masks, exact, slot_count, depth + 1);
         }
-        if !rec && cases.len > 1 && base % 4 == 0 && used + 3 <= exceptions.len {
-            let width, offset, terr = g.types.sumTagInfo(ty);
-            if terr != Error.none { return terr; }
-            let bytes, berr = g.types.flatBytes(ty);
-            if berr != Error.none { return berr; }
-            // A niche has no separate discriminant. Outlined arms always
-            // contain an address, even when their payload is scalar.
-            if width == 4 && offset != 0 && bytes % 4 == 0 {
-                for ci in 0..(cases.len as i64) {
-                    if used + 3 > exceptions.len { break; }
-                    let outlined, oerr = g.types.variantOutlined(ty, ci);
-                    if oerr != Error.none { return oerr; }
-                    if outlined { continue; }
-                    let holds, herr = g.contentsHoldMemory(g.types.variant_payloads[cases.payloads + ci]);
-                    if herr != Error.none { return herr; }
-                    if holds { continue; }
-                    exceptions[used] = base;
-                    exceptions[used + 1] = bytes;
-                    exceptions[used + 2] = g.types.variant_tags[cases.tags + ci];
-                    used += 3;
-                }
+        let _, pay_off, terr = g.types.sumTagInfo(ty);
+        if terr != Error.none { return terr; }
+        for ci in 0..(cases.len as i64) {
+            let is_out, oerr = g.types.variantOutlined(ty, ci);
+            if oerr != Error.none { return oerr; }
+            if is_out { exact = false; return Error.none; }
+            let nested = carryOwnerSlotMask(g, g.types.variant_payloads[cases.payloads + ci], base + pay_off, masks, exact, slot_count, depth + 1);
+            if nested != Error.none || !exact { return nested; }
+        }
+        return Error.none;
+    }
+    if n.tag == wasmty::Tag.array || n.tag == wasmty::Tag.packed || n.tag == wasmty::Tag.view {
+        let word = base / 4;
+        if base % 4 != 0 || ((word / 32) as i64) >= masks.len {
+            exact = false;
+            return Error.none;
+        }
+        let bit = (1 as u32) << (word % 32);
+        if (masks[word / 32] & bit) == 0 {
+            masks[word / 32] |= bit;
+            slot_count += 1;
+        }
+        return Error.none;
+    }
+    exact = false;
+    return Error.none;
+}
+
+// Shared per-type helper `check(block_ptr: i32, owner_mark: i32) -> i32`:
+// returns 1 when no owner slot in `masks` was opened since `owner_mark`, else 0.
+// Groups contiguous stride-8 / stride-16 runs into tight loops so large records
+// like `FrameAccess` or `Access` avoid word-by-word select chains and code bloat.
+fn ensureBoxedCarryCheckFn(g: Generator&, ty: Ty, masks: const u32[:], bytes: u32) -> u32, Error {
+    let key = emit::key64(ty, 212);
+    let existing, found = g.s.seq_helpers.get(key);
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
+    let made, start, error = startTraceFn(g, key, [wasm::VT_i32, wasm::VT_i32], [wasm::VT_i32]);
+    if error != Error.none || made.exists { return made.id, error; }
+    var f = start;
+    // param 0 = block_ptr, param 1 = owner_mark
+    let limit = local32(g, f);
+    i32Const(g, g.runtime_().layout.persistent_split);
+    lget(g, 1);
+    op(g, OP_i32_sub);
+    lset(g, limit);
+    let p = local32(g, f);
+    let end = local32(g, f);
+    var offs: u32[2048] = [0; 2048];
+    var olen: i64 = 0;
+    let chunks = ((bytes + 127) / 128) as i64;
+    for chunk in 0..chunks {
+        let mword = masks[chunk];
+        if mword == 0 { continue; }
+        for bit in 0..32 {
+            if (mword & ((1 as u32) << (bit as u32))) != 0 {
+                offs[olen] = ((chunk as u32) * 32 + (bit as u32)) * 4;
+                olen += 1;
             }
         }
     }
-    let bytes, err = g.types.flatBytes(ty);
-    if err != Error.none { return err; }
-    for word in (base / 4)..((base + bytes + 3) / 4) {
-        masks[word / 32] |= (1 as u32) << (word % 32);
+    var i: i64 = 0;
+    while i < olen {
+        var run8: i64 = 1;
+        while i + run8 < olen && offs[i + run8] == offs[i] + (run8 as u32) * 8 {
+            run8 += 1;
+        }
+        var run_step: u32 = 8;
+        var run_len: i64 = run8;
+        if run_len < 4 {
+            var run16: i64 = 1;
+            while i + run16 < olen && offs[i + run16] == offs[i] + (run16 as u32) * 16 {
+                run16 += 1;
+            }
+            if run16 >= 4 {
+                run_step = 16;
+                run_len = run16;
+            }
+        }
+        if run_len >= 4 {
+            let start_off = offs[i];
+            let end_off = start_off + (run_len as u32) * run_step;
+            lget(g, 0);
+            if start_off != 0 { i32Const(g, start_off); op(g, OP_i32_add); }
+            lset(g, p);
+            lget(g, 0);
+            i32Const(g, end_off);
+            op(g, OP_i32_add);
+            lset(g, end);
+            let again = open(g, f, OP_loop);
+            lget(g, p);
+            loadI32(g);
+            lget(g, 1);
+            op(g, OP_i32_sub);
+            lget(g, limit);
+            op(g, OP_i32_lt_u);
+            let hit = open(g, f, OP_if_);
+            i32Const(g, 0);
+            op(g, OP_return_);
+            close(g, f);
+            lget(g, p);
+            i32Const(g, run_step);
+            op(g, OP_i32_add);
+            ltee(g, p);
+            lget(g, end);
+            op(g, OP_i32_lt_u);
+            br(g, f, OP_br_if, again);
+            close(g, f);
+            i += run_len;
+            continue;
+        }
+        lget(g, 0);
+        loadI32(g, offs[i]);
+        lget(g, 1);
+        op(g, OP_i32_sub);
+        lget(g, limit);
+        op(g, OP_i32_lt_u);
+        let hit = open(g, f, OP_if_);
+        i32Const(g, 0);
+        op(g, OP_return_);
+        close(g, f);
+        i += 1;
     }
+    i32Const(g, 1);
+    endTraceFn(g, made, f);
+    return made.id, Error.none;
+}
+
+// Checks whether a `copiedBox` loop carry holds any owner slot opened since
+// `owner_mark` (or conservatively clears `unchanged` if `ty` can hold raw stack
+// pointers). Works whether `target` was mutated in place (`value == target`) or
+// mutated in place and then re-wrapped into another block (`value != target`).
+fn emitBoxedCarryUnchangedCheck(g: Generator&, f: Fn&, ty: Ty, block_ptr: u32, unchanged: u32, owner_mark: u32, id: u32) -> Error {
+    let holds, herr = g.contentsHoldMemory(ty);
+    if herr != Error.none || !holds { return herr; }
+    let bytes, berr = blockBytes(g, f, ty, id);
+    if berr != Error.none { return berr; }
+    let flat, ferr = g.types.flatBytes(ty);
+    if ferr != Error.none { return ferr; }
+    var masks: u32[64] = [0; 64];
+    var exact = flat == bytes && bytes <= 64 * 128;
+    var slot_count: u32 = 0;
+    if exact {
+        let merr = carryOwnerSlotMask(g, ty, 0, masks[..], exact, slot_count, 0);
+        if merr != Error.none { return merr; }
+    }
+    if !exact {
+        i32Const(g, 0);
+        lset(g, unchanged);
+        return Error.none;
+    }
+    if slot_count == 0 { return Error.none; }
+    let rt = g.runtime_();
+    lget(g, unchanged);
+    gget(g, rt.owner_top);
+    lget(g, owner_mark);
+    op(g, OP_i32_ne);
+    op(g, OP_i32_and);
+    let opened_any = open(g, f, OP_if_);
+    if slot_count <= 4 {
+        let slot_tmp = local32(g, f);
+        let done = open(g, f, OP_block);
+        let chunks = ((bytes + 127) / 128) as i64;
+        for chunk in 0..chunks {
+            var mword = masks[chunk];
+            for bit in 0..32 {
+                if (mword & ((1 as u32) << (bit as u32))) == 0 { continue; }
+                let off = ((chunk as u32) * 32 + (bit as u32)) * 4;
+                lget(g, block_ptr);
+                loadI32(g, off);
+                lset(g, slot_tmp);
+                openedSince(g, owner_mark, slot_tmp);
+                let hit = open(g, f, OP_if_);
+                i32Const(g, 0);
+                lset(g, unchanged);
+                br(g, f, OP_br, done);
+                close(g, f);
+            }
+        }
+        close(g, f);
+    } else {
+        let helper, herr2 = ensureBoxedCarryCheckFn(g, ty, masks[..], bytes);
+        if herr2 != Error.none { close(g, f); return herr2; }
+        lget(g, block_ptr);
+        lget(g, owner_mark);
+        callf(g, helper);
+        lset(g, unchanged);
+    }
+    close(g, f);
     return Error.none;
 }
 
@@ -9718,148 +10258,28 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
             plain += 1;
             continue;
         }
-        if value.ty == wasmty::never || w(g, value, 0) == w(g, target, 0) { continue; }
+        if value.ty == wasmty::never { continue; }
+        let same_local = w(g, value, 0) == w(g, target, 0);
+        if same_local && unchanged == 0xffffffff { continue; }
         let bytes, error = blockBytes(g, f, value.ty, id);
         if error != Error.none { return error; }
-        if unchanged == 0xffffffff {
+        if !same_local {
             lget(g, w(g, value, 0));
             lget(g, w(g, target, 0));
             op(g, OP_i32_ne);
-            let differs_plain = open(g, f, OP_if_);
+            let differs_copy = open(g, f, OP_if_);
             memoryCopy(g, w(g, target, 0), 0, w(g, value, 0), bytes);
             close(g, f);
-            continue;
         }
-        // The same block needs no copy; another one is compared word by
-        // word, then copied.
-        lget(g, w(g, value, 0));
-        lget(g, w(g, target, 0));
-        op(g, OP_i32_ne);
-        let differs = open(g, f, OP_if_);
-        let cursor = local32(g, f);
-        i32Const(g, 0);
-        lset(g, cursor);
-        let scan_bytes = bytes & ~3;
-        // Bound code growth for unusually large carries. Beyond this limit
-        // use the conservative comparison of all changed words.
-        var masks: u32[64] = [0; 64];
-        let flat, layout_err = g.types.flatBytes(value.ty);
-        if layout_err != Error.none { return layout_err; }
-        let masked = flat == bytes && bytes <= 64 * 128;
-        var exceptions: u32[24] = [0; 24];
-        var used: i64 = 0;
-        if masked {
-            let err = carryMemoryMask(g, value.ty, 0, masks[..], exceptions[..], used, 0);
-            if err != Error.none { return err; }
-            // Test the incoming tag once, before copying any words.
-            for arm in 0..(used / 3) {
-                let at = arm * 3;
-                let active = local32(g, f);
-                lget(g, w(g, value, 0));
-                loadI32(g, exceptions[at]);
-                i32Const(g, exceptions[at + 2]);
-                op(g, OP_i32_eq);
-                lset(g, active);
-                exceptions[at + 2] = active;
-            }
+        if unchanged != 0xffffffff {
+            // `target` may have been mutated in place (directly or inside an
+            // `own` callee) and either returned directly (`value == target`) or
+            // re-wrapped into a new block (`value != target`). Scan the
+            // outgoing carry's exact owner-slot offsets after copying into
+            // `target` rather than diffing against `target`'s pre-copy bytes.
+            let serr = emitBoxedCarryUnchangedCheck(g, f, value.ty, w(g, target, 0), unchanged, owner_mark, id);
+            if serr != Error.none { return serr; }
         }
-        let done = open(g, f, OP_block);
-        let again = open(g, f, OP_loop);
-        lget(g, cursor);
-        i32Const(g, scan_bytes);
-        op(g, OP_i32_ge_u);
-        br(g, f, OP_br_if, done);
-        // A loop may update just one field of a large record. Skip
-        // identical 32-byte windows before evaluating the address mask.
-        // On any difference advance only one word through the ordinary
-        // check below. Both blocks contain scan_bytes accessible bytes.
-        if scan_bytes >= 128 {
-            lget(g, cursor);
-            i32Const(g, scan_bytes - 32);
-            op(g, OP_i32_le_u);
-            let full_window = open(g, f, OP_if_);
-            for offset in [0, 8, 16, 24] {
-                for base in [w(g, target, 0), w(g, value, 0)] {
-                    lget(g, base);
-                    lget(g, cursor);
-                    op(g, OP_i32_add);
-                    memOp(g, OP_i64_load, 2, offset as u32);
-                }
-                op(g, OP_i64_xor);
-                if offset != 0 { op(g, OP_i64_or); }
-            }
-            op(g, OP_i64_eqz);
-            let equal = open(g, f, OP_if_);
-            lget(g, cursor);
-            i32Const(g, 32);
-            op(g, OP_i32_add);
-            lset(g, cursor);
-            br(g, f, OP_br, again);
-            close(g, f);
-            close(g, f);
-        }
-        lget(g, w(g, target, 0));
-        lget(g, cursor);
-        op(g, OP_i32_add);
-        loadI32(g);
-        lget(g, w(g, value, 0));
-        lget(g, cursor);
-        op(g, OP_i32_add);
-        loadI32(g);
-        op(g, OP_i32_ne);
-        if masked {
-            // Select the 128-byte chunk, then the bit for this word.
-            // Wasm masks the shift count to five bits.
-            i32Const(g, masks[0]);
-            for chunk in 1..((bytes + 127) / 128) {
-                i32Const(g, masks[chunk]);
-                lget(g, cursor);
-                i32Const(g, chunk * 128);
-                op(g, OP_i32_lt_u);
-                op(g, OP_select);
-            }
-            lget(g, cursor);
-            i32Const(g, 2);
-            op(g, OP_i32_shr_u);
-            op(g, OP_i32_shr_u);
-            op(g, OP_i32_and);
-            for arm in 0..(used / 3) {
-                let at = arm * 3;
-                lget(g, cursor);
-                i32Const(g, exceptions[at]);
-                op(g, OP_i32_sub);
-                i32Const(g, exceptions[at + 1]);
-                op(g, OP_i32_lt_u);
-                lget(g, exceptions[at + 2]);
-                op(g, OP_i32_and);
-                op(g, OP_i32_eqz);
-                op(g, OP_i32_and);
-            }
-        }
-        let found = open(g, f, OP_if_);
-        for mark in [owner_mark, stack_mark] {
-            lget(g, w(g, value, 0));
-            lget(g, cursor);
-            op(g, OP_i32_add);
-            loadI32(g);
-            lget(g, mark);
-            op(g, OP_i32_ge_u);
-            let inside = open(g, f, OP_if_);
-            i32Const(g, 0);
-            lset(g, unchanged);
-            br(g, f, OP_br, done);
-            close(g, f);
-        }
-        close(g, f);
-        lget(g, cursor);
-        i32Const(g, 4);
-        op(g, OP_i32_add);
-        lset(g, cursor);
-        br(g, f, OP_br, again);
-        close(g, f);
-        close(g, f);
-        memoryCopy(g, w(g, target, 0), 0, w(g, value, 0), bytes);
-        close(g, f);
     }
     return assign(g, f, Vals { plain_values.start, plain }, Vals { plain_targets.start, plain }, id);
 }
@@ -15044,7 +15464,7 @@ fn recordWritableResults(g: Generator&, f: Fn&, m: const Module&, pattern: u32, 
             if value.len == 1 {
                 let is_cb, cberr = copiedBox(g, f, value.ty, 0);
                 if cberr == Error.none && is_cb {
-                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
+                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) || directTypeMayHoldOwned(g, value.ty, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
                     intmap::put(g.s.map_pool, f.unique_boxed, pat.a, (f.loop_depth + 1) | UNIQUE_BOXED_PREEXISTING | cp_flag);
                 }
             }
@@ -15480,6 +15900,31 @@ recursive fn hasPreTailBindingUse(
     }
 }
 
+fn boxedBindingAllRefsSafe(g: Generator&, f: Fn&, m: const Module&, binding: u32, skip_ref: u32, extra_uses: u32) -> bool {
+    if bindingCaptured(g, f, binding) { return false; }
+    let base_r = ensureLocalRefs(g, m);
+    var ref_c: u32 = 0;
+    var cur_r = g.s.local_refs_head[(base_r as i64) + (binding as i64)];
+    while cur_r != 0 {
+        let rn = g.s.local_refs_node[(cur_r - 1) as i64];
+        cur_r = g.s.local_refs_next[(cur_r - 1) as i64];
+        ref_c += 1;
+        if rn == skip_ref || isDeadOrExclRef(g, f, m, rn) { continue; }
+        let sv, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rn);
+        if !sok || sv != 1 { return false; }
+    }
+    return uses(g, f, binding) <= ref_c + extra_uses + exclMergeUses(f, binding);
+}
+
+fn isFreshOrCheckedOwnedBoxRhs(g: Generator&, f: Fn&, m: const Module&, rhs: u32, binding_ty: TId) -> bool {
+    if isFreshBoxedNode(m, rhs, 0) { return true; }
+    if f.exported || rhs == 0 || binding_ty <= types::never || storage::isShared(m.types, binding_ty) { return false; }
+    let call_rhs = if m.node(rhs).tag == core::Tag.update && m.updateSelectors(rhs).len == 0 && m.updatePath(rhs).len == 0 {
+        m.updateInfo(rhs).value
+    } else { rhs };
+    return checkedOwnerResult(g, f, m, call_rhs);
+}
+
 recursive fn scanCarryUniqueBoxed(
     g: Generator&,
     f: Fn&,
@@ -15491,6 +15936,7 @@ recursive fn scanCarryUniqueBoxed(
     boxed_set: u32[64]&,
     boxed_len: i64&,
     budget: i64&,
+    post_body: bool = false,
 ) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
@@ -15499,18 +15945,19 @@ recursive fn scanCarryUniqueBoxed(
     match n.tag {
         suite, block_ => {
             for child in m.children(id) {
-                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, child, boxed_set, boxed_len, budget) { return false; }
+                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, child, boxed_set, boxed_len, budget, post_body) { return false; }
             }
             return true;
         },
         bind => {
-            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget) { return false; }
+            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget, post_body) { return false; }
             if n.c < 2 {
-                if isFreshBoxedNode(m, n.b, 0) {
+                if isFreshOrCheckedOwnedBoxRhs(g, f, m, n.b, m.binding(n.a).ty) {
                     addBindingSet(boxed_set, boxed_len, n.a);
                 } else {
                     let rb = localRef(m, n.b);
-                    if rb != 0 && inBindingSet(boxed_set, boxed_len, rb) && uses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
+                    if rb != 0 && inBindingSet(boxed_set, boxed_len, rb) && !bindingCaptured(g, f, rb) &&
+                        (uses(g, f, rb) == 1 || (post_body && boxedBindingAllRefsSafe(g, f, m, rb, n.b, 0))) {
                         addBindingSet(boxed_set, boxed_len, n.a);
                     }
                 }
@@ -15518,9 +15965,9 @@ recursive fn scanCarryUniqueBoxed(
             return true;
         },
         if_stmt, if_value => {
-            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.a, boxed_set, boxed_len, budget) ||
-                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget) ||
-                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.c, boxed_set, boxed_len, budget) { return false; }
+            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.a, boxed_set, boxed_len, budget, post_body) ||
+                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget, post_body) ||
+                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.c, boxed_set, boxed_len, budget, post_body) { return false; }
             for merge in m.branchMerges(id) {
                 if inBindingSet(boxed_set, boxed_len, merge.then_binding) && inBindingSet(boxed_set, boxed_len, merge.else_binding) {
                     addBindingSet(boxed_set, boxed_len, merge.result);
@@ -15530,11 +15977,11 @@ recursive fn scanCarryUniqueBoxed(
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, inp, boxed_set, boxed_len, budget) { return false; }
+                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, inp, boxed_set, boxed_len, budget, post_body) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, arm.guard_, boxed_set, boxed_len, budget) ||
-                    !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, arm.body, boxed_set, boxed_len, budget) { return false; }
+                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, arm.guard_, boxed_set, boxed_len, budget, post_body) ||
+                    !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, arm.body, boxed_set, boxed_len, budget, post_body) { return false; }
             }
             for merge in m.branchMerges(id) {
                 if inBindingSet(boxed_set, boxed_len, merge.then_binding) && inBindingSet(boxed_set, boxed_len, merge.else_binding) {
@@ -15545,29 +15992,33 @@ recursive fn scanCarryUniqueBoxed(
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
-            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.first, boxed_set, boxed_len, budget) ||
-                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.end, boxed_set, boxed_len, budget) { return false; }
+            if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.first, boxed_set, boxed_len, budget, post_body) ||
+                !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.end, boxed_set, boxed_len, budget, post_body) { return false; }
             for nc, nc_at in m.loopCarries(id) {
-                if inBindingSet(boxed_set, boxed_len, nc.incoming) &&
-                    uses(g, f, nc.incoming) == 1 && !bindingCaptured(g, f, nc.incoming) &&
-                    carryBackedgeIsUniqueBoxed(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget) {
+                if inBindingSet(boxed_set, boxed_len, nc.incoming) && !bindingCaptured(g, f, nc.incoming) &&
+                    (uses(g, f, nc.incoming) == 1 || (post_body && boxedBindingAllRefsSafe(g, f, m, nc.incoming, 0, 1))) &&
+                    carryBackedgeIsUniqueBoxed(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget, post_body) {
                     addBindingSet(boxed_set, boxed_len, nc.outgoing);
                 }
             }
-            return scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.body, boxed_set, boxed_len, budget);
+            return scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, ninfo.body, boxed_set, boxed_len, budget, post_body);
         },
         break_ => {
             let vals = m.breakValues(id);
             for child in vals {
-                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, child, boxed_set, boxed_len, budget) { return false; }
+                if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, child, boxed_set, boxed_len, budget, post_body) { return false; }
             }
-            if n.a == loop_id && n.op == core::Op.continue_ {
+            if n.a == loop_id {
                 if carry_at >= vals.len { return false; }
                 let cv = vals[carry_at];
-                if !isFreshBoxedNode(m, cv, 0) {
+                if !isFreshOrCheckedOwnedBoxRhs(g, f, m, cv, m.typeOf(cv)) {
                     let cb = localRef(m, cv);
                     if cb == 0 || !inBindingSet(boxed_set, boxed_len, cb) || bindingCaptured(g, f, cb) { return false; }
-                    if cb == iter_binding {
+                    if post_body {
+                        if !boxedBindingAllRefsSafe(g, f, m, cb, cv, if cb == iter_binding { 1 } else { 0 }) {
+                            return false;
+                        }
+                    } else if cb == iter_binding {
                         if uses(g, f, cb) > 1 { return false; }
                     } else if uses(g, f, cb) != 0 {
                         return false;
@@ -15577,8 +16028,8 @@ recursive fn scanCarryUniqueBoxed(
             return true;
         },
         pattern_bind => {
-            return scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget) &&
-                scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.c, boxed_set, boxed_len, budget);
+            return scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.b, boxed_set, boxed_len, budget, post_body) &&
+                scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, n.c, boxed_set, boxed_len, budget, post_body);
         },
         constant, reference, panic, spark, array, array_op, storage, scalar, associated, logical, call, apply, update, product, record, construct, project, return_, result_associated, closure => {
             return true;
@@ -15746,15 +16197,19 @@ recursive fn carryBackedgeIsUniqueBoxed(
     iter_binding: u32,
     backedge_binding: u32,
     budget: i64&,
+    post_body: bool = false,
 ) -> bool {
     var boxed_set: u32[64] = [0; 64];
     var boxed_len: i64 = 0;
     addBindingSet(boxed_set, boxed_len, iter_binding);
-    if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, m.loopInfo(loop_id).body, boxed_set, boxed_len, budget) { return false; }
+    if !scanCarryUniqueBoxed(g, f, m, loop_id, carry_at, iter_binding, m.loopInfo(loop_id).body, boxed_set, boxed_len, budget, post_body) { return false; }
     if backedge_binding == 0 { return true; }
     if !inBindingSet(boxed_set, boxed_len, backedge_binding) { return false; }
     if backedge_binding != iter_binding {
-        if uses(g, f, backedge_binding) != 1 || bindingCaptured(g, f, backedge_binding) {
+        if bindingCaptured(g, f, backedge_binding) { return false; }
+        if post_body {
+            if !boxedBindingAllRefsSafe(g, f, m, backedge_binding, 0, 1) { return false; }
+        } else if uses(g, f, backedge_binding) != 1 {
             return false;
         }
     }
@@ -24550,7 +25005,9 @@ recursive fn blockExitsReturnAlias(m: const Module&, block_id: u32, id: u32, ali
     match n.tag {
         return_ => {
             if n.b == block_id {
-                return n.c == 0 && exprReturnsBoxAlias(m, n.a, aliases, alias_len, depth + 1);
+                if n.c != 0 { return false; }
+                if !blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1) { return false; }
+                return m.typeOf(n.a) == types::never || exprReturnsBoxAlias(m, n.a, aliases, alias_len, depth + 1);
             }
             return blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1);
         },
@@ -24639,7 +25096,7 @@ recursive fn exprReturnsBoxAlias(m: const Module&, id: u32, aliases: const u32[2
             if !blockExitsReturnAlias(m, id, last_id, aliases, alias_len, depth + 1) { return false; }
             let last = m.node(last_id);
             if last.tag == core::Tag.return_ && last.b == id {
-                return last.c == 0 && exprReturnsBoxAlias(m, last.a, aliases, alias_len, depth + 1);
+                return last.c == 0 && (m.typeOf(last.a) == types::never || exprReturnsBoxAlias(m, last.a, aliases, alias_len, depth + 1));
             }
             return m.typeOf(last_id) == types::never || exprReturnsBoxAlias(m, last_id, aliases, alias_len, depth + 1);
         },
@@ -26631,10 +27088,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             let rn = g.s.local_refs_node[(cur_r - 1) as i64];
                             cur_r = g.s.local_refs_next[(cur_r - 1) as i64];
                             ref_c += 1;
+                            if isDeadOrExclRef(g, f, m, rn) { continue; }
                             let sv, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rn);
                             if !sok || sv != 1 { all_safe = false; break; }
                         }
-                        if all_safe && uses(g, f, inc_b) <= ref_c + 1 + exclMergeUses(f, inc_b) {
+                        if all_safe && (uses(g, f, inc_b) <= ref_c + 1 + exclMergeUses(f, inc_b) ||
+                            exitingArmHasNoOtherNonRefUse(g, f, m, inc_b)) {
                             var dup_blk = false;
                             for earlier in 0..at {
                                 if g.s.words[slots.start + earlier] != 0 &&
@@ -28250,13 +28709,13 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         bindPut(g, f, carry.outgoing, ov);
         if g.s.words[slots.start + at] != 0 && ov.len == 1 && !bindingCaptured(g, f, carry.outgoing) {
             var obbud: i64 = 512;
-            if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, obbud) {
+            if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, obbud, true) {
                 let it_v = g.s.vals[iteration.start + at];
                 let in_v = g.s.vals[incoming.start + at];
                 var oflags: u32 = UNIQUE_BOXED_PREEXISTING;
                 if it_v.len == 1 && in_v.len == 1 && w(g, it_v, 0) == w(g, in_v, 0) {
                     oflags |= uniqueBoxedFlags(g, f, carry.incoming);
-                } else if info.can_exit && !directSubfieldsOwnSafe(g, f, ov.ty, false, 0) {
+                } else if info.can_exit && !directSubfieldsOwnSafe(g, f, ov.ty, false, 0) && !directTypeMayHoldOwned(g, ov.ty, 0) {
                     oflags |= UNIQUE_BOXED_CHECK_PATH;
                 }
                 intmap::put(g.s.map_pool, f.unique_boxed, carry.outgoing, (f.loop_depth + 1) | oflags);
@@ -29922,14 +30381,15 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
                         return emitFlatPatternBindBody(g, f, id, filled);
                     }
                     // Fallback: value is a normal 1-word nullable-niche pointer.
+                    let pat_may_alias = exprMayAliasLiveOwnedRoot(g, f, g.units[f.unit - 1], n.b, 0);
                     if n.c == 0 {
-                        let tested = test_(g, f, n.a, value, false, 0, id);
+                        let tested = test_(g, f, n.a, value, false, 0, id, false, false, pat_may_alias);
                         if tested != Error.none { return neverVal(), tested; }
                         return unitVal(), Error.none;
                     }
                     let ok = open(g, f, OP_block);
                     let failed = open(g, f, OP_block);
-                    let tested = test_(g, f, n.a, value, true, failed, id);
+                    let tested = test_(g, f, n.a, value, true, failed, id, false, false, pat_may_alias);
                     if tested != Error.none { return neverVal(), tested; }
                     br(g, f, OP_br, ok);
                     close(g, f);
@@ -29963,11 +30423,12 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
         if error != Error.none { return emitted, error; }
         value = emitted;
     }
+    let pat_may_alias = supplied.len == 0 && exprMayAliasLiveOwnedRoot(g, f, g.units[f.unit - 1], n.b, 0);
     if n.c == 0 {
         let tested = if tuple_fields.len != 0 {
             testTupleFields(g, f, n.a, tuple_fields, false, 0, id)
         } else {
-            test_(g, f, n.a, value, false, 0, id)
+            test_(g, f, n.a, value, false, 0, id, false, false, pat_may_alias)
         };
         if tested != Error.none { return neverVal(), tested; }
         let pm .= g.units[f.unit - 1];
@@ -30001,7 +30462,7 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
     let tested = if tuple_fields.len != 0 {
             testTupleFields(g, f, n.a, tuple_fields, true, failed, id)
         } else {
-            test_(g, f, n.a, value, true, failed, id)
+            test_(g, f, n.a, value, true, failed, id, false, false, pat_may_alias)
         };
     if tested != Error.none { return neverVal(), tested; }
     br(g, f, OP_br, ok);

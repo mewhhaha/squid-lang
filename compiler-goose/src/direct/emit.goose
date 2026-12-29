@@ -662,6 +662,9 @@ root struct State {
     local_refs_head: u32[>..] = [],
     local_refs_node: u32[>..] = [],
     local_refs_next: u32[>..] = [],
+    // Per-unit AST parent node id per Core node (built on demand for mutually-exclusive arm checks).
+    node_parent_base: u32[>..] = [],
+    node_parent_vals: u32[>..] = [],
     // Cached interned field name ID per (unit, projection_index):
     // 0xffffffff = uncached, 0xfffffffe = uncached/error fallback.
     proj_field_base: u32[>..] = [],
@@ -847,6 +850,7 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     if idx < s.captured_base.len { s.captured_base[idx] = 0xffffffff; }
     if idx < s.inline_ok_base.len { s.inline_ok_base[idx] = 0xffffffff; }
     if idx < s.local_refs_base.len { s.local_refs_base[idx] = 0xffffffff; }
+    if idx < s.node_parent_base.len { s.node_parent_base[idx] = 0xffffffff; }
     if idx < s.proj_field_base.len { s.proj_field_base[idx] = 0xffffffff; }
     s.dispatch_cache.clear();
     s.assoc_indexed = false;

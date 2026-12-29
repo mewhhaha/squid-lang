@@ -5198,6 +5198,17 @@ io run_ok (n: U32): #[U32] =>
   return use @handle h (func () =>
     let w = $World {{ vals: $Pool {{ dense: #[1u32, 2u32, 3u32], sparse: #[0u32] }}, out: #[], {pad_init} }}
     return use drive w n)
+
+io run_step (n: U32): U32 =>
+  let h: Tick = handler go:
+    func bump x => return x + 10u32
+    try:
+      use res <- go ()
+      return res
+  return use @handle h (func () =>
+    let w = $World {{ vals: $Pool {{ dense: #[1u32, 2u32, 3u32], sparse: #[0u32] }}, out: #[], {pad_init} }}
+    use (count, next_w) <- step_world w n
+    return count + next_w.out.length)
 """)
         for fn in ("step_world", "drive"):
             body = loop_body(wat, fn)
@@ -5209,6 +5220,7 @@ io run_ok (n: U32): #[U32] =>
             self.assertEqual(mut_guards, 0, f"{fn}:\n{body}")
         self.assertEqual(cli("run", module, "run_ok", "2"), "#[21, 24, 4, 2]")
         self.assertEqual(cli("run", module, "run_ok", "0"), "#[]")
+        self.assertEqual(cli("run", module, "run_step", "2"), "8")
 
     def test_wave18_unboxed_carried_aggregate_handle_hoisting(self):
         module, wat = self.wave7("w18_unboxed_carry_hoist", """type Acc is data = $Acc { out: #[U32], scratch: #[U32], count: U32 }
@@ -5888,3 +5900,334 @@ io run_observed (n: U32): U32 =>
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
 
+
+    def test_wave26_boxed_reuse_and_no_alias_own(self):
+        sub_fields = ", ".join(f"s{i}: U32" for i in range(40))
+        sub_init = ", ".join(f"s{i}: {i + 1}u32" for i in range(40))
+        pad = ", ".join(f"p{i}: U32" for i in range(40))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(40))
+        pad_copy = ", ".join(f"p{i}: w.p{i}" for i in range(40))
+        big_pad_copy = ", ".join(f"p{i}: b.p{i}" for i in range(40))
+        src = f"""type Sub is data = $Sub {{ x: U32, y: U32, {sub_fields} }}
+type World is data = $World {{ sub: Sub, items: #[U32], {pad} }}
+type Big is data = $Big {{ a0: #[U32], a1: #[U32], a2: #[U32], a3: #[U32], a4: #[U32], a5: #[U32], x: U32, {pad} }}
+
+@[cold]
+func read_sub_x (sub: Sub): U32 =>
+  let acc = sub.x
+  for i in 0u32..2u32:
+    acc := self + sub.s0 - 1u32
+  return acc
+
+@[cold]
+func step_inner (own w: World) -> (tag: U32): World =>
+  let cur = w.sub.x + read_sub_x w.sub
+  for k in 0u32..1u32:
+    if tag == 0u32:
+      w.sub.x := cur + 1u32 + k
+    else if tag == 1u32:
+      w.sub.y := cur + 2u32 + k
+    else:
+      w.sub.x := cur + 3u32 + k
+      w.sub.y := self + 4u32
+  return w
+
+func run_chain (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 5u32, y: 10u32, {sub_init} }}, items: #[1u32, 2u32], {pad_init} }}
+  for i in 0u32..n:
+    w := step_inner (own self) (i % 3u32)
+    if (i & 1u32) == 0u32:
+      w.sub.x := self + 1u32
+    else:
+      w.sub.y := self + 1u32
+  return w.sub.x * 1000u32 + w.sub.y + w.items.length
+
+@[cold]
+func kept_alias_witness (own w: World) -> (n: U32): U32 =>
+  let saved = w.sub
+  w := step_inner (own self) n
+  return read_sub_x saved * 1000u32 + w.sub.x
+
+@[cold]
+func use_both (sub: Sub) -> (w: World): U32 => sub.x * 1000u32 + w.sub.x
+
+func arg_alias_witness (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 7u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  let next = w
+  return use_both w.sub (if n > 0u32 then $World {{ sub: $Sub {{ x: 99u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }} else next)
+
+func post_if_live_witness (c: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 11u32, y: 22u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  let extra = 0u32
+  if c > 0u32:
+    let w2 = $World {{ sub: $Sub {{ x: 88u32, y: w.sub.y, {sub_init} }}, items: #[2u32], {pad_init} }}
+    extra := w2.sub.x
+  return extra * 100u32 + w.sub.x
+
+@[cold]
+func read_only_borrowed (w: World): U32 =>
+  let s = w.sub
+  return s.x + s.y + s.s0
+
+@[cold]
+func get_sub_borrowed (w: World): Sub => return w.sub
+
+@[cold]
+func loop_read_then_update (own w: World) -> (n: U32): World =>
+  if n == 0u32:
+    return w
+  let acc = 0u32
+  for i in 0u32..n:
+    acc := self + w.sub.x + i
+  if n == 99u32:
+    return w
+  w.sub.y := acc
+  return w
+
+@[cold]
+func dispatch_early_returns (own w: World) -> (tag: U32): World =>
+  if tag == 1u32:
+    w.sub.x := self + 10u32
+    return w
+  if tag == 2u32:
+    w.sub.y := self + 20u32
+    return w
+  if tag == 3u32:
+    w.sub.x := self + 30u32
+    return w
+  w.sub.y := self + 1u32
+  return w
+
+@[cold]
+func borrowed_helper_alias_witness (own w: World) -> (n: U32): U32 =>
+  let saved = get_sub_borrowed w
+  w := step_inner (own self) n
+  return read_sub_x saved * 1000u32 + w.sub.x
+
+type Mid is data = $Mid {{ sub: Sub, ys: #[U32] }}
+type Outer is data = $Outer {{ mid: Mid, acc: #[U32], {pad} }}
+
+@[cold]
+func pattern_alias_witness (own m: Mid) -> (n: U32): U32 =>
+  let saved = case m of
+    $Mid {{ sub, ys: _ }} => sub
+  m.sub.x := self + 10u32 + n
+  return read_sub_x saved * 1000u32 + m.sub.x
+
+@[cold]
+func nested_sub_alias_witness (n: U32): U32 =>
+  let o = $Outer {{ mid: $Mid {{ sub: $Sub {{ x: n + 3u32, y: 10u32, {sub_init} }}, ys: #[1u32] }}, acc: #[2u32], {pad_init} }}
+  let m = o.mid
+  let saved = m.sub
+  o.mid.sub.x := 99u32
+  return saved.x * 1000u32 + o.mid.sub.x
+
+type PureOuter is data = $PureOuter {{ sub: Sub, {pad} }}
+
+@[cold]
+func pure_local_alias_witness (n: U32): U32 =>
+  let p = $PureOuter {{ sub: $Sub {{ x: n + 4u32, y: 10u32, {sub_init} }}, {pad_init} }}
+  let saved = p.sub
+  p.sub.x := 77u32
+  return saved.x * 1000u32 + p.sub.x
+
+@[cold]
+func step_pair (s: Sub) -> (ys: own #[U32]): (Sub, #[U32]) =>
+  ys := @storage.push self s.x
+  return (s, ys)
+
+@[cold]
+func tuple_call_destruct_no_copy (s: Sub) -> (ys: own #[U32]): (U32, #[U32]) =>
+  let (s1, ys1) = step_pair s ys
+  let (s2, ys2) = step_pair s1 ys1
+  return (s2.x + s2.y, ys2)
+
+@[cold]
+func post_loop_call_carry_reuse (own w: World) -> (n: U32): World =>
+  let seen = 0u32
+  for i in 0u32 .. n:
+    w := step_inner (own self) i
+    seen := self + w.sub.x
+  w.sub.x := self + seen
+  w.sub.y := self + 5u32
+  return w
+
+@[cold]
+func loop_alias_carry_witness (own w: World) -> (n: U32): U32 =>
+  let saved = w.sub
+  for i in 0u32 .. n:
+    w := step_inner (own self) i
+    saved := w.sub
+  w.sub.x := 999u32
+  return saved.x * 1000u32 + w.sub.x
+
+@[cold]
+func replace_items_in_place (own w: World) -> (n: U32): World =>
+  let fresh: #[U32] = #[n, n + 1u32, n + 2u32]
+  w.items := fresh
+  return w
+
+@[cold]
+func loop_inplace_owner_store (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 1u32, y: 2u32, {sub_init} }}, items: #[0u32], {pad_init} }}
+  for i in 0u32 .. n:
+    if i == 0u32:
+      w := replace_items_in_place (own self) 42u32
+    else:
+      let scratch: #[U32] = #[i, i + 1u32, i + 2u32, i + 3u32]
+      w.sub.x := self + w.items[0] + w.items[1] + scratch[0]
+  return w.sub.x * 100u32 + w.items[2]
+
+@[cold]
+func replace_items_fresh (own w: World) -> (n: U32): World =>
+  let fresh: #[U32] = #[n, n + 1u32, n + 2u32]
+  return $World {{ sub: w.sub, items: fresh, {pad_copy} }}
+
+@[cold]
+func run_rewrap_step (own w: World) -> (step: U32) -> (n: U32): World =>
+  for j in 0u32 .. 2u32:
+    if step == 0u32 and j == 0u32:
+      w := replace_items_fresh (own self) (40u32 + n)
+    else:
+      let scratch: #[U32] = #[step + j, step + j + 1u32, step + j + 2u32, step + j + 3u32]
+      w.sub.x := self + w.items[0] + w.items[1] + scratch[0]
+  return w
+
+@[cold]
+func play_rewrap_steps (own w: World) -> (n: U32): World =>
+  let state = (w, true)
+  for step in 0u32 .. 3u32:
+    let (cur, keep) = state
+    let next = run_rewrap_step (own cur) step n
+    state := (next, keep)
+  let (done, _) = state
+  return done
+
+@[cold]
+func loop_nested_rewrap_owner_store (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 1u32, y: 2u32, {sub_init} }}, items: #[0u32], {pad_init} }}
+  w := play_rewrap_steps (own self) n
+  return w.sub.x * 100u32 + w.items[2]
+
+@[cold]
+func replace_big_a4 (own b: Big) -> (n: U32): Big =>
+  let fresh: #[U32] = #[n, n + 1u32, n + 2u32]
+  return $Big {{ a0: b.a0, a1: b.a1, a2: b.a2, a3: b.a3, a4: fresh, a5: b.a5, x: b.x, {big_pad_copy} }}
+
+@[cold]
+func run_big_step (own b: Big) -> (step: U32) -> (n: U32): Big =>
+  for j in 0u32 .. 2u32:
+    if step == 0u32 and j == 0u32:
+      b := replace_big_a4 (own self) (40u32 + n)
+    else:
+      let scratch: #[U32] = #[step + j, step + j + 1u32, step + j + 2u32]
+      b.x := self + b.a4[0] + b.a4[1] + scratch[0]
+  return b
+
+@[cold]
+func play_big_steps (own b: Big) -> (n: U32): Big =>
+  let state = (b, 1u32)
+  for step in 0u32 .. 3u32:
+    let (cur, keep) = state
+    let next = run_big_step (own cur) step n
+    state := (next, keep)
+  let (done, _) = state
+  return done
+
+@[cold]
+func loop_stride8_owner_store (n: U32): U32 =>
+  let b = $Big {{ a0: #[1u32], a1: #[2u32], a2: #[3u32], a3: #[4u32], a4: #[0u32], a5: #[5u32], x: 1u32, {pad_init} }}
+  b := play_big_steps (own self) n
+  return b.x * 100u32 + b.a4[2]
+
+io run_ok (n: U32): U32 => run_chain n
+io run_alias (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: n + 5u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  return kept_alias_witness (own w) n
+io run_borrowed_alias (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: n + 6u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  return borrowed_helper_alias_witness (own w) n
+io run_pat_alias (n: U32): U32 =>
+  let m = $Mid {{ sub: $Sub {{ x: n + 7u32, y: 10u32, {sub_init} }}, ys: #[1u32] }}
+  return pattern_alias_witness (own m) n
+io run_nested_alias (n: U32): U32 => nested_sub_alias_witness n
+io run_pure_alias (n: U32): U32 => pure_local_alias_witness n
+io run_loop_read (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 5u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  let ro = read_only_borrowed w
+  w := loop_read_then_update (own self) n
+  w := dispatch_early_returns (own self) (n % 4u32)
+  return ro + w.sub.x * 1000u32 + w.sub.y
+io run_arg_alias (n: U32): U32 => arg_alias_witness n
+io run_post_if (c: U32): U32 => post_if_live_witness c
+io run_tuple_destruct (n: U32): U32 =>
+  let s = $Sub {{ x: n + 3u32, y: 7u32, {sub_init} }}
+  let (sum, ys) = tuple_call_destruct_no_copy s #[]
+  return sum * 100u32 + ys.length
+io run_post_loop_carry (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 5u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  w := post_loop_call_carry_reuse (own self) n
+  return w.sub.x * 1000u32 + w.sub.y
+io run_loop_alias (n: U32): U32 =>
+  let w = $World {{ sub: $Sub {{ x: 5u32, y: 10u32, {sub_init} }}, items: #[1u32], {pad_init} }}
+  return loop_alias_carry_witness (own w) n
+io run_inplace_owner_loop (n: U32): U32 => loop_inplace_owner_store n
+io run_nested_rewrap_owner_loop (n: U32): U32 => loop_nested_rewrap_owner_store n
+io run_stride8_owner_loop (n: U32): U32 => loop_stride8_owner_store n
+"""
+        module, wat = self.wave7("w26_boxed_reuse", src)
+        rc = named_body(wat, "run_chain")
+        _, rc_loop = rc.split("loop ", 1)
+        self.assertEqual(rc_loop.count("call $runtime.stack"), 0, rc)
+        for fn in ("step_inner", "read_only_borrowed", "loop_read_then_update", "dispatch_early_returns", "tuple_call_destruct_no_copy"):
+            fbody = named_body(wat, fn)
+            self.assertEqual(fbody.count("call $runtime.stack"), 0, f"{fn}:\n{fbody}")
+            self.assertEqual(fbody.count("memory.copy"), 0, f"{fn}:\n{fbody}")
+        pl = named_body(wat, "post_loop_call_carry_reuse")
+        self.assertEqual(pl.count("call $runtime.stack"), 0, pl)
+        _, pl_after = pl.rsplit("br 0 ", 1)
+        self.assertEqual(pl_after.count("memory.copy"), 0, pl)
+        x, y = 5, 10
+        for i in range(4):
+            cur = x + x
+            t = i % 3
+            if t == 0:
+                x = cur + 1
+            elif t == 1:
+                y = cur + 2
+            else:
+                x = cur + 3
+                y += 4
+            if (i & 1) == 0:
+                x += 1
+            else:
+                y += 1
+        self.assertEqual(cli("run", module, "run_ok", "4"), str(x * 1000 + y + 2))
+        self.assertEqual(cli("run", module, "run_alias", "0"), str(5 * 1000 + 11))
+        self.assertEqual(cli("run", module, "run_borrowed_alias", "0"), str(6 * 1000 + 13))
+        self.assertEqual(cli("run", module, "run_pat_alias", "0"), str(7 * 1000 + 17))
+        self.assertEqual(cli("run", module, "run_nested_alias", "2"), str(5 * 1000 + 99))
+        self.assertEqual(cli("run", module, "run_pure_alias", "2"), str(6 * 1000 + 77))
+        self.assertEqual(cli("run", module, "run_loop_read", "2"), str((5 + 10 + 1) + 5 * 1000 + (5 + 6 + 20)))
+        self.assertEqual(cli("run", module, "run_arg_alias", "1"), str(7 * 1000 + 99))
+        self.assertEqual(cli("run", module, "run_post_if", "1"), str(88 * 100 + 11))
+        self.assertEqual(cli("run", module, "run_tuple_destruct", "4"), str((7 + 7) * 100 + 2))
+        # post_loop_call_carry_reuse(n=2): i=0 (tag=0) -> x=11, y=10, seen=11; i=1 (tag=1) -> x=11, y=24, seen=22; post -> x=33, y=29
+        self.assertEqual(cli("run", module, "run_post_loop_carry", "2"), str(33 * 1000 + 29))
+        self.assertEqual(cli("run", module, "run_loop_alias", "2"), str(11 * 1000 + 999))
+        # i=0 stores #[42, 43, 44] in-place into w.items; i=1,2,3 read w.items[0]+w.items[1]+i = 86+87+88 = 261 -> x = 262
+        self.assertEqual(cli("run", module, "run_inplace_owner_loop", "4"), str(262 * 100 + 44))
+        # play_rewrap_steps(n=2): (step,j)=(0,0) stores #[42,43,44]; then (0,1),(1,0),(1,1),(2,0),(2,1) add 85+(step+j) = 86+86+87+87+88 = 434 -> x = 435
+        self.assertEqual(cli("run", module, "run_nested_rewrap_owner_loop", "2"), str(435 * 100 + 44))
+        self.assertEqual(cli("run", module, "run_stride8_owner_loop", "2"), str(435 * 100 + 44))
+        par_src = self.work / "w26_par.sq"
+        par_out = self.work / "w26_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
