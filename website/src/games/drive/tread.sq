@@ -27,7 +27,7 @@ func ring (out: own Shape) -> (rubber: Stuff) -> (x: F32) -> (r: F32) -> (nx: F3
     out := corner self (vec x (r*c) (r*s)) (vec nx (ny*c) (ny*s)) depth (-1.0) rubber
   return out
 
-func side (out: own Shape) -> (belt: Belt) -> (edge: F32) -> (way: F32): Shape =>
+func side (out: own Shape) -> (belt: Belt) -> (edge: F32) -> (bead: F32) -> (way: F32): Shape =>
   let r = belt.radius
   let w = belt.half
   let tyre = belt.rubber
@@ -35,8 +35,8 @@ func side (out: own Shape) -> (belt: Belt) -> (edge: F32) -> (way: F32): Shape =
   // half a millimetre of rise per millimetre outboard, even at full
   // compression, so the shoulder cannot fold under the belt.
   let first = out.count
-  out := ring self tyre (way*(w-(if way < 0.0 then 0.020 else 0.010))) edge way (-0.62) 0.0
-  out := ring self tyre (way*w) (edge+0.024) way (-0.23) 0.0
+  out := ring self tyre (if way < 0.0 then 0.020-w else bead-0.010) edge way (-0.62) 0.0
+  out := ring self tyre (if way < 0.0 then 0.0-w else bead) (edge+0.024) way (-0.23) 0.0
   out := ring self tyre (way*(w+0.003)) (r-0.046) way 0.05 (groove+0.0070)
   out := ring self tyre (way*(w-0.0008)) (r-0.029) way 0.34 (groove+0.0051)
   out := ring self tyre (way*(w-0.0056)) (r-0.020) way 0.84 (groove+0.0027)
@@ -91,10 +91,10 @@ func lug (out: own Shape) -> (belt: Belt) -> (a: F32) -> (b: F32) -> (block: F32
       out := triangle self (e+i) (e+j+8) (e+j)
   return out
 
-pub func build (out: own Shape) -> (half: F32) -> (r: F32) -> (rim: F32) -> (rubber: Stuff): Shape =>
+pub func build (out: own Shape) -> (half: F32) -> (r: F32) -> (rim: F32) -> (bead: F32) -> (rubber: Stuff): Shape =>
   let belt = $Belt { half, limit: half-0.011, radius: r, rubber }
   for way in #[-1.0,1.0]:
-    out := side self belt rim way
+    out := side self belt rim bead way
   // The walls enter the continuous belt by one millimetre. They
   // stay joined as the casing shears away from the contact patch.
   let start = out.count

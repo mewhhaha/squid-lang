@@ -163,9 +163,13 @@ pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) ->
     let n = radial * span + axis * (thick - thin)
     shape := corner self (from + radial * thick) n 0.0 0.0 made
     shape := corner self (to + radial * thin) n 1.0 0.0 made
+  return taper shape first sides thick thin
+
+func taper (shape: own Shape) -> (first: U32) -> (sides: U32) -> (thick: F32) -> (thin: F32): Shape =>
   // A point at one end collapses each quad to a single triangle.
   // Keep the per-sector normal at the tip, but skip the zero area face.
   if thin == 0.0 or thick == 0.0:
+    if thin == thick: return shape
     for side in 0..sides:
       let a = first + side*2
       if thin == 0.0:
@@ -205,7 +209,7 @@ pub func turned (shape: own Shape) -> (outline: #[F32]) -> (sides: U32) -> (made
       let v = U32.to_f32 i / U32.to_f32 sides
       shape := corner self (vec ax (ar * c) (ar * s)) n ax v made
       shape := corner self (vec bx (br * c) (br * s)) n bx v made
-    shape := weave self first (sides + 1) 2 false
+    shape := taper self first sides ar br
   return shape
 
 // Two triangles over the last four corners.

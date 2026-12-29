@@ -832,8 +832,10 @@ float tyre_letters(float radius, float gap, float angle, float pixel) {
   if (local.x < 0.0 || gap < 0.036 || gap > 0.083 || pixel > 0.004) return 0.0;
   bool size = local.y > 0.0;
   float a = size ? angle : atan(local.z, -local.y);
+  // Both rows read clockwise with the tops of the letters towards
+  // the tread. The half-turn above has already reversed the baseline.
   vec2 p = vec2(a * radius / 0.014 + (size ? 5.0 : 3.0),
-                (size ? 1.0 : -1.0) * (gap - 0.059) / 0.028 + 0.5);
+                (gap - 0.059) / 0.028 + 0.5);
   if (p.y < 0.0 || p.y > 1.0 || p.x < 0.0 || p.x >= (size ? 10.0 : 6.0)) return 0.0;
   int width = int(casing.y * 1000.0 + 0.5);
   int aspect = width < 170 ? 80 : width == 195 ? 65 : 60;

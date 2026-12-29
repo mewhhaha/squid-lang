@@ -1179,11 +1179,21 @@ these disc diameters and drum bores, in millimetres.
 
 Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
-the BMW archive car's 14-inch alloy with eighteen flared openings,
+the BMW archive car's [6J × 14 bottletop alloy](https://www.e30zone.net/e30wiki/index.php/Wheels),
 the fourteen openings and dark centre cover in the Golf's A-5212 photo,
 the pressed steel wheel on the Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
+
+On the 325i the eighteen flared slots sit between a shallow rolled lip
+and a flat hub. The E30 wheel register gives the 35 mm offset, 57.1 mm
+centre bore and four bolts on a 100 mm circle. The [wheel pair](https://www.e30zone.net/e30wiki/images/f/f3/BOTTLETOP.jpg)
+shows how the four smaller holes alternate with the bolt pockets.
+The [front wheel of a 1986 325i](https://commons.wikimedia.org/wiki/File:1986_BMW_325i.jpg)
+and BMW's archive photograph give two angles on the ribs and cap. The
+15 mm setback from the rim to the face, pocket depths and rib profiles
+are estimates. The chassis track sets the wheel centres in the game.
+
 Each vent opens through the metal. Below a projected radius of 14 pixels
 in a 720-line view, a second rotating mesh keeps those holes but leaves
 out the valve, nuts and separate brakes. In the lower-cost renderer

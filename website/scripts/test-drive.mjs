@@ -533,15 +533,46 @@ const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.ur
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
 const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
+// Compare the direction of a triangle with its three packed normals.
+// The first few degrees of a pressed return can fold back on themselves.
+// Check the wheels too, including the ends of narrow outer slots.
+function meshNormals(points) {
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
+  const component = (i, shift) => (traits[i + 3] << (22 - shift)) >> 22;
+  function checkFacing(a, b, c) {
+    const bx = points[b] - points[a],
+      by = points[b + 1] - points[a + 1],
+      bz = points[b + 2] - points[a + 2];
+    const cx = points[c] - points[a],
+      cy = points[c + 1] - points[a + 1],
+      cz = points[c + 2] - points[a + 2];
+    const average = (shift) =>
+      (component(a, shift) + component(b, shift) + component(c, shift)) / (511 * 3);
+    const x = by * cz - bz * cy,
+      y = bz * cx - bx * cz,
+      z = bx * cy - by * cx;
+    assert(
+      x * average(0) + y * average(10) + z * average(20) > 0.15 * Math.hypot(x, y, z),
+      "collapsed or reversed triangle at " + position(a),
+    );
+  }
+  return { traits, position, component, checkFacing };
+}
+
 // Trace the face at the centre radius of its vents. A second check in
 // each sector catches extra openings away from the nominal centreline,
 // including gaps where two neighbouring sectors should meet.
-function rimVents(id, points, indices) {
+function rimVents(id, points, indices, distant) {
+  const { checkFacing } = meshNormals(points);
+  for (let i = 0; i < indices.length; i += 3)
+    checkFacing(indices[i] * 8, indices[i + 1] * 8, indices[i + 2] * 8);
+
   const count = [8, 18, 14, 4, 12, 4][id];
   const radius = [0.111, 0.129, 0.125, 0.104, 0.116, 0.122][id];
-  const clear = (angle) => {
-    const y = Math.cos(angle) * radius,
-      z = Math.sin(angle) * radius;
+  const clear = (angle, r = radius, depth = 0.025) => {
+    const y = Math.cos(angle) * r,
+      z = Math.sin(angle) * r;
     for (let i = 0; i < indices.length; i += 3) {
       const a = 8 * indices[i],
         b = 8 * indices[i + 1],
@@ -557,7 +588,7 @@ function rimVents(id, points, indices) {
       const u = ((y - ay) * cz - (z - az) * cy) / d;
       const v = ((z - az) * by - (y - ay) * bz) / d;
       if (u < -1e-5 || v < -1e-5 || u + v > 1 + 1e-5) continue;
-      if (points[a] * (1 - u - v) + points[b] * u + points[c] * v > 0.025) return false;
+      if (points[a] * (1 - u - v) + points[b] * u + points[c] * v > depth) return false;
     }
     return true;
   };
@@ -571,6 +602,19 @@ function rimVents(id, points, indices) {
     air = gap;
   }
   assert.equal(openings, count);
+  if (id === 1 && !distant) {
+    // The E30's dish used to hide most of the slots. Keep the spokes
+    // within 2 cm of the flange and recess the bolts below the face.
+    for (let i = 0; i < 18; i++) assert(!clear(((i + 0.5) * Math.PI) / 9, 0.129, 0.07));
+    for (let i = 0; i < 8; i++) {
+      const t = (i * Math.PI) / 4;
+      const r = i % 2 ? 0.05 : 0.046;
+      assert(clear(t, r, 0.062));
+      assert(!clear(t, r, 0.045));
+      assert(!clear(t, 0.072, 0.073));
+      assert(!clear(t, 0.186, 0.087));
+    }
+  }
 }
 
 const ridge = new Map();
@@ -1151,29 +1195,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   let high = 0,
     lining = 0;
   const edges = new Map();
-  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
-  const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
-  const component = (i, shift) => (traits[i + 3] << (22 - shift)) >> 22;
-  // When pressing the wing into the nose, the first few degrees of
-  // the turn can fold triangles back on themselves. Compare the face
-  // direction with the three packed normals through the whole skin.
-  function checkFacing(a, b, c) {
-    const bx = points[b] - points[a],
-      by = points[b + 1] - points[a + 1],
-      bz = points[b + 2] - points[a + 2];
-    const cx = points[c] - points[a],
-      cy = points[c + 1] - points[a + 1],
-      cz = points[c + 2] - points[a + 2];
-    const average = (shift) =>
-      (component(a, shift) + component(b, shift) + component(c, shift)) / (511 * 3);
-    const x = by * cz - bz * cy,
-      y = bz * cx - bx * cz,
-      z = bx * cy - by * cx;
-    assert(
-      x * average(0) + y * average(10) + z * average(20) > 0.15 * Math.hypot(x, y, z),
-      "folded body panel at " + position(a),
-    );
-  }
+  const { traits, position, component, checkFacing } = meshNormals(points);
   if (distant) {
     // The single closed shell precedes the applied trim, glazing and
     // running gear. Count directed edges by exact position, including
@@ -2369,7 +2391,7 @@ for (let batch = 0; batch < 64; batch++) {
         }
         if ((name >= 278 && name < 284) || (name >= 564 && name < 570)) {
           const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
-          rimVents(name - (name < 284 ? 278 : 564), points, indices);
+          rimVents(name - (name < 284 ? 278 : 564), points, indices, name >= 564);
           if (name >= 564) assert(indices.length / 3 < 800);
         }
         if (words[i + 2] >= 552 && words[i + 2] < 564) {
