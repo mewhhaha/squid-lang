@@ -316,6 +316,9 @@ func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F3
         along := self + (if arm < 0.0 then -w else w) * incline
       return vec (way * (coach.across car h along + raised)) h along)
     let n = if at then side + vec 0.0 0.0 (if i == 0 then -1.0 else 1.0) else side
+    if at and car.id == fleet.trueno and z < -0.75:
+      // The short rail rolls back into the flare above the wheel.
+      n := side + vec 0.0 (-0.05) (-0.33)
     if at and car.id == fleet.peugeot and abs (z-fleet.axle_mid car) > 0.795:
       // A sloping outer end blends into the wheel arch. Keep the
       // normal closer to the flank than at a square door cut.

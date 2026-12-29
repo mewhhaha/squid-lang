@@ -1150,7 +1150,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
 // The latch and the stamped finger recess share one centre. The lock
 // cylinder sits on a different part of the curved outer skin.
 pub func latch (car: Chassis) -> (p: Profile): (F32,F32) =>
-  let z = (sideglass.cut car.id).foot + (if car.id == fleet.peugeot then 0.107 else 0.161)
+  let z = (sideglass.cut car.id).foot + (if car.id == fleet.peugeot then 0.107 else 0.136)
   let y = shoulder p (car.length * 0.5) z
   return (z,y - (if car.id == fleet.peugeot then 0.094 else 0.093))
 

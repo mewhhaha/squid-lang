@@ -445,6 +445,17 @@ void shut_line(inout Skin s, vec2 edge) {
   s.rough = mix(s.rough,0.68,gap);
 }
 
+// The return runs continuously from the hinge just ahead of
+// the backlight, down both pillars and over the flat tail panel.
+void liftback_joint(inout vec2 edge, vec3 q) {
+  float station = clamp((-q.z-0.848)/0.992,0.0,1.0);
+  float hinge = q.z + 0.842 + 0.011*q.x*q.x;
+  float run = abs(q.x) - (0.538 + 0.148*station);
+  vec2 d = vec2(hinge, run) + 0.022;
+  float turn = min(max(d.x,d.y),0.0) + length(max(d,0.0)) - 0.022;
+  joint(edge,turn,0.0,0.0026*smoothstep(0.816,0.829,q.y));
+}
+
 // Enamel, mouldings, panel joints and printed vinyl.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -474,6 +485,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       // Black below the thin body-colour rail. The wide vinyl
       // stripe continues from the tops of the rails into the arch.
       float belt = 0.558 - 0.011 * q.z;
+      if (q.z < -1.63 && q.y > 0.816) liftback_joint(edge,q);
       strip = max(1.0 - smoothstep(belt-0.077,belt-0.073,q.y), line(q.y,belt,0.026));
       float quarter = smoothstep(1.318,1.462,-q.z);
       strip = max(strip, quarter*(1.0-smoothstep(belt+0.033,belt+0.041,q.y)));
@@ -656,7 +668,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float ink = wordmark(uv,apex ? 13 : left ? 9 : 0);
         s.tint = mix(s.tint,vec3(0.014),ink);
       }
-      joint(edge,side,0.686,0.0023*smoothstep(0.816,0.829,q.y));
     }
     if (french) {
       float belt = 0.494-0.002*q.z;
@@ -676,6 +687,22 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.rough = mix(s.rough,0.34,mask);
     vec2 edge = vec2(1.0,0.0);
     joint(edge,side,0.728-0.138*h,0.003);
+    shut_line(s,edge);
+  } else if (panda && q.y > 0.816 && q.z < -0.75) {
+    vec2 edge = vec2(1.0,0.0);
+    liftback_joint(edge,q);
+    shut_line(s,edge);
+  } else if (panda && side > 0.53 && q.y > 0.825 && q.z < 0.81) {
+    // Continue the door gaps from the wing and the quarter panel
+    // over the glass. The top has a larger radius at the A pillar.
+    float height = clamp((q.y-0.873)/0.423,0.0,1.0);
+    float rear = mix(-0.523,-0.447,height);
+    float front = 0.739 - 1.413*max(0.0,q.y-0.848);
+    float radius = q.z > -0.15 ? 0.036 : 0.008;
+    vec2 d = vec2(max(rear-q.z,(q.z-front)*0.578),q.y-1.296+0.032*(q.z+0.447)) + radius;
+    float turn = min(max(d.x,d.y),0.0) + length(max(d,0.0)) - radius;
+    vec2 edge = vec2(1.0,0.0);
+    joint(edge,turn,0.0,0.0027);
     shut_line(s,edge);
   } else if (panda && side > 0.72 && abs(q.z+0.653) < 0.064) {
     // Small black transfer on the painted rear section of the rail.

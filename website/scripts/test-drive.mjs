@@ -1055,15 +1055,24 @@ function checkCornerSeals(points, indices, car) {
 // share vertices along their full height. A few mm of separation can
 // expose the inner weatherstrip under the gutter.
 function checkPillars(points, indices, car, front, distant) {
+  const coupe = car === 0;
   const hatch = car === 4;
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const metal = new Set();
   const seam = [];
   const extent = [0, 0];
   const jamb = [0, 0];
-  // The straight seam from sill to eave must share the same edges.
+  // The seam from sill to eave must share the same edges.
   // A vertex partway along an unsplit triangle can leak light.
   const onJamb = (i) => {
+    if (coupe) {
+      const t = (points[i + 1] - (front ? 0.848 : 0.896)) / (front ? 0.43 : 0.381);
+      const z = front ? 0.766 - 0.653 * t : -1.76 + 0.911 * t - 0.542 * t * (1 - t) * (1 - t);
+      const x = front
+        ? 0.7555 - 0.1785 * t + 0.072 * t * (1 - t)
+        : 0.7405 - 0.1655 * t + 0.056 * t * (1 - t);
+      return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
+    }
     if (hatch) {
       const t = (points[i + 1] - (front ? 0.847 : 0.848)) / (front ? 0.433 : 0.429);
       const z = front ? 0.647 - 0.515 * t : -1.102 + 0.048 * t;
@@ -1077,8 +1086,10 @@ function checkPillars(points, indices, car, front, distant) {
     const j = indices[i] * 8;
     if (
       (((packed[j + 7] >>> 16) & 255) !== 3 && !(hatch && packed[j + 6] === 0xff1e1b18)) ||
-      (front ? points[j + 2] < (hatch ? 0.1 : 0.42) : points[j + 2] > -0.7) ||
-      points[j + 1] < (hatch ? 0.78 : 0.84)
+      (front
+        ? points[j + 2] < (coupe ? -0.46 : hatch ? 0.1 : 0.42)
+        : points[j + 2] > (coupe ? -0.44 : -0.7)) ||
+      points[j + 1] < (coupe || hatch ? 0.78 : 0.84)
     )
       continue;
     for (let k = 0; k < 3; k++) {
@@ -1095,12 +1106,31 @@ function checkPillars(points, indices, car, front, distant) {
       }
       if (points[a + 5] !== 2 || points[b + 5] !== 2) continue;
       const rise = Math.abs(points[a + 1] - points[b + 1]);
-      if (rise < Math.abs(points[a] - points[b])) continue;
+      // The GT Apex turns quickly as it meets the roof. Identify
+      // its end runs on the 30 by 16 perimeter of the screen.
+      const step = (points[a + 4] + points[b + 4]) * 0.5;
+      if (
+        coupe
+          ? !((step > 30 && step < 46) || (step > 76 && step < 92))
+          : rise < Math.abs(points[a] - points[b])
+      )
+        continue;
       extent[Number(points[a] > 0)] += rise;
       seam.push(last + "/" + start);
     }
   }
   for (const join of seam) assert(metal.has(join), "open pillar " + car + " " + join);
+  if (coupe) {
+    for (const rise of jamb)
+      assert(Math.abs(rise - (front ? 0.43 : 0.381)) < 0.0001, "Trueno jamb height " + rise);
+    for (const rise of extent)
+      assert(
+        rise > (front ? 0.405 : 0.335) && rise < (front ? 0.465 : 0.388),
+        "Trueno pillar height " + rise,
+      );
+    assert.equal(seam.length, (distant ? 6 : 16) * 6);
+    return;
+  }
   if (hatch) {
     for (const rise of jamb)
       assert(Math.abs(rise - (front ? 0.433 : 0.429)) < 0.0001, "205 jamb height " + rise);
@@ -1673,8 +1703,9 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
-  const crown = car === 3 || car === 4 ? checkRoofPressing(points, indices, car, distant) : null;
-  if (car === 4 || car === 5) {
+  const crown =
+    car === 0 || car === 3 || car === 4 ? checkRoofPressing(points, indices, car, distant) : null;
+  if (car === 0 || car === 4 || car === 5) {
     checkPillars(points, indices, car, true, distant);
     checkPillars(points, indices, car, false, distant);
   } else checkCornerSeals(points, indices, car);
@@ -1762,7 +1793,9 @@ function checkPanelRims(points, indices, car, distant = false) {
           const metal = crown.get(points[row + 4] + "/" + points[row + 5]);
           const depth = metal - points[row + 1];
           assert(
-            points[row + 1] > (car === 4 ? 1.255 : 1.265) && depth > 0.018 && depth < 0.024,
+            points[row + 1] > (car === 0 ? 1.258 : car === 4 ? 1.255 : 1.265) &&
+              depth > 0.018 &&
+              depth < 0.024,
             "loose headlining on car " + car,
           );
         } else assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
@@ -2279,6 +2312,58 @@ function checkFascia(car, dash, glass, indices) {
   assert(hits > 180 && gap > 0.002, "dashboard clearance on car " + car + " is " + gap);
 }
 
+// The outside edges of both panes follow the same turn in the B
+// pillar. Intersect the actual outline at three equally spaced heights.
+function checkLiftbackGlass(points, edges) {
+  const ring = Array.from(edges, (pair) => pair.map((i) => points.subarray(i, i + 3)));
+  const section = (height) => {
+    const cuts = [];
+    for (const [a, b] of ring) {
+      if (a[1] > height === b[1] > height) continue;
+      const t = (height - a[1]) / (b[1] - a[1]);
+      cuts.push([a[2] + t * (b[2] - a[2]), Math.abs(a[0] + t * (b[0] - a[0]))]);
+    }
+    assert.equal(cuts.length, 4);
+    return cuts.toSorted(([a], [b]) => a - b);
+  };
+  const lower = section(0.92),
+    mid = section(1.08),
+    upper = section(1.24);
+  for (const j of [1, 2]) {
+    const bow = mid[j][1] - 0.5 * (upper[j][1] + lower[j][1]);
+    assert(bow > 0.01 && bow < 0.015, "GT Apex glass curvature " + bow);
+  }
+  assert(Math.abs(lower[2][0] - lower[1][0] - 0.183) < 0.004);
+  assert(Math.abs(upper[2][0] - upper[1][0] - 0.135) < 0.004);
+  assert(Math.abs(section(0.95)[0][0] + 1.584) < 0.005, "clipped rear corner");
+}
+
+// The early Type 19 has a fixed quarter light at each front corner.
+// Compare its width halfway up the glass with the height of the
+// tilted pane. The outline includes the bow beside the A pillar.
+function checkGolfVent(points, panes) {
+  const forward = (outline) => Math.max(...outline.map(([i]) => points[i + 2]));
+  const edges = panes.toSorted((a, b) => forward(b) - forward(a))[0];
+  const ys = edges.map(([b]) => points[b + 1]);
+  const xs = edges.map(([b]) => points[b]);
+  const base = Math.min(...ys);
+  const rise = Math.max(...ys) - base;
+  const length = Math.hypot(rise, Math.max(...xs) - Math.min(...xs));
+  assert(Math.abs(base - 0.921) < 0.005 && Math.abs(length - 0.362) < 0.009, "Golf vent");
+  const mid = base + rise / 2;
+  const cuts = [];
+  for (const [b, c] of edges) {
+    const y = points[b + 1],
+      h = points[c + 1];
+    if (y < mid === h < mid) continue;
+    cuts.push(points[b + 2] + ((mid - y) * (points[c + 2] - points[b + 2])) / (h - y));
+  }
+  assert.equal(cuts.length, 2);
+  const width = Math.abs(cuts[0] - cuts[1]);
+  assert(Math.abs(width / length - 0.47) < 0.015, "Golf quarter light taper");
+  assert(Math.abs(Math.min(...cuts) - 0.272) < 0.007, "Golf division bar");
+}
+
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   const height = Math.hypot(points[9] - points[1], points[10] - points[2]);
@@ -2311,7 +2396,7 @@ function checkSideGlass(car, points, indices) {
     indices,
     new Uint32Array(points.buffer, points.byteOffset, points.length),
   );
-  const lights = [new Set(), new Set()];
+  const lights = [new Map(), new Map()];
   const rim = [new Set(), new Set()];
   const span = [0, 0];
   const centre = [0, 0];
@@ -2353,14 +2438,53 @@ function checkSideGlass(car, points, indices) {
       continue;
     }
     const sign = Math.sign(points[a]);
-    lights[sign > 0 ? 1 : 0].add(a);
+    // The bowed side glass uses rows of triangles. Cancel shared
+    // edges by position so a fan and a strip get the same seal test.
+    const sideEdges = lights[sign > 0 ? 1 : 0];
+    for (const [j, l] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      const first = pointTag(points, j),
+        last = pointTag(points, l);
+      if (!sideEdges.delete(last + "/" + first)) {
+        const edge = first + "/" + last;
+        assert(!sideEdges.has(edge), "doubled glass edge");
+        sideEdges.set(edge, [j, l]);
+      }
+    }
     const cross =
       (points[b + 1] - points[a + 1]) * (points[c + 2] - points[a + 2]) -
       (points[c + 1] - points[a + 1]) * (points[b + 2] - points[a + 2]);
     assert(cross * sign > 0);
-    assert(rimEdges.has(pointTag(points, c) + "/" + pointTag(points, b)), "unsealed side window");
   }
-  for (const side of lights) assert.equal(side.size, car === 2 || car === 3 ? 3 : 2);
+  for (const side of lights) {
+    if (car === 0) checkLiftbackGlass(points, side.values());
+    const next = new Map();
+    for (const [j, l] of side.values()) {
+      const a = pointTag(points, j),
+        b = pointTag(points, l);
+      assert(!next.has(a), "branched window seal");
+      assert(rimEdges.has(b + "/" + a), "unsealed side window");
+      next.set(a, [b, j, l]);
+    }
+    const panes = [];
+    while (next.size) {
+      const outline = [];
+      const start = next.keys().next().value;
+      let current = start;
+      do {
+        const edge = next.get(current);
+        assert(next.delete(current), "open window seal");
+        outline.push([edge[1], edge[2]]);
+        current = edge[0];
+      } while (current !== start);
+      panes.push(outline);
+    }
+    assert.equal(panes.length, car === 2 || car === 3 ? 3 : 2);
+    if (car === 2) checkGolfVent(points, panes);
+  }
   for (let id = 0; id < 2; id++) {
     const depth = span[id] + centre[id];
     if (car === 5 && id === 0) {
@@ -2411,36 +2535,7 @@ function checkSideGlass(car, points, indices) {
         Math.abs(heel + 1.59) < 0.013 && Math.abs(nose - 0.65) < 0.013,
         "liftback side lights",
       );
-      assert(lower - upper > 0.14 && lower - upper < 0.17, "roof must narrow above the doors");
-    }
-  }
-  if (car === 2) {
-    // The early Type 19 has a fixed quarter light at each front corner.
-    // Compare its width halfway up the glass with the height of the
-    // tilted pane. The outline includes the bow beside the A pillar.
-    for (const panes of lights) {
-      const vent = [...panes].toSorted((a, b) => points[b + 2] - points[a + 2])[0];
-      const edges = [];
-      for (let k = 0; k < indices.length; k += 3)
-        if (8 * indices[k] === vent) edges.push([8 * indices[k + 1], 8 * indices[k + 2]]);
-      const ys = edges.map(([b]) => points[b + 1]);
-      const xs = edges.map(([b]) => points[b]);
-      const base = Math.min(...ys);
-      const rise = Math.max(...ys) - base;
-      const length = Math.hypot(rise, Math.max(...xs) - Math.min(...xs));
-      assert(Math.abs(base - 0.921) < 0.005 && Math.abs(length - 0.362) < 0.009, "Golf vent");
-      const mid = base + rise / 2;
-      const cuts = [];
-      for (const [b, c] of edges) {
-        const y = points[b + 1],
-          h = points[c + 1];
-        if (y < mid === h < mid) continue;
-        cuts.push(points[b + 2] + ((mid - y) * (points[c + 2] - points[b + 2])) / (h - y));
-      }
-      assert.equal(cuts.length, 2);
-      const width = Math.abs(cuts[0] - cuts[1]);
-      assert(Math.abs(width / length - 0.47) < 0.015, "Golf quarter light taper");
-      assert(Math.abs(Math.min(...cuts) - 0.272) < 0.007, "Golf division bar");
+      assert(lower - upper > 0.16 && lower - upper < 0.195, "roof must narrow above the doors");
     }
   }
   checkHatchWiper(car, points, hatch);

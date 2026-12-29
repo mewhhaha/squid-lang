@@ -1004,8 +1004,15 @@ and the upper set of drawings on
 The wheel centres, window openings, door joints, bonnet and lower apron
 share this outline.
 
-The three-door roof narrows towards the rear. The door glass leans
-inwards to the gutter, with a broader centre post below that line.
+The [three-door roof](pressing.sq) meets both screens at the edges of
+their seals. Each pillar shares its outer edge with the adjoining window.
+The [side glass](liftback.sq) curves out as it rises from the shoulder.
+The centre post is about 22 mm outside the straight line joining its ends
+at mid-height. The gap between the clear panes narrows from about 183 mm
+at 920 mm above the road to 135 mm at 1240 mm. These are estimates from
+the two early GT Apex photographs and the three-door catalogue views,
+using the wheel centres for scale. They vary with camera alignment.
+
 The rear quarter ends in a short upturn. The lower corners of the
 hatch fold forward onto the wings while the centre of the pressing
 rises to carry the spindle. The two-door photographs only inform the

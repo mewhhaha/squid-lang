@@ -148,7 +148,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let car = fleet.spec id
   let (a,b) = if sign < 0.0 then rear_glass car else front_glass car
-  if id == fleet.peugeot: return glazing.gti_post out a b way sign foot head simple
+  if id == fleet.peugeot or id == fleet.trueno: return glazing.formed_post out id a b way sign foot head simple
   let metal = enamel
   let rake = abs (high.z - low.z) / (high.y - low.y)
   let normal = (z + vertical * rake).normalized
@@ -393,6 +393,8 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       // Stop at the rear jamb before the pillar rolls towards
       // the backlight. Keep the end of the seal behind the paint.
       out := beading self (front - inset) (end - inset + z*0.174) 0.017 0.017 8 seal
+    else if car.id == fleet.trueno:
+      out := beading self (front-inset-z*0.076-x*0.0035-vertical*0.006) (end-inset+z*0.103+x*0.005-vertical*0.006) 0.011 0.011 8 seal
     else if car.id == fleet.peugeot:
       out := beading self (front-inset-z*0.073-vertical*0.012) (end-inset+z*0.105-vertical*0.012) 0.015 0.014 8 seal
     else if car.id == fleet.escort:
@@ -401,22 +403,17 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := beading self (front - inset - z*0.095) (end - inset + z*0.264) 0.017 0.017 8 seal
     else:
       out := beading self (front - inset) (end - inset) 0.017 0.017 8 seal
-    let sill_end = if car.id == fleet.trueno then back + z * 0.034 - x * 0.006 else back
     if car.id == fleet.peugeot:
       let foot = base + x*0.012
       out := beading self foot (back+x*0.001+z*0.454) 0.011 0.009 10 seal
-    else if car.id == fleet.trueno:
-      let leading = sideglass.lower car.id base 0.0+x*0.012+vertical*0.004-z*0.054
-      let upper = sideglass.lower car.id sill_end 1.0+x*0.018+vertical*0.004+z*0.066
-      out := beading self leading upper 0.009 0.007 10 seal
     else if car.id == fleet.escort or car.id == fleet.bmw:
       let ridge = base+x*0.011
-      let upright = sill_end+x*0.011
+      let upright = back+x*0.011
       out := beading self ridge upright 0.009 0.008 10 seal
       out := beading self (ridge+x*0.006) (upright+x*0.006) 0.0032 0.0026 8 steel
     else if car.id == fleet.golf:
       let foot = base + x*0.012 - z*0.045
-      let upright = sill_end + x*0.017 + z*0.432
+      let upright = back + x*0.017 + z*0.432
       out := beading self foot upright 0.008 0.007 10 seal
     out := mirrors.outside self car.id way false
   if car.id == fleet.peugeot:
