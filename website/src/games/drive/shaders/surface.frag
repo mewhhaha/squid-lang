@@ -1348,7 +1348,7 @@ void main() {
     bool pair = red && (badge.w == 86.0 || badge.w == 23.0 || badge.w == 9.0);
     float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
     vec3 viewer = -incidence()*mat3(model);
-    RearLens rear = tail_lens(q,viewer,normalize(face_local),lens_at,pair,white,red,boost,badge.w);
+    RearLens rear = tail_lens(q,viewer,normalize(face_local),lens_at,pair,extra,boost,badge.w);
     if (red) {
       // The brake and running filaments share a cup on the long
       // units. The 601 has separate bulbs, one above the other.

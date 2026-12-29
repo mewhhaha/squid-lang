@@ -180,9 +180,10 @@ vec3 headlight(vec2 q, vec3 view, vec3 face, float radius, float height, bool ro
 }
 // Integral of smoothstep(0,1,x) over a visible section of the rim.
 // The edge of the bulb cover still darkens a four-pixel lens.
-vec2 rim_area(vec2 p) {
-  vec2 u = clamp((p-0.77)/0.245,0.0,1.0);
-  return 0.245*(u*u*u*(1.0-0.5*u));
+vec2 rim_area(vec2 p, vec2 scale) {
+  vec2 width = 0.245*scale;
+  vec2 u = clamp((p-1.0+0.23*scale)/width,0.0,1.0);
+  return width*(u*u*u*(1.0-0.5*u));
 }
 
 // View through a moulded acrylic cover. The small prisms on its
@@ -191,14 +192,20 @@ vec2 rim_area(vec2 p) {
 // frame so rain can distort it without making it slide in a turn.
 struct RearLens { float cover; float pool; float mirror; float wire; };
 RearLens tail_lens(vec2 q, vec3 eye_dir, vec3 normal, vec3 site,
-                   bool pair, bool white, bool red, float rise, float car_number) {
+                   bool pair, float lens, float rise, float car_number) {
+  bool white = lens < 0.05;
+  bool red = lens > 0.7;
+  bool upright = car_number == 6.0 && (red || (!white && lens < 0.45));
   vec2 pitch = white ? vec2(124.0,155.0) : vec2(86.0,112.0);
   if (car_number == 6.0) pitch *= vec2(1.34,1.04);
   else if (car_number == 23.0) pitch *= vec2(1.24,0.84);
   else if (car_number == 18.0) pitch *= vec2(1.38,1.18);
   bool end = abs(normal.x)>abs(normal.z);
   vec2 plane = vec2(end ? -sign(normal.x)*site.z : sign(normal.z)*site.x,site.y);
-  vec2 grid = plane*pitch;
+  // The 601 carries a continuous fan of vertical flutes. U measures
+  // the angle around the curved cap. Adjacent sections share U, even
+  // where the amber moulding tapers over the top of the indicator.
+  vec2 grid = upright ? vec2(15.0*q.x,0.5) : plane*pitch;
   vec2 span = fwidth(grid);
   float wide = max(span.x,span.y);
   float detail = 1.0-smoothstep(0.085,0.57,wide);
@@ -208,12 +215,15 @@ RearLens tail_lens(vec2 q, vec3 eye_dir, vec3 normal, vec3 site,
   vec2 edge_q = min(abs(q),vec2(1.0));
   vec2 upper = min(edge_q+half_pixel,vec2(1.0));
   vec2 lower = max(edge_q-half_pixel,vec2(-1.0));
-  vec2 fraction = (rim_area(upper)-rim_area(abs(lower)) * sign(lower))/(upper-lower);
+  vec2 scale = upright ? vec2(1.0,0.24) : vec2(1.0);
+  vec2 fraction = (rim_area(upper,scale)-rim_area(abs(lower),scale)*sign(lower))/(upper-lower);
   float frame = 1.0-0.73*(fraction.x+fraction.y-fraction.x*fraction.y);
   if (pair) {
     frame *= 1.0-0.46*(1.0-smoothstep(0.005,0.037,abs(q.x)));
     q.x = 2.0*q.x-(q.x < 0.0 ? -1.0 : 1.0);
   }
+  // Project the curved cover onto the reflector aperture.
+  if (upright) q.x = sin(1.57079633*clamp(q.x,-1.0,1.0));
   float radial = dot(q,q);
   float pool = exp(-1.7*radial);
   float weight = 0.61+0.39*abs(dot(normal,eye_dir));
@@ -221,19 +231,33 @@ RearLens tail_lens(vec2 q, vec3 eye_dir, vec3 normal, vec3 site,
   u = length(u)>0.1 ? normalize(u) : vec3(1,0,0);
   vec3 v = cross(normal,u);
   vec3 viewer = vec3(dot(eye_dir,u),dot(eye_dir,v),max(0.03,dot(normal,eye_dir)));
+  vec2 spot_width = fwidth(q-0.968*viewer.xy);
   // Integrate over the prisms as they approach the pixel scale.
   // Fits to the reflected and direct terms of the resolved unit.
   // The wide flutes spread the bright image mostly across the car.
-  RearLens mean = RearLens(0.92*frame*weight,0.17+0.83*pool,0.0,0.0);
+  RearLens mean = RearLens((upright ? 1.009 : 0.92)*frame*weight,0.17+0.83*pool,0.0,0.0);
   if (detail < 1.0) {
     vec2 side = viewer.xy*viewer.xy;
-    vec2 falloff = white ? vec2(11.0,24.0) : vec2(7.87,11.8);
-    float central = (white ? 0.427 : 0.295)*exp(-dot(falloff,side));
-    float lobe = 0.012+0.012*viewer.z+central;
-    mean.mirror = (0.46+1.213*pool)*lobe;
-    vec2 spot = q-0.636*viewer.xy;
-    float apparent = 0.435*viewer.z*(1.0-0.18*side.x+0.24*side.y);
-    mean.wire = apparent*exp(-8.1*dot(spot,spot));
+    if (upright) {
+      // Average of the resolved flutes over the half cylinder. Without
+      // horizontal prisms the bright band is much narrower in elevation.
+      float lobe = 0.038+0.623*exp(-dot(vec2(6.97,27.62),side));
+      mean.mirror = (0.80+0.20*pool)*(1.0-q.x*q.x)*lobe;
+      vec2 spot = q-0.968*viewer.xy;
+      float apparent = 0.878*viewer.z*(1.0-0.617*side.x+1.272*side.y);
+      // The filament image can be smaller than a pixel. Convolve with
+      // the pixel variance and compensate for the wider distribution.
+      vec2 filter_scale = 1.0/(1.0+(14.0/6.0)*spot_width*spot_width);
+      mean.wire = apparent*sqrt(filter_scale.x*filter_scale.y)*exp(-14.0*dot(spot*spot,filter_scale));
+    } else {
+      vec2 falloff = white ? vec2(11.0,24.0) : vec2(7.87,11.8);
+      float central = (white ? 0.427 : 0.295)*exp(-dot(falloff,side));
+      float lobe = 0.012+0.012*viewer.z+central;
+      mean.mirror = (0.46+1.213*pool)*lobe;
+      vec2 spot = q-0.636*viewer.xy;
+      float apparent = 0.435*viewer.z*(1.0-0.18*side.x+0.24*side.y);
+      mean.wire = apparent*exp(-8.1*dot(spot,spot));
+    }
     if (detail <= 0.0) return mean;
   }
   vec2 cell = fract(grid)-0.5;
@@ -262,7 +286,7 @@ RearLens tail_lens(vec2 q, vec3 eye_dir, vec3 normal, vec3 site,
   // A short horizontal coil. Add the footprint of the pixel to
   // the scattering width at the focal plane before filtering.
   miss.x = max(0.0,abs(miss.x)-0.095);
-  float variance = 0.008+0.087*wide*wide;
+  float variance = 0.008+(upright ? 0.021 : 0.087)*wide*wide;
   float glow = exp(-dot(miss,miss)/variance);
   float r = length(hit.xy);
   float bowl = smoothstep(0.14,0.24,r)*(1.0-smoothstep(0.88,1.07,r));

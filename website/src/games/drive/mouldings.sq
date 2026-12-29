@@ -112,11 +112,14 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     // terminates just behind the end of the broad vinyl stripe.
     return $Bar { tips, flare: 0.0, half: half-0.017, nose: end+0.042, height,
       turn: 0.173, sweep: 0.016, corner: 0.107 }
-  let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if car.id == fleet.bmw then gap else min gap 0.427
+  if tips:
+    // The rear blade bows away from the lamps at its black end caps.
+    return $Bar { tips, flare: 0.0, half: half-inset, nose: end, height,
+      turn: min gap 0.213, sweep: if sign < 0.0 then 0.047 else 0.024, corner: 0.081 }
+  let until = if car.id == fleet.peugeot then gap + 0.026 else if car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
-    sweep: if tips then 0.024 else 0.019,
-    corner: if tips then 0.081 else 0.119,
+    sweep: 0.019, corner: 0.119,
   }
 
 const centre = 28u32

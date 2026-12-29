@@ -338,66 +338,14 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (base: Vec3) -
   let last = vec (way*0.659) 0.895 (-1.640)
   out := rod self (base-up*0.001) (back-up*0.001) 0.012 0.012 10 seal
   let prev = start
-  let points = #[root,ridge,back+x*0.011,last+front*0.165+up*0.006,last]
+  let points = #[root,ridge,back+x*0.011,last+front*0.165+up*0.006,last,
+    last-front*0.021-up*0.0004,last-front*0.036-up*0.003,last-front*0.043-up*0.008]
   for at in points:
     // The dark welt is only visible either side of the bright bead.
     out := rod self (prev-up*0.004) (at-up*0.004) 0.008 0.008 10 seal
     out := rod self (prev+x*0.004) (at+x*0.004) 0.0058 0.0058 12 silver
     prev := at
   return outlet out way
-
-// Figure 60 of the 601 handbook puts the stop bulb below the tail
-// bulb. Both lenses follow the tilt and rake of the same housing.
-const running_at: F32 = 0.009
-const brake_at: F32 = -0.064
-const face_at: F32 = 0.106
-
-func fin_frame (centre: Vec3): (Vec3,Vec3,Vec3) =>
-  let way = if centre.x > 0.0 then 1.0 else -1.0
-  let axis = (up - front * 0.192 + left * (way*0.104)).normalized
-  let n = (axis.cross left).normalized
-  return (centre - axis * 0.023 + front * 0.160, axis, n)
-
-pub func bulb (centre: Vec3) -> (stop: Bool): Vec3 =>
-  let (p,axis,n) = fin_frame centre
-  return p + axis * (if stop then brake_at else running_at) + n * face_at
-
-// Chrome uprights lean back with the rear wings. A single tapered
-// frame holds the indicator, two red sections and the lower reflector.
-pub func fin (out: own Shape) -> (centre: Vec3) -> (simple: Bool): Shape =>
-  let way = if centre.x > 0.0 then 1.0 else -1.0
-  let backing = stuff 0x262727 0.38 0.4 shape.plain 0.73
-  let tail = stuff 0xd90e04 0.12 0.0 shape.tail 1.0
-  let stop = stuff 0xb20b04 0.14 0.0 shape.tail 0.75
-  let prism = stuff 0x960704 0.19 0.0 shape.tail 0.54
-  let top = stuff 0xea6404 0.16 0.0 shape.tail 0.36
-  let (p,axis,n) = fin_frame centre
-  let right = axis.cross n
-  let pocket = (func (a: F32) -> (b: F32): Vec3 => p + axis * a + n * b)
-  if simple:
-    out := box self (pocket 0.0 0.024) (right*0.066) (axis*0.184) (n*0.050) body
-    out := mouldings.plate self (pocket 0.0 0.082) right axis 0.061 0.187 0.034 silver
-    out := mouldings.plate self (pocket 0.108 0.099) right axis 0.048 0.061 0.021 top
-    out := mouldings.plate self (pocket running_at face_at) right axis 0.050 0.037 0.005 tail
-    out := mouldings.plate self (pocket brake_at face_at) right axis 0.052 0.037 0.010 stop
-    return mouldings.plate out (pocket (-0.145) 0.090) right axis 0.050 0.028 0.009 prism
-  out := shape.oriented self p right axis 0.068 0.195 0.060 0.049 0.036 6 body
-  out := shape.oriented self (pocket 0.0 0.050) right axis 0.064 0.190 0.019 0.041 0.034 5 seal
-  out := shape.oriented self (pocket 0.0 0.064) right axis 0.061 0.187 0.017 0.039 0.030 6 silver
-  out := shape.oriented self (pocket 0.032 0.080) right axis 0.054 0.145 0.008 0.041 0.033 5 backing
-  out := shape.oriented self (pocket 0.114 0.090) right axis 0.045 0.055 0.015 0.034 0.11 6 top
-  out := shape.oriented self (pocket 0.063 0.090) right axis 0.049 0.017 0.015 0.004 0.0 4 top
-  out := shape.oriented self (pocket running_at (face_at-0.018)) right axis 0.050 0.037 0.018 0.004 0.021 4 tail
-  out := shape.oriented self (pocket brake_at (face_at-0.017)) right axis 0.052 0.037 0.017 0.016 0.0 4 stop
-  out := shape.oriented self (pocket (-0.145) 0.081) right axis 0.050 0.028 0.009 0.006 0.0 4 prism
-  let screw = pocket 0.145 0.105
-  out := rod self screw (screw + n * 0.004) 0.005 0.0 12 silver
-  let start = vec (way*0.659) 0.895 (-1.640)
-  let mid = start + vec 0.0 (-0.005) (-0.024)
-  let turn = mid + vec 0.0 (-0.009) (-0.011)
-  out := rod self start mid 0.008 0.008 12 silver
-  out := rod self mid turn 0.008 0.008 12 silver
-  return rod out turn (turn + vec 0.0 (-0.031) (-0.013)) 0.008 0.006 12 silver
 
 // The steel shelf below the lock also shades the two plate lamps.
 // Its lower return follows the width of the lid and sits on the

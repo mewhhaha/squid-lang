@@ -15,6 +15,7 @@ import * as golf from "./golf"
 import * as escort from "./escort"
 import * as bmw from "./bmw"
 import * as trabant from "./trabant"
+import * as upright from "./trabant_lamp"
 import * as crown from "./roof"
 import * as mk1 from "./escort_roof"
 import * as coach from "./coach"
@@ -449,7 +450,7 @@ func tail_out (car: Chassis): F32 => case car.id of
   2 => 0.5945
   3 => 0.565
   4 => 0.589
-  _ => car.width * 0.5 - 0.086
+  _ => 0.653
 
 func head_out (car: Chassis): F32 =>
   if car.id == fleet.trueno: return recess.centre
@@ -479,13 +480,13 @@ func rear_height (p: Profile) -> (id: U32): F32 =>
     2 => 0.160
     3 => 0.309
     4 => 0.214
-    _ => 0.179
+    _ => 0.212
   return p.tail - drop
 
 pub func lamps (car: Chassis) -> (stop: Bool): #[F32] =>
   let p = profile car.id
   let mount = vec (tail_out car) (rear_height p car.id) 0.0
-  let lens = if car.id == fleet.trabant then trabant.bulb mount stop else mount
+  let lens = if car.id == fleet.trabant then upright.bulb mount stop else mount
   return #[head_out car, head_up p car.id, lens.x, lens.y]
 
 // Position of the clear lens face relative to the body. Positive
@@ -572,7 +573,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
     out := trabant.boot self (end+0.066)
     for way in #[-1.0,1.0]:
       let at = vec (way * tail_out car) y end
-      out := trabant.fin self at false
+      out := upright.fin self at false
   else:
     out := trueno.rear self end false
   let radius = if car.id == fleet.trabant then trabant.pipe_radius else if car.id == fleet.trueno then 0.038 else 0.028
@@ -889,7 +890,7 @@ func outer_shell (car: Chassis): Shape =>
     out := trabant.slats self end
     for way in #[-1.0,1.0]:
       let at = vec (way*tail_out car) height (0.0-end)
-      out := trabant.fin self at true
+      out := upright.fin self at true
     out := trabant.ledge self (0.066-end) true
     out := mouldings.number self car.id (vec 0.0 0.383 (end+0.025)) 0.003 false
     return mouldings.number out car.id (vec 0.0 0.626 (0.074-end)) 0.003 false

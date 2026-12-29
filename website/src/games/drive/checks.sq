@@ -171,8 +171,8 @@ func check_fleet (): Unit ! { test.Test } =>
     let stop = body.lamps car true
     use test.eq "two pairs of lamps" 4u32 tail.length
     if tail.length == 4 and stop.length == 4:
-      use test.near "inward stop bulb offset" 0.0001 (if i == fleet.trabant then 0.00742 else 0.0) (tail[2] - stop[2])
-      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.07132 else 0.0) (tail[3] - stop[3])
+      use test.near "inward stop bulb offset" 0.0001 (if i == fleet.trabant then 0.001415 else 0.0) (tail[2] - stop[2])
+      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.078625 else 0.0) (tail[3] - stop[3])
     use test.eq "driven axle" (i == 2 or i == 4 or i == 5) car.front_drive
     use test.eq "gear count" (if i == 3 or i == 5 then 4u32 else 5u32) car.gears
     if i < kg.length:

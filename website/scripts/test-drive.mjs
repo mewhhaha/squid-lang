@@ -1561,6 +1561,39 @@ function checkEscortRoof(points, indices, distant) {
   return height;
 }
 
+// The indicator, running light and brake light use three UV origins
+// on one curved moulding. Both joins must match in position and slope.
+function checkSaloonLenses(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (const sign of [-1, 1]) {
+    const running = new Map(),
+      brake = new Map(),
+      indicator = new Map();
+    for (const index of indices) {
+      const i = index * 8;
+      if (points[i] * sign < 0.53 || points[i + 2] > -1.54) continue;
+      const tag = packed[i + 7] >>> 16;
+      if ((tag & 255) !== 11) continue;
+      const lamp = tag >>> 8;
+      const part = lamp === 255 ? running : lamp === 191 ? brake : lamp === 92 ? indicator : null;
+      if (part) part.set(points.subarray(i, i + 3).join(), i);
+    }
+    for (const other of [brake, indicator]) {
+      const depth = [];
+      for (const [site, i] of running) {
+        const j = other.get(site);
+        if (j === undefined) continue;
+        assert.equal(packed[i + 3], packed[j + 3], "601 lens tangent");
+        assert.equal(points[i + 4], points[j + 4], "601 prism alignment");
+        depth.push(points[i + 2]);
+      }
+      assert(depth.length >= (distant ? 5 : 23), "601 open lens seam");
+      const bow = Math.max(...depth) - Math.min(...depth);
+      assert(bow > 0.038 && bow < 0.045, "601 lens curvature");
+    }
+  }
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
   checkWings(points, indices, car);
   if (!distant) checkArches(points, indices, car);
@@ -1574,6 +1607,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   }
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
+    checkSaloonLenses(points, indices, distant);
     checkSaloonWings(points, indices);
     checkChannels(points, indices, distant);
     checkPillars(points, indices, true);
@@ -3287,7 +3321,7 @@ for (let batch = 0; batch < 64; batch++) {
             for (const pedal of [0, 0.12, 0.16, 1, 0]) {
               lamps[11] = pedal;
               placeLamps(mounts, 2, cups, lamps, body, lamps, new Float32Array(24));
-              const depth = pedal > 0.14 ? 1.682779 : 1.696472;
+              const depth = pedal > 0.14 ? 1.70176 : 1.716462;
               assert(Math.abs(depth - mounts[10]) < 1e-5 && mounts[10] === mounts[11]);
             }
           }
@@ -3310,7 +3344,7 @@ for (let batch = 0; batch < 64; batch++) {
             [1981, 1967],
             [2015, 2014],
             [1854, 1832],
-            [1786, 1704],
+            [1786, 1726],
           ];
           assert(
             Math.abs(1000 * front - surfaces[car][0]) < 1.1 &&
@@ -3323,7 +3357,7 @@ for (let batch = 0; batch < 64; batch++) {
             [89, 89, 134, 47],
             [90, 90, 56, 41],
             [142, 78, 62, 49],
-            [92, 92, 53, 44],
+            [92, 92, 45, 48],
           ];
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
@@ -4719,8 +4753,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(Math.abs(tailOut - 0.562) < 0.0001);
       assert(Math.abs(backup - 0.474) < 0.0001);
     }
-    if (id === 5) assert(Math.abs(tailOut - (braking > 0.14 ? 0.65766 : 0.665078)) < 0.0001);
-    const lampHeights = [0.74, 0.664, 0.785, 0.64, 0.634, braking > 0.14 ? 0.622016 : 0.693335];
+    if (id === 5) assert(Math.abs(tailOut - (braking > 0.14 ? 0.65436 : 0.655775)) < 0.0001);
+    const lampHeights = [0.74, 0.664, 0.785, 0.64, 0.634, braking > 0.14 ? 0.616663 : 0.695288];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
@@ -5191,17 +5225,17 @@ late(1024);
 late(4096 << 5);
 late(64);
 for (let i = 0; i < 40; i++) late();
-assert(Math.abs(late().tailHeight - 0.693335) < 0.0001);
+assert(Math.abs(late().tailHeight - 0.695288) < 0.0001);
 // The mechanical handbrake does not trip the pedal switch.
-assert(Math.abs(frame(16).tailHeight - 0.693335) < 0.0001);
+assert(Math.abs(frame(16).tailHeight - 0.695288) < 0.0001);
 // Cold tungsten takes several displayed frames to outshine the
 // running lamp. The lower bulb stays bright briefly after release.
-assert(Math.abs(frame(8).tailHeight - 0.693335) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.695288) < 0.0001);
 for (let i = 0; i < 5; i++) frame(8);
-assert(Math.abs(frame(8).tailHeight - 0.622016) < 0.0001);
-assert(Math.abs(frame(4).tailHeight - 0.622016) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.616663) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.616663) < 0.0001);
 for (let i = 0; i < 4; i++) frame(4);
-assert(Math.abs(frame(4).tailHeight - 0.693335) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.695288) < 0.0001);
 // Work through the column gate, then coast in fourth. The freewheel
 // lets the crank and the flow indicator drop back to idle together.
 let allLit = false;

@@ -1,0 +1,147 @@
+// The saloon's lamp sits on a sloping fin. A rolled chrome surround
+// carries one two-colour moulding above a separate red reflector.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, stuff } from "./shape"
+import * as mouldings from "./mouldings"
+
+const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const seal = stuff 0x0b0c0d 0.69 0.0 shape.plain 0.52
+const silver = stuff 0xd4d7d4 0.21 0.91 shape.plain 0.97
+const tail = stuff 0xd90e04 0.12 0.0 shape.tail 1.0
+const stop = stuff 0xb20b04 0.14 0.0 shape.tail 0.75
+const prism = stuff 0x960704 0.19 0.0 shape.tail 0.54
+const amber = stuff 0xea6404 0.16 0.0 shape.tail 0.36
+
+// Figure 60 of the 601 handbook puts the stop bulb below the tail
+// bulb. Use the same two centres for the lens mesh and its lighting.
+const running_at: F32 = 0.015
+const brake_at: F32 = -0.065
+const face_at: F32 = 0.073
+const foot_at: F32 = -0.119
+const tip_at: F32 = 0.188
+
+func frame (centre: Vec3): (Vec3,Vec3,Vec3) =>
+  let way = if centre.x > 0.0 then 1.0 else -1.0
+  let axis = (vec (way*0.018) 1.0 (-0.187)).normalized
+  let n = (vec (way*0.035) (-0.18763) (-1.0)).normalized
+  return (centre + vec 0.0 0.0 0.113, axis, n)
+
+pub func bulb (centre: Vec3) -> (braking: Bool): Vec3 =>
+  let (p,axis,n) = frame centre
+  return p + axis * (if braking then brake_at else running_at) + n * face_at
+
+// Domed top, tapering sides and two tight radii above the bumper.
+// Traverse the edge once, from the shoulder up and over the arch.
+func outline (i: U32) -> (steps: U32) -> (foot: U32): (F32,F32,F32,F32) =>
+  let half = 0.063
+  let taper = 0.020
+  let height = 0.205
+  if i <= steps:
+    let (s,c) = sin_cos (i.to_f32*3.14159265/steps.to_f32)
+    let y = height - 0.120*(1.0-s)
+    let w = half - taper*(y+height)
+    return (w*c,y,c,s*w/0.120+taper*c*c)
+  let k = i-steps-1
+  let side = if k < foot then -1.0 else 1.0
+  let a = 2.0 + U32.to_f32 (k/foot) + U32.to_f32 (k%foot)/U32.to_f32 (foot-1)
+  let (s,c) = sin_cos (a*1.57079633)
+  return ((half-0.007)*side+0.007*c, 0.007-height+0.007*s, c, s)
+
+func surround (out: own Shape) -> (p: Vec3) -> (axis: Vec3) -> (n: Vec3) -> (simple: Bool): Shape =>
+  let right = axis.cross n
+  let steps = if simple then 6u32 else 26u32
+  let foot = if simple then 2u32 else 6u32
+  let count = steps + 1 + 2*foot
+  let centre = out.count
+  out := corner self (p+n*0.035) n 0.5 0.5 silver
+  let first = out.count
+  for i in 0u32..count+1:
+    let (x,y,nx,ny) = outline (i%count) steps foot
+    let edge = (right*nx + axis*ny).normalized
+    let here = p + right*x + axis*y
+    let at = (func (inset: F32) -> (reach: F32): Vec3 => here+n*reach-edge*inset)
+    let start = p + right*(x*0.52) + axis*(y*0.84) - n*0.081
+    let j = out.count
+    out := corner self start (edge-n*0.39) x y paint
+    if simple:
+      out := corner self here edge x y paint
+      out := corner self here edge x y silver
+      out := corner self (at 0.003 0.035) (edge+n) x y silver
+    else:
+      out := corner self (at 0.002 (-0.002)) (edge-n*0.16) x y paint
+      out := corner self (at 0.002 (-0.002)) (edge-n*0.39) x y seal
+      out := corner self (at (-0.001) 0.0005) edge x y seal
+      out := corner self (at (-0.001) 0.0045) edge x y seal
+      out := corner self (at 0.0 0.006) (edge+n*0.49) x y seal
+      out := corner self (at 0.0 0.006) edge x y silver
+      out := corner self (at 0.0004 0.028) (edge+n*0.08) x y silver
+      out := corner self (at 0.0012 0.032) (edge+n*0.45) x y silver
+      out := corner self (at 0.003 0.0343) (edge*0.56+n) x y silver
+      out := corner self (at 0.005 0.035) (edge*0.07+n) x y silver
+    if i > 0:
+      let last = out.count-1
+      out := shape.triangle self centre (j-1) last
+  return shape.bands out first (count+1) (if simple then #[2,2] else #[2,4,5]) true
+
+// Width and depth of the moulded cap. At the top the front radius
+// falls away faster than the side radius. Roll the lower edge back
+// towards the reflector. The base of each arc enters the chrome lip.
+func section (y: F32): (F32,F32) =>
+  let top = max 0.0 ((y-0.029) / 0.160)
+  let bottom = max 0.0 ((-0.095-y) / 0.025)
+  let span = 0.045*sqrt (1.0-top*top) - 0.024*(1.0-sqrt (1.0-bottom*bottom))
+  let a = max 0.0 ((y-0.135) / 0.054)
+  let b = max 0.0 ((-0.101-y) / 0.019)
+  return (span,(face_at-0.032)*sqrt (1.0-a*a)*sqrt (1.0-b*b))
+
+// Separate UV origins for the two filaments, but the same tangents
+// at the two joins. Keep the centre sample in both levels of detail.
+func cover (out: own Shape) -> (p: Vec3) -> (axis: Vec3) -> (n: Vec3) -> (steps: U32) -> (rows: #[F32]) -> (focus: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let right = axis.cross n
+  if rows.length < 2: return out
+  let last = rows.length-1
+  for i in 0u32..rows.length:
+    let h = rows[i]
+    let (a,b) = section h
+    let (x0,y0) = section (h-0.0001)
+    let (x1,y1) = section (h+0.0001)
+    let v = 0.5 + 0.5*(h-focus)/(if h < focus then focus-rows[0] else rows[last]-focus)
+    for j in 0u32..steps+1:
+      let t = j.to_f32/steps.to_f32-0.5
+      let (s,c) = sin_cos (t*3.14159265)
+      let across = right*(a*c) - n*(b*s)
+      let rise = axis + right*((x1-x0)*5000.0*s) + n*((y1-y0)*5000.0*c)
+      let q = p + axis*h + right*(a*s) + n*(0.032+b*c)
+      out := corner self q (across.cross rise) (0.5+t) v made
+    if h == foot_at or h == tip_at:
+      let start = first + i*(steps+1)
+      for j in 1u32..steps-1:
+        out := if h < 0.0 then shape.triangle self start (start+j+1) (start+j)
+          else shape.triangle self start (start+j) (start+j+1)
+  return shape.weave out first rows.length (steps+1) false
+
+pub func fin (out: own Shape) -> (centre: Vec3) -> (simple: Bool): Shape =>
+  let (p,axis,n) = frame centre
+  let right = axis.cross n
+  let at = (func (h: F32) -> (d: F32): Vec3 => p+axis*h+n*d)
+  out := surround self p axis n simple
+  let foot = at (-0.163) 0.037
+  if simple:
+    out := cover self p axis n 4 #[foot_at,brake_at,-0.025] brake_at stop
+    out := cover self p axis n 4 #[-0.025,running_at,0.065] running_at tail
+    out := cover self p axis n 4 #[0.065,0.126,0.168,tip_at] 0.126 amber
+    return mouldings.plate out foot right axis 0.046 0.028 0.006 prism
+  out := cover self p axis n 22 #[foot_at,-0.118,-0.115,-0.110,-0.103,-0.096,brake_at,-0.025] brake_at stop
+  out := cover self p axis n 22 #[-0.025,running_at,0.029,0.048,0.065] running_at tail
+  out := cover self p axis n 22 #[0.065,0.089,0.113,0.135,0.150,0.163,0.173,0.180,0.185,0.187,tip_at] 0.126 amber
+  out := shape.oriented self (foot-n*0.002) right axis 0.049 0.030 0.002 0.006 0.0 5 seal
+  out := shape.oriented self foot right axis 0.046 0.028 0.003 0.004 0.0 5 prism
+  let (_,depth) = section 0.170
+  let bolt = at 0.170 (0.032+depth)
+  let slope = (n+axis*0.63).normalized
+  out := shape.rod self (bolt-slope*0.003) (bolt+slope*0.0006) 0.007 0.006 14 seal
+  out := shape.rod self (bolt+slope*0.0006) (bolt+slope*0.002) 0.0058 0.005 14 silver
+  return shape.rod out (bolt+slope*0.002) (bolt+slope*0.003) 0.005 0.0 14 silver

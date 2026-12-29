@@ -449,9 +449,11 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
       // between the channel and the rolled backlight surround.
       let cloth = stuff 0x897d6a 0.89 0.0 shape.cloth 0.85
       let inside = n*(-1.0)
-      let rear = a - x*0.013 + z*0.002
+      // Ease the lining under the tighter radius at the top corner.
+      let crown = smoothstep 1.235 1.306 a.y
+      let rear = a - x*0.013 + z*(0.002*(1.0-crown))
       out := corner self fold inside k 0.0 cloth
-      out := corner self ((fold+rear)*0.5 + x*0.004) inside k 0.51 cloth
+      out := corner self ((fold+rear)*0.5 + x*(0.004-0.007*crown)) inside k 0.51 cloth
       out := corner self rear (inside+z*1.1 + vec 0.0 0.69 0.0) k 0.89 cloth
       out := corner self a z k 1.0 cloth
   if simple: return shape.weave out first 7 4 (way*sign < 0.0)

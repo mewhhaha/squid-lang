@@ -515,9 +515,10 @@ the Japanese gross output of the 4A-GEU.
   The cover shows the tapered grille and rectangular indicators.
   [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
   shows the three rear bulbs. Braking lights the lowest bulb and moves
-  the red glare and reflection down with it. [trabant.sq](trabant.sq)
-  models the raised wings, domed bonnet badge, bright seams, boot catch
-  and sloping rear units. The ivory saloon uses the supplied front three-quarter photograph, the
+  the red glare and reflection down with it.
+  [trabant.sq](trabant.sq) models the raised wings, domed bonnet badge,
+  bright seams and boot catch. The ivory saloon uses the supplied
+  front three-quarter photograph, the
   [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
   and [the rear three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
   The East German registration is fictional.
@@ -791,6 +792,23 @@ the bright trim before it turns down behind the lock. The rounded rear
 edge and the slope of the arch at the hinge are estimates from those
 views and the cream saloon in profile. The two sides of the pressing
 share a tangent at the return above the lock.
+
+The [complete rear lamp](https://www.trabantwelt.de/Ruecklicht-mit-Lichtscheibe-Original-IFA-Trabant-601/24933)
+has one [red and amber moulding](https://www.trabantwelt.de/Ruecklichtkappe-rot-orange-1-Stueck-IFA-Trabant-601/10068)
+over a [three-bulb carrier](https://www.trabantwelt.de/Gluehlampensockel-Ruecklicht-Trabant-601/20663).
+The [housing and reflector pocket](https://www.trabantwelt.de/Ruecklicht-Gehaeuse-Trabant-601/20329)
+sit against a [raised edge gasket](https://www.trabantwelt.de/Kederplatte-Ruecklicht-grau-TW1-Trabant-601-1.1/25647).
+The surround follows the sloping fin. The chrome strip along the wing
+meets the upper lip of the lamp. One screw passes through the amber lens. The small red panel below the
+brake light is a passive reflector.
+
+[trabant_lamp.sq](trabant_lamp.sq) uses both lamps in the straight rear
+photograph, the views from the side and rear quarter, and the two
+front quarter views above. The angle of about 11 degrees from vertical,
+the 126 mm width at the base, the 38 mm projection of the lens above
+the chrome and the 80 mm spacing of the lower bulbs are estimates.
+The indicator and the two red sections share their boundaries and
+surface normals on both the player's car and the distant cars.
 
 The saloon received a wider B pillar in 1984. The
 [later quarter glass](https://www.trabantwelt.de/Seitenscheibe-hinten-fuer-breite-B-Saeule-TW1-Trabant-601-1.1-Limousine/22043)
@@ -1825,13 +1843,19 @@ The round units take cues from the stepped H4 pattern in figure 56
 of the 601 handbook, including the raised lettering on the Trabant.
 The internal dimensions and optics are estimates.
 
-The rear lenses have an acrylic cover with crossed rows of prisms
+Most rear lenses have an acrylic cover with crossed rows of prisms
 on the inside. Rain refracts the light before it reaches the cover.
 The same solver traces the silvered cups behind the lens, including
 the two cups in each long red panel on the Toyota, BMW and Golf.
 A short filament and its reflection move against the grid as the
 view changes. The stop filament sits a little higher inside the bulb.
-The 601 has separate running and brake bulbs instead.
+The 601 has separate running and brake bulbs. Its curved lens has
+vertical flutes that narrow towards the screw at the top. The model
+uses an estimated 30 flutes around the half cylinder. The same angle
+around the cap identifies each flute across all three bulb positions.
+The distant appearance uses an average of the resolved flutes at
+96 viewing directions. At long range the filament image spreads over
+the area of the pixel, preserving its energy.
 
 The distant view uses the average light from a patch of prisms at the
 current viewing angle. The rim still absorbs some light, even when
