@@ -33,12 +33,10 @@ pub func limits (id: U32): (F32,F32) =>
   if id == fleet.bmw: return (-0.725,0.777)
   if id == fleet.escort: return (-0.8485,0.7035)
   if id == fleet.golf: return (-0.876,0.672)
-  let park = if id == fleet.peugeot then -1.430 else -1.462
-  let end = 0.258
-  return ((end+park)*0.5,(end-park)*0.5)
+  return (-0.855,0.665)
 
-// Choose rally blades in 25 mm steps. Leave room next to the roof
-// at the top of the stroke and the far A pillar when returning to park.
+// Stations are millimetres along each strip from its spindle.
+// The offset measures the crank across the arm at the contact edge.
 pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   if glass.id == fleet.trueno:
     // The JDM pair parks towards the left of the cabin. The driver's
@@ -76,18 +74,13 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
       heel: if right then 172.0 else 183.0, tip: if right then 572.0 else 558.0,
       offset: 74.0, angle: if right then 0.0 else 0.162,
     }
-  let x = if right then 385.0 else -50.0
-  let y = if right then 38.0 else 22.0
-  let pair = max 325.0 (25.0 * floor (glass.span * 0.55 / 25.0 + 0.5))
-  let length = pair - (if right then 0.0 else 25.0)
-  // A short, upright pane has room for a longer driver's arm.
-  // Leave 58 mm below the header for the return arc and its lip.
-  let height = glass.span * (if right then 0.856 else 0.822)
-  let reach = if right then max height (min 513.0 (glass.span - 58.0)) else height
-  let high = reach - y
-  let limit = glass.base - 47.0 + x
-  let tip = 5.0 * floor (min high limit / 5.0)
-  return $wiper.Blade { angle: 0.0, heel: tip - length, tip, x, y, offset: 0.0 }
+  // The GTI has two 450 mm blades. The park angles differ by 3.4
+  // degrees. Keep the low passenger heel clear of the bowed seal.
+  let tip = if right then 591.0 else 608.0
+  return $wiper.Blade {
+    x: if right then 519.0 else -29.0, y: if right then 10.0 else -4.0,
+    heel: tip - 450.0, tip, offset: 45.0, angle: if right then 0.0 else 0.060,
+  }
 
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)

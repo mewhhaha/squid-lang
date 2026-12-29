@@ -58,6 +58,9 @@ pub func run (p: own Pump) -> (pull: Bool) -> (motor: F32) -> (dt: F32) -> (spee
 // The centre of the outlet is 9 mm above the local surface, just
 // behind the top of the rubber boot. Left/right are in driver space.
 func stem (car: Chassis) -> (driver: Bool): (Vec3,Vec3) =>
+  // The GTI pair is close to the short slotted scuttle grille.
+  if car.id == fleet.peugeot:
+    return coach.bonnet car 0.796 (if driver then 0.148 else -0.148)
   let x = fleet.seat car.id * (if driver then -0.247 else 0.263)
   let z = (coach.profile car.id).sill_z + 0.238
   return coach.bonnet car z x

@@ -785,7 +785,7 @@ const linkages = [
   { pins: [-84, 32, 437, 35], elbow: 60, angle: 0 },
   { pins: [-52, 0, 548, 28], elbow: 56, angle: 0.056 },
   { pins: [-49, 8, 531, 42], elbow: 74, angle: 0.162 },
-  { pins: [-50, 22, 385, 38], elbow: 0, angle: 0 },
+  { pins: [-29, -4, 519, 10], elbow: 45, angle: 0.06 },
   { pins: [-154, 40, 288, 40], elbow: 42, angle: 0 },
 ];
 const fromSpindle = new Map(linkages.map(({ pins }, id) => [pins[0], id]));
@@ -882,7 +882,17 @@ const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) =>
   heights[car] -
-  (car === 5 ? 0.093 : car === 3 ? 0.059 : car === 1 ? 0.055 : car === 2 ? 0.058 : 0.042);
+  (car === 5
+    ? 0.093
+    : car === 3
+      ? 0.059
+      : car === 1
+        ? 0.055
+        : car === 2
+          ? 0.058
+          : car === 4
+            ? 0.06
+            : 0.042);
 
 const frontHubs = [0.6775, 0.7035, 0.7135, 0.655, 0.6965, 0.603];
 const rearHubs = [0.6725, 0.7075, 0.711, 0.656, 0.664, 0.6275];
@@ -1034,10 +1044,11 @@ function checkCornerSeals(points, indices, car) {
   }
 }
 
-// The return on each 601 pillar and the outer rim of each screen
+// Pillar return and screen surround on the 205 and the 601
 // share vertices along their full height. A few mm of separation can
 // expose the inner weatherstrip under the gutter.
-function checkPillars(points, indices, front) {
+function checkPillars(points, indices, car, front, distant) {
+  const hatch = car === 4;
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const metal = new Set();
   const seam = [];
@@ -1046,6 +1057,11 @@ function checkPillars(points, indices, front) {
   // The straight seam from sill to eave must share the same edges.
   // A vertex partway along an unsplit triangle can leak light.
   const onJamb = (i) => {
+    if (hatch) {
+      const t = (points[i + 1] - (front ? 0.847 : 0.848)) / (front ? 0.433 : 0.429);
+      const z = front ? 0.647 - 0.515 * t : -1.102 + 0.048 * t;
+      return Math.abs(z - points[i + 2]) < 0.0001;
+    }
     const below = 1.347 - points[i + 1];
     const z = front ? 0.458 + (0.323 / 0.442) * below : -0.754 - (0.255 / 0.441) * below;
     return Math.abs(z - points[i + 2]) < 0.0001;
@@ -1053,9 +1069,9 @@ function checkPillars(points, indices, front) {
   for (let i = 0; i < indices.length; i += 3) {
     const j = indices[i] * 8;
     if (
-      ((packed[j + 7] >>> 16) & 255) !== 3 ||
-      (front ? points[j + 2] < 0.42 : points[j + 2] > -0.7) ||
-      points[j + 1] < 0.84
+      (((packed[j + 7] >>> 16) & 255) !== 3 && !(hatch && packed[j + 6] === 0xff1e1b18)) ||
+      (front ? points[j + 2] < (hatch ? 0.1 : 0.42) : points[j + 2] > -0.7) ||
+      points[j + 1] < (hatch ? 0.78 : 0.84)
     )
       continue;
     for (let k = 0; k < 3; k++) {
@@ -1077,7 +1093,15 @@ function checkPillars(points, indices, front) {
       seam.push(last + "/" + start);
     }
   }
-  for (const join of seam) assert(metal.has(join), "open 601 pillar " + join);
+  for (const join of seam) assert(metal.has(join), "open pillar " + car + " " + join);
+  if (hatch) {
+    for (const rise of jamb)
+      assert(Math.abs(rise - (front ? 0.433 : 0.429)) < 0.0001, "205 jamb height " + rise);
+    for (const rise of extent) assert(rise > 0.44 && rise < 0.49, "205 pillar height " + rise);
+    // Two directed edges per jamb plus one at the screen, on both sides.
+    assert.equal(seam.length, (distant ? 6 : 16) * 6);
+    return;
+  }
   for (const rise of jamb) assert(rise > 0.44 && rise < 0.443, "601 jamb height " + rise);
   for (const reach of extent) assert(reach > 0.46 && reach < 0.49, "601 pillar height " + reach);
 }
@@ -1492,7 +1516,7 @@ function checkWings(points, indices, car) {
 // and the pressed door openings. Check the actual directed edges,
 // including the coarser mesh in the door mirrors. Two close points
 // can look joined and still leak light when the camera moves.
-function checkEscortRoof(points, indices, distant) {
+function checkRoofPressing(points, indices, car, distant) {
   const { traits, position, checkFacing } = meshNormals(points);
   const surface = new Map(),
     boundary = new Set(),
@@ -1500,7 +1524,7 @@ function checkEscortRoof(points, indices, distant) {
   const rails = [new Map(), new Map()];
   for (let i = 0; i < points.length; i += 8) {
     if (points[i + 1] < 0.92) continue;
-    if (traits[i + 6] === 0xffbfc5c3 && Math.abs(points[i + 5] - 0.0068) < 1e-6) {
+    if (car === 3 && traits[i + 6] === 0xffbfc5c3 && Math.abs(points[i + 5] - 0.0068) < 1e-6) {
       // The top of the rolled bright bead, from rear to front.
       const rail = rails[Number(points[i] > 0)];
       rail.set(points[i + 4], points[i + 1]);
@@ -1512,23 +1536,24 @@ function checkEscortRoof(points, indices, distant) {
     )
       surface.set(i, position(i));
   }
-  for (const rail of rails) {
-    const line = Array.from(rail).toSorted(([a], [b]) => a - b);
-    assert(line.length >= (distant ? 20 : 50));
-    const [rear, height] = line[0],
-      [front, foot] = line.at(-1);
-    assert(Math.abs(rear + 0.923) < 0.001 && Math.abs(front - 0.715) < 0.001);
-    assert(Math.abs(height - 1.266) < 0.002 && Math.abs(foot - 0.943) < 0.002);
-    const crest = Math.max(...rail.values());
-    assert(crest > 1.331 && crest < 1.334);
-    for (let i = 1; i < line.length; i++) {
-      const [z, y] = line[i],
-        [before, h] = line[i - 1];
-      assert(z - before < (distant ? 0.162 : 0.061));
-      if (z < -0.23) assert(y > h);
-      if (z > 0.21) assert(y < h);
+  if (car === 3)
+    for (const rail of rails) {
+      const line = Array.from(rail).toSorted(([a], [b]) => a - b);
+      assert(line.length >= (distant ? 20 : 50));
+      const [rear, height] = line[0],
+        [front, foot] = line.at(-1);
+      assert(Math.abs(rear + 0.923) < 0.001 && Math.abs(front - 0.715) < 0.001);
+      assert(Math.abs(height - 1.266) < 0.002 && Math.abs(foot - 0.943) < 0.002);
+      const crest = Math.max(...rail.values());
+      assert(crest > 1.331 && crest < 1.334);
+      for (let i = 1; i < line.length; i++) {
+        const [z, y] = line[i],
+          [before, h] = line[i - 1];
+        assert(z - before < (distant ? 0.162 : 0.061));
+        if (z < -0.23) assert(y > h);
+        if (z > 0.21) assert(y < h);
+      }
     }
-  }
   const height = new Map();
   for (const i of surface.keys()) height.set(points[i] + "/" + points[i + 2], points[i + 1]);
   for (let k = 0; k < indices.length; k += 3) {
@@ -1555,7 +1580,7 @@ function checkEscortRoof(points, indices, distant) {
     }
   }
   assert(boundary.size >= (distant ? 40 : 135));
-  for (const edge of boundary) assert(surrounds.has(edge), "open Escort roof edge " + edge);
+  for (const edge of boundary) assert(surrounds.has(edge), "open roof edge " + car + " " + edge);
   // The headliner slopes down under both rear shoulders. Measure
   // its clearance to the corresponding metal at each station.
   return height;
@@ -1599,8 +1624,11 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
-  const crown = car === 3 ? checkEscortRoof(points, indices, distant) : null;
-  if (car !== 5) checkCornerSeals(points, indices, car);
+  const crown = car === 3 || car === 4 ? checkRoofPressing(points, indices, car, distant) : null;
+  if (car === 4 || car === 5) {
+    checkPillars(points, indices, car, true, distant);
+    checkPillars(points, indices, car, false, distant);
+  } else checkCornerSeals(points, indices, car);
   if (car === 2) {
     checkGolfGrille(points, indices, distant);
     checkGolfLamps(points, indices);
@@ -1610,8 +1638,6 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkSaloonLenses(points, indices, distant);
     checkSaloonWings(points, indices);
     checkChannels(points, indices, distant);
-    checkPillars(points, indices, true);
-    checkPillars(points, indices, false);
     if (!distant) {
       checkOutlets(points, indices);
       checkQuarterLights(points, indices);
@@ -1620,6 +1646,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   }
   const length = lengths[car];
   const hem = glassTop(car);
+  let mast = 0;
   let high = 0,
     lining = 0;
   const edges = new Map();
@@ -1662,7 +1689,16 @@ function checkPanelRims(points, indices, car, distant = false) {
     const a = indices[k] * 8,
       b = indices[k + 1] * 8,
       c = indices[k + 2] * 8;
-    high = Math.max(high, points[a + 1], points[b + 1], points[c + 1]);
+    const top = Math.max(points[a + 1], points[b + 1], points[c + 1]);
+    // The hinged aerial sits above the body height on the 205.
+    if (car === 4 && traits[a + 6] === 0xff1e1b17) {
+      mast = Math.max(mast, top);
+      for (const i of [a, b, c]) {
+        assert(Math.abs(points[i]) < 0.02);
+        if (points[i + 2] < 0)
+          assert(Math.abs(points[i + 1] - (1.389 - points[i + 2] * 0.173)) < 0.005);
+      }
+    } else high = Math.max(high, top);
     const low = Math.min(points[a + 1], points[b + 1], points[c + 1]);
     // The paint on the window frame lacks the body shell's 0xff mask.
     // Include the lower edge of the seal and the turn in the C pillar.
@@ -1676,8 +1712,8 @@ function checkPanelRims(points, indices, car, distant = false) {
           const metal = crown.get(points[row + 4] + "/" + points[row + 5]);
           const depth = metal - points[row + 1];
           assert(
-            points[row + 1] > 1.265 && depth > 0.018 && depth < 0.024,
-            "loose Escort headlining",
+            points[row + 1] > (car === 4 ? 1.255 : 1.265) && depth > 0.018 && depth < 0.024,
+            "loose headlining on car " + car,
           );
         } else assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
       }
@@ -1701,6 +1737,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     }
   }
   assert(Math.abs(high - heights[car]) < 0.0001);
+  if (car === 4) assert(mast > 1.49 && mast < 1.508, "205 aerial " + mast);
   assert(lining * 0.5 > 0.72, "lining area " + car);
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
@@ -1788,7 +1825,7 @@ function checkHeader({ lip, lining, overhang }, glass, car) {
                 ? 0.018
                 : car === 0
                   ? 0.007
-                  : 0) *
+                  : 0.019) *
         (1 - (x / glass[i + 8]) ** 2);
       const along = ((h - top) * y + toEdge * z) / length + arch;
       const normal = ((h - top) * Math.abs(z) - toEdge * Math.sign(z) * y) / length;
@@ -1839,7 +1876,12 @@ const pointTag = (p, j) => [p[j], p[j + 1], p[j + 2]].join(",");
 function frameEdges(points, indices) {
   const edges = new Set();
   const deck = [];
+  const dash = [];
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (let i = 0; i < points.length; i += 8) {
+    if (traits[i + 6] === 0xff2c2727 && points[i + 5] === points[i + 1] && points[i + 2] > 0.315)
+      dash.push([points[i], points[i + 1], points[i + 2]]);
+  }
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k];
     if (
@@ -1871,7 +1913,7 @@ function frameEdges(points, indices) {
       edges.add(pointTag(points, first) + "/" + pointTag(points, last));
     }
   }
-  return { edges, deck };
+  return { edges, deck, dash };
 }
 
 // Slice the front and rear pressings along the base of each pane.
@@ -2148,11 +2190,51 @@ function checkCage(car, tubes, glass) {
   }
 }
 
+// The demister and the brow over the instrument cluster come
+// close to the glass on the 205. Project the actual dashboard
+// vertices along the screen normal. Test only the clear opening,
+// since the corners of the fascia sit under the steel scuttle.
+function checkFascia(car, dash, glass, indices) {
+  const packed = new Uint32Array(glass.buffer, glass.byteOffset, glass.length);
+  const y = glass[9] - glass[1],
+    z = glass[10] - glass[2];
+  const scale = 1 / Math.hypot(y, z);
+  const project = ([x, h, p]) => [x, (h * y + p * z) * scale, (p * y - h * z) * scale];
+  const samples = dash.map(project);
+  const point = (i) => project(glass.subarray(i, i + 3));
+  let hits = 0,
+    gap = Infinity;
+  for (let k = 0; k < indices.length; k += 3) {
+    const i = indices[k] * 8;
+    if (packed[i + 7] >>> 24 !== 255) continue;
+    const [x, h, d] = point(i),
+      [x1, h1, d1] = point(indices[k + 1] * 8),
+      [x2, h2, d2] = point(indices[k + 2] * 8);
+    const left = Math.min(x, x1, x2),
+      right = Math.max(x, x1, x2);
+    const ax = x1 - x,
+      ay = h1 - h,
+      bx = x2 - x,
+      by = h2 - h;
+    const det = ax * by - ay * bx;
+    for (const [px, ph, pd] of samples) {
+      if (px < left || px > right) continue;
+      const a = ((px - x) * by - (ph - h) * bx) / det;
+      const b = (ax * (ph - h) - ay * (px - x)) / det;
+      if (a < 0 || b < 0 || a + b > 1) continue;
+      hits++;
+      gap = Math.min(gap, d + a * (d1 - d) + b * (d2 - d) - pd);
+    }
+  }
+  assert(hits > 180 && gap > 0.002, "dashboard clearance on car " + car + " is " + gap);
+}
+
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   const height = Math.hypot(points[9] - points[1], points[10] - points[2]);
   windscreenSize.set(car, [1000 * points[0], 1000 * points[8], 1000 * height]);
-  const { edges: rimEdges, deck, seals, roof, tubes } = windowFrames.get(car);
+  const { edges: rimEdges, deck, seals, roof, tubes, dash } = windowFrames.get(car);
+  checkFascia(car, dash, points, indices);
   checkCage(car, tubes, points);
   checkHeader(roof, points, car);
   const halfWidth = Math.abs(points[8]);
@@ -4571,8 +4653,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.548, -1.552, -1.43, -1.33][id]) < 0.00001);
-    assert(Math.abs(centre + swing - [0.084, 0.052, -0.204, -0.145, 0.258, 0.378][id]) < 0.00001);
+    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.548, -1.552, -1.52, -1.33][id]) < 0.00001);
+    assert(Math.abs(centre + swing - [0.084, 0.052, -0.204, -0.145, -0.19, 0.378][id]) < 0.00001);
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     const waist = [0.882, 0.893, 0.912, 0.948, 0.847, 0.905][id];
@@ -4603,7 +4685,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       if (id === 5) assert(Math.abs(length - 300) < 0.001);
-      if (id === 2) assert(Math.abs(length - 450) < 0.001);
+      if (id === 2 || id === 4) assert(Math.abs(length - 450) < 0.001);
       if (id === 0) assert(Math.abs(length - (arm ? 450 : 425)) < 0.001);
       if (id === 3) assert(Math.abs(length - (arm ? 400 : 375)) < 0.001);
       const top =

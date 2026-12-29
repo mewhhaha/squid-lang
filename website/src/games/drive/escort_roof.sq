@@ -3,11 +3,8 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as shape from "./shape"
-import { escort_header } from "./glazing"
-import { escort_rim } from "./sideglass"
-import { Shape, corner, stuff, triangle, weave } from "./shape"
+import { Shape, corner, stuff, weave } from "./shape"
 
-const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 
@@ -15,7 +12,7 @@ const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 // the A pillar and finishes on the scuttle. Each station gives
 // x, y and z in millimetres and the tangent per millimetre of z.
 // The abscissae are closer together around the bend over the vent.
-func channels (out: own Shape) -> (simple: Bool): Shape =>
+pub func channels (out: own Shape) -> (simple: Bool): Shape =>
   let stations = #[
     (vec 613.0 1259.0 (-923.0), vec 0.001 0.134 1.0),
     (vec 614.0 1309.0 (-580.0), vec 0.002 0.090 1.0),
@@ -79,7 +76,7 @@ func channels (out: own Shape) -> (simple: Bool): Shape =>
 // Fit each longitudinal section to its two ends. Most of the
 // curvature is in a short turn at the glass. At the outer edges
 // spread the drop back over the shoulders, especially at the rear.
-func crown (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
+pub func crown (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
   let end = if u < 0.0 then back else front
   let v = abs u
   let mid = 0.5*(back.x+front.x)
@@ -93,77 +90,3 @@ func crown (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
   let arc = if u<0.0 then v*v else 0.36*v*v + 0.64*v*v*v*v*v*v
   let blend = lerp (lerp (roll*roll*roll) (v*v) 0.38) arc w
   return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.205) end.z v)
-
-// The seam along the side has fewer stations than the crown.
-// Fan the extra points into the nearest jamb. Both ends are
-// already common points on the tops of the A and C pillars.
-func return_edge (out: own Shape) -> (top: #[Vec3]) -> (way: F32) -> (simple: Bool): Shape =>
-  let high = out.count
-  let last = top.length-1
-  let n = vec way 0.27 0.0
-  for p in top:
-    out := corner self p n p.z 0.0 paint
-  let low = out.count
-  let jamb: #[Vec3] = #[]
-  for j in 0u32..5u32:
-    if simple and (j==0 or j==4): continue
-    let p = escort_rim way (j>=2) (if j<=2 then 5+j else 9-j)
-    jamb := self.push p
-    out := corner self p n p.z 1.0 paint
-  let i = 0u32
-  let j = 0u32
-  while i+1<top.length:
-    let advance = j+1 < jamb.length and (i+1 == last or top[i+1].z > jamb[j+1].z)
-    let a = high+i
-    let b = low+j
-    let c = if advance then b+1 else a+1
-    out := if way>0.0 then triangle self a c b else triangle self a b c
-    if advance: j := self+1
-    else: i := self+1
-  return out
-
-pub func panel (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (sill: Vec3) -> (lintel: Vec3) -> (simple: Bool): Shape =>
-  out := channels self simple
-  let front = escort_header low high true simple
-  let back = escort_header sill lintel false simple
-  let width = front.length
-  if back.length != width or width < 3: return out
-  let steps = if simple then 8u32 else 32u32
-  let nodes: #[Vec3] = #[]
-  for i in 0u32..steps+1:
-    let u = sin ((i.to_f32 / steps.to_f32 - 0.5)*3.14159265)
-    for j in 0u32..width:
-      // Copy the actual end knots, including their exact float bits.
-      let p = if i == 0 then back[j] else if i == steps then front[j] else crown back[j] front[j] u
-      nodes := self.push p
-  for inner in #[false,true]:
-    if simple and inner: break
-    let start = out.count
-    let cloth = stuff 0x5d6066 0.89 0.0 shape.cloth 0.91
-    for i in 0u32..steps+1:
-      for j in 0u32..width:
-        let k = i*width+j
-        let ahead = k+(if i == steps then 0 else width)
-        let behind = k-(if i == 0 then 0 else width)
-        let left = k+(if j+1 == width then 0 else 1)
-        let right = k-(if j == 0 then 0 else 1)
-        if k >= nodes.length or ahead >= nodes.length or behind >= nodes.length or left >= nodes.length or right >= nodes.length: return out
-        let up = nodes[ahead] - nodes[behind]
-        let side = nodes[left] - nodes[right]
-        let normal = up.cross side
-        let p = nodes[k]
-        if inner:
-          let bow = cos (p.z*10.0)
-          let q = vec (p.x*0.983) (p.y-0.019-0.004*bow*bow) (0.983*p.z-0.004)
-          out := corner self q (normal*(-1.0)) p.x p.z cloth
-        else:
-          out := corner self p normal p.x p.z paint
-    out := weave self start (steps+1) width (not inner)
-  for way in #[-1.0,1.0]:
-    let edge: #[Vec3] = #[]
-    let end = if way < 0.0 then 0u32 else width-1
-    for i in 0u32..steps+1:
-      let j = i*width + end
-      if j < nodes.length: edge := self.push nodes[j]
-    out := return_edge self edge way simple
-  return out

@@ -2,6 +2,7 @@
 // slats. A second pair of rectangular lamps sits in the lower apron.
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
+import * as coach from "./coach"
 import * as mouldings from "./mouldings"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
@@ -114,6 +115,93 @@ pub func jet (out: own Shape) -> (base: Vec3) -> (top: Vec3): Shape =>
   out := rod self head (head+normal*0.001) 0.006 0.0 12 trim
   let nozzle = head+up*0.006-normal*0.002
   return rod out nozzle (nozzle+up*0.002) 0.0018 0.0 8 black
+
+// The slotted intake curves across the foot of the screen. The
+// painted rear edge of the bonnet follows its leading lip. Keep
+// solid mounting pads beneath the two wiper shafts.
+pub func intake (out: own Shape) -> (car: fleet.Chassis): Shape =>
+  let first = out.count
+  let edge = (func (a: F32): F32 => 0.767 - 0.098*a*a)
+  for i in 0u32..49u32:
+    let a = (i.to_f32 - 24.0)*0.024
+    let taper = smoothstep 0.52 0.576 (abs a)
+    let extent = edge a - 0.022*taper
+    let turn = vec a (0.876-0.090*a*a-0.005*taper) (0.679-0.041*a*a)
+    out := corner self turn (y+z*0.83) a 0.0 seal
+    for (f,lift,tilt) in #[(0.0,0.006,0.41),(0.40,0.005,0.0),(0.94,0.005,0.0),(0.977,0.004,0.4),(1.0,-0.002,1.0)]:
+      let (at,n) = coach.bonnet car (lerp 0.689 extent f) a
+      out := corner self (at+y*(lift-0.007*taper*taper)) (n+z*tilt) a f seal
+  out := shape.weave self first 49 6 false
+  let resin = stuff 0x303235 0.49 0.0 shape.plain 0.87
+  for i in 0u32..85u32:
+    let a = (i.to_f32-42.0)*0.012
+    let head = edge a
+    let (b,n) = coach.bonnet car (head-0.032) (a-0.0025)
+    let (f,m) = coach.bonnet car (head-0.006) (a+0.0025)
+    let along = (f-b)*0.5
+    let up = (n+m).normalized
+    let right = (up.cross along).normalized
+    out := shape.box self ((b+f)*0.5+y*0.005) (right*0.002) (up*0.002) along resin
+  return out
+
+// The shadow line over the door sweeps up the painted A pillar.
+// Past the latch post the folded edge tapers above the fixed pane.
+// Stations (mm) pick out the changing slope of the pressed corner.
+pub func gutter (out: own Shape) -> (way: F32): Shape =>
+  let path = #[
+    vec 701.2 954.0 546.0, vec 694.6 978.0 520.0,
+    vec 678.7 1030.0 460.0, vec 649.6 1126.0 350.0,
+    vec 634.4 1175.7 292.0, vec 630.0 1190.0 275.0,
+    vec 625.0 1210.6 250.0, vec 619.4 1239.6 214.0,
+    vec 618.5 1244.4 208.0, vec 617.0 1249.3 202.0,
+    vec 613.9 1256.7 193.0, vec 609.9 1264.5 183.0,
+    vec 606.3 1271.4 173.0, vec 603.4 1277.5 163.0,
+    vec 601.2 1282.1 153.0, vec 600.7 1285.8 143.0,
+    vec 600.0 1289.3 130.0, vec 600.6 1293.0 110.0,
+    vec 601.2 1296.0 88.0, vec 601.7 1300.0 48.0,
+    vec 602.0 1304.0 (-20.0), vec 601.1 1308.0 (-198.0),
+    vec 600.8 1309.5 (-307.0), vec 600.6 1310.0 (-403.0),
+    vec 600.1 1309.0 (-504.0), vec 601.0 1306.0 (-620.0),
+    vec 600.2 1301.0 (-739.0), vec 599.1 1296.0 (-830.0),
+    vec 597.6 1290.0 (-920.0), vec 596.4 1286.0 (-960.0),
+  ]
+  let first = out.count
+  let side = x*way
+  for i in 0u32..path.length:
+    let p = path[i]
+    let t = (path[min (path.length-1) (i+1)] - path[max 1 i - 1]).normalized
+    let across = (vec 0.0 (-t.z) t.y).normalized
+    let width = 0.0012+0.0012*smoothstep (-594.0) (-505.0) p.z
+    let centre = vec (way*p.x) p.y p.z * 0.001
+    for j in 0u32..9u32:
+      let (s,c) = sin_cos (j.to_f32*0.78539816)
+      let n = side*c+across*s
+      let r = centre+n*width
+      out := corner self r n p.z j.to_f32 seal
+  return shape.weave out first path.length 9 (way > 0.0)
+
+// The whip pivots above the centre of the windscreen. The rubber
+// foot follows the local slope of the roof. The 830 mm length is
+// estimated from two photographs which show both ends.
+pub func aerial (out: own Shape): Shape =>
+  let base = vec 0.0 1.3365 0.181
+  let normal = (y+z*0.335).normalized
+  let pin = base + normal*0.023 - z*0.009
+  let whip = (y*0.173 - z).normalized
+  let rubber = stuff 0x171b1e 0.66 0.0 shape.plain 0.38
+  let pole = stuff 0x171b1e 0.36 0.44 shape.plain 0.83
+  let bolt = stuff 0x171b1e 0.24 0.78 shape.plain 0.93
+  out := rod self (base-normal*0.004) (base+normal*0.003) 0.019 0.018 20 rubber
+  out := rod self (base+normal*0.003) (base+normal*0.007) 0.018 0.014 20 rubber
+  out := rod self (base+normal*0.006) pin 0.012 0.008 16 rubber
+  out := beading self (pin-x*0.008) (pin+x*0.008) 0.009 0.009 16 rubber
+  for way in #[-1.0,1.0]:
+    let edge = pin + x*(way*0.012)
+    out := beading self edge (edge+x*(way*0.002)) 0.0044 0.0042 6 bolt
+  out := rod self pin (pin+whip*0.037) 0.006 0.0049 12 pole
+  out := rod self (pin+whip*0.037) (pin+whip*0.045) 0.0049 0.0025 12 pole
+  out := rod self (pin+whip*0.045) (pin+whip*0.821) 0.0025 0.0015 8 pole
+  return beading out (pin+whip*0.820) (pin+whip*0.830) 0.0032 0.0036 10 rubber
 
 // The early GTI has a short moulded lip sitting on the top seal.
 // Its outer edges turn down to follow the two corners of the glass.

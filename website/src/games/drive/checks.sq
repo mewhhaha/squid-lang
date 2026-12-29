@@ -693,6 +693,8 @@ func check_glass (): Unit ! { test.Test } =>
     let (centre,travel) = rain.limits id
     for right in #[false,true]:
       let rubber = rain.linkage sheet right
+      if id == fleet.peugeot:
+        use test.near "205 front blade length" 0.001 450.0 (rubber.tip-rubber.heel)
       for i in 0u32..65u32:
         let (s,c) = sin_cos (rubber.angle + lerp (centre-travel) (centre+travel) (U32.to_f32 i / 64.0))
         for r in #[rubber.heel,rubber.tip]:
@@ -2943,14 +2945,16 @@ func check_wipers (): Unit ! { test.Test } =>
     let sheet = rain.dimensions id a b
     let ford = id == fleet.escort
     let golf = id == fleet.golf
-    for sample in 0u32..(if ford or golf then 3 else 2):
+    let gti = id == fleet.peugeot
+    let split = ford or golf or gti
+    for sample in 0u32..(if split then 3 else 2):
       let right = sample == 1
       let arm = rain.linkage sheet right
-      // The Mk I arcs overlap low down. On the Golf only drops shed
-      // near the heel can reach the other blade at the top stop.
-      // Probe the edge of that overlap, 18 mm from the heel.
+      // The Mk I arcs overlap low down. On the two GTIs water shed
+      // from mid blade sits beyond the return stroke. Probe a second
+      // deposit just 18 mm from the passenger heel on both cars.
       let overlap = sample == 2
-      let centre = lerp arm.heel arm.tip (if not overlap then 0.5 else if golf then 0.04 else 0.30)
+      let centre = lerp arm.heel arm.tip (if not overlap then 0.5 else if golf or gti then 0.04 else 0.30)
       let furthest = 0.0
       for hz in #[20u32,60u32,120u32]:
         let line = wiper.catch (wiper.empty ()) arm centre 58.0 0.35
@@ -3003,15 +3007,16 @@ func check_wipers (): Unit ! { test.Test } =>
       // the E30 by 520 ms, the Escort between 480 and 520 ms.
       // The short 601 pair finishes at 600 ms. The corner of the
       // Golf's driver blade reaches the overlap at 610–650 ms.
+      // The 205 catches the low deposit in two frames, 560–640 ms.
       let coupe = id == fleet.trueno
       let late = id == fleet.trabant or ford or id == fleet.bmw or coupe
-      let last = if golf then 19 else if id == fleet.trabant then 15 else if ford then (if overlap then 14 else 19) else if late then 13 else 12
+      let last = if golf or gti then 19 else if id == fleet.trabant then 15 else if ford then (if overlap then 14 else 19) else if late then 13 else 12
       for j in 10..last+1:
-        if not right and ((late and j == (if coupe then 12 else 13)) or (golf and j == 16)):
+        if not right and ((late and j == (if coupe then 12 else 13)) or (golf and j == 16) or (gti and j == 15)):
           use test.holds "spill stays until the rubber arrives" (glass.beads.length > 0)
           for cell in glass.near:
             use test.eq "no premature pickup" 0.0 cell.water
-        if not right and ((id == fleet.trabant and j == 15) or (coupe and j == 13) or (ford and overlap and j == 14)):
+        if not right and ((id == fleet.trabant and j == 15) or (coupe and j == 13) or (ford and overlap and j == 14) or (gti and overlap and j == 16)):
           let early = 0.0
           for cell in glass.near:
             early := self+cell.water
@@ -3026,9 +3031,9 @@ func check_wipers (): Unit ! { test.Test } =>
       for p in glass.near:
         caught := self+p.water
         silt := self+p.dirt
-      if right or ((ford or golf) and not overlap):
+      if right or (split and not overlap):
         use test.holds "outside edge stays wet" (glass.beads.length > 0 and caught == 0.0)
-        if ford or golf:
+        if split:
           let left = 0.0
           for d in glass.beads:
             left := self + rain.volume d.r

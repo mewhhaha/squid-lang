@@ -1096,7 +1096,7 @@ side and rear views. The A pillars, vent divider, upper corners of the
 quarter lights and the ends of the rear seal are useful landmarks.
 The curves and glass dimensions are estimates from the photographs.
 
-The [roof pressing](escort_roof.sq) turns down towards the rear
+The [roof pressing](pressing.sq) and its [gutter](escort_roof.sq) turn down towards the rear
 pillars before the quarter lights end. Follow the bright channel
 in the three colour photographs below and the three FIA views. Its
 centre rises about 67 mm from the rear tip to the crest, then falls
@@ -1201,6 +1201,23 @@ inclined lights, three grille bars, bright outline badge and yellow
 driving lamps from the cover. The rear glass ends above a ribbed insert
 and wraparound amber lights. Brochure scan 8 shows the twelve circular
 openings, four bolt recesses and flush centre on the 14-inch alloy.
+
+[The dimensions on scan 8](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
+give a 3705 × 1572 mm body on a 2420 mm wheelbase and 1393 / 1328 mm
+tracks. The FIA overhangs locate both wheels in the side elevation.
+The 1355 mm crown height and the curves between landmarks are estimates.
+To check the upper body, compare the shoulder, roof and all four window
+openings across the brochure and front and rear three-quarter photographs.
+The model uses twelve camera views to separate the curvature of the
+panels from the foreshortening in any one image.
+
+[The roof](pressing.sq) uses the same edge stations as the screen
+surrounds and the upper door and quarter frames. Both post edges meet
+the rubber returns even on the mesh used in mirrors. Follow the
+fine dark gutter from the base of the front pillar to the quarter light.
+Compare the aerial with the car in Paris and
+[the 1988 side view](https://commons.wikimedia.org/wiki/File:1988_Peugeot_205_1.9_GTI_%286273585178%29.jpg).
+The whip measures about 830 mm from the hinge in the model.
 
 Compare the door mirror in [the 1985 photograph](https://commons.wikimedia.org/wiki/File:1985_Peugeot_205_GTi.jpg)
 with [the Lane Motor Museum car](https://commons.wikimedia.org/wiki/File:1986_Peugeot_205_GTI_1.6_Lane_Motor_Museum.jpg)
@@ -2349,7 +2366,17 @@ the parked pair in B2025NR00401 and the
 accounting for steering side. Only part of a spill near the passenger
 heel lies within reach of the other blade at the top stop.
 
-The Peugeot's rally blades park at about 8°. [rain.sq](rain.sq) supplies
+The 205 uses two [nominal 18-inch blades](https://www.wiperblades.co.uk/collections/peugeot-205-1983-to-1998-windscreen-wiper-blades).
+Check the 450 mm strips against the [105 PS GTI fitment list](https://www.mister-auto.com/balai-d-essuie-glace-peugeot-205-298-264289-gv/).
+The driver's blade carries a short deflector. Compare the lower seal,
+pivots, vent slots and washer nozzles in the brochure and the Lane
+Motor Museum photograph. The 548 mm spindle pitch, 296 mm spacing
+between twin washer jets, park angles of 2.9° and 6.3° and 76° stroke
+are estimates. On the return stroke the driver's blade picks up water
+shed near the heel of the passenger blade. Drops from the middle
+of that blade stay outside the overlap.
+
+[rain.sq](rain.sq) supplies
 the pivots and sweep both to the simulation and to the shaders.
 The browser test projects the contact edges of both strips onto
 each pane at 201 angles. It checks that every section stays at least

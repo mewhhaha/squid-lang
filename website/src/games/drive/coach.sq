@@ -27,7 +27,7 @@ pub func profile (id: U32): Profile => case id of
   1 => $Profile { id, nose: 0.739, waist: 0.893, tail: 0.897, drop: 0.024, rake: 0.83, sill_z: 0.908, screen_z: 0.332, roof_z: -0.927, hatch_z: -1.488, narrow: 0.568 }
   2 => $Profile { id, nose: 0.755, waist: 0.912, tail: 0.945, drop: 0.0, rake: 0.57, sill_z: 0.770, screen_z: 0.277, roof_z: -1.464, hatch_z: -1.840, narrow: 0.602 }
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.333, roof_z: -0.848, hatch_z: -1.366, narrow: 0.578 }
-  4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.141, hatch_z: -1.617, narrow: 0.587 }
+  4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.214, roof_z: -1.157, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.571 }
   _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.150, roof_z: -0.904, hatch_z: -1.783, narrow: 0.583 }
 
@@ -419,8 +419,8 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     return (0.008+d.crown*run)*(1.0-t*t)+ridge*run
   if car.id == fleet.peugeot and z > 0.0:
     let f = clamp 0.0 1.0 ((z-p.sill_z)/(car.length*0.5-margin-p.sill_z))
-    let lead = smoothstep 0.0 0.182 f
-    let arc = 0.006+0.049*lead-0.041*smoothstep 0.691 1.0 f
+    let lead = smoothstep 0.0 0.315 f
+    let arc = 0.006+0.037*lead-0.029*smoothstep 0.576 1.0 f
     let crease = lerp 0.701 0.843 f
     let rr = smoothstep (crease-0.048) crease t * (1.0-smoothstep crease (crease+0.15) t)
     return arc * (1.0-t*t)+0.006*rr*lead
