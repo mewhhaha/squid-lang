@@ -81,36 +81,47 @@ pub func with_array_in (initial: own #[Maybe v])
     return use @handle cache body
 
 /// Only slots stamped with the current epoch are live. Zero is never live.
-pub type EpochCache [v] is data = $EpochCache {
+@[invariant(stamps.length == slots.length and epoch > 0)]
+pub type EpochCache [v] is opaque = {
   epoch: U32,
   stamps: #[U32],
   slots: #[Maybe v],
 }
 
-pub func epoch_cache (size: U32): EpochCache [v] =>
-  return $EpochCache { epoch: 1, stamps: @array.fill size 0u32, slots: array_cache size }
+pub func epoch_cache (size: U32): EpochCache [v] => epoch_cache_at size 1
 
-/// Check membership without copying the payload.
+/// Start an empty cache at a chosen epoch. Zero normalizes to one because unused stamps are zero.
+pub func epoch_cache_at (size: U32) -> (initial_epoch: U32): EpochCache [v] =>
+  let epoch = max 1u32 initial_epoch
+  return $EpochCache { epoch, stamps: @array.fill size 0u32, slots: array_cache size }
+
+pub func epoch_size (cache: EpochCache [v]): U32 => cache.stamps.length
+
+pub func epoch_current (cache: EpochCache [v]): U32 => cache.epoch
+
+func lookup_epoch (key: U32) -> (cache: EpochCache [v]): Maybe v =>
+  if key < cache.stamps.length and cache.stamps[key] == cache.epoch:
+    return cache.slots[key]
+  return $Nothing
+
+/// Check the stamp and slot together without copying the payload.
 pub func epoch_contains (key: U32) -> (cache: EpochCache [v]): Bool =>
-  return key < cache.stamps.length and cache.stamps[key] == cache.epoch
+  if let $Just _ = lookup_epoch key cache:
+    return true
+  return false
 
 /// Read a live slot, copying owned data. Out-of-range keys always miss.
 pub func epoch_get (key: U32) -> (cache: EpochCache [v]): Maybe v =>
   @copy (lookup_epoch key cache)
 
-func lookup_epoch (key: U32) -> (cache: EpochCache [v]): Maybe v =>
-  if epoch_contains key cache and key < cache.slots.length:
-    return cache.slots[key]
-  return $Nothing
-
 /// Replace a slot and stamp it as live. Ignore out-of-range keys.
 pub func epoch_set (key: U32) -> (value: own v) -> (cache: own EpochCache [v]): EpochCache [v] =>
-  put_epoch key value cache
+  put_epoch key ($Just value) cache
 
-func put_epoch (key: U32) -> (value: v) -> (cache: own EpochCache [v]): EpochCache [v] =>
+func put_epoch (key: U32) -> (slot: own Maybe v) -> (cache: own EpochCache [v]): EpochCache [v] =>
   if key < cache.stamps.length and key < cache.slots.length:
     cache.stamps[key] := cache.epoch
-    cache.slots[key] := $Just value
+    cache.slots[key] := slot
   return cache
 
 /// Lazy O(1) invalidation retains slots until overwritten or purged.
@@ -133,55 +144,65 @@ func restart_epoch (cache: own EpochCache [v]): EpochCache [v] =>
   cache.epoch := 1
   return cache
 
-/// Return the updated table alongside the result for use in the next frame.
-pub func with_epoch_cache_in (initial: own EpochCache [v])
+/// Returns `(EpochCache [v], r)`. Reuse the returned cache next frame or call
+/// `epoch_reset` on it to invalidate entries without reallocating the arrays.
+pub func with_epoch_array_in (initial: own EpochCache [v])
   -> (body: Unit -> r ! { Memo [U32, v] | e }): (EpochCache [v], r) ! { | e } =>
     let cache: Memo [U32, v] = handler run:
       let table = initial
       func get key => @copy (lookup_epoch key table)
-      func set (key, value) => table := put_epoch key value self
+      func set (key, value) => table := put_epoch key ($Just value) self
       try:
         use result <- run ()
         return (table, result)
     return use @handle cache body
 
 pub func with_epoch_array (size: U32) -> (body: Unit -> r ! { Memo [U32, v] | e }): r ! { | e } =>
-  use (_, result) <- with_epoch_cache_in (epoch_cache size) body
+  use (_, result) <- with_epoch_array_in (epoch_cache size) body
   return result
 
-/// Arrays with flat elements can be frozen directly. For another eligible type,
-/// implement `Freeze` by applying `@freeze` to an owned value of that type.
-pub type Freeze v is trait = { freeze: own v -> * v }
-
-func freeze_array (values: own #[a]): *#[a] => @freeze values
-
-pub const Array.Freeze: Freeze #[a] = { freeze: freeze_array }
-
-/// Freeze the owned result only on a miss. The existing `Memo [k, *v]`
-/// effect shares the handle on hits, independent of the array length.
+/// Freeze a fresh array of flat elements once on a miss. Hits share the
+/// immutable handle through `Memo [k, *#[a]]` without copying the payload.
 pub func memoize_frozen (key: own k)
-  -> (compute: Unit -> v ! { Memo [k, * v] | e }): * v ! { Memo [k, * v] | e } =>
+  -> (compute: Unit -> #[a] ! { Memo [k, *#[a]] | e }): *#[a] ! { Memo [k, *#[a]] | e } =>
     use cached <- Memo.get (@copy key)
     if let $Just value = cached:
       return value
     use fresh <- compute ()
-    let value = Freeze.freeze fresh
+    let value = @freeze fresh
     use Memo.set (key, value)
     return value
 
-pub func with_frozen_map (body: Unit -> r ! { Memo [k, * v] | e }): r ! { | e }
+/// Sharing the frozen payload is O(1). Copying, hashing and comparing the
+/// key can still scale with its size. Prefer scalar keys or `RevisionCache`.
+pub func with_frozen_map (body: Unit -> r ! { Memo [k, *#[a]] | e }): r ! { | e }
   where { Hash k, Eq k } =>
     return use with_map body
 
+/// Supply a map for `with_frozen_map`. O(1) sharing applies to the payload
+/// alone. Prefer scalar keys or `RevisionCache` over large array keys.
+pub func with_frozen_map_in (initial: own map.Map [k, *#[a]])
+  -> (body: Unit -> r ! { Memo [k, *#[a]] | e }): r ! { | e }
+  where { Hash k, Eq k } =>
+    return use with_map_in initial body
+
 pub func with_frozen_array (size: U32)
-  -> (body: Unit -> r ! { Memo [U32, * v] | e }): r ! { | e } =>
+  -> (body: Unit -> r ! { Memo [U32, *#[a]] | e }): r ! { | e } =>
     return use with_array size body
 
-pub func with_frozen_epoch_in (initial: own EpochCache [* v])
-  -> (body: Unit -> r ! { Memo [U32, * v] | e }): (EpochCache [* v], r) ! { | e } =>
-    return use with_epoch_cache_in initial body
+pub func with_frozen_epoch_array (size: U32)
+  -> (body: Unit -> r ! { Memo [U32, *#[a]] | e }): r ! { | e } =>
+    return use with_epoch_array size body
 
-/// A one-entry derivation. Include every dependency in the key.
+/// Returns `(EpochCache [*#[a]], r)` for reuse or `epoch_reset` between frames.
+pub func with_frozen_epoch_array_in (initial: own EpochCache [*#[a]])
+  -> (body: Unit -> r ! { Memo [U32, *#[a]] | e }): (EpochCache [*#[a]], r) ! { | e } =>
+    return use with_epoch_array_in initial body
+
+/// Keys are compared with `Eq`. Include every dependency in the key.
+/// Hits skip the computation and all its effects.
+/// Float `Eq` treats -0.0 and 0.0 as equal, and all NaNs as equal. Use
+/// `F32.to_bits` for a key that distinguishes their bit patterns.
 pub type Derived [k, v] is data = $DerivedEmpty | $DerivedCached { key: k, value: v }
 
 pub func derived_empty (): Derived [k, v] => $DerivedEmpty
@@ -197,19 +218,28 @@ pub func derived_step (key: own k)
     use value <- compute key
     return ($DerivedCached { key, value: @copy value }, value)
 
-/// As `derived_step`, sharing the frozen result between the cache and caller.
+/// Compute an owned array on a miss and freeze it once.
 pub func derived_step_frozen (key: own k)
-  -> (compute: k -> v ! { | e })
-  -> (cache: own Derived [k, * v]): (Derived [k, * v], * v) ! { | e }
-  where { Eq k, Freeze v } =>
+  -> (compute: k -> #[a] ! { | e })
+  -> (cache: own Derived [k, *#[a]]): (Derived [k, *#[a]], *#[a]) ! { | e }
+  where { Eq k } =>
+    return use derived_step_shared key (func input => do:
+      use fresh <- compute input
+      return @freeze fresh) cache
+
+/// Cache an already frozen array and share its handle on both misses and hits.
+pub func derived_step_shared (key: own k)
+  -> (compute: k -> *#[a] ! { | e })
+  -> (cache: own Derived [k, *#[a]]): (Derived [k, *#[a]], *#[a]) ! { | e }
+  where { Eq k } =>
     if let $DerivedCached { key: prev, value } = cache:
       if Eq.eq prev key:
         return (cache, value)
-    use fresh <- compute key
-    let value = Freeze.freeze fresh
+    use value <- compute key
     return ($DerivedCached { key, value }, value)
 
-/// A one-entry derivation with an O(1) comparison. Change the revision whenever inputs change.
+/// An O(1) revision comparison skips the computation and all its effects on a hit.
+/// Change the revision whenever any input changes.
 pub type RevisionCache [v] is data = $RevisionEmpty | $RevisionCached { revision: U64, value: v }
 
 pub func revision_empty (): RevisionCache [v] => $RevisionEmpty
@@ -223,14 +253,20 @@ pub func revision_step (revision: U64)
     use value <- compute ()
     return ($RevisionCached { revision, value: @copy value }, value)
 
-/// As `revision_step`, sharing the frozen result between the cache and caller.
+/// Compute an owned array on a miss and freeze it once.
 pub func revision_step_frozen (revision: U64)
-  -> (compute: Unit -> v ! { | e })
-  -> (cache: own RevisionCache [* v]): (RevisionCache [* v], * v) ! { | e }
-  where { Freeze v } =>
+  -> (compute: Unit -> #[a] ! { | e })
+  -> (cache: own RevisionCache [*#[a]]): (RevisionCache [*#[a]], *#[a]) ! { | e } =>
+    return use revision_step_shared revision (func () => do:
+      use fresh <- compute ()
+      return @freeze fresh) cache
+
+/// Cache an already frozen array and share its handle on both misses and hits.
+pub func revision_step_shared (revision: U64)
+  -> (compute: Unit -> *#[a] ! { | e })
+  -> (cache: own RevisionCache [*#[a]]): (RevisionCache [*#[a]], *#[a]) ! { | e } =>
     if let $RevisionCached { revision: prev, value } = cache:
       if prev == revision:
         return (cache, value)
-    use fresh <- compute ()
-    let value = Freeze.freeze fresh
+    use value <- compute ()
     return ($RevisionCached { revision, value }, value)

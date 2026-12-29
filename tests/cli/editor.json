@@ -236,7 +236,7 @@
     "lint": "07534811cdd884783f706c870dbd66852a43347ff3f9d582ec7e205cfa404b67"
   },
   "std/memo.sq": {
-    "fmt": "3269998ae932dbb0c8a013f7cea277c4026f5514d917ddef8e3510408a108b8e",
+    "fmt": "88e5ef472c23d8051da9fe528ae021f7e88cf6650c986c4c7ffe14817809b747",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/net.sq": {
@@ -2344,7 +2344,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/memo.sq": {
-    "fmt": "41acc450ffb6c51ee4ce37efbcd5f3171a8331ac1e88904e9eda97ed21a9c3a5",
+    "fmt": "0d2e1cf1eb78a6950ae719f3c0ae02e012cd2c9625bcb57889be2e729bc30146",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/net.sq": {
