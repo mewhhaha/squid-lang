@@ -1058,6 +1058,7 @@ function checkPillars(points, indices, car, front, distant) {
   const coupe = car === 0;
   const e30 = car === 1;
   const hatch = car === 4;
+  const golf = car === 2;
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const metal = new Set();
   const seam = [];
@@ -1082,6 +1083,14 @@ function checkPillars(points, indices, car, front, distant) {
         : 0.7235 - 0.1485 * t + 0.068 * t * (1 - t);
       return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
     }
+    if (golf) {
+      const t = (points[i + 1] - (front ? 0.912 : 0.924)) / (front ? 0.407 : 0.395);
+      const z = front ? 0.691 - 0.457 * t - 0.012 * t * (1 - t) : -1.494 + 0.335 * t;
+      const x = front
+        ? 0.7655 - 0.1655 * t + 0.04 * t * (1 - t)
+        : 0.7605 - 0.1775 * t + 0.056 * t * (1 - t);
+      return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
+    }
     if (hatch) {
       const t = (points[i + 1] - (front ? 0.847 : 0.848)) / (front ? 0.433 : 0.429);
       const z = front ? 0.647 - 0.515 * t : -1.102 + 0.048 * t;
@@ -1096,9 +1105,9 @@ function checkPillars(points, indices, car, front, distant) {
     if (
       (((packed[j + 7] >>> 16) & 255) !== 3 && !((hatch || e30) && packed[j + 6] === 0xff1e1b18)) ||
       (front
-        ? points[j + 2] < (coupe ? -0.46 : hatch || e30 ? 0.1 : 0.42)
+        ? points[j + 2] < (coupe ? -0.46 : hatch || golf || e30 ? 0.1 : 0.42)
         : points[j + 2] > (coupe ? -0.44 : -0.7)) ||
-      points[j + 1] < (coupe || hatch || e30 ? 0.78 : 0.84)
+      points[j + 1] < (coupe || hatch || golf || e30 ? 0.78 : 0.84)
     )
       continue;
     for (let k = 0; k < 3; k++) {
@@ -1119,7 +1128,7 @@ function checkPillars(points, indices, car, front, distant) {
       // its end runs on the 30 by 16 perimeter of the screen.
       const step = (points[a + 4] + points[b + 4]) * 0.5;
       if (
-        coupe || e30
+        coupe || golf || e30
           ? !((step > 30 && step < 46) || (step > 76 && step < 92))
           : rise < Math.abs(points[a] - points[b])
       )
@@ -1144,6 +1153,14 @@ function checkPillars(points, indices, car, front, distant) {
         rise > (front ? 0.405 : 0.335) && rise < (front ? 0.465 : 0.388),
         "Trueno pillar height " + rise,
       );
+    assert.equal(seam.length, (distant ? 6 : 16) * 6);
+    return;
+  }
+  if (golf) {
+    for (const rise of jamb)
+      assert(Math.abs(rise - (front ? 0.407 : 0.395)) < 0.0001, "GTI jamb height " + rise);
+    for (const rise of extent)
+      assert(rise > (front ? 0.42 : 0.39) && rise < 0.49, "GTI pillar height " + rise);
     assert.equal(seam.length, (distant ? 6 : 16) * 6);
     return;
   }
@@ -1714,20 +1731,69 @@ function checkSaloonLenses(points, indices, distant) {
   }
 }
 
+// The Type 19 drip moulding turns from the windscreen pillar onto
+// the roof. Both sweeps use the same section at that bend. Check
+// the full path, including the much sparser mesh in the mirrors.
+function checkGolfGutters(points, indices, distant) {
+  const { traits, position, checkFacing } = meshNormals(points);
+  const channel = (i) =>
+    traits[i + 6] === 0xff191614 && points[i + 1] > 0.88 && Math.abs(points[i]) > 0.52;
+  const lines = [new Map(), new Map()];
+  const posts = new Map(),
+    roof = new Map();
+  for (let i = 0; i < points.length; i += 8) {
+    if (((traits[i + 7] >>> 16) & 255) === 3 && points[i + 1] > 1.31) {
+      if (points[i + 4] === 1 && points[i + 5] === 0) posts.set(position(i), traits[i + 3]);
+      if (points[i] === points[i + 4] && points[i + 2] === points[i + 5])
+        roof.set(position(i), traits[i + 3]);
+    }
+    if (!channel(i) || points[i + 5] !== (distant ? -12 : -6)) continue;
+    const curve = lines[Number(points[i] > 0)];
+    const spot = position(i);
+    const count = curve.get(spot)?.count ?? 0;
+    curve.set(spot, { i, count: count + 1 });
+  }
+  // Light must cross the junctions between both pillars and the
+  // roof without a jump, even on the abbreviated mirror mesh.
+  let shared = 0;
+  for (const [spot, normal] of posts) {
+    if (roof.has(spot)) {
+      assert.equal(normal, roof.get(spot), "Golf pillar reflection " + spot);
+      shared++;
+    }
+  }
+  assert.equal(shared, 4 * (distant ? 3 : 5));
+  for (const curve of lines) {
+    const samples = [...curve.values()];
+    assert.equal(samples.length, distant ? 13 : 49);
+    const joins = samples.filter(({ count }) => count !== 1);
+    assert.equal(joins.length, 1, "GTI gutter joint");
+    const [{ i: joint, count }] = joins;
+    assert.equal(count, 2);
+    assert(Math.abs(points[joint + 2] - 0.247) < 0.003 && points[joint + 1] > 1.32);
+    const height = samples.map(({ i }) => points[i + 1]);
+    assert(Math.min(...height) < 0.91);
+    assert(Math.max(...height) > 1.343);
+    assert(Math.min(...samples.map(({ i }) => points[i + 2])) < -1.42);
+  }
+  for (let k = 0; k < indices.length; k += 3) {
+    if (channel(indices[k] * 8))
+      checkFacing(indices[k] * 8, indices[k + 1] * 8, indices[k + 2] * 8);
+  }
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
   checkWings(points, indices, car);
   if (!distant) checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
-  const crown =
-    car === 0 || car === 1 || car === 3 || car === 4
-      ? checkRoofPressing(points, indices, car, distant)
-      : null;
-  if (car === 0 || car === 1 || car === 4 || car === 5) {
+  const crown = car !== 5 ? checkRoofPressing(points, indices, car, distant) : null;
+  if (car !== 3) {
     checkPillars(points, indices, car, true, distant);
     checkPillars(points, indices, car, false, distant);
   } else checkCornerSeals(points, indices, car);
   if (car === 2) {
+    checkGolfGutters(points, indices, distant);
     checkGolfGrille(points, indices, distant);
     checkGolfLamps(points, indices);
   }
@@ -2341,9 +2407,25 @@ function checkCurvedGlass(car, points, edges) {
       const t = (height - a[1]) / (b[1] - a[1]);
       cuts.push([a[2] + t * (b[2] - a[2]), Math.abs(a[0] + t * (b[0] - a[0]))]);
     }
-    assert.equal(cuts.length, 4);
+    assert.equal(cuts.length, car === 2 ? 6 : 4);
     return cuts.toSorted(([a], [b]) => a - b);
   };
+  if (car === 2) {
+    // All three pieces curve across the car. A straight extrusion
+    // would leave a bright slit against the edge of the division bar.
+    const bottom = section(0.955);
+    const middle = section(1.1);
+    const top = section(1.245);
+    for (const j of [1, 2, 3, 4]) {
+      const bow = middle[j][1] - (top[j][1] + bottom[j][1]) / 2;
+      assert(bow > 0.0035 && bow < 0.006, "Golf side glass curvature " + bow);
+    }
+    assert(
+      bottom[4][0] - bottom[3][0] > 0.024 && top[4][0] - top[3][0] > 0.045,
+      "Golf division bar clearance",
+    );
+    return;
+  }
   if (car === 1) {
     // At the E30 centre pillar both panes bow outward. At the back of
     // the quarter window, the Hofmeister kink returns towards the door.
@@ -2495,7 +2577,7 @@ function checkSideGlass(car, points, indices) {
     assert(cross * sign > 0);
   }
   for (const side of lights) {
-    if (car === 0 || car === 1) checkCurvedGlass(car, points, side.values());
+    if (car <= 2) checkCurvedGlass(car, points, side.values());
     const next = new Map();
     for (const [j, l] of side.values()) {
       const a = pointTag(points, j),

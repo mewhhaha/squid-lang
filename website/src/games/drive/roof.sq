@@ -1,5 +1,5 @@
-// The crown rolls into a continuous folded edge above the door
-// openings. The top of each window is the datum for the return.
+// Crown heights for all six cars and the 601 saloon's two-tone cap.
+// The other five roof panels meet their screen flanges in pressing.sq.
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as coach from "./coach"
@@ -9,21 +9,18 @@ import * as shape from "./shape"
 import { Chassis } from "./fleet"
 import { Shape, corner, stuff, weave } from "./shape"
 
-const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 // A quarter selects a fixed second colour under the clear coat.
 const ivory = stuff 0xeeede6 0.30 0.0 shape.paint 0.25
-const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 pub func datum (car: Chassis): F32 =>
   return car.height - (if car.id == fleet.trabant then 0.093 else if car.id == fleet.escort then 0.059 else if car.id == fleet.bmw then 0.055 else if car.id == fleet.golf then 0.058 else if car.id == fleet.peugeot then 0.060 else 0.042)
 
-// The steel folds over the rubber at each end. The front and rear
-// need different section angles, especially on the three hatchbacks.
+// Shape of the 601 saloon from one rubber lip to the other.
 type Crown is data = $Crown {
   high: F32, brow: F32, waist: F32, centre: F32, span: F32, half: F32, taper: F32, corner: F32,
-  saloon: Bool, front: Vec3, rear: Vec3,
+  front: Vec3, rear: Vec3,
 }
 
 func profile (car: Chassis): Crown =>
@@ -36,14 +33,14 @@ func profile (car: Chassis): Crown =>
   let sill = coach.backlight p 0.0
   let rear = vec 0.0 (p.roof_z - sill.z) (sill.y - waist)
   return $Crown { high: car.height, brow: glazing.arch car.id, waist, centre: (p.screen_z + p.roof_z) * 0.5,
-    half, span, taper: p.narrow - coach.rear_width p, corner: if car.id == fleet.trabant then 0.109 else 0.042,
-    saloon: car.id == fleet.trabant, front: front.normalized, rear: rear.normalized }
+    half, span, taper: p.narrow - coach.rear_width p, corner: 0.109,
+    front: front.normalized, rear: rear.normalized }
 
 // The saloon's side gutters bow slightly out over the door glass,
 // then turn in towards the extractor slots behind the rear lights.
 func width (p: Crown) -> (u: F32): F32 =>
   let t = 0.5 - u*0.5
-  return p.half - p.taper*t + (if p.saloon then 0.009*(1.0-u*u) else 0.0)
+  return p.half - p.taper*t + 0.009*(1.0-u*u)
 
 func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   let half = width p u
@@ -59,7 +56,6 @@ func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   let height = p.high - p.waist
   // Match the fall and the slope of the pane at the ends.
   let fall = height - 0.017 * face.y - 0.005 * abs face.z
-  let pitch = abs face.z / face.y
   // Measure height on the rounded outline. Using the untrimmed
   // grid here gives two different slopes at the very last corner.
   let s = lerp (abs x / half) (abs t) 0.32
@@ -67,41 +63,32 @@ func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   let roll = max 0.0 (1.0 - (1.0 - s) * half / 0.071)
   let shoulder = roll * roll * roll
   let lift = glazing.header p.brow x (half-0.032) * v*v
-  if p.saloon:
-    // The Duroplast crown flattens near the middle of the cabin,
-    // then tightens towards both gutters. Form the rear lip as
-    // part of the curve so there is no hollow in front of it.
-    let rear = u < 0.0
-    let drop = lerp 0.15 (if rear then 1.34 else 1.17) (smoothstep 0.16 0.91 v)
-    let top = lerp p.high (p.waist+0.004) (s*s*lerp drop 1.0 (s*s))
-    let rim = lerp (p.high-fall) (p.waist+0.008) (lerp shoulder (s*s) 0.42)
-    let high = rim + abs face.z * glazing.header p.brow x (half-0.032)
-    let turn = smoothstep 0.89 1.0 (abs t)
-    let reach = 0.0
-    if rear and outer:
-      high := high + 0.012 - 0.010*t*t - 0.002*turn
-      reach := (0.019 - 0.013*turn) * smoothstep 0.63 0.98 (-u)
-    let loss = max 0.0 (top-high)
-    let length = if rear then 0.201 else 0.242
-    let fillet = max 0.0 (1.0 - (1.0-v)*p.span/length)
-    let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) (if rear then 0.17 else 0.16)
-    let bow = glazing.overhang x half * smoothstep 0.0 1.0 (-u)
-    let nose = glazing.advance x half * smoothstep 0.0 1.0 u
-    // A broad roll dies away at the lip over the rear glass. Narrow
-    // the return above the doors, leaving the seal in its seat.
-    let radius = smoothstep 0.72 1.0 (abs t)
-    let end_turn = smoothstep 0.82 1.0 (abs u)
-    let inset = lerp 0.016 (if rear then 0.007 else 0.010) end_turn
-    let rise = 0.0015 * smoothstep 0.80 1.0 (abs t) * smoothstep 0.64 1.0 (-u)
-    return vec (x - t*radius*inset) (depth-rise) (z + p.centre - sign * face.y * lift - bow + nose - reach)
-  // Elsewhere a quadratic crown and a short cubic bend share the fall.
-  let run = 1.44 * fall / max 0.01 (pitch - 1.04 * fall / p.span)
-  let bend = max 0.0 (1.0 - (1.0 - v) * p.span / run)
-  let crown = p.high - fall * (0.52 * v * v + 0.48 * bend * bend * bend)
-  let curved = 0.76 - 0.69*smoothstep 0.48 1.0 v
-  let across_roof = lerp shoulder (s*s) curved
-  let y = lerp crown (p.waist + 0.008) across_roof
-  return vec x (y + abs face.z * lift) (z + p.centre - sign * face.y * lift)
+  // The Duroplast crown flattens near the middle of the cabin,
+  // then tightens towards both gutters. Form the rear lip as
+  // part of the curve so there is no hollow in front of it.
+  let rear = u < 0.0
+  let drop = lerp 0.15 (if rear then 1.34 else 1.17) (smoothstep 0.16 0.91 v)
+  let top = lerp p.high (p.waist+0.004) (s*s*lerp drop 1.0 (s*s))
+  let rim = lerp (p.high-fall) (p.waist+0.008) (lerp shoulder (s*s) 0.42)
+  let high = rim + abs face.z * glazing.header p.brow x (half-0.032)
+  let turn = smoothstep 0.89 1.0 (abs t)
+  let reach = 0.0
+  if rear and outer:
+    high := high + 0.012 - 0.010*t*t - 0.002*turn
+    reach := (0.019 - 0.013*turn) * smoothstep 0.63 0.98 (-u)
+  let loss = max 0.0 (top-high)
+  let length = if rear then 0.201 else 0.242
+  let fillet = max 0.0 (1.0 - (1.0-v)*p.span/length)
+  let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) (if rear then 0.17 else 0.16)
+  let bow = glazing.overhang x half * smoothstep 0.0 1.0 (-u)
+  let nose = glazing.advance x half * smoothstep 0.0 1.0 u
+  // A broad roll dies away at the lip over the rear glass. Narrow
+  // the return above the doors, leaving the seal in its seat.
+  let radius = smoothstep 0.72 1.0 (abs t)
+  let end_turn = smoothstep 0.82 1.0 (abs u)
+  let inset = lerp 0.016 (if rear then 0.007 else 0.010) end_turn
+  let rise = 0.0015 * smoothstep 0.80 1.0 (abs t) * smoothstep 0.64 1.0 (-u)
+  return vec (x - t*radius*inset) (depth-rise) (z + p.centre - sign * face.y * lift - bow + nose - reach)
 
 // Under the projecting rear edge the lining and rubber still
 // meet at the backlight. Only the outer sheet overhangs it.
@@ -154,12 +141,12 @@ func lining (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
   let bow_up = glazing.header p.brow x (half-0.032) * smoothstep 0.81 1.0 (abs u)
   // The top strip of the 601 windscreen follows a shallower arc
   // than the outside of its pressing.
-  let share = if p.saloon and u > 0.0 then 0.59 else abs face.z
+  let share = if u > 0.0 then 0.59 else abs face.z
   let hem = p.waist - 0.006 + share * bow_up
   return vec x (lerp cloth hem edge) z
 
-func headliner (out: own Shape) -> (p: Crown) -> (old: Bool): Shape =>
-  let made = stuff (if old then 0xa39c8b else 0x5d6066) 0.89 0.0 shape.cloth 0.91
+func headliner (out: own Shape) -> (p: Crown): Shape =>
+  let made = stuff 0xa39c8b 0.89 0.0 shape.cloth 0.91
   let start = out.count
   for i in 0..steps+1:
     let u = fraction i
@@ -262,10 +249,7 @@ func channels (out: own Shape) -> (p: Crown) -> (simple: Bool): Shape =>
 
 pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let p = profile car
-  let old = car.id == fleet.trabant
-  let finish = if old then ivory else enamel
-  let metal = if old then seal else trim
-  if old: out := channels self p simple
+  out := channels self p simple
   let first = out.count
   // Keep the leading, trailing and side returns at the same sites
   // on the reflection mesh. Both grids sample the full crown.
@@ -275,11 +259,11 @@ pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     let u = fraction (i*stride)
     for j in 0..size + 1:
       let t = fraction (j*stride)
-      out := corner self (skin p t u) (normal p t u) t u finish
+      out := corner self (skin p t u) (normal p t u) t u ivory
   out := weave self first (size + 1) (size + 1) true
 
   if not simple:
-    out := headliner self p old
+    out := headliner self p
   let start = out.count
   for index in 0..size * 4 + 1:
     let i = index*stride
@@ -305,31 +289,31 @@ pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     // On the 601 the channel tapers to a small folded hem
     // above the screens, tucked behind the pressed steel flange.
     let at = (func (outer: F32) -> (lower: F32): Vec3 =>
-      let fold = if old then lerp 0.50 0.86 across else 0.86*across
+      let fold = lerp 0.50 0.86 across
       let shrink = if lower > 0.0 then 1.0 - fold else 1.0
       return stop + (normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)*shrink)
     let aim = (func (lower: F32): Vec3 => normal_out + down*lower)
-    let rear = old and u == -1.0
+    let rear = u == -1.0
     if simple:
       let lip = at 0.0 0.006
       // The reflection mesh spans the entire overhang in one face.
       let angle = if rear then (along.cross (lip-a)).normalized else normal_out
-      out := corner self a angle k 0.0 finish
-      out := corner self lip angle k 1.0 finish
+      out := corner self a angle k 0.0 ivory
+      out := corner self lip angle k 1.0 ivory
       continue
     // The short vertical bead turns back underneath the 601 roof.
     // Blend it into the rolled channel before rounding each corner.
     let join = (func (rail: Vec3) -> (visor: Vec3): Vec3 =>
       return if rear then rail*(1.0-across) + visor*across else rail)
-    let underside = if rear then stuff 0xb2a58b 0.55 0.0 shape.plain 0.42 else metal
+    let underside = if rear then stuff 0xb2a58b 0.55 0.0 shape.plain 0.42 else seal
     let upper = a + n*0.002 - up*0.003
     let lower = upper - up*0.003
     let edge = lower - n*0.002 - up*0.002
     let bevel = join stop edge
-    out := corner self a (normal p t u) k 0.0 finish
-    out := corner self (join (a + normal_out*(lerp 0.003 0.0003 across) + down*0.003) upper) (join (aim (lerp (-0.49) 0.04 across)) (n+up*0.20)) k 0.1 finish
-    out := corner self (join (at 0.0007 (-0.0016)) lower) (join (aim (0.19+0.38*cover)) (n-up*0.31)) k 0.2 finish
-    out := corner self bevel (join (aim 0.63) (n-up*1.1)) k 0.3 finish
+    out := corner self a (normal p t u) k 0.0 ivory
+    out := corner self (join (a + normal_out*(lerp 0.003 0.0003 across) + down*0.003) upper) (join (aim (lerp (-0.49) 0.04 across)) (n+up*0.20)) k 0.1 ivory
+    out := corner self (join (at 0.0007 (-0.0016)) lower) (join (aim (0.19+0.38*cover)) (n-up*0.31)) k 0.2 ivory
+    out := corner self bevel (join (aim 0.63) (n-up*1.1)) k 0.3 ivory
     out := corner self bevel (join (aim 0.63) (n-up*1.1)) k 0.3 underside
     out := corner self (join (at (-0.0007) 0.001) (edge*0.80 + stop*0.20 - up*0.0015)) (join (aim (-0.18 + 0.53*cover)) (n*0.35-up)) k 0.4 underside
     out := corner self (join (at 0.0019 0.003) (edge*0.30 + stop*0.70 - up*0.001)) (join (aim (-0.57 + 0.86*cover)) (n*0.13-up)) k 0.5 underside

@@ -5,6 +5,8 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as liftback from "./liftback"
 import * as bmw_window from "./bmw_window"
+import * as golf_window from "./golf_window"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, corner, triangle } from "./shape"
 
@@ -19,20 +21,22 @@ const chrome = shape.stuff 0xc6c7be 0.21 0.91 shape.plain 0.93
 // connected by straight runs. Sample more often at the corners.
 // Each strip goes from the sill up to the roof.
 type Edge is data = $Edge { lip: Vec3, n: Vec3, outer: Vec3, across: Vec3 }
-type Side is data = $Side { way: F32, door: Bool, front: Bool, simple: Bool, bmw: Bool }
+type Side is data = $Side { way: F32, door: Bool, front: Bool, simple: Bool, id: U32 }
 
 func section (s: Side) -> (p: Vec3) -> (along: Vec3): Edge =>
-  let (lip,n) = if s.bmw then bmw_window.sheet s.way s.door p else liftback.sheet s.way s.door p
+  let (lip,n) = if s.id == fleet.golf then golf_window.sheet s.way s.door p
+    else if s.id == fleet.bmw then bmw_window.sheet s.way s.door p else liftback.sheet s.way s.door p
   let tangent = along - vec (n.dot along * s.way / abs n.x) 0.0 0.0
   let across = (n.cross tangent).normalized * (if s.front then s.way else 0.0-s.way)
-  let reach = if s.bmw then 0.010+0.003*across.y else 0.021-0.008*max 0.0 (0.0-across.y)
-  // In the mirrors the E30 frame and its black rubber form one strip.
+  let reach = if s.id == fleet.golf then (if s.door then 0.008 else 0.011) + 0.003*across.y
+    else if s.id == fleet.bmw then 0.010+0.003*across.y else 0.021-0.008*max 0.0 (0.0-across.y)
+  // In the mirrors the narrow frame and its black rubber form one strip.
   // Keep the curved pane and its whole perimeter in both meshes.
-  let outer = if s.bmw and s.simple then lip else lip+n*0.009+across*reach
+  let outer = if s.id != fleet.trueno and s.simple then lip else lip+n*0.009+across*reach
   return $Edge { lip, n, outer, across }
 
-func arc (path: own #[Edge]) -> (s: Side) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3) -> (steps: U32): #[Edge] =>
-  for i in 0u32..steps+1:
+func curve (path: own #[Edge]) -> (s: Side) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3) -> (steps: U32) -> (first: U32): #[Edge] =>
+  for i in first..steps+1:
     let k = i.to_f32 / steps.to_f32
     let l = 1.0-k
     let p = a*(l*l) + b*(2.0*k*l) + c*(k*k)
@@ -40,21 +44,26 @@ func arc (path: own #[Edge]) -> (s: Side) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3)
     path := self.push (section s p tangent)
   return path
 
+func arc (path: own #[Edge]) -> (s: Side) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3) -> (steps: U32): #[Edge] =>
+  return curve path s a b c steps 0
+
 // Preserve the larger bends at the two ends of the car even in
 // the mirrors. The B pillar turns much more tightly on both sides.
 func divisions (simple: Bool) -> (door: Bool) -> (front: Bool): U32 =>
   return if not simple then 8u32 else if door == front then 2u32 else 1u32
 
 func contour (s: Side): #[Edge] =>
-  let (a,b,c,d,clip) = if s.bmw then bmw_window.opening s.door else liftback.opening s.door
-  let cut = not s.door and not s.front
+  let (a,b,c,d,clip) = if s.id == fleet.golf then golf_window.opening s.door
+    else if s.id == fleet.bmw then bmw_window.opening s.door else liftback.opening s.door
+  let cut = s.id != fleet.golf and not s.door and not s.front
   let low = if s.front then a else b
   let high = if s.front then d else c
   let base = ((if s.front then b else a)-low).normalized
   let top = ((if s.front then c else d)-high).normalized
   let first = ((if cut then clip else high)-low).normalized
   let last = (high-(if cut then clip else low)).normalized
-  let (toe,heel) = if s.bmw then bmw_window.tangent s.door s.front else liftback.tangent s.door s.front
+  let (toe,heel) = if s.id == fleet.golf then golf_window.tangent s.door s.front
+    else if s.id == fleet.bmw then bmw_window.tangent s.door s.front else liftback.tangent s.door s.front
   let start = low+first*toe
   let end = high-last*heel
   let path: #[Edge] = #[]
@@ -62,7 +71,7 @@ func contour (s: Side): #[Edge] =>
   path := arc self s (low+base*toe) low start steps
   let run = start
   if cut:
-    let radius = if s.bmw then 0.030 else 0.009
+    let radius = if s.id == fleet.bmw then 0.030 else 0.009
     run := clip+last*radius
     path := arc self s (clip-first*radius) clip run (if s.simple then 1u32 else 5u32)
   let count = if s.simple then 2u32 else 16u32
@@ -107,11 +116,11 @@ func pane (out: own Shape) -> (way: F32) -> (a: #[Edge]) -> (b: #[Edge]): Shape 
       else: rear := self.push p
   return join out first nose rear way 0
 
-func jamb (out: own Shape) -> (s: Side) -> (front: Bool) -> (metal: #[Vec3]) -> (edge: #[Edge]): Shape =>
+func jamb (out: own Shape) -> (s: Side) -> (front: Bool) -> (divider: Bool) -> (metal: #[Vec3]) -> (edge: #[Edge]): Shape =>
   let way = s.way
   let first = out.count
   let rows: #[Vec3] = #[]
-  let finish = if s.bmw then black else paint
+  let finish = if divider or s.id == fleet.bmw then black else paint
   for p in metal:
     let n = vec way (0.270+0.994*(p.y-0.87)) 0.0
     out := corner self p n 0.0 0.0 finish
@@ -120,12 +129,13 @@ func jamb (out: own Shape) -> (s: Side) -> (front: Bool) -> (metal: #[Vec3]) -> 
     out := corner self q.outer q.n 0.0 0.0 finish
   return join out first metal rows (if front then way else 0.0-way) (divisions s.simple s.door front)
 
-func surround (out: own Shape) -> (s: Side) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (a: #[Edge]) -> (b: #[Edge]): Shape =>
+func surround (out: own Shape) -> (s: Side) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (a: #[Edge]) -> (b: #[Edge]) -> (fixed: Bool): Shape =>
   let way = s.way
-  let finish = if s.bmw then black else paint
+  let finish = if s.id == fleet.bmw then black else paint
   if left.length == 0 or right.length == 0 or a.length == 0 or b.length == 0: return out
-  out := jamb self s true left a
-  out := jamb self s false right b
+  let bar = s.id == fleet.golf and s.door
+  out := jamb self s true (bar and not fixed) left a
+  out := jamb self s false fixed right b
   for low in #[true,false]:
     let i = if low then 0u32 else a.length-1
     let j = if low then 0u32 else b.length-1
@@ -133,12 +143,15 @@ func surround (out: own Shape) -> (s: Side) -> (left: #[Vec3]) -> (right: #[Vec3
     let r = if low then 0u32 else right.length-1
     if i>=a.length or j>=b.length or l>=left.length or r>=right.length: return out
     let base = out.count
-    out := corner self left[l] a[i].n 0.0 0.0 finish
-    out := corner self right[r] b[j].n 0.0 0.0 finish
-    out := corner self a[i].outer a[i].n 0.0 0.0 finish
-    out := corner self b[j].outer b[j].n 0.0 0.0 finish
+    let under = s.id == fleet.golf and not s.door and not low
+    let nose = if under then golf_window.hem way else a[i].n
+    let tail = if under then golf_window.hem way else b[j].n
+    out := corner self left[l] nose 0.0 0.0 finish
+    out := corner self right[r] tail 0.0 0.0 finish
+    out := corner self a[i].outer nose 0.0 0.0 finish
+    out := corner self b[j].outer tail 0.0 0.0 finish
     out := shape.weave self base 2 2 ((way<0.0)==low)
-  if s.bmw and s.simple: return out
+  if s.id != fleet.trueno and s.simple: return out
   let first = out.count
   let count = a.length+b.length
   for i in 0u32..count+1:
@@ -165,19 +178,48 @@ func surround (out: own Shape) -> (s: Side) -> (left: #[Vec3]) -> (right: #[Vec3
   if s.simple: return shape.weave out first (count+1) 2 (way<0.0)
   return shape.bands out first (count+1) #[2,2,2] (way<0.0)
 
-pub func light (out: own Shape) -> (bmw: Bool) -> (way: F32) -> (door: Bool) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (clear: Bool) -> (simple: Bool): Shape =>
-  let s = $Side { way, door, front: false, simple, bmw }
-  let a = contour ($Side { way, door, front: true, simple, bmw })
+pub func light (out: own Shape) -> (id: U32) -> (way: F32) -> (door: Bool) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (clear: Bool) -> (simple: Bool): Shape =>
+  let s = $Side { way, door, front: false, simple, id }
+  let a = contour ($Side { way, door, front: true, simple, id })
   let b = contour s
   if clear: return pane out way a b
-  return surround out s left right a b
+  return surround out s left right a b false
+
+// The front fixed pane on the early GTI ends in a short rounded
+// point underneath the roof line. Follow its swept leading edge and
+// the leaning division bar as separate curves.
+func fixed (s: Side): #[Edge] =>
+  let p = vec 0.0
+  let steps = if s.simple then 2u32 else 8u32
+  let edge: #[Edge] = #[]
+  if s.front:
+    let base = p 0.945 0.581
+    let nose = p 1.256 0.2564
+    edge := arc self s (p 0.921 0.564) (p 0.921 0.598) base steps
+    edge := curve self s base (p 1.005 0.5385) nose (if s.simple then 3u32 else 16u32) 1
+    return curve edge s nose (p 1.260 0.2519) (p 1.260 0.2515) steps 1
+  let base = p 0.925 0.292
+  let tip = p 1.258 0.250
+  edge := arc self s (p 0.923 0.295) (p 0.923 0.2923) base steps
+  let n = if s.simple then 3u32 else 16u32
+  for i in 1u32..n:
+    let k = i.to_f32/n.to_f32
+    edge := self.push (section s (base*(1.0-k)+tip*k) (tip-base))
+  return arc edge s tip (p 1.260 0.2497) (p 1.260 0.2508) steps
+
+pub func vent (out: own Shape) -> (way: F32) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (clear: Bool) -> (simple: Bool): Shape =>
+  let s = $Side { way, door: true, front: false, simple, id: fleet.golf }
+  let a = fixed ($Side { way, door: true, front: true, simple, id: fleet.golf })
+  let b = fixed s
+  if clear: return pane out way a b
+  return surround out s left right a b true
 
 // The bright strip goes round both apertures as one piece. Follow the
 // glass tangent into the reverse turn of the quarter light. Across the
 // centre post the bright trim only appears at the top and the bottom.
 pub func reveal (out: own Shape) -> (way: F32) -> (simple: Bool): Shape =>
-  let front = contour ($Side { way, door: true, front: true, simple, bmw: true })
-  let back = contour ($Side { way, door: false, front: false, simple, bmw: true })
+  let front = contour ($Side { way, door: true, front: true, simple, id: fleet.bmw })
+  let back = contour ($Side { way, door: false, front: false, simple, id: fleet.bmw })
   let first = out.count
   let length = front.length+back.length+2
   for i in 0u32..length+1:
@@ -190,7 +232,7 @@ pub func reveal (out: own Shape) -> (way: F32) -> (simple: Bool): Shape =>
     let q = row[j]
     if middle:
       let p = if upper then vec 0.0 1.294 (-0.384) else vec 0.0 0.915 (-0.344)
-      q := section ($Side { way, door: true, front: true, simple, bmw: true }) p (vec 0.0 0.0 (if upper then -1.0 else 1.0))
+      q := section ($Side { way, door: true, front: true, simple, id: fleet.bmw }) p (vec 0.0 0.0 (if upper then -1.0 else 1.0))
     let n = q.n
     let w = q.across
     let reach = 0.018 + 0.003*w.y

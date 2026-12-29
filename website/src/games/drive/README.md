@@ -1184,8 +1184,19 @@ little towards the nose. The
 [1983 three-door](https://commons.wikimedia.org/wiki/File:1983_Volkswagen_Golf_GTi_%2854039%29.jpg)
 and [1984 GTI](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_GTi.jpg)
 show how the low screen meets the door and the waist rises towards
-the rear. We estimated the pillar positions, glass outlines and seal
-widths from these views and the rear photographs above.
+the rear. A [second 1984 view](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_GTi_1.8.jpg)
+shows the fixed light, narrow divider and door frame together.
+
+We traced the window openings and rain gutter in nine views, including
+the early three-doors, two rear views and Volkswagen Classic photographs
+B2025NR00383, B2025NR00398 and B2025NR00401. The shape in
+[golf_window.sq](golf_window.sq) is an estimate from those photographs.
+Each side pane bows about 10 mm from the straight line between its
+extrapolated ends at the waist and roof. The opening tapers further
+inward as it meets the rear pillar. The gutter follows the outer crease
+of the windscreen pillar and the same edge of the pressed roof in
+[pressing.sq](pressing.sq). The two sections share the bend above the
+door even in the mirrors.
 
 The small mirrors sit just behind the division bars. The
 [1985 three-door](https://commons.wikimedia.org/wiki/File:1985_Volkswagen_Golf_GTi.jpg)

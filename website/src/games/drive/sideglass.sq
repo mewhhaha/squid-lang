@@ -4,6 +4,7 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as fleet from "./fleet"
 import * as bmw_window from "./bmw_window"
+import * as golf_window from "./golf_window"
 import * as curved_glass from "./curved_glass"
 import * as liftback from "./liftback"
 import * as shape from "./shape"
@@ -46,7 +47,7 @@ pub func division (i: U32): F32 =>
 pub func station (id: U32) -> (front: Bool) -> (i: U32): F32 =>
   // Track the tighter spacing of the pressings on either side of
   // the 601 backlight. Fan the knots out over the straight middle.
-  if id == fleet.trueno or id == fleet.bmw:
+  if id == fleet.trueno or id == fleet.bmw or id == fleet.golf:
     let j = min i (8-i)
     let k = if j <= 2 then 0.0625*j.to_f32 else 0.125+(j-2).to_f32*0.1875
     return if i < 4 then k else 1.0-k
@@ -65,17 +66,16 @@ pub func station (id: U32) -> (front: Bool) -> (i: U32): F32 =>
 // the clipped quarter windows and both corners of the 601.
 pub func keep (id: U32) -> (front: Bool) -> (i: U32): Bool =>
   if i%2 == 0: return true
-  if id == fleet.trabant or id == fleet.peugeot or id == fleet.trueno or id == fleet.bmw: return i == 1 or i == 7
-  if id == fleet.escort: return i == 7
-  return false
+  return i == 7 or (i == 1 and id != fleet.escort)
 
-// The 205, Trueno, 325i and 601 share 16 intervals along the screen
+// All except the Escort share 16 intervals along the screen
 // flange. Include the intermediate knots on the side jambs too.
 pub func span (id: U32) -> (front: Bool) -> (i: U32): F32 =>
   let at = station id front
   return (at (i/2) + at ((i+1)/2))*0.5
 
 pub func jamb_point (id: U32) -> (foot: Vec3) -> (head: Vec3) -> (k: F32): Vec3 =>
+  if id == fleet.golf: return golf_window.post foot head k
   if id == fleet.bmw: return bmw_window.post foot head k
   return if id == fleet.trueno then liftback.post foot head k else foot*(1.0-k) + head*k
 
@@ -87,7 +87,7 @@ func rail (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3) -> (simple:
   let path: #[Vec3] = #[]
   for i in 0u32..9u32:
     if simple and not (keep id front i): continue
-    if (id == fleet.trabant or id == fleet.peugeot or id == fleet.trueno or id == fleet.bmw) and not simple and i > 0:
+    if id != fleet.escort and not simple and i > 0:
       let k = span id front (2*i-1)
       path := self.push (jamb_point id foot head k)
     path := self.push (joint id front foot head i)
@@ -273,9 +273,10 @@ func peugeot_rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
   let (x,y,z) = if front then nose else tail
   return vec (x*way) y z
 
-pub func joined (id: U32): Bool => id == fleet.escort or id == fleet.peugeot or id == fleet.trueno or id == fleet.bmw
+pub func joined (id: U32): Bool => id != fleet.trabant
 
 pub func rim (id: U32) -> (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  if id == fleet.golf: return golf_window.rim way front i
   if id == fleet.bmw: return bmw_window.rim way front i
   if id == fleet.trueno: return liftback.rim way front i
   return if id == fleet.peugeot then peugeot_rim way front i else escort_rim way front i
@@ -295,6 +296,8 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: 
   let offset = vec (way * 0.012) 0.0 0.0
   let a = if front then -0.042 else c.wide - 0.043
   let b = if front then -0.031 else c.thin - 0.027
+  if id == fleet.golf and front:
+    return (low + vec (way*0.002) 0.0 (-0.079), high)
   if id == fleet.trabant and not front:
     let at = (func (p: Vec3) -> (along: F32): Vec3 =>
       return vec (way*pillar p.y along) p.y along)
@@ -318,12 +321,22 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let e = if joined id then rim id way false 6 else rear_datum
   let lead = rail id true a b simple
   let trail = rail id false d e simple
+  if id == fleet.golf:
+    // The triangular fixed light and the moving door pane share a
+    // slim dividing bar. Use one curve down each upright.
+    let upright = vec (way*0.768) lo.y c.foot
+    let pin = vec (way*0.767) 0.914 0.280
+    let post = rail id true upright head simple
+    let bar = rail id true pin (golf_window.divider way) simple
+    out := curved_glass.vent self way lead bar pane simple
+    out := curved_glass.light self id way true bar post pane simple
+    return curved_glass.light out id way false post trail pane simple
   if id == fleet.trueno or id == fleet.bmw:
     let bmw = id == fleet.bmw
     let at = if bmw then 0.730 else 0.758
     let post = rail id true (vec (way*at) lo.y c.foot) head simple
-    out := curved_glass.light self bmw way true lead post pane simple
-    out := curved_glass.light self bmw way false post trail pane simple
+    out := curved_glass.light self id way true lead post pane simple
+    out := curved_glass.light self id way false post trail pane simple
     if not bmw or pane: return out
     if simple: return curved_glass.reveal out way true
     for i in 1u32..post.length:
@@ -355,12 +368,12 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     out := light self lead #[a,foot,head,b] #[q,low+z*0.026,high+z*0.024,r] c.door way black false pane simple
     return light out trail #[foot,d,e,head] #[low-z*0.016,last,crown,high-z*0.018] c.quarter way paint false pane simple
   let bottom = 0.009 / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.golf then 0.038 else 0.078) / (hi.y - lo.y)
-  let post = if id == fleet.escort then 0.051 else 0.074
+  let top = 1.0 - 0.078 / (hi.y - lo.y)
+  let post = 0.051
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.escort then 0.087 else 0.164)
-  let r = between base front top - z * (if id == fleet.golf then 0.117 else 0.088)
+  let q = between base front bottom - z * 0.087
+  let r = between base front top - z * 0.088
   let fore = low + z * post
   let upper = high + z * post
   if id == fleet.escort:
@@ -381,29 +394,10 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
     out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.022) way metal true pane simple
     out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.042,head_edge] c.door way metal true pane simple
-  else if id == fleet.golf:
-    // On the three-door Type 19 the division bar rises almost to
-    // the roof. Both frames share the same seam from sill to eave.
-    // Fan the short painted return over the last bend of the post.
-    let w = between q fore 0.321
-    let pin = between a foot ((a.z-w.z)/(a.z-foot.z))
-    let seam = between b head ((b.z-0.204)/(b.z-head.z))
-    // The fixed light turns into the low corner in two stages.
-    // Its upper sweep is very shallow. The foot has a 17 mm radius.
-    let tip = between q r 0.906 + z*0.008
-    let bend = between q tip 0.232 + z*0.027
-    let lower = joint id true a b 2
-    let vent = $Radii (0.017,0.002,0.002,0.496)
-    out := light self (lead.push seam) #[a,pin,seam,lower] #[q,w+z*0.012,tip,bend] vent way black false pane simple
-    out := light self #[] #[pin,foot,head,seam] #[w-z*0.012,fore,upper,r-z*0.012] c.door way black false pane simple
-  else:
-    out := light self lead #[a, foot, head, b] #[q, fore, upper, r] c.door way metal bright pane simple
   let rear = low - z * post
   let crown = high - z * post
-  // The three-door Golf's fixed light tucks into the rear pillar,
-  // with a deeper return at the roof than above the arch.
   // The Mk I upper pressing turns down over the fixed quarter.
   // Keep the datum for the glass on the nominal header line.
-  let last = between d rear_datum bottom + z * 0.072 - x * (if id == fleet.golf then 0.027 else 0.012)
-  let high_back = between d rear_datum top + z * 0.068 - x * (if id == fleet.golf then 0.041 else 0.012)
-  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.golf then paint else metal) bright pane simple
+  let last = between d rear_datum bottom + z * 0.072 - x * 0.012
+  let high_back = between d rear_datum top + z * 0.068 - x * 0.012
+  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way metal bright pane simple

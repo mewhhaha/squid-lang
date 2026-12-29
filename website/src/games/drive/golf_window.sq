@@ -1,0 +1,107 @@
+// Golf II three-door, narrow bumpers, fixed front quarter lights.
+// Dimensions in metres, estimated from nine photographs. The upper
+// half rolls inward, particularly on the fixed rear light.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, corner } from "./shape"
+
+pub func rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  let nose = case i of
+    0 => (0.602,1.340,0.284)
+    1 => (0.606,1.339,0.282)
+    2 => (0.609,1.338,0.273)
+    3 => (0.611,1.336,0.260)
+    4 => (0.612,1.332,0.251)
+    5 => (0.607,1.324,0.239)
+    6 => (0.600,1.319,0.234)
+    _ => (0.601,1.330,-0.508)
+  let tail = case i of
+    0 => (0.602,1.340,-1.471)
+    1 => (0.605,1.339,-1.469)
+    2 => (0.608,1.338,-1.463)
+    3 => (0.610,1.336,-1.450)
+    4 => (0.611,1.332,-1.427)
+    5 => (0.602,1.324,-1.320)
+    6 => (0.583,1.319,-1.159)
+    _ => (0.601,1.330,-0.508)
+  let (x,y,z) = if front then nose else tail
+  return vec (x*way) y z
+
+// The screen pillars and the roof share four short strips of steel
+// at each top corner. Use the same tangent across these strips, even
+// when the mirror omits the intermediate samples.
+pub func turn (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  let before = rim way front (max 1 i - 1)
+  let after = rim way front (min 4 (i+1))
+  let sign = if front then 1.0 else -1.0
+  let fall = if front then 0.48 else 0.40
+  let along = vec (way*0.12) (0.0-fall) sign
+  return ((along.cross (after-before))*(way*sign)).normalized
+
+// Between the gutter and the rear window the underside of the
+// pressing faces slightly downward. The rubber starts at its lip.
+pub func hem (way: F32): Vec3 => vec way (-0.46) 0.0
+
+pub func divider (way: F32): Vec3 => vec (way*0.602) 1.320 0.210
+
+pub func post (a: Vec3) -> (b: Vec3) -> (t: F32): Vec3 =>
+  let way = if a.x > 0.0 then 1.0 else -1.0
+  let bow = if a.z < -1.0 then 0.014 else 0.010
+  let sweep = if a.z > 0.580 then -0.003 else 0.0
+  let round = 4.0*t*(1.0-t)
+  return a*(1.0-t)+b*t+vec (way*bow*round) 0.0 (sweep*round)
+
+pub func sheet (way: F32) -> (door: Bool) -> (p: Vec3): (Vec3,Vec3) =>
+  let t = (p.y-0.913)/0.424
+  let base = if door then 0.751 else 0.757
+  let fall = if door then 0.172 else 0.176
+  let sweep = if door then 0.001 else 0.018
+  let slope = (if door then 0.001 else 0.024)+sweep*t
+  let x = base-fall*t+0.040*t*(1.0-t)+slope*(p.z+0.460)
+  let up = (fall-0.040+0.080*t-sweep*(p.z+0.460))/0.424
+  return (vec (way*x) p.y p.z, (vec way up (0.0-slope)).normalized)
+
+pub func opening (door: Bool): (Vec3,Vec3,Vec3,Vec3,Vec3) =>
+  let p = vec 0.0
+  if door: return (p 0.923 0.266, p 0.925 (-0.379), p 1.300 (-0.432), p 1.294 0.192, p 0.0 0.0)
+  return (p 0.929 (-0.538), p 0.934 (-1.413), p 1.296 (-1.122), p 1.304 (-0.571), p 0.0 0.0)
+
+pub func tangent (door: Bool) -> (front: Bool): (F32,F32) =>
+  if door: return if front then (0.007,0.045) else (0.020,0.010)
+  return if front then (0.050,0.012) else (0.085,0.059)
+
+// The black drip moulding climbs beside the windscreen, rolls over
+// the door and tapers off before the hatch. Both runs begin with the
+// outer crease of the actual pressing. Their meeting sections use
+// exactly the same coordinates on either side of the upper bend.
+pub func gutter (out: own Shape) -> (way: F32) -> (path: #[Vec3]) -> (front: Bool) -> (simple: Bool): Shape =>
+  let first = out.count
+  let rubber = shape.stuff 0x141619 0.51 0.0 shape.plain 0.68
+  let x = vec way 0.0 0.0
+  for p in path:
+    let rake = if front then 0.84 else 0.0
+    let rise = if front then smoothstep 1.240 1.332 p.y else smoothstep 0.084 0.251 p.z
+    let slope = lerp rake 0.495 rise
+    let n = (vec 0.0 1.0 slope).normalized
+    let full = if front then smoothstep 0.907 0.951 p.y else smoothstep (-1.356) (-1.273) p.z
+    let v = 0.00055+0.00045*full
+    let edge = p-x*(0.012-0.017*full)
+    let at = (func (a: F32) -> (b: F32): Vec3 => edge+x*(a*v)+n*(b*v))
+    let point = (func (s: own Shape) -> (a: F32) -> (b: F32) -> (dir: Vec3): Shape =>
+      return corner s (at a b) dir p.z b rubber)
+    if simple:
+      out := point self (-3.0) 5.0 (x+n*0.55)
+      out := point self (-2.0) (-12.0) x
+      continue
+    out := point self (-21.0) 3.0 n
+    out := point self (-11.0) 5.5 n
+    out := point self (-6.5) 4.5 (n+x*0.23)
+    out := point self (-3.2) 6.0 (n-x*0.34)
+    out := point self (-1.2) 5.6 (x+n)
+    out := point self 0.0 3.5 (x+n*0.19)
+    out := point self 0.2 (-6.0) x
+    out := point self (-0.8) (-10.0) (x-n*0.55)
+    out := point self (-4.2) (-12.0) (x*0.28-n)
+    out := point self (-23.0) (-12.5) (n*(-1.0))
+  return shape.weave out first path.length (if simple then 2 else 10) ((way<0.0)==front)

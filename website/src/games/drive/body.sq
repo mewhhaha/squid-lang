@@ -148,24 +148,15 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let car = fleet.spec id
   let (a,b) = if sign < 0.0 then rear_glass car else front_glass car
-  if id == fleet.peugeot or id == fleet.trueno or id == fleet.bmw: return glazing.formed_post out id a b way sign foot head simple
+  if id != fleet.escort: return glazing.formed_post out id a b way sign foot head simple
+  // The Mk I alone folds the inner edge under the A pillar at
+  // the top of the triangular vent. Its C post follows the
+  // narrowing shoulder in plan before it meets the backlight.
   let metal = enamel
   let rake = abs (high.z - low.z) / (high.y - low.y)
   let normal = (z + vertical * rake).normalized
-  // Extend along the rake. A vertical drop alone folds the inner edge
-  // back over the steeply sloping jamb at the bottom of the A pillar.
-  // A fastback leaves little flat deck after the lower seal.
-  let fast = sign < 0.0 and rake > 2.2
-  let toe = if fast then z * 0.032 - vertical * 0.036 else (z * rake - vertical) * 0.046
-  // The Golf's upright rear post ends behind a swept lamp corner.
-  // Stop the buried foot just inside the rolled wing.
-  if id == fleet.golf and sign < 0.0: toe := z*(-0.017) - vertical*0.046 - x*0.014
-  let hatch = sign < 0.0 and (id == fleet.trueno or id == fleet.golf)
-  // A liftgate opens away from the long rear pillars, so its
-  // weatherstrip extends down to the middle of the opening.
-  // The E30's wide rear pillar also needs the return below its
-  // upper bend, visible across the car from the opposite window.
-  let start = if hatch or (id == fleet.bmw and sign < 0.0) then 4u32 else 6u32
+  let toe = (z*rake - vertical)*0.046
+  let start = 6u32
   let inner: #[Vec3] = #[]
   let first = out.count
   for i in 0u32..9u32:
@@ -173,7 +164,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     let k = sideglass.station id (sign > 0.0) i
     let eased = 1.0 - k
     let root = eased * eased * eased * eased
-    let axis = low * eased + high * k + toe * root - x * ((if fast then 0.032 else 0.024) * root * root)
+    let axis = low * eased + high * k + toe * root - x * (0.024 * root * root)
     let n = x + vertical * 0.14
     let v = foot * eased + head * k
     let top = k * k * k * k
@@ -184,13 +175,13 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     axis := self - x * (0.006 * tip) - z * ((0.004 + 0.003*normal.z*normal.z) * tip) + vertical * (0.011 * tip)
     // On the Mk I the broad post rolls in toward the backlight.
     // Keep the side-window jamb fixed at the door end of the pressing.
-    if id == fleet.escort and sign < 0.0:
+    if sign < 0.0:
       let curve = smoothstep 0.41 0.78 k * (1.0 - 0.54*smoothstep 0.88 1.0 k)
       axis := self - x*(0.020*curve)
       n := (n + z*(0.056*curve)).normalized
     // Close each pressing on the same row as the glass and roof.
     // Preserve the short interval at the top of the vent window.
-    let top_row = id == fleet.escort and (i == 8 or (sign > 0.0 and i == 7))
+    let top_row = i == 8 or (sign > 0.0 and i == 7)
     let at = (func (j: U32) -> (p: Vec3): Vec3 =>
       if not top_row: return p
       let join = sideglass.rim id way (sign > 0.0) j
@@ -404,7 +395,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       // ends tuck inside the pillars, clear of the rolled roof.
       out := beading self (front - inset - z*0.095) (end - inset + z*0.264) 0.017 0.017 8 seal
     else:
-      out := beading self (front - inset) (end - inset) 0.017 0.017 8 seal
+      out := beading self (front-inset-z*0.095+x*0.003) (end-inset+z*0.360-x*0.033) 0.011 0.011 8 seal
     if car.id == fleet.peugeot:
       let foot = base + x*0.012
       out := beading self foot (back+x*0.001+z*0.454) 0.011 0.009 10 seal
@@ -414,9 +405,11 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := beading self ridge upright 0.009 0.008 10 seal
       out := beading self (ridge+x*0.006) (upright+x*0.006) 0.0032 0.0026 8 steel
     else if car.id == fleet.golf:
-      let foot = base + x*0.012 - z*0.045
-      let upright = back + x*0.017 + z*0.432
-      out := beading self foot upright 0.008 0.007 10 seal
+      // Only the moving pane runs past a scraper. The fixed rear
+      // light sits in its own continuous moulded rubber.
+      let foot = vec (way*0.766) 0.916 0.299
+      let upright = vec (way*0.767) 0.922 (-0.416)
+      out := beading self foot upright 0.0065 0.006 10 seal
     out := mirrors.outside self car.id way false
   if car.id == fleet.peugeot:
     out := peugeot.spoiler self lintel false

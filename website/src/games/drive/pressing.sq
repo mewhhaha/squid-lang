@@ -4,6 +4,7 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as shape from "./shape"
 import * as fleet from "./fleet"
+import * as golf_window from "./golf_window"
 import * as escort_roof from "./escort_roof"
 import { header_edge } from "./glazing"
 import { rim } from "./sideglass"
@@ -59,22 +60,42 @@ func saloon (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
   let blend = lerp (v*v) (turn*turn*turn) 0.43
   return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.29) end.z v)
 
+// The long flat portion of the early three-door roof runs past
+// the B post. Roll sharply towards each gutter, more gradually
+// down to the underside of the small lip above the rear window.
+func golf (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
+  let end = if u < 0.0 then back else front
+  let v = abs u
+  let mid = 0.5*(back.x+front.x)
+  let t = mid/0.6125
+  let a = t*t
+  let b = a*a*a
+  let high = 1.395-0.019*a-0.005*b-0.013*b*b
+  let fall = if u < 0.0 then 0.115 else 0.092
+  let turn = max 0.0 (1.0-(1.0-v)*abs (end.z+0.523)/fall)
+  let blend = lerp (v*v) (turn*turn*turn) 0.38
+  return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.523) end.z v)
+
 // The seam along the side has fewer stations than the crown.
 // Fan the extra points into the nearest jamb. Both ends are
 // already common points on the tops of the A and C pillars.
 func return_edge (out: own Shape) -> (id: U32) -> (top: #[Vec3]) -> (way: F32) -> (simple: Bool): Shape =>
   let high = out.count
   let last = top.length-1
-  // The E30 lip rolls back under the chrome gutter. Its inside
+  // The GTI and E30 lips roll back under the gutter. The inside
   // return faces down, even where the exterior crown faces up.
-  let n = vec way (if id == fleet.bmw then -0.46 else 0.27) 0.0
+  let n = if id == fleet.golf then golf_window.hem way else vec way (if id == fleet.bmw then -0.46 else 0.27) 0.0
   for p in top:
-    let roll = if id == fleet.bmw then vec way 0.10 0.0 else if id != fleet.escort then vec way 0.73 0.0 else n
+    let roll = if id == fleet.bmw or id == fleet.golf then vec way 0.10 0.0 else if id != fleet.escort then vec way 0.73 0.0 else n
     out := corner self p roll p.z 0.0 paint
   let low = out.count
   let jamb: #[Vec3] = #[]
   for j in 0u32..5u32:
     if simple and (j==0 or j==4): continue
+    if id == fleet.golf and j == 3:
+      let bar = golf_window.divider way
+      jamb := self.push bar
+      out := corner self bar n bar.z 1.0 paint
     let p = rim id way (j>=2) (if j<=2 then 5+j else 9-j)
     jamb := self.push p
     out := corner self p n p.z 1.0 paint
@@ -96,7 +117,7 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
   let back = header_edge id sill lintel false simple
   let width = front.length
   if back.length != width or width < 3: return out
-  let steps = if not simple then 32u32 else if id == fleet.trueno or id == fleet.bmw then 6u32 else 8u32
+  let steps = if not simple then 32u32 else if id == fleet.trueno or id == fleet.bmw or id == fleet.golf then 6u32 else 8u32
   let nodes: #[Vec3] = #[]
   for i in 0u32..steps+1:
     let u = sin ((i.to_f32 / steps.to_f32 - 0.5)*3.14159265)
@@ -104,6 +125,7 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
       // Copy the actual end knots, including their exact float bits.
       let p = if i == 0 then back[j] else if i == steps then front[j]
         else if id == fleet.trueno then fastback back[j] front[j] u
+        else if id == fleet.golf then golf back[j] front[j] u
         else if id == fleet.bmw then saloon back[j] front[j] u
         else if id == fleet.peugeot then hatch back[j] front[j] u
         else escort_roof.crown back[j] front[j] u
@@ -131,6 +153,9 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
         else:
           if id != fleet.escort and (j == 0 or j+1 == width):
             normal := self.normalized + vec (if j == 0 then -1.0 else 1.0) 0.0 0.0
+          if id == fleet.golf and (i == 0 or i == steps):
+            let inset = min j (width-1-j) * (if simple then 2 else 1)
+            if inset <= 4: normal := golf_window.turn (if p.x < 0.0 then -1.0 else 1.0) (i == steps) (4-inset)
           out := corner self p normal p.x p.z paint
     out := weave self start (steps+1) width (not inner)
   for way in #[-1.0,1.0]:
@@ -140,4 +165,5 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
       let j = i*width + end
       if j < nodes.length: edge := self.push nodes[j]
     out := return_edge self id edge way simple
+    if id == fleet.golf: out := golf_window.gutter self way edge false simple
   return out
