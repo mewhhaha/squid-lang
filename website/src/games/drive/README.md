@@ -695,8 +695,10 @@ so a head turn changes the reflected rays without steering the camera.
 The two mirrors approximate close parallax. On the 601 the driver and
 exterior views share the [mirror and clip](https://www.trabantwelt.de/Aussenspiegel-Metall-schwarz-Trabant-601/20144)
 with [132 by 92 mm glass](https://www.trabantwelt.de/Aussenspiegel-Ersatzglas-Trabant-601-Spiegelglas/21257).
-The narrow arm meets the swivel on the pressed back. The open cockpit
-keeps a short trim panel below it to anchor the clamp.
+The arm goes from the front edge of the door to the swivel in the
+pressed steel. Four planes meet at that swivel. The open cockpit keeps
+a short trim panel below it to anchor the clamp. The exterior cases
+on all six cars collect rain and road spray.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
 Each body has its own plan taper, shoulder, rocker, wheel flare and
@@ -802,11 +804,21 @@ leaving room for the curve of the bonnet between the headlamps.
 
 The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
 and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
-views help distinguish the shallow centre of the pressed roof from the
-steeper shoulders over the rear glass. The lining follows both curved
-headers inside. Each rear pillar carries a sloping plate with two screws
-and eleven horizontal slots. The 84 by 160 mm plate is an estimate from
-the two side photographs.
+views of the cream saloon, both three-quarter views, the side view
+and the 1986 car in motion give six angles on the roof. The 1987
+[handbook, p. 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)
+gives an unladen height of 1440 mm. The other dimensions here are
+estimates from those photographs. The top of the frame narrows from
+1142 mm at the windscreen to 1080 mm at the rear window. The rolled
+edge sits 32 mm farther out on each side and bows another 9 mm near
+the middle. The rear lip extends about 29 mm over the glass at the
+centre. The headliner follows both curved headers inside. Each rear
+pillar carries an 84 by 160 mm plate with two screws and eleven slots.
+
+The front seal and the glass opening follow separate curves. The
+outside edges of the seal meet the A pillars. The exposed glass tapers
+from about 1147 to 1040 mm across and has a slight curve at the foot.
+The wet pane, rubber strips and cockpit surround use the same opening.
 
 The boot lid and rear panel lean forward between the two rear wings.
 Following the slope of each lamp brings the centre of its brake lens
@@ -2097,10 +2109,13 @@ index of 1.52. The exposure compensates for light lost straight ahead.
 Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
 roof and pillars, with the linkage mirrored on the right-hand-drive Toyota.
-The two blades on the 601 are each 300 mm long, with their spindles
-442 mm apart. The outer tips sweep radii of 425 and 430 mm. The
-spacing and 17° parked angle are estimates from
+On the 601, the [arms and blades](https://www.trabantwelt.de/Scheibenwischer-Paar-komplett-schwarz-Trabant-601-1.1/20301)
+form an elbow. The 300 mm strips lie 42 mm off the radial line through
+each spindle. Their tips sweep radii of about 417 and 422 mm. The
+442 mm spindle spacing, offsets and 14° park angle are estimates from
 the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
+A drop or leaf meets the offset rubber. Angular acceleration also drives
+water along the blade, including during the faster wash cycle.
 The other pairs park at about 6°, 8° on the Peugeot and 11.5° on
 the Escort. These are rally fitments. [rain.sq](rain.sq) supplies
 the pivots and sweep both to the simulation and to the shaders.

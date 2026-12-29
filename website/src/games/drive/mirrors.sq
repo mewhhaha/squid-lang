@@ -10,9 +10,11 @@ import * as shape from "./shape"
 import { Shape, Stuff, corner, rod, stuff, triangle, weave } from "./shape"
 
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
-const black = stuff 0x17181b 0.47 0.06 0 0.65
-const chrome = stuff 0xb9bdbb 0.24 0.94 0 0.89
-const silver = stuff 0xc3d0d5 0.056 0.97 0 0.96
+// The outside assemblies share rain and spray with the other exposed
+// trim. The cockpit glass retains its rear-facing camera material.
+const black = stuff 0x17181b 0.47 0.06 shape.trim 0.65
+const chrome = stuff 0xb9bdbb 0.24 0.94 shape.trim 0.89
+const silver = stuff 0xc3d0d5 0.056 0.97 shape.trim 0.96
 const inside: U32 = 6
 
 type Head is data = $Head {
@@ -42,12 +44,15 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   let high = n.cross right
   let face = if near then stuff 0xc3d0d5 0.047 0.91 (if centre then 15 else 14) 0.0 else silver
   let shell = if near then (if plated then stuff 0xd4d8d6 0.20 0.96 16 0.86 else stuff 0x242527 0.39 0.16 16 0.72) else if plated then chrome else black
+  if pressed and not near:
+    shell := stuff 0x26282a 0.215 0.11 shape.trim 0.94
   let seal = if near then stuff 0x0d0e10 0.58 0.03 16 0.12 else black
   let steps = if near then 7u32 else if simple then 2u32 else if plated then 10u32 else 4u32
   let count = steps * 4
   let bands = if near then 3u32 else if simple then 1u32 else 2u32
   let rings = if simple then 3u32 else 8u32
   let first = out.count
+  let faces: #[Vec3] = #[]
   let rim = if pressed then 5.5 else if plated then 7.0 else if centre then 8.0 else 11.0
   for ring in 0u32..bands + 8:
     let in_glass = ring < bands
@@ -87,6 +92,7 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
       let xy = right * dx + high * dy
       let sag = sqrt (h.radius*h.radius - dx*dx - dy*dy) - h.radius
       let place = p + (xy + n * (sag + reach)) * scale
+      if pressed and row == 7: faces := self.push place
       let outward = right * c + high * (s + h.taper * x * c / h.w)
       let normal = if in_glass then xy + n * (sag + h.radius) else outward * side + n * front
       out := corner self place normal (0.5 + dx / (h.w * 2.0)) (0.5 + dy / (h.h * 2.0)) made
@@ -100,10 +106,24 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   // 601 mirror. They converge at the inboard swivel on each side.
   let rear = if pressed then p + (right*(if p.x < 0.0 then -19.0 else 19.0) - n*h.depth)*scale
     else p - n * ((h.depth + 8.0) * scale)
-  out := corner self rear (n * (-1.0)) 0.5 0.5 shell
+  if not pressed:
+    out := corner self rear (n * (-1.0)) 0.5 0.5 shell
   for i in 0u32..count:
     out := triangle self centre_index (first+i) (first+i+1)
-    out := triangle self (centre_index+1) (back+i+1) (back+i)
+    if not pressed:
+      out := triangle self (centre_index+1) (back+i+1) (back+i)
+  if not pressed: return out
+  // Keep the creases in the steel. Each face reflects the canopy
+  // at its own angle, right up to the shoulder of the mount.
+  for i in 1u32..faces.length:
+    let a = faces[i]
+    let b = faces[i-1]
+    let flat = (a - rear).cross (b - rear)
+    let root = out.count
+    out := corner self rear flat 0.5 0.5 shell
+    out := corner self a flat 1.0 0.0 shell
+    out := corner self b flat 0.0 1.0 shell
+    out := triangle self root (root+1) (root+2)
   return out
 
 // The saloon's mirror clamps to the door frame above the waist
@@ -115,20 +135,20 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   let cap = if near then stuff 0x242527 0.39 0.16 16 0.72 else black
   let clip = if near then stuff 0x767578 0.26 0.75 16 0.87 else chrome
   let eye = vec 317.0 1116.0 (-152.0)
-  let p = vec (way*766.0) 1026.0 622.0
+  let p = vec (way*744.0) 1031.0 636.0
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let n = ((eye-p).normalized + aim.normalized).normalized
   let right = (up.cross n).normalized
   let mount = p + right*(way*19.0)
   let joint = mount - n*41.0
   let outer = vec way 0.0 0.0
-  let root = vec (way*683.0) 1009.0 707.0
+  let root = vec (way*672.0) 1009.0 707.0
   let seat = root + outer*7.0
   let place = (func (v: Vec3): Vec3 => origin + v*scale)
   if near:
     let rail = vec 0.0 0.0 1.0
-    let rise = (vec (-0.16) 1.0 0.0).normalized
-    let corner = vec 679.0 960.0 705.0
+    let rise = (vec (-0.255) 1.0 0.0).normalized
+    let corner = vec 675.0 960.0 705.0
     let centre = place corner
     let pad = stuff 0x141517 0.72 0.05 16 0.41
     out := shape.oriented self centre rail rise 74.0 78.0 10.0 14.0 0.72 7 cap
@@ -136,7 +156,8 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   if simple:
     out := rod self (place (root-outer*14.0)) (place (mount-n*20.0)) (scale*10.0) (scale*6.0) 6 cap
   else:
-    let slope = (vec (-0.0825*way) 0.442 (-0.334)).normalized
+    let panel = coach.profile fleet.trabant
+    let slope = (vec ((panel.narrow-0.6835)*way) 0.442 (panel.screen_z-panel.sill_z)).normalized
     let across = (slope.cross outer).normalized
     let normal = across.cross slope
     out := shape.oriented self (place (root-normal*3.0)) across slope (10.0*scale) (28.0*scale) (6.0*scale) (3.0*scale) 0.0 3 clip

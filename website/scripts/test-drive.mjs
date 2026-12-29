@@ -688,12 +688,17 @@ function checkRubber(rim, x, y, id, side) {
   assert(inside, side + " rubber misses the glass on " + id);
 }
 
+// Millimetres normal to the spindle line, positive to the right.
+const frontElbow = (id) => (id === 5 ? 42 : 0);
+
 function checkFrontWipers(id, pins, centre, swing) {
   const rim = windscreenRims.get(id);
   if (!rim) return;
   for (let arm = 0; arm < 2; arm++) {
     const edge = Array.from(frontEdges[2 * id + arm].values());
     assert(edge.length >= 26);
+    for (const [across] of edge)
+      assert(Math.abs(across - frontElbow(id) * 0.001) < 0.0008, "front linkage offset");
     for (let i = 0; i <= 200; i++) {
       const a = centre + swing * (i / 100 - 1);
       const c = Math.cos(a),
@@ -846,7 +851,8 @@ function checkPillars(points, indices, front) {
     for (let k = 0; k < 3; k++) {
       const a = indices[i + k] * 8,
         b = indices[i + ((k + 1) % 3)] * 8;
-      if (Math.abs(points[a]) < 0.54 || Math.abs(points[b]) < 0.54) continue;
+      // Include the inboard turn of the C pillar where it meets the roof.
+      if (Math.abs(points[a]) < 0.52 || Math.abs(points[b]) < 0.52) continue;
       const start = pointTag(points, a),
         last = pointTag(points, b);
       metal.add(start + "/" + last);
@@ -873,7 +879,7 @@ function checkOutlets(points, indices) {
       const x = sign * points[offset],
         y = points[offset + 1],
         z = points[offset + 2];
-      if (x < 0.6 || y < 1.12 || z > -0.76) continue;
+      if (x < 0.54 || y < 1.12 || z > -0.76) continue;
       const key = Math.round((y - 1.215) / 0.01);
       const extent = rows.get(key) ?? [Infinity, -Infinity, Infinity, -Infinity];
       rows.set(key, [
@@ -1214,11 +1220,22 @@ function checkPanelRims(points, indices, car, distant = false) {
 function roofEdges(points, car) {
   const words = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const lip = [],
+    overhang = [],
     lining = [Infinity, Infinity];
   for (let i = 0; i < points.length; i += 8) {
     if (words[i + 7] >>> 16 === 0xe811 && Math.abs(points[i]) < 0.025) {
       const screen = Number(points[i + 2] < 0);
       lining[screen] = Math.min(lining[screen], points[i + 1]);
+    }
+    // The Duroplast canopy projects beyond the rear light. Use its
+    // rolled underside for the joint and retain the outside edge too.
+    if (car === 5 && points[i + 2] < -0.84 && points[i + 1] > 1.32) {
+      if (words[i + 6] === 0xff8ba5b2 && points[i + 4] <= 32) {
+        const sample = [points[i], points[i + 1], points[i + 2]];
+        if (Math.abs(points[i + 5] - 0.3) < 1e-5) overhang.push(sample);
+        if (Math.abs(points[i + 5] - 0.7) < 1e-5 && Math.abs(points[i]) < 0.47) lip.push(sample);
+      }
+      continue;
     }
     if (
       ((words[i + 7] >>> 16) & 255) !== 3 ||
@@ -1229,10 +1246,18 @@ function roofEdges(points, car) {
       continue;
     lip.push([points[i], points[i + 1], points[i + 2]]);
   }
-  return { lip, lining };
+  return { lip, lining, overhang };
 }
 
-function checkHeader({ lip, lining }, glass, car) {
+function checkHeader({ lip, lining, overhang }, glass, car) {
+  if (car === 5) {
+    assert.equal(overhang.length, 33);
+    const corner = overhang[0],
+      crown = overhang[16];
+    assert(corner[0] < -0.53 && corner[0] > -0.557 && overhang[32][0] === -corner[0]);
+    assert(crown[1] > corner[1] + 0.04 && crown[2] < corner[2] - 0.074);
+    for (let j = 0; j < 16; j++) assert(overhang[j][1] <= overhang[j + 1][1] + 0.0002);
+  }
   for (const i of [0, 16]) {
     const top = glass[i + 9],
       end = glass[i + 10];
@@ -1254,10 +1279,10 @@ function checkHeader({ lip, lining }, glass, car) {
     const reach = Array(7).fill(-Infinity);
     const rise = Array(7).fill(-Infinity);
     for (const [x, h, p] of lip) {
-      const t = x / 0.633;
-      const overhang = i === 16 && car === 5 ? 0.089 * (1 - t * t) * (1 - 0.16 * t * t) : 0;
+      const t = x / (glass[i + 8] + 0.032);
+      const rearLip = i === 16 && car === 5 ? 0.089 * (1 - t * t) * (1 - 0.16 * t * t) : 0;
       const reachFront = i === 0 && car === 5 ? 0.052 * Math.min(1, t ** 4) : 0;
-      const toEdge = p + overhang + reachFront - end;
+      const toEdge = p + rearLip + reachFront - end;
       if (Math.abs(toEdge) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
@@ -1269,8 +1294,15 @@ function checkHeader({ lip, lining }, glass, car) {
       rise[slot] = Math.max(rise[slot], normal);
     }
     for (const turn of reach) assert(turn > 0 && turn < 0.003, "paint must stop on the rubber");
-    for (const outward of rise)
-      assert(outward > 0.016 && outward < 0.019, "paint must follow the angle of the seal");
+    for (const outward of rise) {
+      // The rear peak returns to the recessed seam 5.5 mm inside
+      // the outer skin. Measure the join under the overhang.
+      const offset = car === 5 && i === 16 ? 0.0055 : 0;
+      assert(
+        outward + offset > 0.016 && outward + offset < 0.019,
+        "paint must follow the angle of the seal",
+      );
+    }
   }
 }
 
@@ -1519,9 +1551,15 @@ function checkApertures(car, points, indices, raw) {
     // The small Mk I windows cover about 0.325 m² on each side.
     // Count all three openings and bound the glass area separately.
     if (car === 3 && k >= 2) assert(Math.abs(source[k][3] - 0.325) < 0.012);
-    // Two 601 S side views give about 0.442 and 0.445 m² of glass.
-    else if (car === 5 && k >= 2) assert(Math.abs(source[k][3] - 0.444) < 0.009);
-    else assert(source[k][3] > 0.46);
+    else if (car === 5 && k >= 2) {
+      // The two 601 S profiles measure 0.442 and 0.445 m² in side
+      // projection. The inclined panes have a larger surface area.
+      assert(Math.abs(sideArea - 0.444) < 0.006);
+      assert(Math.abs(source[k][3] - sideArea - 0.016) < 0.003);
+    } else if (car === 5 && k === 0) {
+      // Short front pane of the 601 S, measured inside the rubber.
+      assert(Math.abs(source[k][3] - 0.426) < 0.006);
+    } else assert(source[k][3] > 0.46);
     for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
   }
   // The wide-pillar 601 has a 680 mm pane with both ends under the rubber.
@@ -1572,7 +1610,8 @@ function glassDepth(car, rear, x, h, points) {
   if (!rear) return shallow - 0.04 * (x / 0.6) ** 6;
   const height = points[25] - points[17];
   const k = (h - points[17]) / height;
-  const t = x / (points[16] - 0.102 + (points[24] - points[16]) * k);
+  const bottom = points[16] - 0.102;
+  const t = x / (bottom + (0.491 - bottom) * k);
   const reach = 0.05 * (1 - t * t) + (0.069 - 0.03 * k) * (1 - t ** 6);
   return shallow + (reach * height) / Math.hypot(height, points[26] - points[18]);
 }
@@ -1680,7 +1719,7 @@ function checkSideGlass(car, points, indices) {
   for (let id = 0; id < 2; id++) {
     const depth = span[id] + centre[id];
     if (car === 5 && id === 0) {
-      assert(depth > 0.066 && depth < 0.079, "601 front wrap " + depth);
+      assert(depth > 0.054 && depth < 0.06, "601 front wrap " + depth);
     } else if (car === 5 && id === 1) {
       assert(depth > 0.11 && depth < 0.139, "601 backlight wraps round to the pillar " + depth);
     } else assert(depth > 0.029 && depth < 0.05, "glass wraps around both ends");
@@ -3606,10 +3645,23 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             assert.equal(pivotX, condition[spindle]);
             assert.equal(pivotY, condition[spindle + 1]);
             const offset = BLADES + (pivotX > 0 ? 2 : 0);
+            // Film arrives before the driver's car ID. Identify the
+            // linkage by the left spindle, then undo the elbow to
+            // check both the radius and angle in blade coordinates.
+            const elbow = condition[FRONT_WIPERS] === -154 ? frontElbow(5) : 0;
+            const along = Math.sqrt(r * r - elbow * elbow);
             assert(
-              r > condition[offset] * 1000 - 0.01 &&
-                r <= condition[offset + 1] * 1000 + 0.01 &&
+              along > condition[offset] * 1000 - 0.01 &&
+                along <= condition[offset + 1] * 1000 + 0.01 &&
                 width > 0,
+              "wet trail outside the length of the rubber",
+            );
+            const phase = Math.atan2(elbow, along);
+            const middle = condition[FRONT_WIPERS + 4] + phase;
+            const swing = condition[FRONT_WIPERS + 5];
+            assert(
+              Math.max(Math.abs(start - middle), Math.abs(end - middle)) <= swing + 0.0001,
+              "wet trail outside the swept angle",
             );
             const arc = Math.abs(start - end);
             assert(arc <= 0.621 && wet >= 0 && wet <= 1 && dirt >= 0 && dirt <= 1);
@@ -3802,8 +3854,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         [condition[FRONT_WIPERS], condition[FRONT_WIPERS + 1], condition[BLADES + 1] * 1000],
         [condition[FRONT_WIPERS + 2], condition[FRONT_WIPERS + 3], condition[BLADES + 3] * 1000],
       ]) {
-        const tipX = pin + Math.sin(condition[48]) * length;
-        const tipY = height + Math.cos(condition[48]) * length;
+        const elbow = frontElbow(cues[10]);
+        const s = Math.sin(condition[48]),
+          c = Math.cos(condition[48]);
+        const tipX = pin + s * length + c * elbow;
+        const tipY = height + c * length - s * elbow;
         const point = [0, 1, 2].map(
           (axis) =>
             models[9 + axis] -
@@ -3918,7 +3973,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.462, -1.462, -1.462, -1.37, -1.43, -1.274][id]) < 0.00001);
+    assert(Math.abs(centre - swing - [-1.462, -1.462, -1.462, -1.37, -1.43, -1.33][id]) < 0.00001);
     assert(Math.abs(centre + swing - (id === 5 ? 0.378 : 0.258)) < 0.00001);
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
@@ -3945,7 +4000,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         length >= 299 && length <= 526 && Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       if (id === 5) assert(Math.abs(length - 300) < 0.001);
-      const top = base + (tip + (arm === 0 ? farY : nearY) * 0.001) * rise;
+      const top =
+        base +
+        (Math.hypot(tip, frontElbow(id) * 0.001) + (arm === 0 ? farY : nearY) * 0.001) * rise;
       assert(top > 1.1 && top < glassTop(id));
     }
     const armAt = REAR_WIPERS + 4 * car;

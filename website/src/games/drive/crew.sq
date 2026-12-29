@@ -114,7 +114,7 @@ func frame (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let base = panel.sill_z - inset - (if car.id == fleet.trabant then 0.010 else 0.0)
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
   let driver = 0.0 - fleet.seat car.id
-  let top = vec 0.548 high (-0.542)
+  let top = vec (if car.id == fleet.trabant then 0.517 else 0.548) high (-0.542)
   let anchor = vec 0.548 0.907 (-0.965)
   out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 (if simple then 3 else 12) rim
   for way in #[-1.0,1.0]:
@@ -189,9 +189,10 @@ pub func distant (out: own Shape) -> (car: Chassis): Shape =>
   out := shape.quad self (heel+side) (toe+side) (nose+side) (rear+side) seat
   let high = roof.datum car-0.014
   let bar = vec p.narrow 0.0 0.0
+  let back = vec (coach.rear_width p) 0.0 0.0
   let a = vec 0.0 high p.screen_z
   let b = vec 0.0 high p.roof_z
-  out := shape.quad self (a+bar) (a-bar) (b-bar) (b+bar) seat
+  out := shape.quad self (a+bar) (a-bar) (b-back) (b+back) seat
   return frame out car true
 
 pub func build (out: own Shape) -> (car: Chassis): Shape =>

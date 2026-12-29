@@ -28,10 +28,14 @@ layout(location = 0) out vec4 light;
 // last passed over this point, on either half of the stroke.
 float wiped(vec2 pane, float slot) {
   vec2 p = pane-wiper_pin(spindles,slot);
-  float r = length(p);
+  // Match the pressed arms in rain.linkage. For the 601 the radius
+  // from the pivot is longer than the station along the strip.
+  float offset = badge.w == 6.0 ? 0.042 : 0.0;
+  float r = sqrt(max(0.0,dot(p,p)-offset*offset));
   vec2 ends = mix(blades.xy,blades.zw,slot);
   if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;
   float angle = atan(p.x,p.y);
+  if (offset > 0.0) angle -= atan(offset,r);
   if (abs(angle-wiperSweep.x) > wiperSweep.y) return 0.0;
   float start = 0.045 + 0.91*acos(clamp((wiperSweep.x-angle)/wiperSweep.y,-1.0,1.0))/(2.0*PI);
   float age = min(fract(sweep.z-start),fract(sweep.z+start));

@@ -164,7 +164,7 @@ func wipe (patch: own Patch) -> (link: wiper.Blade) -> (radius: F32) -> (before:
   let along = x*s+y*c
   let end = abs (along-clamp link.heel link.tip along)
   if end >= radius: return patch
-  let across = x*c-y*s
+  let across = x*c-y*s-link.offset
   if abs across > radius+5.0: return patch
   let (a,b) = sin_cos (patch.angle-now)
   let length = radius * sqrt (a*a+0.38*b*b)

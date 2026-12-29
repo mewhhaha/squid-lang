@@ -28,7 +28,7 @@ pub func dimensions (id: U32) -> (low: Vec3) -> (high: Vec3): Glass =>
 // both ends of each parked strip and the curved lower window seal.
 // The upright 601 parks farther uphill and ends past the driver's eye.
 pub func limits (id: U32): (F32,F32) =>
-  if id == fleet.trabant: return (-0.448,0.826)
+  if id == fleet.trabant: return (-0.476,0.854)
   let park = if id == fleet.escort then -1.370 else if id == fleet.peugeot then -1.430 else -1.462
   let end = 0.258
   return ((end+park)*0.5,(end-park)*0.5)
@@ -39,8 +39,10 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   // The saloon's pair sits left of the common rally linkage in
   // pane coordinates. The two 300 mm blades share a 442 mm pitch.
   if glass.id == fleet.trabant:
-    let tip = if right then 430.0 else 425.0
-    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 0.0 }
+    // The hinges raise the heel. The strip stays parallel to the
+    // arm's outer section, 42 mm off the line through the spindle.
+    let tip = if right then 420.0 else 415.0
+    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 42.0 }
   let x = if right then 385.0 else -50.0
   let y = if right then 38.0 else 22.0
   // Use the short 300/325 mm pair on the small Mk I aperture. The
@@ -821,17 +823,14 @@ func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wipe
 // The ridge runs along the rubber. Water escaping either end carries
 // its dirt with it. When the motor reverses, the old leading edge
 // becomes the trailing edge and the rest of the ridge breaks up.
-func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (turn: Bool) -> (key: U32) -> (film: own #[Streak]): (#[wiper.Pool],#[Drop],#[Streak]) =>
+func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (alpha: F32) -> (turn: Bool) -> (key: U32) -> (film: own #[Streak]): (#[wiper.Pool],#[Drop],#[Streak]) =>
   let (s,c) = sin_cos blade
   let (a,b) = sin_cos (0.5*(blade+previous))
   let omega = clamp (-6.0) 6.0 ((blade-previous) / max 0.00001 dt)
   let way = if blade > previous then 1.0 else -1.0
   let gravity = a*forces.x + b*forces.y
-  // At the elbow of the 205, angular acceleration also drives
-  // water along the strip. For the sinusoidal crank α = -ω²(θ-θ₀).
-  if arm.offset != 0.0 and blade != previous:
-    let alpha = rear_rate*rear_rate*(peugeot_centre - 0.5*(blade+previous))
-    gravity := self + 0.001*arm.offset*alpha
+  // Elbowed arms translate along the rubber as well as across it.
+  gravity := self + 0.001*arm.offset*alpha
   let wind = a*forces.air_x + b*forces.air_y
   (line,let tints) := wiper.fill self arm deposits gravity wind omega dt
   for tint in tints:
@@ -1148,10 +1147,19 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
       else:
         fresh := self.push d
   if not first and (moving or turn or inner.length > 0 or outer.length > 0):
+    // For a sinusoidal crank α = -ω²(θ-θ₀). The front motor
+    // changes speed with rainfall and the wash switch. Use the
+    // actual advance during this frame, including a clock wrap.
+    let alpha = 0.0
+    if moving and (near_arm.offset != 0.0 or far_arm.offset != 0.0):
+      let (centre,_) = limits surface.id
+      let mid = if arc.rear then peugeot_centre else centre
+      let crank_rate = if arc.rear then rear_rate else 6.2831853/(period*0.91)*min 1.5 (arc.delta*arc.inverse)
+      alpha := crank_rate*crank_rate*(mid-0.5*(blade+glass.blade))
     if near_arm.tip > near_arm.heel:
-      (glass.near,fresh,glass.film) := push_water glass.near inner fresh true near_arm surface time dt forces blade glass.blade turn glass.next glass.film
+      (glass.near,fresh,glass.film) := push_water glass.near inner fresh true near_arm surface time dt forces blade glass.blade alpha turn glass.next glass.film
     if far_arm.tip > far_arm.heel:
-      (glass.far,fresh,glass.film) := push_water glass.far outer fresh false far_arm surface time dt forces blade glass.blade turn glass.next glass.film
+      (glass.far,fresh,glass.film) := push_water glass.far outer fresh false far_arm surface time dt forces blade glass.blade alpha turn glass.next glass.film
     glass.way := if turn or not moving then 0.0 else if blade > glass.blade then 1.0 else -1.0
   if glass.spill.way != 0.0:
     if near_arm.tip > near_arm.heel: fresh := drain self near_arm true glass.spill surface forces glass.last time

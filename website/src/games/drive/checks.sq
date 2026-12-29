@@ -696,15 +696,15 @@ func check_glass (): Unit ! { test.Test } =>
       for i in 0u32..65u32:
         let (s,c) = sin_cos (lerp (centre-travel) (centre+travel) (U32.to_f32 i / 64.0))
         for r in #[rubber.heel,rubber.tip]:
-          let x = rubber.x + r * s
-          let y = rubber.y + r * c
+          let x = rubber.x + r * s + rubber.offset * c
+          let y = rubber.y + r * c - rubber.offset * s
           let width = lerp sheet.base sheet.top (y / sheet.span)
           clearance := min self (min (width - abs x) (min y (sheet.span - y)))
     use test.holds "blade clearance" (clearance > 25.0)
     let near = rain.linkage sheet true
     let v = (1.116 - a.y) / (b.y - a.y) * sheet.span - near.y
     let u = 317.0 - near.x
-    let r = sqrt (u*u + v*v)
+    let r = sqrt (max 0.0 (u*u + v*v - near.offset*near.offset))
     use test.holds "driver can see straight ahead" (r > near.heel and r < near.tip)
     let far = rain.linkage sheet false
     let (parked, raised) = sin_cos (centre-travel)
@@ -1137,8 +1137,8 @@ func check_leaf_on_glass (): Unit ! { test.Test } =>
     for right in #[false,true]:
       let rubber = rain.linkage sheet right
       let mid = 0.5*(rubber.heel+rubber.tip)
-      let x = rubber.x + mid*s
-      let y = rubber.y + mid*c
+      let x = rubber.x + mid*s + rubber.offset*c
+      let y = rubber.y + mid*c - rubber.offset*s
       let pressed = $fallen.Patch {
         car: 0, x, y, dx: 0.0, dy: 0.0, angle: -0.8, age: 0.0, swept: 0.0, lift: 0.0,
       }
@@ -2990,14 +2990,19 @@ func check_wipers (): Unit ! { test.Test } =>
       // driver's blade on the way back. Follow the same deposit.
       // The short Escort and upright 601 both park farther uphill.
       // Their spills remain on the glass at 480 ms, then reach the
-      // returning blade by 520 and 560 ms respectively.
+      // returning blade by 520 and 600 ms respectively.
       let late = id == fleet.trabant or id == fleet.escort
-      let last = if id == fleet.trabant then 14 else if id == fleet.escort then 13 else 12
+      let last = if id == fleet.trabant then 15 else if id == fleet.escort then 13 else 12
       for j in 10..last+1:
         if late and j == 13 and not right:
           use test.holds "spill stays until the rubber arrives" (glass.beads.length > 0)
           for cell in glass.near:
             use test.eq "no premature pickup" 0.0 cell.water
+        if id == fleet.trabant and j == 15 and not right:
+          let early = 0.0
+          for cell in glass.near:
+            early := self+cell.water
+          use test.holds "the offset blade catches the spill progressively" (glass.beads.length > 0 and early > 0.0)
         let t = U32.to_f32 j*0.04
         glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[] #[]
       use test.holds "old ridge cleared" (glass.spill.way == 0.0)
@@ -3846,8 +3851,8 @@ func check_arrivals (): Unit ! { test.Test } =>
             glass.motor := start
             glass.blade := rain.blade_at id start
             let d = bead 0.88
-            d.x := rubber.x + length*s
-            d.y := rubber.y + length*c
+            d.x := rubber.x + length*s + rubber.offset*c
+            d.y := rubber.y + length*c - rubber.offset*s
             d.birth := 1.0 + (if late then 0.93 else 0.13)*dt
             glass.beads := self.push d
             glass := rain.step self (1.0+dt) dt 0.0 calm 0.0 0.0 (start+dt) sheet #[] #[]
