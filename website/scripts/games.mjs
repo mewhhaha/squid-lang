@@ -7,7 +7,7 @@
 //   node scripts/games.mjs check                   fail if a committed module is stale
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { crc32, deflateSync } from "node:zlib";
 import { cuts } from "../src/games/excerpts.ts";
@@ -19,15 +19,17 @@ const read = (name) => readFileSync(path(name));
 
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
-const road =
-  "bits shape fleet circuit marker land grove broadcast body coach undertray recess roof mouldings trueno trabant peugeot golf escort bmw sideglass mirrors tread wheels crew interior cabin driver helmet suit bucket footwell plants pictures trackside bank rack drift dents thermal brakes filament motion imprint entries tandem school timing ghost replay acoustics sound aerosol rain wiper washer deflect splatter throughfall fallen spray impacts gauges dash cluster hud".split(
-    " ",
-  );
+// Keep the entry first for the compiler. Every other Squid file in
+// this directory belongs to the race except its standalone test suite.
+const road = readdirSync(path("drive"))
+  .filter((name) => name.endsWith(".sq") && name !== "main.sq" && name !== "checks.sq")
+  .toSorted()
+  .map((name) => `drive/${name}`);
 
 /** Each game's files, the one to compile first, and the moment its poster is taken. */
 const games = {
   blocks: { files: ["blocks/main.sq", ...land.map((name) => `blocks/${name}.sq`), pixels] },
-  drive: { files: ["drive/main.sq", ...road.map((name) => `drive/${name}.sq`)] },
+  drive: { files: ["drive/main.sq", ...road] },
   bunker: { files: ["bunker/main.sq", "bunker/art.sq", "bunker/maps.sq", pixels], poster: 1310 },
   flyer: { files: ["flyer.sq", pixels], poster: 420 },
   tide: { files: ["tide.sq", pixels], poster: 560 },
