@@ -826,6 +826,26 @@ float wordmark(vec2 st, int which) {
   return transfer(cell,vec2(fract(p.x),p.y), dFdx(p), dFdy(p));
 }
 
+// The dark print on the removable 14 inch wheel cap rotates with the
+// casting. Work in letter widths so the two round counters stay round.
+float hub_print(vec2 uv) {
+  vec2 p = (uv - 0.5) * vec2(6.6,1.63);
+  float span = max(length(dFdx(p)),length(dFdy(p)));
+  vec2 q = vec2(abs(p.x+0.5)-1.0,p.y);
+  float ring = abs(length(q)-0.335)-0.117;
+  q = vec2(abs(p.x+0.5)-2.0,p.y);
+  float tee = min(box(q,vec2(0,0.33),vec2(0.437,0.103),0.012),
+                  box(q,vec2(0,-0.05),vec2(0.128,0.38),0.012));
+  q = vec2(abs(p.x+0.5),p.y);
+  float fork = max(abs(q.x*0.81-0.59*q.y-0.069)-0.111,abs(q.y-0.22)-0.21);
+  float stem = box(q,vec2(0,-0.204),vec2(0.117,0.226),0.012);
+  q = vec2(abs(p.x-2.5),p.y);
+  float leg = max(abs(q.x+q.y*0.414-0.187)-0.112,abs(q.y)-0.43);
+  float bar = box(q,vec2(0,-0.153),vec2(0.186,0.077),0.014);
+  float d = min(min(tee,ring), min(min(fork,stem),min(leg,bar)));
+  return filled(d,max(span,0.013))*(1.0-smoothstep(0.78,1.88,span));
+}
+
 // Raised lettering on the outboard wall. Char codes and the signed
 // distance field are shared with the hatch badges. Size follows section.
 float tyre_letters(float radius, float gap, float angle, float pixel) {
@@ -1363,15 +1383,19 @@ void main() {
   else if (kind == 12u) registration(s);
   else if (kind == 13u) {
     int row = int(extra*10.0+0.5);
-    bool side = row == 8 || row == 9;
-    vec2 p = skin;
-    if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
-    int mark = row == 10 ? 11 : row == 8 ? 4 : min(row,8);
-    if (badge.w == 9.0 && local.z < -1.8) mark = 14;
-    float label = wordmark(p,mark) * step(0.0,p.x) * step(p.x,1.0);
-    float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
-    s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
-    s.stuff = 0.3;
+    if (row == 2) {
+      s.tint = mix(colour.rgb,vec3(0.008),hub_print(skin));
+    } else {
+      bool side = row == 8 || row == 9;
+      vec2 p = skin;
+      if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
+      int mark = row == 10 ? 11 : row == 8 ? 4 : min(row,8);
+      if (badge.w == 9.0 && local.z < -1.8) mark = 14;
+      float label = wordmark(p,mark) * step(0.0,p.x) * step(p.x,1.0);
+      float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
+      s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
+      s.stuff = 0.3;
+    }
   }
   else if (kind == 8u) {
     if (extra > 0.5) tyre(s);

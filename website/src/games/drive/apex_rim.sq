@@ -1,0 +1,305 @@
+// The early GT Apex 5.5 JJ × 14 alloy. Four openings line up with
+// four deep sockets in a removable cap. Dimensions in this local
+// frame are millimetres from the wheel centre. +x faces outwards.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, rod, stuff, turned, weave } from "./shape"
+
+const axis: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+const turned_face = stuff 0xd4d3ce 0.26 0.78 shape.plain 0.95
+const edge = stuff 0xd7d8d8 0.19 0.91 shape.plain 0.99
+const cast = stuff 0xacadad 0.38 0.60 shape.plain 0.78
+const return_face = stuff 0x86868a 0.37 0.52 shape.plain 0.71
+const shade = stuff 0x202021 0.49 0.28 shape.plain 0.58
+const gap = stuff 0x202122 0.67 0.08 shape.plain 0.21
+const mark = stuff 0xcbcac7 0.27 0.62 shape.badge 0.2
+
+// Each sector starts at the centre of its aperture.
+type Frame is data = $Frame { along: Vec3, across: Vec3 }
+
+func point (a: Frame) -> (h: F32) -> (r: F32) -> (w: F32): Vec3 =>
+  return (axis*h + a.along*r + a.across*w)*0.001
+
+func sector (k: U32): Frame =>
+  let along = case k of
+    0 => vec 0.0 1.0 0.0
+    1 => vec 0.0 0.0 1.0
+    2 => vec 0.0 (-1.0) 0.0
+    _ => vec 0.0 0.0 (-1.0)
+  return $Frame { along, across: axis.cross along }
+
+func label (out: own Shape): Shape =>
+  let start = out.count
+  for i in 0u32..4u32:
+    let a = sector i
+    for side in #[-1.0,1.0]:
+      let p = point a 94.3 36.5 (22.3*side)
+      let n = axis + a.along*0.17 + a.across*(0.11*side)
+      out := corner self p n (0.5+(p.z-p.y)*9.82) (0.5-(p.y+p.z)*40.6) mark
+  for i in 1u32..7u32:
+    out := shape.triangle self start (start+i) (start+i+1)
+  return out
+
+// A closed path round a rectangle. The first pair gives the outer
+// perimeter, the second the fillet normal on the inside of the hole.
+func outline (i: U32): (F32,F32,F32,F32) =>
+  let q = i % 20 / 5
+  let k = U32.to_f32 (i%5)
+  let (s,c) = sin_cos (k*0.39269908)
+  let u = 1.0 - 0.144*max 0.0 (k-2.0)
+  let v = 1.0 - 0.144*max 0.0 (2.0-k)
+  return case q of
+    0 => (u,v,c,s)
+    1 => (0.0-v,u,0.0-s,c)
+    2 => (0.0-u,0.0-v,0.0-c,0.0-s)
+    _ => (v,0.0-u,s,0.0-c)
+
+// A domed nut through the six flats. The bright centre of the dome
+// moves across each socket as the wheel turns.
+func nut (out: own Shape) -> (foot: Vec3): Shape =>
+  let centre = foot+axis*0.0168
+  out := rod self (foot+axis*0.0024) centre 0.0114 0.0114 6 cast
+  out := rod self centre (centre+axis*0.0014) 0.0114 0.0097 6 edge
+  let base = centre + axis*0.0007
+  let start = out.count
+  for i in 0u32..17u32:
+    let (s,c) = sin_cos (i.to_f32*0.39269908)
+    let radial = vec 0.0 c s
+    for j in 0u32..5u32:
+      let (u,v) = sin_cos (j.to_f32*0.285+0.129)
+      let n = radial*v + axis*u
+      out := corner self (base+n*0.0097) n c s edge
+  out := weave self start 17 5 true
+  let peak = out.count
+  out := corner self (base+axis*0.0097) axis 0.0 0.0 edge
+  for i in 0u32..16u32:
+    let at = start+i*5+4
+    out := shape.triangle self at (at+5) peak
+  return out
+
+func socket (out: own Shape) -> (a: Frame): Shape =>
+  // The slot through the cap follows its inclined plane. The chrome
+  // nut below it stays parallel to the axle on the 114.3 mm circle.
+  let start = out.count
+  let normal = (axis+a.along*0.684).normalized
+  for i in 0u32..21u32:
+    let (u,v,c,s) = outline i
+    let x = if u > 0.0 then 1.0 else -1.0
+    let y = if v > 0.0 then 1.0 else -1.0
+    let wall = (a.along*c+a.across*s)*(-1.0)
+    let r = 55.0+12.6*x+3.3*c
+    let w = 13.0*y+3.3*s
+    let outside = point a (94.3-0.684*20.0*(1.0+u)) (56.5+20.0*u) (22.3*v)
+    let h = 94.3-0.684*(r-36.5)
+    let top = point a h r w
+    let lip = top - wall*1.1e-3 - axis*(0.0007524*c)
+    let bottom = top - axis*((h-40.0)*0.001)
+    out := corner self outside normal 0.0 0.0 cast
+    out := corner self lip normal 0.0 0.0 cast
+    out := corner self lip normal 0.0 0.0 edge
+    out := corner self (top-axis*0.001) (normal+wall*1.4) 0.0 0.0 edge
+    out := corner self (top-axis*0.001) wall 0.0 0.0 shade
+    out := corner self bottom wall 0.0 0.0 gap
+  out := shape.bands self start 21 #[2,2,2] true
+  let foot = point a 40.1 57.15 0.0
+  out := rod self (foot-axis*0.002) foot 0.016 0.014 20 shade
+  out := rod self foot (foot+axis*0.0024) 0.014 0.012 20 return_face
+  return nut out foot
+
+// Endpoints of the bright sectors follow two arcs on either side
+// of the narrow seam where the removable cover meets the casting.
+func arc (a: Frame) -> (h: F32) -> (radius: F32) -> (width: F32) -> (u: F32): Vec3 =>
+  let along = sqrt (radius*radius - width*width)
+  let r = a.along*along + a.across*width
+  let mid = a.along + a.across
+  let n = (r*(1.0-u)+mid*(radius*0.70710678*u)).normalized
+  return (axis*h + n*radius)*0.001
+
+func wing (out: own Shape) -> (a: Frame) -> (reverse: Bool): Shape =>
+  // Meet the raised octagon, widen around the socket, then sweep
+  // into the outer channel. Split near the seam to catch a highlight.
+  let start = out.count
+  for i in 0u32..9u32:
+    let u = i.to_f32*0.125
+    let top = point a 94.3 (36.5-7.1*u) (22.3+7.1*u)
+    let shoulder = arc a 82.1 72.1 42.24 u
+    let end = arc a 68.5 99.8 40.0 u
+    let base = arc a 67.7 101.5 40.0 u
+    let n = (base-axis*0.0677).normalized
+    let flare = a.across*(0.15*smoothstep 0.79 1.0 (1.0-u))
+    out := corner self top (axis+n*0.29-flare) 0.0 0.0 turned_face
+    out := corner self shoulder (axis+n*0.46-flare) 0.0 0.0 turned_face
+    out := corner self end (axis+n*0.57-flare) 0.0 0.0 turned_face
+    out := corner self end (axis+n) 0.0 0.0 gap
+    out := corner self (end-axis*0.003) n 0.0 0.0 gap
+    out := corner self (base-axis*0.003) (axis-n) 0.0 0.0 gap
+    out := corner self base (axis-n) 0.0 0.0 gap
+    out := corner self base (axis+n*0.46-flare) 0.0 0.0 turned_face
+    out := corner self (arc a 58.2 124.0 40.4 u) (axis+n*0.35-flare) 0.0 0.0 turned_face
+    out := corner self (arc a 52.3 145.0 40.7 u) (axis+n*0.18-flare) 0.0 0.0 turned_face
+    out := corner self (arc a 51.3 155.0 40.8 u) (axis-n*0.035-flare) 0.0 0.0 turned_face
+    out := corner self (arc a 52.2 165.0 41.0 u) (axis-n*0.29) 0.0 0.0 turned_face
+  out := shape.bands self start 9 #[3,4,5] reverse
+
+  // Face of the cap between the bolt socket and the turned shoulder.
+  let web = out.count
+  let low = point a 66.94 76.5 22.3
+  let left = point a 94.3 36.5 22.3
+  let mid = arc a 82.1 72.1 42.24 0.0
+  let normal = axis+a.along*0.57-a.across*0.29
+  let turn = axis+a.along*0.38-a.across*0.67
+  out := corner self left (normal+a.across*0.11) 0.0 0.0 cast
+  out := corner self low normal 0.0 0.0 cast
+  out := corner self mid turn 0.0 0.0 cast
+  for (h,w) in #[(56.0,22.3),(62.6,32.0),(68.5,40.0)]:
+    let n = lerp 0.32 0.01 ((w-22.3)/17.7)
+    out := corner self (arc a h 99.8 w 0.0) (turn-a.across*n) 0.0 0.0 cast
+  for (p,q) in #[(0u32,1u32),(1u32,3u32),(3u32,4u32),(4u32,5u32)]:
+    let i = web+p
+    let j = web+q
+    out := if reverse then shape.triangle self (web+2) j i else shape.triangle self (web+2) i j
+  return out
+
+func bridge (out: own Shape) -> (a: Frame): Shape =>
+  // Short return down the head of the socket. Carry the shadow of
+  // the cap joint all the way round the edge of the opening.
+  let start = out.count
+  for w in #[-22.3,-12.0,0.0,12.0,22.3]:
+    let n = axis+a.along*0.61
+    out := corner self (point a 66.94 76.5 w) n 0.0 0.0 return_face
+    out := corner self (arc a 56.0 99.8 w 0.0) (axis+a.along*0.88) 0.0 0.0 return_face
+  out := weave self start 5 2 false
+  let first = out.count
+  for w in #[-40.0,-32.0,-22.3,-12.0,0.0,12.0,22.3,32.0,40.0]:
+    let h = if abs w == 40.0 then 68.5 else if abs w == 32.0 then 62.6 else 56.0
+    let end = arc a h 99.8 w 0.0
+    let base = arc a (h-(if abs w > 22.3 then 0.8 else 0.5)) 101.5 w 0.0
+    let n = (base-axis*base.x).normalized
+    out := corner self end (axis+n) 0.0 0.0 gap
+    out := corner self (end-axis*0.003) n 0.0 0.0 gap
+    out := corner self (base-axis*0.003) (axis-n) 0.0 0.0 gap
+    out := corner self base (axis-n) 0.0 0.0 gap
+  return weave out first 9 4 false
+
+// The four air passages widen towards the bead. Their return goes
+// all the way through the face so the fixed brake is visible behind it.
+func port (out: own Shape) -> (a: Frame) -> (reverse: Bool): Shape =>
+  // Height and radius of the outer face, transverse distance, then
+  // the two coordinates and outward normal of the opening below it.
+  let start = out.count
+  let rim = #[
+    (55.5,101.5,0.0, 105.5,0.0, -1.0,0.0),
+    (55.5,101.5,12.0, 105.1,11.0, -1.0,0.0),
+    (55.5,101.5,22.3, 104.4,20.0, -1.0,0.0),
+    (61.8,101.5,32.0, 105.57,22.83, -0.707,0.707),
+    (67.7,101.5,40.0, 108.4,24.0, 0.0,1.0),
+    (58.2,124.0,40.4, 121.5,25.8, 0.0,1.0),
+    (52.3,145.0,40.7, 138.0,27.1, 0.0,1.0),
+    (51.3,155.0,40.8, 145.0,27.7, 0.0,1.0),
+    (52.2,165.0,41.0, 150.0,28.0, 0.0,1.0),
+    (52.2,165.0,33.0, 152.83,26.83, 0.707,0.707),
+    (52.2,165.0,24.0, 154.0,24.0, 1.0,0.0),
+    (52.2,165.0,12.0, 155.0,12.0, 1.0,0.0),
+    (52.2,165.0,0.0, 155.5,0.0, 1.0,0.0),
+  ]
+  for (h,f,w,r,v,c,s) in rim:
+    let outer = point a h (sqrt (f*f-w*w)) w
+    let rise = 49.5 - 0.067*(r-104.4)
+    let mouth = point a rise r v
+    let wall = (a.along*c+a.across*s)*(-1.0)
+    let normal = axis + a.along*(0.46-0.01*(f-101.5)) - a.across*(0.56*s)
+    let bevel = mouth - wall*0.003 + axis*0.0016
+    out := corner self outer normal 0.0 0.0 cast
+    out := corner self bevel (axis+wall*0.56) 0.0 0.0 cast
+    out := corner self bevel (axis+wall*0.53) 0.0 0.0 return_face
+    out := corner self mouth (axis+wall) 0.0 0.0 return_face
+    out := corner self (mouth+wall*0.001-axis*0.0025) (wall+axis*0.11) 0.0 0.0 shade
+    out := corner self (mouth+wall*0.002-axis*0.0135) wall 0.0 0.0 gap
+  return shape.bands out start rim.length #[2,4] reverse
+
+func lug (out: own Shape) -> (a: Frame): Shape =>
+  out := socket self a
+  out := bridge self a
+  out := wing self a false
+  let other = $Frame { along: a.along, across: a.across*(-1.0) }
+  out := wing self other true
+  out := port self a false
+  return port out other true
+
+pub func build (out: own Shape): Shape =>
+  // Rolled outer bead, polished ledge and recessed well.
+  out := turned self #[
+    0.074,0.1875, 0.077,0.190, 0.080,0.189, 0.081,0.187,
+    0.081,0.184, 0.079,0.182, 0.075,0.180, 0.068,0.179,
+    0.061,0.176, 0.056,0.172, 0.053,0.168, 0.0522,0.165,
+    0.050,0.163,
+  ] 72 turned_face
+  out := turned self #[0.037,0.104,0.038,0.101,0.038,0.0] 40 gap
+  out := label self
+  for i in 0u32..4u32:
+    out := lug self (sector i)
+  let stem = vec 0.051 0.157 0.0
+  let front = stem+vec 0.022 0.003 0.0
+  out := rod self stem front 0.0058 0.0035 12 shade
+  out := rod self front (front+axis*0.006) 0.0044 0.0044 12 gap
+  return rod out (front+axis*0.006) (front+axis*0.0065) 0.0044 0.0 12 gap
+
+// The simplified socket has the same plan and depth. Omit the
+// rounded corners and replace the nut below it with a dark seat.
+func recess (out: own Shape) -> (a: Frame): Shape =>
+  let start = out.count
+  for (h,r,w,v,u) in #[
+    (94.3,36.5,-22.3,40.5,-16.3), (68.5,91.65,-40.0,70.5,-16.3),
+    (56.0,100.0,0.0,70.5,0.0), (68.5,91.65,40.0,70.5,16.3),
+    (94.3,36.5,22.3,40.5,16.3), (94.3,36.5,-22.3,40.5,-16.3),
+  ]:
+    let at = point a (if v < 50.0 then 91.5 else 71.0) v u
+    let n = axis + a.along*0.49 - a.across*(w*0.009)
+    out := corner self (point a h r w) n 0.0 0.0 cast
+    out := corner self at n 0.0 0.0 cast
+    let wall = a.across*(-1.0*u)+a.along*(55.5-v)
+    out := corner self at wall 0.0 0.0 shade
+    out := corner self (point a 64.0 v u) wall 0.0 0.0 shade
+  out := shape.bands self start 6 #[2,2] true
+  return shape.quad out (point a 64.0 40.5 (-16.3)) (point a 64.0 70.5 (-16.3)) (point a 64.0 70.5 16.3) (point a 64.0 40.5 16.3) gap
+
+// Preserve the step from the cap into the four cut-outs even in the
+// mirror. Use eight columns around each opening, with no barrel wall,
+// stem, small nuts or rounded edges on the centre sockets.
+pub func distant (out: own Shape): Shape =>
+  out := turned self #[
+    0.073,0.190, 0.081,0.187, 0.081,0.184, 0.068,0.179, 0.0522,0.163,
+  ] 32 turned_face
+  out := turned self #[0.008,0.178,0.008,0.0] 24 gap
+  out := label self
+  for i in 0u32..4u32:
+    let a = sector i
+    let start = out.count
+    for (h,w,r,s,t) in #[
+      (56.0,0.0,100.0,105.5,0.0),
+      (68.5,40.0,100.0,104.4,24.0),
+      (58.2,40.4,124.0,127.6,25.9),
+      (52.2,41.0,165.0,154.0,27.0),
+      (52.2,0.0,165.0,155.5,0.0),
+      (52.2,-41.0,165.0,154.0,-27.0),
+      (58.2,-40.4,124.0,127.6,-25.9),
+      (68.5,-40.0,100.0,104.4,-24.0),
+      (56.0,0.0,100.0,105.5,0.0),
+    ]:
+      let normal = axis+a.along*0.35-a.across*(w*0.019)
+      out := corner self (arc a h r w 0.0) normal 0.0 0.0 cast
+      out := corner self (point a 47.8 s t) normal 0.0 0.0 return_face
+    out := weave self start 9 2 false
+    for side in #[-1.0,1.0]:
+      let b = $Frame { along: a.along, across: a.across*side }
+      let stop = out.count
+      for u in #[0.0,0.5,1.0]:
+        let n = (b.along+b.across*lerp 0.36 1.0 u).normalized
+        out := corner self (point b 94.3 (36.5-7.1*u) (22.3+7.1*u)) (axis+n*0.31) 0.0 0.0 turned_face
+        out := corner self (arc b 68.5 100.0 40.0 u) (axis+n*0.46) 0.0 0.0 turned_face
+        out := corner self (arc b 58.2 124.0 40.4 u) (axis+n*0.32) 0.0 0.0 turned_face
+        out := corner self (arc b 52.2 165.0 41.0 u) (axis-n*0.21) 0.0 0.0 turned_face
+      out := weave self stop 3 4 (side < 0.0)
+    out := recess self a
+  return out

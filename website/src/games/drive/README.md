@@ -1197,6 +1197,17 @@ the pressed steel wheel on the Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 
+The Trueno uses the optional [5.5 JJ × 14 alloy](apex_rim.sq). Compare
+the two wheels on [page 30](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30)
+with the four broad openings visible on
+[pages 6–7](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=7).
+The [front](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg)
+photos show all four wheels of the same car. The bolt circle is 114.3 mm.
+Using the outer lip and nuts as landmarks in those views gives a cap face
+about 13 mm proud of the lip and a dish about 30 mm deep. The model
+estimates those contours, socket depths and edge radii from the photos.
+
 On the 325i the eighteen flared slots sit between a shallow rolled lip
 and a flat hub. The E30 wheel register gives the 35 mm offset, 57.1 mm
 centre bore and four bolts on a 100 mm circle. The [wheel pair](https://www.e30zone.net/e30wiki/images/f/f3/BOTTLETOP.jpg)

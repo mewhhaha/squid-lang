@@ -568,8 +568,8 @@ function rimVents(id, points, indices, distant) {
   for (let i = 0; i < indices.length; i += 3)
     checkFacing(indices[i] * 8, indices[i + 1] * 8, indices[i + 2] * 8);
 
-  const count = [8, 18, 14, 4, 12, 4][id];
-  const radius = [0.111, 0.129, 0.125, 0.104, 0.116, 0.122][id];
+  const count = [4, 18, 14, 4, 12, 4][id];
+  const radius = [0.126, 0.129, 0.125, 0.104, 0.116, 0.122][id];
   const clear = (angle, r = radius, depth = 0.025) => {
     const y = Math.cos(angle) * r,
       z = Math.sin(angle) * r;
@@ -602,6 +602,21 @@ function rimVents(id, points, indices, distant) {
     air = gap;
   }
   assert.equal(openings, count);
+  if (id === 0) {
+    // The 14 inch GT Apex alloy has four broad windows, radially
+    // aligned with the four nut pockets in the detachable cap.
+    for (let i = 0; i < 4; i++) {
+      const t = (i * Math.PI) / 2;
+      for (const r of [0.11, 0.126, 0.147]) {
+        assert(clear(t - 0.125, r) && clear(t + 0.125, r));
+        assert(!clear(t - 0.26, r) && !clear(t + 0.26, r));
+      }
+      assert(clear(t, 0.05715, 0.069) && !clear(t, 0.05715, 0.062));
+      assert(!clear(t + Math.PI / 4, 0.05715, 0.081));
+      assert(!clear(t, 0.03, 0.093) && clear(t, 0.03, 0.096));
+      assert(!clear(t, 0.185, 0.079) && clear(t, 0.185, 0.083));
+    }
+  }
   if (id === 1 && !distant) {
     // The E30's dish used to hide most of the slots. Keep the spokes
     // within 2 cm of the flange and recess the bolts below the face.
