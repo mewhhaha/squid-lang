@@ -1,0 +1,169 @@
+// The Mk I crown rolls into the window frames. The upper edges of
+// both glass surrounds and all six posts bound the roof pressing.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { escort_header } from "./glazing"
+import { escort_rim } from "./sideglass"
+import { Shape, corner, stuff, triangle, weave } from "./shape"
+
+const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
+const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
+
+// The Mk I has a gently arched bright channel that sweeps down
+// the A pillar and finishes on the scuttle. Each station gives
+// x, y and z in millimetres and the tangent per millimetre of z.
+// The abscissae are closer together around the bend over the vent.
+func channels (out: own Shape) -> (simple: Bool): Shape =>
+  let stations = #[
+    (vec 613.0 1259.0 (-923.0), vec 0.001 0.134 1.0),
+    (vec 614.0 1309.0 (-580.0), vec 0.002 0.090 1.0),
+    (vec 614.5 1326.0 (-100.0), vec (-0.013) (-0.002) 1.0),
+    (vec 611.0 1320.5 185.0, vec 0.019 (-0.069) 1.0),
+    (vec 620.5 1295.0 305.0, vec 0.161 (-0.461) 1.0),
+    (vec 644.5 1225.5 405.0, vec 0.288 (-0.829) 1.0),
+    (vec 689.5 1090.5 558.0, vec 0.277 (-0.931) 1.0),
+    (vec 722.5 938.0 715.0, vec 0.105 (-1.02) 1.0),
+  ]
+  // Rolled outer bead, with a tucked return under the painted lip.
+  let section = #[
+    (-0.027,0.001,0.0,1.0), (-0.009,0.0058,-0.27,0.96),
+    (-0.004,0.0068,0.06,1.0), (-0.001,0.0059,0.62,0.78),
+    (0.0,0.0038,0.99,0.18), (0.0,-0.0039,0.99,-0.24),
+    (-0.0014,-0.0059,0.54,-0.84), (-0.0045,-0.0067,0.06,-1.0),
+    (-0.0045,-0.0067,0.06,-1.0), (-0.006,-0.0083,0.33,-0.94),
+    (-0.027,-0.002,0.0,-1.0),
+  ]
+  let steps = if simple then 3u32 else 8u32
+  let length = (stations.length-1)*steps
+  for way in #[-1.0,1.0]:
+    let first = out.count
+    let x = vec way 0.0 0.0
+    for row in 0u32..length+(if simple then 1u32 else 3u32):
+      let cap = row > length
+      let i = if not cap then row else if row == length+1 then 0u32 else length
+      let j = min (i/steps) (stations.length-2)
+      let (a,m) = stations[j]
+      let (b,n) = stations[j+1]
+      let t = (i-j*steps).to_f32 / steps.to_f32
+      let l = b.z-a.z
+      let u = 1.0-t
+      let point = a + (b-a)*(t*t*(3.0-2.0*t)) + (m*u - n*t)*(u*t*l)
+      let slope = (b-a)*(6.0*u*t) + (m*(u*(1.0-3.0*t)) + n*(t*(3.0*t-2.0)))*l
+      let tangent = (vec (way*slope.x) slope.y slope.z).normalized
+      let up = (vec 0.0 tangent.z (-tangent.y)).normalized
+      let side = (x - tangent*(x.dot tangent)).normalized
+      let p = (vec (way*point.x) point.y point.z)*0.001
+      // Repeat the end sections to close both exposed ends.
+      let start = out.count
+      for k in 0u32..section.length:
+        if simple and k != 2 and k != 7: continue
+        if cap and k == 8: continue
+        let (dx,dy,nx,ny) = section[k]
+        let q = p+side*dx+up*dy
+        let normal = if cap then tangent*(if i == 0 then -1.0 else 1.0)
+          else if simple then side+up*ny*0.4 else side*nx+up*ny
+        out := corner self q normal p.z dy (if cap or k < 8 then steel else trim)
+      if cap:
+        for k in 1u32..section.length-2:
+          let h = start+k
+          out := if (i == 0) == (way > 0.0) then shape.triangle self start h (h+1)
+            else shape.triangle self start (h+1) h
+    if simple:
+      out := weave self first (length+1) 2 (way > 0.0)
+    else:
+      out := shape.bands self first (length+1) #[8,3] (way > 0.0)
+  return out
+
+// Fit each longitudinal section to its two ends. Most of the
+// curvature is in a short turn at the glass. At the outer edges
+// spread the drop back over the shoulders, especially at the rear.
+func crown (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
+  let end = if u < 0.0 then back else front
+  let v = abs u
+  let mid = 0.5*(back.x+front.x)
+  let s = mid/0.600
+  let a = s*s
+  let b = a*a*a
+  let high = 1.391 - 0.020*a - 0.012*b - 0.020*b*b
+  let span = abs (end.z + 0.205)
+  let roll = max 0.0 (1.0 - (1.0-v)*span/0.118)
+  let w = smoothstep 0.52 1.0 (abs s)
+  let arc = if u<0.0 then v*v else 0.36*v*v + 0.64*v*v*v*v*v*v
+  let blend = lerp (lerp (roll*roll*roll) (v*v) 0.38) arc w
+  return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.205) end.z v)
+
+// The seam along the side has fewer stations than the crown.
+// Fan the extra points into the nearest jamb. Both ends are
+// already common points on the tops of the A and C pillars.
+func return_edge (out: own Shape) -> (top: #[Vec3]) -> (way: F32) -> (simple: Bool): Shape =>
+  let high = out.count
+  let last = top.length-1
+  let n = vec way 0.27 0.0
+  for p in top:
+    out := corner self p n p.z 0.0 paint
+  let low = out.count
+  let jamb: #[Vec3] = #[]
+  for j in 0u32..5u32:
+    if simple and (j==0 or j==4): continue
+    let p = escort_rim way (j>=2) (if j<=2 then 5+j else 9-j)
+    jamb := self.push p
+    out := corner self p n p.z 1.0 paint
+  let i = 0u32
+  let j = 0u32
+  while i+1<top.length:
+    let advance = j+1 < jamb.length and (i+1 == last or top[i+1].z > jamb[j+1].z)
+    let a = high+i
+    let b = low+j
+    let c = if advance then b+1 else a+1
+    out := if way>0.0 then triangle self a c b else triangle self a b c
+    if advance: j := self+1
+    else: i := self+1
+  return out
+
+pub func panel (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (sill: Vec3) -> (lintel: Vec3) -> (simple: Bool): Shape =>
+  out := channels self simple
+  let front = escort_header low high true simple
+  let back = escort_header sill lintel false simple
+  let width = front.length
+  if back.length != width or width < 3: return out
+  let steps = if simple then 8u32 else 32u32
+  let nodes: #[Vec3] = #[]
+  for i in 0u32..steps+1:
+    let u = sin ((i.to_f32 / steps.to_f32 - 0.5)*3.14159265)
+    for j in 0u32..width:
+      // Copy the actual end knots, including their exact float bits.
+      let p = if i == 0 then back[j] else if i == steps then front[j] else crown back[j] front[j] u
+      nodes := self.push p
+  for inner in #[false,true]:
+    if simple and inner: break
+    let start = out.count
+    let cloth = stuff 0x5d6066 0.89 0.0 shape.cloth 0.91
+    for i in 0u32..steps+1:
+      for j in 0u32..width:
+        let k = i*width+j
+        let ahead = k+(if i == steps then 0 else width)
+        let behind = k-(if i == 0 then 0 else width)
+        let left = k+(if j+1 == width then 0 else 1)
+        let right = k-(if j == 0 then 0 else 1)
+        if k >= nodes.length or ahead >= nodes.length or behind >= nodes.length or left >= nodes.length or right >= nodes.length: return out
+        let up = nodes[ahead] - nodes[behind]
+        let side = nodes[left] - nodes[right]
+        let normal = up.cross side
+        let p = nodes[k]
+        if inner:
+          let bow = cos (p.z*10.0)
+          let q = vec (p.x*0.983) (p.y-0.019-0.004*bow*bow) (0.983*p.z-0.004)
+          out := corner self q (normal*(-1.0)) p.x p.z cloth
+        else:
+          out := corner self p normal p.x p.z paint
+    out := weave self start (steps+1) width (not inner)
+  for way in #[-1.0,1.0]:
+    let edge: #[Vec3] = #[]
+    let end = if way < 0.0 then 0u32 else width-1
+    for i in 0u32..steps+1:
+      let j = i*width + end
+      if j < nodes.length: edge := self.push nodes[j]
+    out := return_edge self edge way simple
+  return out

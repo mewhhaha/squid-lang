@@ -1057,6 +1057,15 @@ side and rear views. The A pillars, vent divider, upper corners of the
 quarter lights and the ends of the rear seal are useful landmarks.
 The curves and glass dimensions are estimates from the photographs.
 
+The [roof pressing](escort_roof.sq) turns down towards the rear
+pillars before the quarter lights end. Follow the bright channel
+in the three colour photographs below and the three FIA views. Its
+centre rises about 67 mm from the rear tip to the crest, then falls
+about 388 mm to the scuttle. These are photo estimates. The crest
+of the roof itself is at 1391 mm. Its outer edge shares vertices with
+the screen surrounds and the tops of the pillars, including on the
+reduced mesh for reflections.
+
 The wings steepen towards the ends while the crease runs almost level
 to the lamps. The boot floor turns up behind the rear wheel. For this
 live axle the clearance check bounds the tilt by the opposite hub's

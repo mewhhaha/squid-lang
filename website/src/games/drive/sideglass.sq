@@ -50,13 +50,13 @@ pub func station (id: U32) -> (front: Bool) -> (i: U32): F32 =>
   return if id == fleet.escort and front and i == 7 then 0.985 else division i
 
 // Even on the straight part of a distant post, both faces must
-// have identical edges. Keep the extra knots at the Escort vent,
+// have identical edges. Keep the extra knots at the Escort corners,
 // the clipped quarter windows and both corners of the 601.
 pub func keep (id: U32) -> (front: Bool) -> (i: U32): Bool =>
   if i%2 == 0: return true
   if id == fleet.trabant: return i == 1 or i == 7
-  if front: return id == fleet.escort and i == 7
-  return (id == fleet.trueno or id == fleet.bmw) and i == 1
+  if id == fleet.escort: return i == 7
+  return not front and (id == fleet.trueno or id == fleet.bmw) and i == 1
 
 // The 601 has twice as many rows along its wraparound screen as
 // the other pillars. Share every intermediate knot across the seam.
@@ -209,6 +209,31 @@ pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.034 + 0
 pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
   return point - vec 0.0 (drop id t) 0.0
 
+// End of the Mk I pressing. Shared by the glass surround, the
+// pillar and the roof. From the screen, over the outer radius,
+// to the jamb at the door. The last point tops the centre post.
+pub func escort_rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  let nose = case i of
+    0 => (0.556,1.303,0.348)
+    1 => (0.570,1.302,0.346)
+    2 => (0.583,1.301,0.341)
+    3 => (0.593,1.300,0.330)
+    4 => (0.600,1.298,0.318)
+    5 => (0.593,1.289,0.310)
+    6 => (0.590,1.287,0.302)
+    _ => (0.596,1.312,-0.229)
+  let tail = case i of
+    0 => (0.548,1.298,-0.862)
+    1 => (0.561,1.295,-0.856)
+    2 => (0.576,1.292,-0.844)
+    3 => (0.590,1.289,-0.824)
+    4 => (0.600,1.287,-0.795)
+    5 => (0.593,1.302,-0.594)
+    6 => (0.590,1.304,-0.576)
+    _ => (0.596,1.312,-0.229)
+  let (x,y,z) = if front then nose else tail
+  return vec (x*way) y z
+
 // Common edge of the opening and the pressed pillar. The pillar
 // continues below the sill on its outer face only.
 pub func jamb (low: Vec3) -> (high: Vec3) -> (c: Cut) -> (way: F32) -> (front: Bool): (Vec3, Vec3) =>
@@ -271,9 +296,11 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lo = between base back ((base.z - c.foot) / (base.z - back.z))
   let hi = between front end ((front.z - c.head) / (front.z - end.z))
   let foot = lo + x * 0.019
-  let head = hi + x * 0.018
-  let (a,b) = jamb base front c way true
-  let (d,e) = jamb back end c way false
+  let head = if bright then escort_rim way true 7 else hi + x * 0.018
+  let (a,top_edge) = jamb base front c way true
+  let (d,rear_datum) = jamb back end c way false
+  let b = if bright then escort_rim way true 6 else top_edge
+  let e = if bright then escort_rim way false 6 else rear_datum
   let lead = rail id true a b simple
   let trail = rail id false d e simple
   let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw then 0.020 else if id == fleet.golf then 0.009 else if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.009 else if id == fleet.trabant then 0.058 else 0.031) / (hi.y - lo.y)
@@ -334,8 +361,10 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let crown = high - z * post
   // The three-door Golf's fixed light tucks into the rear pillar,
   // with a deeper return at the roof than above the arch.
-  let last = between d e bottom + z * 0.072 - x * (if id == fleet.golf then 0.027 else 0.012)
-  let high_back = between d e top + z * 0.068 - x * (if id == fleet.golf then 0.041 else 0.012)
+  // The Mk I upper pressing turns down over the fixed quarter.
+  // Keep the datum for the glass on the nominal header line.
+  let last = between d rear_datum bottom + z * 0.072 - x * (if id == fleet.golf then 0.027 else 0.012)
+  let high_back = between d rear_datum top + z * 0.068 - x * (if id == fleet.golf then 0.041 else 0.012)
   if id == fleet.trueno:
     // The fixed glass has a short clipped corner at the end of
     // the sill. Give the return its own vertex on the pressed edge.

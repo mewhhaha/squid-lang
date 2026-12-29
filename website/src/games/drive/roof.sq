@@ -14,7 +14,6 @@ const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const ivory = stuff 0xeeede6 0.30 0.0 shape.paint 0.25
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
-const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 pub func datum (car: Chassis): F32 =>
@@ -256,7 +255,7 @@ pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let p = profile car
   let old = car.id == fleet.trabant
   let finish = if old then ivory else enamel
-  let metal = if old then seal else if car.id == fleet.escort then steel else trim
+  let metal = if old then seal else trim
   if old: out := channels self p simple
   let first = out.count
   // Keep the leading, trailing and side returns at the same sites

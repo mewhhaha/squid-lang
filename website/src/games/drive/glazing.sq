@@ -289,8 +289,24 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   if s.id != fleet.trabant and (s.face.z > 0.0 or s.id == fleet.escort):
     depth := self - 0.015*side*side*smoothstep 0.60 0.84 v
   let end = s.base + s.across*x + s.up*h + s.face*depth
-  if s.id == fleet.escort and s.face.z > 0.0:
-    end := self - cowl*(u*u*(1.0-v))
+  if s.id == fleet.escort:
+    let front = s.face.z > 0.0
+    if front: end := self - cowl*(u*u*(1.0-v))
+    if j == rows:
+      let way = if x*s.across.x < 0.0 then -1.0 else 1.0
+      let join = sideglass.escort_rim way front 0
+      if i == 0 or i == cols: return join
+      // The roof closes on the upper surface of the rubber. Keep
+      // the middle in the glass plane, then roll into the pillars.
+      let axis = s.base+s.up*(s.length-0.002)+s.face*0.0173
+      let t = max 0.0 ((abs x - 0.453)/(s.upper - 0.453))
+      let bend = join - axis - vec (way*s.upper) 0.0 0.0
+      end := axis+s.across*x+s.up*(header s.brow x s.upper)+bend*(t*t)
+    else:
+      let bend = max 0.0 ((abs u - 0.785)/0.215)
+      let turn = bend*bend*top
+      end := self - vec 0.0 (turn*(if front then 0.031 else 0.046)) 0.0
+      if front: end := self - (vec (0.015*u) 0.0065 0.0095)*turn
   if s.id == fleet.trueno and s.face.z < 0.0:
     // Return the rolled outer flange to the lower, inset wing
     // corners without tilting the centre of the glazing.
@@ -331,7 +347,10 @@ pub func channel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) ->
   let i = if way*sign > 0.0 then cols else 0u32
   let hem: #[Vec3] = #[]
   let first = out.count
-  let normal = vec way 0.0 0.0 - s.face
+  // The Mk I return crosses the upper corner diagonally and
+  // closes against the back of the front seal.
+  let factor = if id == fleet.escort and sign > 0.0 then 0.13 else 1.0
+  let normal = vec (way*factor) 0.0 0.0 - s.face
   for p in rail:
     out := corner self p normal 0.0 0.0 seal
   for j in 2*begin..rows+1:
@@ -343,6 +362,8 @@ pub func channel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) ->
   let b = 0u32
   while a < rail.length and b < hem.length:
     if a+1 >= rail.length and b+1 >= hem.length: break
+    // The Mk I return and seal meet at one common upper knot.
+    if id == fleet.escort and a+b+3 >= rail.length+hem.length: break
     let left = first+a
     let right = first+rail.length+b
     let along = b+1 >= hem.length
@@ -356,6 +377,20 @@ pub func channel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) ->
     if along: a := self+1
     else: b := self+1
   return out
+
+// Keep the upper rim in left-to-right body order on both sheets.
+pub func escort_header (low: Vec3) -> (high: Vec3) -> (front: Bool) -> (simple: Bool): #[Vec3] =>
+  let s = frame fleet.escort low high (if front then 1.0 else -1.0)
+  let span = if simple then 2u32 else 1u32
+  let rim: #[Vec3] = #[]
+  for i in 0u32..4u32/span:
+    rim := self.push (sideglass.escort_rim (-1.0) front (4-i*span))
+  for i in 0u32..cols+1:
+    if simple and not (column i): continue
+    rim := self.push (flange s (if front then i else cols-i) rows)
+  for i in 1u32..4u32/span+1:
+    rim := self.push (sideglass.escort_rim 1.0 front (i*span))
+  return rim
 
 // Both corners of the 601 roll continuously into the pillars. The
 // front meets a narrow door post, the back carries the extractor.

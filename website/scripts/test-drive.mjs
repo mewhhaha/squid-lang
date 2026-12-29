@@ -1427,11 +1427,85 @@ function checkWings(points, indices, car) {
   }
 }
 
+// The Mk I roof meets the two glass surrounds, all four pillars
+// and the pressed door openings. Check the actual directed edges,
+// including the coarser mesh in the door mirrors. Two close points
+// can look joined and still leak light when the camera moves.
+function checkEscortRoof(points, indices, distant) {
+  const { traits, position, checkFacing } = meshNormals(points);
+  const surface = new Map(),
+    boundary = new Set(),
+    surrounds = new Set();
+  const rails = [new Map(), new Map()];
+  for (let i = 0; i < points.length; i += 8) {
+    if (points[i + 1] < 0.92) continue;
+    if (traits[i + 6] === 0xffbfc5c3 && Math.abs(points[i + 5] - 0.0068) < 1e-6) {
+      // The top of the rolled bright bead, from rear to front.
+      const rail = rails[Number(points[i] > 0)];
+      rail.set(points[i + 4], points[i + 1]);
+    }
+    if (
+      ((traits[i + 7] >>> 16) & 255) === 3 &&
+      points[i] === points[i + 4] &&
+      points[i + 2] === points[i + 5]
+    )
+      surface.set(i, position(i));
+  }
+  for (const rail of rails) {
+    const line = Array.from(rail).toSorted(([a], [b]) => a - b);
+    assert(line.length >= (distant ? 20 : 50));
+    const [rear, height] = line[0],
+      [front, foot] = line.at(-1);
+    assert(Math.abs(rear + 0.923) < 0.001 && Math.abs(front - 0.715) < 0.001);
+    assert(Math.abs(height - 1.266) < 0.002 && Math.abs(foot - 0.943) < 0.002);
+    const crest = Math.max(...rail.values());
+    assert(crest > 1.331 && crest < 1.334);
+    for (let i = 1; i < line.length; i++) {
+      const [z, y] = line[i],
+        [before, h] = line[i - 1];
+      assert(z - before < (distant ? 0.162 : 0.061));
+      if (z < -0.23) assert(y > h);
+      if (z > 0.21) assert(y < h);
+    }
+  }
+  const height = new Map();
+  for (const i of surface.keys()) height.set(points[i] + "/" + points[i + 2], points[i + 1]);
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = indices[k] * 8;
+    if (points[a + 1] < 1.07 || ((traits[a + 7] >>> 16) & 255) !== 3) continue;
+    const b = indices[k + 1] * 8,
+      c = indices[k + 2] * 8;
+    const sheet = surface.has(a) && surface.has(b) && surface.has(c);
+    checkFacing(a, b, c);
+    for (const [i, j] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      if (points[i + 1] < 1.26 || points[j + 1] < 1.26) continue;
+      const start = position(i),
+        end = position(j);
+      if (!sheet) surrounds.add(end + "/" + start);
+      else if (!boundary.delete(end + "/" + start)) {
+        const edge = start + "/" + end;
+        assert(!boundary.has(edge), "double roof edge " + edge);
+        boundary.add(edge);
+      }
+    }
+  }
+  assert(boundary.size >= (distant ? 40 : 135));
+  for (const edge of boundary) assert(surrounds.has(edge), "open Escort roof edge " + edge);
+  // The headliner slopes down under both rear shoulders. Measure
+  // its clearance to the corresponding metal at each station.
+  return height;
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
   checkWings(points, indices, car);
   if (!distant) checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
+  const crown = car === 3 ? checkEscortRoof(points, indices, distant) : null;
   if (car !== 5) checkCornerSeals(points, indices, car);
   if (car === 2) {
     checkGolfGrille(points, indices, distant);
@@ -1502,7 +1576,14 @@ function checkPanelRims(points, indices, car, distant = false) {
       // The dry cloth needs to cover the cabin and face the occupants.
       for (const row of [a, b, c]) {
         assert(component(row, 10) < 0);
-        assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
+        if (crown) {
+          const metal = crown.get(points[row + 4] + "/" + points[row + 5]);
+          const depth = metal - points[row + 1];
+          assert(
+            points[row + 1] > 1.265 && depth > 0.018 && depth < 0.024,
+            "loose Escort headlining",
+          );
+        } else assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
       }
       lining +=
         (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
