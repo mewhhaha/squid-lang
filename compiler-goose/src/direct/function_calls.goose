@@ -1203,6 +1203,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_nan_observed = f.nan_observed;
     let saved_return_ignores_nan = f.return_ignores_nan;
     let saved_elide_nan_block = f.elide_nan_block;
+    let saved_f32_scope = f.f32_scope;
+    let saved_f32_branch = f.f32_branch;
+    let saved_packs = f.packed_f32x4;
+    let saved_packs_len = f.packed_f32x4_len;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -1279,6 +1283,9 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.nan_observed = intmap::Map {};
     f.return_ignores_nan = false;
     f.elide_nan_block = 0;
+    f.f32_scope = 0;
+    f.f32_branch = 0;
+    f.packed_f32x4_len = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = 0;
     f.inlined_body_root = final_body;
@@ -1536,6 +1543,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.nan_observed = saved_nan_observed;
     f.return_ignores_nan = saved_return_ignores_nan;
     f.elide_nan_block = saved_elide_nan_block;
+    f.f32_scope = saved_f32_scope;
+    f.f32_branch = saved_f32_branch;
+    f.packed_f32x4 = saved_packs;
+    f.packed_f32x4_len = saved_packs_len;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -1737,6 +1748,10 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_nan_observed = f.nan_observed;
     let saved_return_ignores_nan = f.return_ignores_nan;
     let saved_elide_nan_block = f.elide_nan_block;
+    let saved_f32_scope = f.f32_scope;
+    let saved_f32_branch = f.f32_branch;
+    let saved_packs = f.packed_f32x4;
+    let saved_packs_len = f.packed_f32x4_len;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -1794,6 +1809,9 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.nan_observed = intmap::Map {};
     f.return_ignores_nan = elide_nan || f.defer_f32_nan;
     f.elide_nan_block = 0;
+    f.f32_scope = 0;
+    f.f32_branch = 0;
+    f.packed_f32x4_len = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inlined_body_root = body_root;
@@ -1895,6 +1913,10 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.nan_observed = saved_nan_observed;
     f.return_ignores_nan = saved_return_ignores_nan;
     f.elide_nan_block = saved_elide_nan_block;
+    f.f32_scope = saved_f32_scope;
+    f.f32_branch = saved_f32_branch;
+    f.packed_f32x4 = saved_packs;
+    f.packed_f32x4_len = saved_packs_len;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -2647,7 +2669,11 @@ fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32,
 recursive fn call(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let previous_call = f.current_call;
     f.current_call = id;
-    let value, error = callInner(g, f, id, elide_nan, elide_narrow);
+    var skip_nan = elide_nan;
+    if !skip_nan && g.s.float_bits_observable && g.units[f.unit - 1].typeOf(id) == types::f32_type {
+        skip_nan = isBoundedFiniteF32(rangeF32(g, f, g.units[f.unit - 1], id));
+    }
+    let value, error = callInner(g, f, id, skip_nan, elide_narrow);
     f.current_call = previous_call;
     return value, error;
 }
@@ -8149,6 +8175,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_nan_observed = f.nan_observed;
     let saved_return_ignores_nan = f.return_ignores_nan;
     let saved_elide_nan_block = f.elide_nan_block;
+    let saved_f32_scope = f.f32_scope;
+    let saved_f32_branch = f.f32_branch;
+    let saved_packs = f.packed_f32x4;
+    let saved_packs_len = f.packed_f32x4_len;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -8375,6 +8405,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.nan_observed = intmap::Map {};
     f.return_ignores_nan = elide_nan || f.defer_f32_nan;
     f.elide_nan_block = 0;
+    f.f32_scope = 0;
+    f.f32_branch = 0;
+    f.packed_f32x4_len = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inline_call_unit = saved_unit;
@@ -8669,6 +8702,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.nan_observed = saved_nan_observed;
     f.return_ignores_nan = saved_return_ignores_nan;
     f.elide_nan_block = saved_elide_nan_block;
+    f.f32_scope = saved_f32_scope;
+    f.f32_branch = saved_f32_branch;
+    f.packed_f32x4 = saved_packs;
+    f.packed_f32x4_len = saved_packs_len;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -9681,7 +9718,10 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
                 op(g, OP_i64_extend_i32_u);
             }
         }
-        let skip_nan = elide_nan || (f.defer_f32_nan && isCanonicalF32Op(machine));
+        var skip_nan = elide_nan || (f.defer_f32_nan && isCanonicalF32Op(machine));
+        if !skip_nan && g.s.float_bits_observable && tag == wasmty::Tag.f32_ && isCanonicalF32Op(machine) {
+            skip_nan = isBoundedFiniteF32(rangeF32(g, f, m, id));
+        }
         let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result, elide_narrow);
         if emitted != Error.none { return neverVal(), emitted; }
         let popped, perr = pop(g, f, popped_ty, id);

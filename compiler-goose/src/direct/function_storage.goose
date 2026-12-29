@@ -272,7 +272,7 @@ fn readFlat(g: Generator&, f: const Fn&, base: u32, offset: u32, ty: Ty, id: u32
         lset(g, pointer);
         return valOf1(g, ty, pointer), Error.none;
     }
-    return loadAt(g, f, base, offset, ty, id);
+    return loadAt(g, f, base, offset, ty, id, 0, loadWordDemand(g, f, ty, id));
 }
 // `value` in a block of its own if it is a copiedBox.
 fn snapshotBox(g: Generator&, f: Fn&, value: Val, id: u32) -> Val, Error {
@@ -295,7 +295,7 @@ fn loadElement(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32
         if offset != 0 { return neverVal(), g.fail(g.units[f.unit - 1], id, "offset boxed element read"); }
         return valOf1(g, ty, memory_block), Error.none;
     }
-    let loaded, lerr = loadAt(g, f, address, offset, ty, id, mem_idx);
+    let loaded, lerr = loadAt(g, f, address, offset, ty, id, mem_idx, loadWordDemand(g, f, ty, id));
     if lerr == Error.none { recordDomainMask(g, f, loaded); }
     return loaded, lerr;
 }
@@ -693,13 +693,17 @@ fn writeFlatPack(g: Generator&, f: Fn&, base: u32, offset: u32, value: Val, id: 
     storeAtPack(g, f, base, offset, value);
     return Error.none;
 }
-fn loadPlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
+fn loadPlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0, demand: u32 = 0xffffffff) -> Val, Error {
     let value, error = fresh(g, f, ty, id);
     if error != Error.none { return value, error; }
     var at = offset;
     for index in 0..(value.len as i64) {
         let word = g.s.words[value.start + index];
         let kind = localType(g, f, word);
+        if demand != 0xffffffff && (demand & ((1 as u32) << (index as u32))) == 0 {
+            at += wasm::wordBytes(kind);
+            continue;
+        }
         lget(g, address);
         if kind == VT_f32 { op(g, OP_f32_load); }
         else if kind == VT_i64 { op(g, OP_i64_load); }
@@ -757,19 +761,19 @@ fn payloadWords(g: Generator&, f: const Fn&, ty: Ty, cases: wasmty::Variants, at
     for word, index in words { if word != VT_i32 || slots[index + 1] != VT_i32 { return -1, Error.none; } }
     return words.len, Error.none;
 }
-recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
-    if ty == wasmty::unit || ty == wasmty::never {
+recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0, demand: u32 = 0xffffffff) -> Val, Error {
+    if demand == 0 || ty == wasmty::unit || ty == wasmty::never {
         return fresh(g, f, ty, id);
     }
     let boxed, berr = isBoxed(g, f, ty, id);
     if berr != Error.none { return neverVal(), berr; }
     if boxed {
-        return loadPlainWords(g, f, address, offset, ty, id, mem_idx);
+        return loadPlainWords(g, f, address, offset, ty, id, mem_idx, demand);
     }
     let plain, perr = g.types.isPlainMem(ty);
     if perr != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
     if plain {
-        return loadPlainWords(g, f, address, offset, ty, id, mem_idx);
+        return loadPlainWords(g, f, address, offset, ty, id, mem_idx, demand);
     }
     let n = g.types.node(ty);
     match n.tag {
@@ -843,33 +847,31 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
             lset(g, w(g, value, 0));
             return value, Error.none;
         },
-        record => {
+        record, tuple => {
             let s .= g.s;
             let mark = s.scratch.len;
             for idx in 0..(n.b as i64) {
-                let fty = g.types.recordField(ty, idx).ty;
-                let foff, ferr = fieldOffset(g, f, ty, idx, id);
+                var fty: Ty = 0;
+                var foff: u32 = 0;
+                var ferr = Error.none;
+                if n.tag == wasmty::Tag.record {
+                    fty = g.types.recordField(ty, idx).ty;
+                    foff, ferr = fieldOffset(g, f, ty, idx, id);
+                } else {
+                    fty = g.types.words[n.a + idx];
+                    foff, ferr = itemOffset(g, f, ty, idx, id);
+                }
                 if ferr != Error.none { s.scratch.resize(mark); return neverVal(), ferr; }
-                let fv, lerr = loadAt(g, f, address, offset + foff, fty, id, mem_idx);
+                var part = demand;
+                if demand != 0xffffffff {
+                    let width, err = layoutLen(g, f, fty, id);
+                    if err != Error.none { s.scratch.resize(mark); return neverVal(), err; }
+                    part = 0;
+                    if width != 0 { part = (demand >> ((s.scratch.len - mark) as u32)) & lowWords(width); }
+                }
+                let fv, lerr = loadAt(g, f, address, offset + foff, fty, id, mem_idx, part);
                 if lerr != Error.none { s.scratch.resize(mark); return neverVal(), lerr; }
                 for wi in 0..(fv.len as i64) { s.scratch.push(g.s.words[fv.start + wi]); }
-            }
-            let start = g.s.words.len as u32;
-            let count = (s.scratch.len - mark) as u32;
-            for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
-            s.scratch.resize(mark);
-            return Val { ty, start, count }, Error.none;
-        },
-        tuple => {
-            let s .= g.s;
-            let mark = s.scratch.len;
-            for idx in 0..(n.b as i64) {
-                let ity = g.types.words[n.a + idx];
-                let ioff, ierr = itemOffset(g, f, ty, idx, id);
-                if ierr != Error.none { s.scratch.resize(mark); return neverVal(), ierr; }
-                let iv, lerr = loadAt(g, f, address, offset + ioff, ity, id, mem_idx);
-                if lerr != Error.none { s.scratch.resize(mark); return neverVal(), lerr; }
-                for wi in 0..(iv.len as i64) { s.scratch.push(g.s.words[iv.start + wi]); }
             }
             let start = g.s.words.len as u32;
             let count = (s.scratch.len - mark) as u32;
@@ -895,7 +897,7 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
             if cases.len == 0 { return fresh(g, f, ty, id); }
             if cases.len == 1 {
                 let pty = g.types.variant_payloads[cases.payloads];
-                let loaded, lerr = loadAt(g, f, address, offset, pty, id, mem_idx);
+                let loaded, lerr = loadAt(g, f, address, offset, pty, id, mem_idx, demand);
                 if lerr != Error.none { return neverVal(), lerr; }
                 return Val { ty, loaded.start, loaded.len }, Error.none;
             }
@@ -3942,7 +3944,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             let val, verr = expr(g, f, fill_val_node);
             if verr != Error.none { return val, false, verr; }
             if count_node != 0 { reloc::unpatchableOperand(m.unit, count_node); }
-            let skip_fill = consumeSkipFillNode(f, init_id);
+            let skip_fill = consumeDeadFill(g, f, init_id);
             let vf, vknown = constU32(f, w(g, val, 0));
             let is_zero_fill = vknown && (vf.value & 0xff) == 0;
             if is_zero_fill { useConstU32(vf); }
@@ -3990,7 +3992,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
-        let skip_fill = consumeSkipFillNode(f, init_id);
+        let skip_fill = consumeDeadFill(g, f, init_id);
         if !skip_fill {
             let fvn = m.node(fill_val_node);
             var is_const_zero = fvn.tag == core::Tag.constant && fvn.a == 0 && fvn.b == 0;
@@ -4352,8 +4354,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 refine(g, f, m.typeOf(id), built);
                 ty_ = built;
             }
-            let skip_fill = operation == collections::Op.fill && consumeSkipFillNode(f, id);
-            return emitFillOrGenerate(g, f, operation == collections::Op.fill, count, source, ty_, id, skip_fill);
+            return emitFillOrGenerate(g, f, operation == collections::Op.fill, count, source, ty_, id);
         },
         append, prepend, concat => {
             let first, error = expr(g, f, children[0]);
@@ -5052,8 +5053,24 @@ fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: 
     close(g, f);
     return Error.none;
 }
-// A new fixed array: the elements of each part in order (a part is either a
-fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: Val, ty_: Ty, id: u32, skip_fill: bool = false) -> Val, Error {
+// Unwritten rows must never be traced as live handles.
+fn plainRowElement(g: Generator&, ty: Ty) -> bool {
+    let tag = tagOf(g, ty);
+    if isScalarTag(tag) { return true; }
+    if tag == wasmty::Tag.nominal {
+        let cases, err = g.types.variants(ty);
+        if err != Error.none || cases.len != 1 { return false; }
+    } else if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple { return false; }
+    let held, err = g.contentsHoldMemory(ty);
+    return err == Error.none && !held;
+}
+
+fn consumeDeadFill(g: Generator&, f: Fn&, id: u32) -> bool {
+    if f.skip_fill_len == 0 || id == 0 || mayFork(g, f) { return false; }
+    return consumeSkipFillNode(f, ensureNodeParents(g, g.units[f.unit - 1]) + id);
+}
+
+fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: Val, ty_: Ty, id: u32) -> Val, Error {
     let element, error = elementOf(g, f, ty_, id);
     if error != Error.none { return neverVal(), error; }
     let step, error = stride(g, f, element, id);
@@ -5061,11 +5078,8 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     let handle, base, error = createUninit(g, f, ty_, count, id);
     if error != Error.none { return handle, error; }
     let elem_tag = tagOf(g, element);
-    // 7B: Skip dead zero/constant memory.fill when an immediately following 0..count loop
-    // unconditionally initializes every element before any read.
-    if is_fill && skip_fill && source.len == 1 && (step == 1 || step == 2 || step == 4 || step == 8) && isScalarTag(elem_tag) {
-        return handle, Error.none;
-    }
+    // Keep the original argument evaluation and checked allocation.
+    if is_fill && consumeDeadFill(g, f, id) && plainRowElement(g, element) { return handle, Error.none; }
     let cf_cnt, cknown_cnt = constU32(f, count, true);
     if is_fill && cknown_cnt && cf_cnt.value == 0 {
         useConstU32(cf_cnt);

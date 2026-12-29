@@ -82,6 +82,11 @@ struct Fact {
     element_source: u32 = 0,
     // A U32 bound, or a collection argument whose length is the bound.
     element_limit: u32 = 0,
+    // These are Core nodes. Keep the unconditional limit empty when
+    // membership still depends on excluding a marker at the use site.
+    guarded_limit: u32 = 0,
+    element_marker: u32 = 0,
+    element_other: u32 = 0, // A second explicit marker, e.g. closed = n + 1.
     // A validated row ties two field symbols to the same target version.
     row_target: u32 = 0,
     row_start: u32 = 0,
@@ -100,6 +105,7 @@ struct Fact {
     grow_owner: u32 = 0,
     grow_prev: u32 = 0,
     grow_min: u32 = 0,
+    grow_count: u32 = 0, // U32 expression appended on every normal return.
     // Conditional guard implication: when `cond_node` has value `cond_truth`,
     // `implied_guard` holds with value `implied_truth` (e.g. `!(A and B)` => `A -> !B`).
     cond_node: u32 = 0,
@@ -1143,7 +1149,10 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
             }
             if call != 0 && (m.node(call).tag == core::Tag.call || m.node(call).tag == core::Tag.apply) {
                 let source, _, extra = callLengthExpr(units, m, call);
-                if source != 0 && extra == 0 {
+                // Projected methods have no direct target in unwrapCallTarget.
+                // A verified positive delta also suffices for a lower bound,
+                // but must never establish length equality.
+                if source != 0 && (extra == 0 || (proof.allow_grow && !proof.track_source)) {
                     var prior = local(m, source);
                     if self_b != 0 && prior == self_b { prior = receiver; }
                     if keepsLengthWithin(m, definitions, prior, old, proof, units) { return true; }
@@ -1583,6 +1592,14 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
         }
     }
     let operator = scalarOperator(units, m, node);
+    if binding != 0 && operator == core::Op.add {
+        let end = childPositionLimit(units, m, definitions, source, facts);
+        if end != 0 && hasLeOwnerLen(units, m, definitions, binding, end, facts) { return true; }
+    }
+    if binding != 0 && (operator == core::Op.div || operator == core::Op.shift_right) {
+        let parent = heapParentInput(units, m, definitions, node, facts);
+        if parent != 0 && positionWithinOwner(units, m, definitions, binding, parent, facts) { return true; }
+    }
     if operator == core::Op.sub && binding != 0 {
         // All three associations of length - 1 - i are safe for i < length,
         // including when `length` is an exact-length variable (e.g. `Array.create n 0`).
@@ -3506,6 +3523,14 @@ recursive fn isStrictlyLessThanNode(units: const Module[:], m: const Module&, de
                     }
                 }
             }
+            // The checked subtraction is essential: a wrapped zero - 1
+            // divided by two is still a very large unsigned index.
+            if op == core::Op.div || op == core::Op.shift_right {
+                let parent = heapParentInput(units, m, definitions, sn, facts);
+                if parent != 0 && (sameTerm(units, m, definitions, parent, limit) ||
+                    hasLeFact(units, m, definitions, parent, limit, facts) ||
+                    isStrictlyLessThanNode(units, m, definitions, parent, limit, facts, depth + 1)) { return true; }
+            }
             // Unsigned wrap can only reduce the mathematical numerator.
             // This proves the upper half-bound, never a lower bound.
             if op == core::Op.div || op == core::Op.shift_right {
@@ -3720,7 +3745,8 @@ fn hasSpanForOffset(
         let current = facts[fi];
         if current.row_target == owner_binding && extra_c == 0 &&
             validatedRowOffset(m, definitions, current, base_node, offset_node, facts) { return true; }
-        if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) &&
+        if current.span_owner != 0 && lastOwnerInvalidation(m, definitions, current.span_owner, facts) < 0 &&
+            growsOrKeepsLength(units, m, definitions, owner_binding, current.span_owner) &&
             sameTerm(units, m, definitions, current.span_start, base_node) &&
             offsetWithinLimit(units, m, definitions, offset_node, extra_c, current.span_len, facts) {
             return true;
@@ -3856,7 +3882,11 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
                     sameTerm(units, m, definitions, end.b, current.span_len) { return true; }
             }
         }
+        if current.grow_count != 0 && growthContains(units, m, definitions, current, owner_binding, index_node, facts, fi) {
+            return true;
+        }
         if current.grow_owner != 0 && current.grow_min > 0 &&
+            growthHistory(m, definitions, current.grow_prev, definitions[current.grow_owner], facts) >= 0 &&
             growsOrKeepsLength(units, m, definitions, owner_binding, current.grow_owner) {
             let idx_clean = stripAddZero(units, m, definitions, index_node);
             let add_base, add_k, is_add = matchAddConst(units, m, definitions, idx_clean);
@@ -4010,6 +4040,7 @@ struct ReturnLenSummary {
     const_len: u32 = 0,
     add_const: u32 = 0,
     // Kind 5 is a generic count projection pending dispatch at the call.
+    // Kind 6 adds the U32 parameter at ordinal const_len to param_idx.length.
     member: u32 = 0,
 }
 
@@ -4587,6 +4618,15 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
                 if base_sum.kind == 3 && base_sum.const_len == 0 {
                     return countLengthSummary(units, m, params, applicationArgument(m, cur, cargc, csum.const_len as i64));
                 }
+                if base_sum.kind == 1 && base_sum.add_const == 0 {
+                    let amount = applicationArgument(m, cur, cargc, csum.const_len as i64);
+                    let ordinal = findParamIndex(params, local(m, amount));
+                    if ordinal >= 0 && m.typeOf(amount) == types::u32_type {
+                        return ReturnLenSummary {kind: 6, param_idx: base_sum.param_idx, const_len: ordinal as u32, ..};
+                    }
+                    let width, fixed = sameConstU32(m, [], amount);
+                    if fixed { return growSummary(base_sum, width); }
+                }
             }
         }
     }
@@ -4694,6 +4734,11 @@ recursive fn summarizeCalleeReturnLength(units: const Module[:], caller: const M
             }
         }
         return ReturnLenSummary {..};
+    }
+    // A wrapper may return its input unchanged specifically for count
+    // zero. Check the entire body shape before reconciling these exits.
+    if tail.kind == 6 && zeroGrowthExit(units, defining, root, all_params[..all_params_len], tail) {
+        return tail;
     }
     // The final expression has already been summarized. Still traverse
     // all its children for mutations and embedded early returns.
@@ -4821,7 +4866,8 @@ fn singleFixedAppendOn(units: const Module[:], m: const Module&, body_id: u32, i
     let stmt = singleStatement(m, body_id);
     if stmt == 0 || m.node(stmt).tag != core::Tag.bind || m.node(stmt).a != out_b { return 0; }
     let val, recv_b = unwrapSelfUpdate(m, m.node(stmt).b, in_b);
-    if val == 0 { return 0; }
+    var budget: i64 = 128;
+    if val == 0 || !appendOperand(m, val, budget) { return 0; }
     let vn = m.node(val);
     if vn.tag == core::Tag.storage {
         let args = m.children(val);
@@ -5308,37 +5354,41 @@ fn elementRead(m: const Module&, id: u32) -> u32, u32 {
 
 // Follow scalar lets, but never look through a length-preserving change
 // to the indices themselves. Even one element write can invalidate the scan.
-fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts: const Fact[:]) -> u32 {
-    let source = origin(m, definitions, value);
-    if source == 0 { return 0; }
+fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts: const Fact[:],
+    units: const Module[:] = []) -> u32 {
+    var source = origin(m, definitions, value);
+    for _ in 0..8 {
+        if source == 0 { return 0; }
+        let init = directDefinition(m, definitions, local(m, source));
+        if init == 0 || init == source { break; }
+        source = init;
+    }
     let arr_node, _ = readOperands(m, source);
-    if arr_node != 0 {
-        var cur = arr_node;
-        for _ in 0..8 {
-            let b = local(m, cur);
-            if b == 0 || (b as i64) >= definitions.len || definitions[b] == 0 { return b; }
-            if m.node(definitions[b]).tag != core::Tag.reference { return b; }
-            cur = definitions[b];
-        }
-        return local(m, cur);
+    if arr_node != 0 { return contentRoot(m, definitions, local(m, fullViewReceiver(m, arr_node))); }
+    if units.len != 0 && m.node(source).tag == core::Tag.apply {
+        let receiver, _, generic = methodReadOperands(units, m, source);
+        if receiver != 0 && !generic { return contentRoot(m, definitions, local(m, fullViewReceiver(m, receiver))); }
     }
     let binding = local(m, source);
     if binding != 0 {
         for &fact in facts {
-            if fact.element_binding == binding {
-                var cur_b = fact.element_source;
-                for _ in 0..8 {
-                    if cur_b == 0 || (cur_b as i64) >= definitions.len || definitions[cur_b] == 0 { return cur_b; }
-                    if m.node(definitions[cur_b]).tag != core::Tag.reference { return cur_b; }
-                    let next_b = local(m, definitions[cur_b]);
-                    if next_b == 0 || next_b == cur_b { return cur_b; }
-                    cur_b = next_b;
-                }
-                return cur_b;
-            }
+            if fact.element_binding == binding { return contentRoot(m, definitions, fact.element_source); }
         }
     }
     return 0;
+}
+
+// A synthetic definition for a loop or merge describes only its length.
+fn contentRoot(m: const Module&, definitions: const u32[:], binding: u32) -> u32 {
+    var cur = binding;
+    for _ in 0..8 {
+        let init = directDefinition(m, definitions, cur);
+        if init == 0 { break; }
+        let next = local(m, fullViewReceiver(m, init));
+        if next == 0 || next == cur { break; }
+        cur = next;
+    }
+    return cur;
 }
 
 // A bound mapped from a callee can name a collection argument directly,
@@ -5371,11 +5421,16 @@ fn sameIndexBound(units: const Module[:], m: const Module&, definitions: const u
 // A value read from the validated list indexes either individual elements
 // or complete rows. The destination may change if it keeps its length.
 fn validatedIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
-                    owner_node: u32, indices: u32, stride: u32, facts: const Fact[:]) -> bool {
+                    owner_node: u32, indices: u32, stride: u32, facts: const Fact[:], value: u32 = 0) -> bool {
     let owner = local(m, owner_node);
     if indices == 0 { return false; }
     for &fact in facts {
-        if fact.element_source != indices || fact.element_limit == 0 { continue; }
+        if fact.element_source != indices { continue; }
+        if fact.guarded_limit != 0 && stride == 1 && owner != 0 &&
+            excludesMarker(units, m, definitions, value, fact.element_marker, facts) &&
+            (fact.element_other == 0 || excludesMarker(units, m, definitions, value, fact.element_other, facts)) &&
+            domainFits(units, m, definitions, owner, fact.guarded_limit, facts) { return true; }
+        if fact.element_limit == 0 { continue; }
         if stride == 1 {
             // The producer may filter positions from a measured field.
             // A read from that field or an unchanged copy needs only the
@@ -5393,6 +5448,8 @@ fn validatedIndices(units: const Module[:], m: const Module&, definitions: const
             }
             if owner == 0 { continue; }
             let measured = indexBoundOwner(units, m, definitions, fact.element_limit);
+            if domainFits(units, m, definitions, owner, fact.element_limit, facts) { return true; }
+            if measured != 0 && lastOwnerInvalidation(m, definitions, measured, facts) >= 0 { continue; }
             if ownerLenLeFact(units, m, definitions, measured, owner, facts) { return true; }
             let exact = ownerExactLengthNode(units, m, definitions, owner_node);
             if sameIndexBound(units, m, definitions, fact.element_limit, exact) { return true; }
@@ -5480,7 +5537,7 @@ fn selectedIndex(units: const Module[:], m: const Module&, definitions: const u3
         let value = if side == 0 { choice.b } else { choice.c };
         let source = elementSource(m, definitions, value, facts);
         if source != 0 && lastOwnerInvalidation(m, definitions, source, facts) < 0 &&
-            validatedIndices(units, m, definitions, owner, source, 1, facts) { continue; }
+            validatedIndices(units, m, definitions, owner, source, 1, facts, value) { continue; }
         let slot = local(m, value);
         if slot == 0 { return false; }
         var bounded = false;
@@ -5936,6 +5993,17 @@ fn priorLength(units: const Module[:], m: const Module&, definitions: const u32[
     return 0, 0;
 }
 
+// An in-place append invalidates the input's exact length. Its own
+// growth proof uses the history just before that operation. Reject any
+// other invalidation, including a pop before the append.
+fn growthHistory(m: const Module&, definitions: const u32[:], input: u32, operation: u32, facts: const Fact[:]) -> i64 {
+    let inv = lastOwnerInvalidation(m, definitions, input, facts);
+    if inv < 0 { return facts.len; }
+    if operation == 0 || facts[inv].invalidated_by != operation ||
+        lastOwnerInvalidation(m, definitions, input, facts[..inv]) >= 0 { return -1; }
+    return inv;
+}
+
 // A saved length (or a value capped by it) plus offset is valid once
 // more than offset elements have been appended. Reserve contributes zero.
 fn lengthRoot(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32,
@@ -5952,12 +6020,9 @@ fn lengthRoot(units: const Module[:], m: const Module&, definitions: const u32[:
         let prior, growth = priorLength(units, m, definitions, src, active);
         if prior == 0 || (growth != 0 && index == 0) { break; }
         let binding = local(m, prior);
-        let inv = lastOwnerInvalidation(m, definitions, binding, active);
-        if inv >= 0 {
-            if growth == 0 || active[inv].invalidated_by != src { break; }
-            active = active[..inv];
-            if lastOwnerInvalidation(m, definitions, binding, active) >= 0 { break; }
-        }
+        let history = growthHistory(m, definitions, binding, if growth > 0 { src } else { 0 }, active);
+        if history < 0 { break; }
+        active = active[..history];
         if added == 0 && growth != 0 {
             let term, k, known = matchAddConst(units, m, definitions, index);
             if known { base = term; offset = k; }
@@ -6349,8 +6414,8 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
             if owner_binding != 0 && guardedProductLane(units, m, definitions, owner_binding, index, facts) {
                 return Failure {..};
             }
-            let indices = elementSource(m, definitions, index, facts);
-            if validatedIndices(units, m, definitions, owner, indices, 1, facts) { return Failure {..}; }
+            let indices = elementSource(m, definitions, index, facts, units);
+            if validatedIndices(units, m, definitions, owner, indices, 1, facts, index) { return Failure {..}; }
             if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
             let exact_len = ownerExactLengthNode(units, m, definitions, owner);
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
@@ -8360,7 +8425,7 @@ recursive fn bindingAtMostConst(
 // Trace the actual array versions, not the length-only definitions
 // synthesized for joins. Every write must use a value already in range.
 recursive fn preservesIndexBound(units: const Module[:], m: const Module&, definitions: const u32[:],
-    binding: u32, roots: const u32[:], limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    binding: u32, roots: const u32[:], domain: Fact&, facts: Fact[>..<]&, budget: i64&) -> bool {
     if binding == 0 || budget <= 0 { return false; }
     if inBindingSet(roots, roots.len, binding) { return true; }
     budget--;
@@ -8368,18 +8433,20 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
     if init != 0 {
         if definitions[binding] != init { return false; }
         if m.node(init).tag == core::Tag.reference {
-            return preservesIndexBound(units, m, definitions, local(m, init), roots, limit, facts, budget);
+            return preservesIndexBound(units, m, definitions, local(m, init), roots, domain, facts, budget);
         }
         if m.node(init).tag != core::Tag.update { return false; }
         let path = m.updateSelectors(init);
         if path.len != 1 || path[0].kind != core::UpdateKind.index { return false; }
         let update = m.updateInfo(init);
         let prior = local(m, update.root);
-        let source = elementSource(m, definitions, update.value, []);
+        let source = elementSource(m, definitions, update.value, facts[..], units);
         // A saved entry value, the previous version, or another bounded
         // source all work. The source read itself is checked separately.
-        if source == 0 || (source != prior && !inBindingSet(roots, roots.len, source) &&
-            !sameIndexBound(units, m, definitions, limit, indexEvidence(facts[..], source).element_limit)) {
+        let limit = contentLimit(domain);
+        let copied = source != 0 && (source == prior || inBindingSet(roots, roots.len, source) ||
+            compatibleContent(units, m, definitions, source, domain, update.value, facts[..]));
+        if !copied && !storedMarker(units, m, definitions, update.value, domain) {
             var bounded = isStrictlyLessThanNode(units, m, definitions, update.value, limit, facts[..]);
             if !bounded {
                 let cv, kv = sameConstU32(m, definitions, update.value);
@@ -8404,21 +8471,32 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
             }
             if !bounded { return false; }
         }
-        return preservesIndexBound(units, m, definitions, prior, roots, limit, facts, budget);
+        return preservesIndexBound(units, m, definitions, prior, roots, domain, facts, budget);
     }
-    for merge in m.merges {
-        if merge.result == binding {
-            return preservesIndexBound(units, m, definitions, merge.then_binding, roots, limit, facts, budget) &&
-                preservesIndexBound(units, m, definitions, merge.else_binding, roots, limit, facts, budget);
+    let left, right, branch, merged = carryMerge(m, definitions, binding);
+    if merged {
+        for arm in [true, false] {
+            let saved = facts.len;
+            if branch != 0 && !hasLengthShrink(m, definitions) {
+                var added: Fact[8] = [Fact {0, 0, ..}; 8];
+                var count: i64 = 0;
+                collectGuardFacts(units, m, definitions, m.node(branch).a, arm, added[..], count);
+                facts.append(added[..count]);
+            }
+            let input = if arm { left } else { right };
+            let ok = preservesIndexBound(units, m, definitions, input, roots, domain, facts, budget);
+            facts.resize(saved, Fact {0, 0, ..});
+            if !ok { return false; }
         }
+        return true;
     }
     let inner, ordinal, found = findLoopCarryOutgoing(m, binding);
     if !found { return false; }
     let carry = m.loopCarries(inner)[ordinal];
-    if !preservesIndexBound(units, m, definitions, carry.incoming, roots, limit, facts, budget) { return false; }
+    if !preservesIndexBound(units, m, definitions, carry.incoming, roots, domain, facts, budget) { return false; }
     let saved = facts.len;
     pushRangeLoopFacts(units, m, definitions, inner, facts);
-    let ok = loopPreservesIndices(units, m, definitions, inner, carry, ordinal, [carry.iteration], limit, facts, budget);
+    let ok = loopPreservesIndices(units, m, definitions, inner, carry, ordinal, [carry.iteration], domain, facts, budget);
     facts.resize(saved, Fact {0, 0, ..});
     return ok;
 }
@@ -8426,13 +8504,22 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
 // Induction must cover the normal backedge and each explicit exit,
 // including continues that bypass later writes.
 recursive fn loopPreservesIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
-    id: u32, carry: core::LoopCarry, ordinal: i64, roots: const u32[:], limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
-    if !preservesIndexBound(units, m, definitions, carry.backedge, roots, limit, facts, budget) { return false; }
+    id: u32, carry: core::LoopCarry, ordinal: i64, roots: const u32[:], domain: Fact&, facts: Fact[>..<]&, budget: i64&) -> bool {
+    let saved = facts.len;
+    if !hasLengthShrink(m, definitions) {
+        var added: Fact[8] = [Fact {0, 0, ..}; 8];
+        var count: i64 = 0;
+        collectDominatingBodyGuards(units, m, definitions, m.loopInfo(id).body, added[..], count);
+        facts.append(added[..count]);
+    }
+    let valid = preservesIndexBound(units, m, definitions, carry.backedge, roots, domain, facts, budget);
+    facts.resize(saved, Fact {0, 0, ..});
+    if !valid { return false; }
     for node, idx in m.nodes {
         if node.tag != core::Tag.break_ || node.a != id { continue; }
         let values = m.breakValues(idx as u32);
         if ordinal >= values.len || !preservesIndexBound(units, m, definitions, local(m, values[ordinal]),
-            roots, limit, facts, budget) { return false; }
+            roots, domain, facts, budget) { return false; }
     }
     return true;
 }
@@ -8477,7 +8564,8 @@ fn collectBufferFacts(units: const Module[:], m: const Module&, definitions: con
     var budget: i64 = 128;
     var valid = true;
     for ordinal in ordinals[..size] {
-        if !loopPreservesIndices(units, m, definitions, id, carries[ordinal], ordinal, roots[..size], limit, facts, budget) {
+        var domain = Fact {owner: 0, index: 0, element_limit: limit, ..};
+        if !loopPreservesIndices(units, m, definitions, id, carries[ordinal], ordinal, roots[..size], domain, facts, budget) {
             valid = false;
             break;
         }
@@ -8931,6 +9019,7 @@ fn collectLoopCarryFacts(
     if loop_.kind == core::LoopKind.range && for_outgoing {
         pushRangeLoopFacts(units, m, definitions, loop_id, facts);
     }
+    let saved_range = facts.len;
     var dom_buf: Fact[16] = [Fact {0, 0, ..}; 16];
     var dom_count: i64 = 0;
     collectDominatingBodyGuards(units, m, definitions, loop_.body, dom_buf[..], dom_count);
@@ -8941,7 +9030,6 @@ fn collectLoopCarryFacts(
     }
     for carry, ordinal in carries {
         if count >= out.len { break; }
-        let evidence = indexEvidence(facts[..], carry.incoming);
         let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
         // Transport a joined extent once per loop, not at every access.
         for f in facts[..saved_entry] {
@@ -8954,25 +9042,6 @@ fn collectLoopCarryFacts(
             out[count] = bound;
             count++;
             break;
-        }
-        if count >= out.len { break; }
-        if evidence.element_limit != 0 && indexEvidence(out[..count], binding).element_limit == 0 {
-            let saved_lp = facts.len;
-            if !for_outgoing && loop_.kind == core::LoopKind.range {
-                pushRangeLoopFacts(units, m, definitions, loop_id, facts);
-            }
-            var budget: i64 = 64;
-            let preserves = loopPreservesIndices(units, m, definitions, loop_id, carry, ordinal, [carry.iteration], evidence.element_limit, facts, budget);
-            facts.resize(saved_lp, Fact {0, 0, ..});
-            if preserves {
-                var bounded = Fact {owner: 0, index: 0, element_source: binding, element_limit: evidence.element_limit, ..};
-                if evidence.exact_len_owner == carry.incoming && evidence.exact_len_start == 0 {
-                    bounded.exact_len_owner = binding;
-                    bounded.exact_len_node = evidence.exact_len_node;
-                }
-                out[count] = bounded;
-                count++;
-            }
         }
         if count >= out.len { break; }
         // Transport exact scalar lengths across loops that never resize this carry.
@@ -9378,6 +9447,41 @@ fn collectLoopCarryFacts(
                         count++;
                     }
                 }
+            }
+        }
+    }
+    // A reverse map can store another carry's position. Use only
+    // independently established strict scalar invariants, never a
+    // tentative content bound from the map being checked.
+    facts.resize(saved_range, Fact {0, 0, ..});
+    let scalar_end = count;
+    for &bound in out[..scalar_end] {
+        if bound.index == 0 || bound.upper_only || bound.loop_end == 0 { continue; }
+        for pos in carries {
+            if m.binding(pos.incoming).ty != types::u32_type { continue; }
+            let target = if for_outgoing { pos.outgoing } else { pos.iteration };
+            if bound.index == target {
+                facts.push(Fact {owner: 0, index: pos.iteration, loop_end: bound.loop_end, ..});
+                break;
+            }
+        }
+    }
+    for carry, ordinal in carries {
+        if count >= out.len { break; }
+        let evidence = contentEvidence(facts[..saved_entry], carry.incoming);
+        let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+        let domain = contentLimit(evidence);
+        let existing = contentEvidence(out[..count], binding);
+        if domain != 0 && contentLimit(existing) == 0 {
+            var budget: i64 = 64;
+            var bounded = copyContent(evidence, binding);
+            if loopPreservesIndices(units, m, definitions, loop_id, carry, ordinal, [carry.iteration], bounded, facts, budget) {
+                if evidence.exact_len_owner == carry.incoming && evidence.exact_len_start == 0 {
+                    bounded.exact_len_owner = binding;
+                    bounded.exact_len_node = evidence.exact_len_node;
+                }
+                out[count] = bounded;
+                count++;
             }
         }
     }
@@ -11977,6 +12081,8 @@ recursive fn assumeValidation(units: const Module[:], m: const Module&, params: 
     }
     if n.tag == core::Tag.logical {
         if (truth && n.op == core::Op.and_) || (!truth && n.op == core::Op.or_) {
+            let checked = parameterSpan(units, m, params, id, truth);
+            if checked.collection >= 0 { establish(path, checked); }
             assumeValidation(units, m, params, n.a, truth, path, budget, depth + 1);
             assumeValidation(units, m, params, n.b, truth, path, budget, depth + 1);
         }
@@ -12866,6 +12972,14 @@ fn checkedElements(units: const Module[:], m: const Module&, id: u32, root: u32)
     let pattern = m.pattern(scan.pattern);
     let element = storage::readableElement(m.types, m.typeOf(scan.first));
     if !element.present || element.value != types::u32_type { return empty, 0; }
+    let condition = m.node(test);
+    if condition.tag == core::Tag.logical && condition.op == core::Op.and_ {
+        var budget: i64 = 65536;
+        if skipsIteration(m, id, budget) { return empty, 0; }
+        let guarded = guardedScan(units, m, condition, source, pattern.a);
+        if guarded.guarded_limit != 0 { return guarded, failed; }
+        return empty, 0;
+    }
     let fact = guardFact(units, m, [], test, false);
     if fact.index != pattern.a || fact.upper_only { return empty, 0; }
     let limit = if fact.comparison == core::Op.less { fact.right } else { fact.left };
@@ -12912,7 +13026,7 @@ recursive fn validationPaths(units: const Module[:], m: const Module&, body: con
     }
     if n.tag == core::Tag.loop_ {
         let fact, failed = checkedElements(units, m, id, body.root);
-        if failed != 0 {
+        if failed != 0 && fact.element_limit != 0 {
             let collection = findParamOrdinal(params, fact.element_source);
             let count = findParamOrdinal(params, validationBinding(m, fact.element_limit));
             if collection >= 0 && count >= 0 {
@@ -13124,17 +13238,23 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                     }
                 }
             }
+            if (bn.tag == core::Tag.call || bn.tag == core::Tag.apply ||
+                (bn.tag == core::Tag.update && m.updateSelectors(n.b).len == 0)) &&
+                storage::arrayElement(m.types, withoutUsage(m, m.typeOf(n.b))).present {
+                let growth = returnedGrowth(units, m, definitions, n.a, n.b, facts[..]);
+                if growth.grow_owner != 0 { facts.push(growth); }
+            }
             // Preserve element-value bounds across straight-line indexed updates (`a[i] := v` where `v < limit`).
             if bn.tag == core::Tag.update {
                 let sels = m.updateSelectors(n.b);
                 if sels.len == 1 && sels[0].kind == core::UpdateKind.index {
                     let prior = local(m, m.updateInfo(n.b).root);
                     if prior != 0 {
-                        let ev = indexEvidence(facts[..], prior);
-                        if ev.element_limit != 0 {
+                        let ev = contentEvidence(facts[..], contentRoot(m, definitions, prior));
+                        if contentLimit(ev) != 0 {
                             var ubud: i64 = 8;
-                            if preservesIndexBound(units, m, definitions, n.a, [prior], ev.element_limit, facts, ubud) {
-                                var upd = Fact {owner: 0, index: 0, element_source: n.a, element_limit: ev.element_limit, ..};
+                            var upd = copyContent(ev, n.a);
+                            if preservesIndexBound(units, m, definitions, n.a, [prior], upd, facts, ubud) {
                                 if ev.exact_len_owner == prior && ev.exact_len_start == 0 {
                                     upd.exact_len_owner = n.a;
                                     upd.exact_len_node = ev.exact_len_node;
@@ -13176,8 +13296,9 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                     }
                 }
             }
-            // Record exact length for any `@array.fill` / `Array.create` (all element types);
-            // additionally record `element_limit = size` when filling a `U32` array with `0u32`.
+            // Empty fills are vacuous. A nonzero seed need not be below
+            // the allocation length, so preserve it as an explicit exception.
+            var marker: u32 = 0;
             if limit == 0 && callback == 0 {
                 let size, seed = arrayConstructor(units, m, n.b, collections::Op.fill);
                 if size != 0 {
@@ -13185,6 +13306,9 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                     if m.typeOf(seed) == types::u32_type {
                         let value, known = sameConstU32(m, definitions, seed);
                         if known && value == 0 { limit = size; }
+                        else if known || (local(m, seed) != 0 && sameTerm(units, m, definitions, seed, size)) {
+                            marker = seed;
+                        }
                     }
                 }
             }
@@ -13192,6 +13316,9 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                 var result = Fact {owner: 0, index: 0, element_source: n.a, element_limit: limit, ..};
                 if length != 0 { result.exact_len_owner = n.a; result.exact_len_node = length; }
                 facts.push(result);
+            } else if marker != 0 {
+                facts.push(Fact {owner: 0, index: 0, element_source: n.a, guarded_limit: length,
+                    element_marker: marker, exact_len_owner: n.a, exact_len_node: length, ..});
             } else if length != 0 {
                 facts.push(Fact {owner: 0, index: 0, exact_len_owner: n.a, exact_len_node: length, ..});
             }
@@ -13214,7 +13341,8 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             if ordered && m.loopInfo(id).kind == core::LoopKind.range {
                 let appended, rows = appendedRange(units, m, id);
                 if appended != 0 && !staleLength(pass, m, definitions, facts[..], rows) {
-                    facts.push(Fact {owner: 0, index: 0, minimum_owner: appended, minimum_node: rows, ..});
+                    facts.push(Fact {owner: 0, index: 0, minimum_owner: appended, minimum_node: rows,
+                        grow_owner: appended, grow_prev: m.loopCarries(id)[0].incoming, grow_count: rows, ..});
                 }
                 let source, limit = filledIndices(units, m, id);
                 if source != 0 { facts.push(Fact {owner: 0, index: 0, element_source: source, element_limit: limit, ..}); }
@@ -13224,8 +13352,11 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                 let body .= m.body(pass.caller);
                 if body {
                     let scan, failed = checkedElements(units, m, id, body.root);
-                    if failed != 0 { facts.push(scan); }
-                    else {
+                    if failed != 0 {
+                        var bound = scan;
+                        bound.element_source = contentRoot(m, definitions, scan.element_source);
+                        facts.push(bound);
+                    } else {
                         let rows = checkedRowSpans(units, m, id, body.root);
                         if rows.row_target != 0 { facts.push(rows); }
                     }
@@ -13242,6 +13373,10 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             var p_count: i64 = 0;
             collectPatternLengthFacts(units, m, definitions, n.a, n.b, facts[..], p_added[..], p_count);
             for i in 0..p_count { facts.push(p_added[i]); }
+            if ordered && epoch == pass.epoch && m.node(n.b).tag == core::Tag.call {
+                let span = returnedSpan(units, m, n.a, n.b);
+                if span.span_owner != 0 { facts.push(span); }
+            }
             continue;
         }
         if n.tag != core::Tag.if_stmt { continue; }
@@ -13346,6 +13481,7 @@ fn joinCollectionLengths(pass: const ProofPass&, units: const Module[:], m: cons
     let n = m.node(id);
     for merge in m.branchMerges(id) {
         if merge.result == 0 || !isCollectionType(m, m.binding(merge.result).ty) { continue; }
+        joinContent(units, m, definitions, merge.result, merge.then_binding, facts);
         var exact: u32 = 0;
         var extent = Interval {0, 0xffffffff};
         for branch in 0..2 {

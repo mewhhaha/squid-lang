@@ -555,3 +555,339 @@ fn validatedRowOffset(m: const Module&, definitions: const u32[:], scan: const F
     }
     return false;
 }
+
+// A rejecting conjunction proves the disjunction only after the whole
+// traversal. Neither the marker nor the bound may depend on the row.
+fn guardedScan(units: const Module[:], m: const Module&, test: core::Node, source: u32, row: u32) -> Fact {
+    for flipped in [false, true] {
+        let test_marker = guardFact(units, m, [], if flipped { test.b } else { test.a }, true);
+        let bound = guardFact(units, m, [], if flipped { test.a } else { test.b }, false);
+        if test_marker.comparison != core::Op.not_equal || bound.index != row || bound.upper_only { continue; }
+        let marker = if local(m, test_marker.left) == row { test_marker.right }
+            else if local(m, test_marker.right) == row { test_marker.left } else { 0 };
+        let limit = if bound.comparison == core::Op.less { bound.right } else { bound.left };
+        if marker == 0 || local(m, marker) == row || local(m, limit) == row { continue; }
+        let _, constant = sameConstU32(m, [], marker);
+        if !constant && local(m, marker) == 0 { continue; }
+        if local(m, limit) == 0 && lengthOwner(units, m, limit) == 0 { continue; }
+        return Fact {owner: 0, index: 0, element_source: source, guarded_limit: limit, element_marker: marker, ..};
+    }
+    return Fact {0, 0, ..};
+}
+
+fn excludesMarker(units: const Module[:], m: const Module&, definitions: const u32[:],
+    value: u32, marker: u32, facts: const Fact[:]) -> bool {
+    if value == 0 || marker == 0 { return false; }
+    for &test in facts {
+        if test.comparison != core::Op.not_equal && test.comparison != core::Op.less &&
+            test.comparison != core::Op.greater { continue; }
+        if (sameTerm(units, m, definitions, test.left, value) && sameTerm(units, m, definitions, test.right, marker)) ||
+            (sameTerm(units, m, definitions, test.right, value) && sameTerm(units, m, definitions, test.left, marker)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn domainFits(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, limit: u32, facts: const Fact[:]) -> bool {
+    if owner == 0 || limit == 0 || lastOwnerInvalidation(m, definitions, owner, facts) >= 0 { return false; }
+    let measured = indexBoundOwner(units, m, definitions, limit);
+    if measured != 0 {
+        if lastOwnerInvalidation(m, definitions, measured, facts) >= 0 {
+            // A primitive append consumes the scanned length. Resume from
+            // its result only when that very append is the sole change.
+            for &growth in facts {
+                if growth.grow_prev == measured && growth.grow_min > 0 && growth.grow_owner != 0 &&
+                    growthHistory(m, definitions, measured, definitions[growth.grow_owner], facts) >= 0 &&
+                    growsOrKeepsLength(units, m, definitions, owner, growth.grow_owner) { return true; }
+            }
+            return false;
+        }
+        if growsOrKeepsLength(units, m, definitions, owner, measured) { return true; }
+    }
+    if m.typeOf(limit) != types::u32_type { return false; }
+    if hasLeOwnerLen(units, m, definitions, owner, limit, facts) { return true; }
+    for &size in facts {
+        if size.exact_len_owner != 0 && size.exact_len_start == 0 &&
+            sameTerm(units, m, definitions, limit, size.exact_len_node) &&
+            growsOrKeepsLength(units, m, definitions, owner, size.exact_len_owner) { return true; }
+    }
+    return false;
+}
+
+fn contentLimit(fact: const Fact&) -> u32 {
+    if fact.element_marker != 0 { return fact.guarded_limit; }
+    return fact.element_limit;
+}
+
+fn contentEvidence(facts: const Fact[:], binding: u32) -> Fact {
+    var candidate = Fact {0, 0, ..};
+    for &fact in facts {
+        if fact.element_source != binding { continue; }
+        if fact.element_limit != 0 { return fact; }
+        if fact.guarded_limit != 0 { candidate = fact; }
+    }
+    return candidate;
+}
+
+fn copyContent(fact: const Fact&, binding: u32) -> Fact {
+    return Fact {owner: 0, index: 0, element_source: binding, element_limit: fact.element_limit,
+        guarded_limit: fact.guarded_limit, element_marker: fact.element_marker, element_other: fact.element_other, ..};
+}
+
+// A second state can be represented by the next U32 after the end.
+// Compare the exact stored bits, even if computing that state wraps.
+// This widens the proposed invariant, so every read must exclude both.
+fn storedMarker(units: const Module[:], m: const Module&, definitions: const u32[:],
+    value: u32, domain: Fact&) -> bool {
+    if domain.element_marker == 0 { return false; }
+    if sameTerm(units, m, definitions, value, domain.element_marker) { return true; }
+    if domain.element_other != 0 { return sameTerm(units, m, definitions, value, domain.element_other); }
+    let base, step, added = matchAddConst(units, m, definitions, value);
+    if !added || step != 1 || !sameTerm(units, m, definitions, base, domain.guarded_limit) ||
+        !sameTerm(units, m, definitions, base, domain.element_marker) { return false; }
+    domain.element_other = value;
+    return true;
+}
+
+fn compatibleContent(units: const Module[:], m: const Module&, definitions: const u32[:],
+    source: u32, domain: const Fact&, value: u32, facts: const Fact[:]) -> bool {
+    let bound = contentEvidence(facts, source);
+    if !sameIndexBound(units, m, definitions, contentLimit(bound), contentLimit(domain)) { return false; }
+    for marker in [bound.element_marker, bound.element_other] {
+        if marker != 0 && !sameTerm(units, m, definitions, marker, domain.element_marker) &&
+            !sameTerm(units, m, definitions, marker, domain.element_other) &&
+            !excludesMarker(units, m, definitions, value, marker, facts) { return false; }
+    }
+    return true;
+}
+
+fn hasLengthShrink(m: const Module&, definitions: const u32[:]) -> bool {
+    return definitions.len != tables * m.bindings.len || m.bindings.len == 0 ||
+        (definitions[4 * m.bindings.len] & length_shrunk) != 0;
+}
+
+// Propose the domain of one predecessor, then check every write on
+// both paths. A length-only merge is never a certificate of membership.
+fn joinContent(units: const Module[:], m: const Module&, definitions: const u32[:],
+    result: u32, input: u32, facts: Fact[>..<]&) {
+    var root = input;
+    for _ in 0..16 {
+        if root == 0 { return; }
+        let bound = contentEvidence(facts[..], root);
+        let limit = contentLimit(bound);
+        if limit != 0 {
+            var budget: i64 = 64;
+            var joined = copyContent(bound, result);
+            if preservesIndexBound(units, m, definitions, result, [root], joined, facts, budget) {
+                facts.push(joined);
+            }
+            return;
+        }
+        let init = directDefinition(m, definitions, root);
+        if init == 0 { return; }
+        if m.node(init).tag == core::Tag.update {
+            root = local(m, m.updateInfo(init).root);
+        } else {
+            root = local(m, init);
+        }
+    }
+}
+
+// A two-statement forwarding wrapper is allowed to bypass its append
+// exactly when the requested width is zero.
+fn zeroGrowthExit(units: const Module[:], m: const Module&, root: u32,
+    params: const u32[:], summary: ReturnLenSummary) -> bool {
+    if summary.param_idx >= params.len || summary.const_len >= params.len { return false; }
+    let body = squid_direct_function::scratchReturned(m, root);
+    if m.node(body).tag != core::Tag.block_ && m.node(body).tag != core::Tag.suite { return false; }
+    let stmts = m.children(body);
+    if stmts.len != 2 { return false; }
+    let branch = m.node(stmts[0]);
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return false; }
+    let exit = m.node(singleStatement(m, branch.b));
+    if exit.tag != core::Tag.return_ || local(m, exit.a) != params[summary.param_idx] { return false; }
+    let test = m.node(branch.a);
+    if scalarOperator(units, m, test) != core::Op.equal || local(m, test.a) != params[summary.const_len] { return false; }
+    let zero, literal = sameConstU32(m, [], test.b);
+    let tail = squid_direct_function::scratchReturned(m, stmts[1]);
+    var budget: i64 = 64;
+    return literal && zero == 0 && m.node(tail).tag == core::Tag.call && appendOperand(m, tail, budget);
+}
+
+fn returnedGrowth(units: const Module[:], m: const Module&, definitions: const u32[:],
+    result: u32, expr: u32, facts: const Fact[:]) -> Fact {
+    let empty = Fact {0, 0, ..};
+    var call = expr;
+    var receiver: u32 = 0;
+    var self_b: u32 = 0;
+    if m.node(expr).tag == core::Tag.update {
+        if m.updatePath(expr).len != 0 { return empty; }
+        let info = m.updateInfo(expr);
+        receiver = local(m, info.root);
+        self_b = info.self_binding;
+        call = info.value;
+    }
+    if call == 0 || (m.node(call).tag != core::Tag.call && m.node(call).tag != core::Tag.apply) { return empty; }
+    let target, arity = lengthCallTarget(units, m, call);
+    if target.binding == 0 || arity == 0 || arity > 64 { return empty; }
+    // A constructor from scalar inputs cannot append to an existing owner.
+    var has_input = false;
+    for i in 0..arity {
+        let arg = applicationArgument(m, call, arity, i);
+        if local(m, arg) != 0 && isCollectionType(m, m.typeOf(arg)) { has_input = true; break; }
+    }
+    if !has_input { return empty; }
+    let summary = summarizeCalleeReturnLength(units, m, call, target, arity);
+    if summary.param_idx >= arity || (summary.kind != 6 && (summary.kind != 1 || summary.add_const == 0)) { return empty; }
+    let input = applicationArgument(m, call, arity, summary.param_idx);
+    if !isCollectionType(m, m.typeOf(input)) { return empty; }
+    var prior = local(m, input);
+    if prior != 0 && prior == self_b { prior = receiver; }
+    if prior == 0 || lastOwnerInvalidation(m, definitions, prior, facts) >= 0 { return empty; }
+    var result_fact = Fact {owner: 0, index: 0, grow_owner: result, grow_prev: prior, grow_min: summary.add_const, ..};
+    if summary.kind == 6 {
+        let amount = applicationArgument(m, call, arity, summary.const_len);
+        if amount == 0 || m.typeOf(amount) != types::u32_type { return empty; }
+        result_fact.grow_count = amount;
+        var budget: i64 = 48;
+        result_fact.grow_min = numberRange(units, m, definitions, amount, facts, [], budget).lo as u32;
+    }
+    return result_fact;
+}
+
+// Each successful append establishes a non-wrapping mathematical sum.
+// Follow only earlier appends on the same length chain, in reverse order.
+fn growthBase(units: const Module[:], m: const Module&, definitions: const u32[:],
+    prior: u32, base: u32, facts: const Fact[:], before: i64) -> bool {
+    var owner = prior;
+    var term = base;
+    var end = before;
+    for _ in 0..8 {
+        if owner == 0 || lastOwnerInvalidation(m, definitions, owner, facts) >= 0 { return false; }
+        let measured = lengthOwner(units, m, origin(m, definitions, term));
+        if measured != 0 && growsOrKeepsLength(units, m, definitions, owner, measured) { return true; }
+        let sum = m.node(origin(m, definitions, term));
+        if sum.ty != types::u32_type || scalarOperator(units, m, sum) != core::Op.add { return false; }
+        var matched = false;
+        while end > 0 {
+            end--;
+            let growth = facts[end];
+            if growth.grow_count == 0 || !sameTerm(units, m, definitions, sum.b, growth.grow_count) ||
+                !growsOrKeepsLength(units, m, definitions, owner, growth.grow_owner) { continue; }
+            owner = growth.grow_prev;
+            term = sum.a;
+            matched = true;
+            break;
+        }
+        if !matched { return false; }
+    }
+    return false;
+}
+
+fn growthContains(units: const Module[:], m: const Module&, definitions: const u32[:], growth: const Fact&,
+    owner: u32, index: u32, facts: const Fact[:], before: i64) -> bool {
+    let n = m.node(origin(m, definitions, index));
+    if n.ty != types::u32_type || scalarOperator(units, m, n) != core::Op.add ||
+        !growsOrKeepsLength(units, m, definitions, owner, growth.grow_owner) { return false; }
+    for flipped in [false, true] {
+        let base = if flipped { n.b } else { n.a };
+        let offset = if flipped { n.a } else { n.b };
+        if growthBase(units, m, definitions, growth.grow_prev, base, facts, before) &&
+            isStrictlyLessThanNode(units, m, definitions, offset, growth.grow_count, facts) { return true; }
+    }
+    // A single append of first + second reserves two adjacent spans
+    // only after proving the width computation itself did not wrap.
+    let width = m.node(origin(m, definitions, growth.grow_count));
+    if width.ty != types::u32_type || scalarOperator(units, m, width) != core::Op.add { return false; }
+    var budget: i64 = 64;
+    let first = numberRange(units, m, definitions, width.a, facts, [], budget);
+    let second = numberRange(units, m, definitions, width.b, facts, [], budget);
+    if first.hi + second.hi > 0xffffffff {
+        var checked = false;
+        for &fact in facts {
+            if factProvesLe(units, m, definitions, fact, width.a, growth.grow_count) ||
+                factProvesLe(units, m, definitions, fact, width.b, growth.grow_count) { checked = true; break; }
+        }
+        if !checked { return false; }
+    }
+    if growthBase(units, m, definitions, growth.grow_prev, n.a, facts, before) &&
+        isStrictlyLessThanNode(units, m, definitions, n.b, width.a, facts) { return true; }
+    let prefix = m.node(origin(m, definitions, n.a));
+    return prefix.ty == types::u32_type && scalarOperator(units, m, prefix) == core::Op.add &&
+        sameTerm(units, m, definitions, prefix.b, width.a) &&
+        growthBase(units, m, definitions, growth.grow_prev, prefix.a, facts, before) &&
+        isStrictlyLessThanNode(units, m, definitions, n.b, width.b, facts);
+}
+
+// Normalize the rejecting OR and accepting AND to the same two facts.
+// Matching the length receiver and the subtrahend prevents both a
+// cross-owner proof and a wrapping subtraction.
+fn parameterSpan(units: const Module[:], m: const Module&, params: const core::Parameter[:],
+    condition: u32, truth: bool) -> Validation {
+    let n = m.node(condition);
+    if n.tag != core::Tag.logical || (truth && n.op != core::Op.and_) ||
+        (!truth && n.op != core::Op.or_) { return Validation {}; }
+    let lower = guardFact(units, m, [], n.a, truth);
+    let upper = guardFact(units, m, [], n.b, truth);
+    if lower.comparison != core::Op.less_equal || upper.comparison != core::Op.less_equal ||
+        lower.owner == 0 || lower.index == 0 || upper.index == 0 { return Validation {}; }
+    let diff = m.node(upper.right);
+    if diff.ty != types::u32_type || scalarOperator(units, m, diff) != core::Op.sub ||
+        local(m, diff.b) != lower.index || lengthOwner(units, m, diff.a) != lower.owner { return Validation {}; }
+    let collection = findParamOrdinal(params, lower.owner);
+    let start = findParamOrdinal(params, lower.index);
+    let count = findParamOrdinal(params, upper.index);
+    if collection < 0 || start < 0 || count < 0 { return Validation {}; }
+    return Validation {collection: collection, start: start, count: count, ..};
+}
+
+// A checked pair must be returned unchanged on every normal exit.
+// Restrict the body to a single rejecting panic and the tuple return.
+fn returnedSpan(units: const Module[:], caller: const Module&, pattern: u32, id: u32) -> Fact {
+    let empty = Fact {0, 0, ..};
+    if caller.pattern(pattern).tag != core::PatternTag.product { return empty; }
+    let parts = caller.patternChildren(pattern);
+    if parts.len != 2 { return empty; }
+    let start = caller.pattern(parts[0]);
+    let count = caller.pattern(parts[1]);
+    if start.tag != core::PatternTag.bind || count.tag != core::PatternTag.bind ||
+        start.a == 0 || count.a == 0 || caller.binding(start.a).ty != types::u32_type ||
+        caller.binding(count.a).ty != types::u32_type { return empty; }
+    let call = caller.call(id);
+    let target = referenceTarget(units, caller, call.target);
+    if target.binding == 0 || call.own != 0 { return empty; }
+    let m .= units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.is_kernel { return empty; }
+    let params = m.bodyParameters(body);
+    if params.len != call.arguments.len { return empty; }
+    let suite = squid_direct_function::scratchReturned(m, body.root);
+    if m.node(suite).tag != core::Tag.block_ && m.node(suite).tag != core::Tag.suite { return empty; }
+    let stmts = m.children(suite);
+    if stmts.len != 2 { return empty; }
+    let branch = m.node(stmts[0]);
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return empty; }
+    let reject = singleStatement(m, branch.b);
+    if reject == 0 || m.node(squid_direct_function::scratchReturned(m, reject)).tag != core::Tag.panic { return empty; }
+    let span = parameterSpan(units, m, params, branch.a, false);
+    if span.collection < 0 { return empty; }
+    let ret = squid_direct_function::scratchReturned(m, stmts[1]);
+    if m.node(ret).tag != core::Tag.product { return empty; }
+    let pair = m.children(ret);
+    if pair.len != 2 || local(m, pair[0]) != params[span.start].binding ||
+        local(m, pair[1]) != params[span.count].binding { return empty; }
+    let owner = local(caller, fullViewReceiver(caller, call.arguments[span.collection]));
+    if owner == 0 { return empty; }
+    // Use references to the new tuple bindings, never aliases in definitions.
+    var result = Fact {owner: 0, index: 0, span_owner: owner, ..};
+    for node, i in caller.nodes {
+        if node.tag != core::Tag.reference { continue; }
+        let binding = local(caller, i as u32);
+        if binding == start.a { result.span_start = i as u32; }
+        if binding == count.a { result.span_len = i as u32; }
+        if result.span_start != 0 && result.span_len != 0 { return result; }
+    }
+    return empty;
+}

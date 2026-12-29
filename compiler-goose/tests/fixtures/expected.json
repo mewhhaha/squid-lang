@@ -2040,11 +2040,11 @@
      "syntax_nodes": 294,
      "type_nodes": 454,
      "type_versions": 58,
-     "wasm_bytes": 5121
+     "wasm_bytes": 5113
     }
    ],
-   "wasm_bytes": 5121,
-   "wasm_sha256": "f4aee2a1a28c2c9090f4ede53c3d56f4be999a03bb378e77116b59e233bda6ed"
+   "wasm_bytes": 5113,
+   "wasm_sha256": "90df5f1a06f4ee3743b0b8016bb31b1552161bacd046216689485b2ec71eccd7"
   },
   "direct/branch_appends.sq": {
    "exit": 0,

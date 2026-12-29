@@ -2187,64 +2187,171 @@ fn markScratchPair(g: Generator&, f: Fn&, contents: const u32[:], at: i64) {
     f.scratch_cut = ScratchCut { target, owner, stack };
 }
 
-// 7B: Dead `@array.fill` zero/constant-init elision.
-// Detects `let arr = @array.fill count val` immediately followed (modulo pure non-reading scalar/fill
-// bindings) by a straight-line `for i in 0 .. count:` loop that unconditionally overwrites `arr[i]`
-// for every element without reading `arr` or calling arbitrary functions.
-recursive fn deadFillExprUsesOrCalls(g: Generator&, m: const Module&, id: u32, b1: u32, b2: u32, b3: u32, budget: i64&) -> bool {
-    if id == 0 { return false; }
-    if budget <= 0 { return true; }
-    budget -= 1;
+// Keep evaluating both fill arguments. Only the stores may disappear, and
+// only for a total initializer (including constants built by record helpers).
+recursive fn totalFillValue(g: Generator&, m: const Module&, id: u32, left: i64&) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 { return false; }
+    left -= 1;
     let n = m.node(id);
     match n.tag {
-        constant => { return false; },
-        reference => {
-            let b = localRef(m, id);
-            return b != 0 && (b == b1 || b == b2 || b == b3);
+        constant => { return true; },
+        product, record => {
+            for part in m.children(id) {
+                if !totalFillValue(g, m, part, left) { return false; }
+            }
+            return true;
         },
-        scalar, associated => {
-            return deadFillExprUsesOrCalls(g, m, n.a, b1, b2, b3, budget) ||
-                deadFillExprUsesOrCalls(g, m, n.b, b1, b2, b3, budget);
+        construct => {
+            return !hasConstructorInvariants(g, m, n.ty, m.constructor(n.a).tag) &&
+                totalFillValue(g, m, n.b, left);
         },
-        logical => {
-            return deadFillExprUsesOrCalls(g, m, n.a, b1, b2, b3, budget) ||
-                deadFillExprUsesOrCalls(g, m, n.b, b1, b2, b3, budget);
+        scalar => {
+            return n.c == 0 && core::isSafeNonTrappingOp(n.op) &&
+                totalFillValue(g, m, n.a, left) && totalFillValue(g, m, n.b, left);
         },
-        project => {
-            if !isPureScalarProject(g, m, id) { return true; }
-            return deadFillExprUsesOrCalls(g, m, n.a, b1, b2, b3, budget);
-        },
-        call => {
-            let info = m.call(id);
-            let target = recordAliasChain(g, g.resolve(m, info.target));
-            if !g.hasUnit(target.unit) { return true; }
+        reference, call => {
+            var target = BindingRef { 0, 0 };
+            if n.tag == core::Tag.reference {
+                if isLocalOrParamRef(m, id) { return true; }
+                target = g.resolve(m, m.reference(id));
+            } else {
+                let call = m.call(id);
+                for arg in call.arguments {
+                    if !totalFillValue(g, m, arg, left) { return false; }
+                }
+                target = g.resolve(m, call.target);
+            }
+            if !g.hasUnit(target.unit) { return false; }
             let tm .= g.units[target.unit - 1];
-            let _, has_alias = primitiveAlias(tm, target.binding);
-            if !has_alias { return true; }
-            for arg in m.call(id).arguments {
-                if deadFillExprUsesOrCalls(g, m, arg, b1, b2, b3, budget) { return true; }
-            }
-            return false;
+            let body .= tm.body(target.binding);
+            if !body || body.runtime || body.is_function != (n.tag == core::Tag.call) { return false; }
+            if body.is_function && tm.bodyParameters(body).len != m.call(id).arguments.len { return false; }
+            g.recordInlined(target.unit, target.binding);
+            let root = forwardingRoot(tm, body.root);
+            return root != 0 && totalFillValue(g, tm, root, left);
         },
-        array_op => {
-            if m.arrayOperation(id) != collections::Op.fill { return true; }
-            for ch in m.children(id) {
-                if deadFillExprUsesOrCalls(g, m, ch, b1, b2, b3, budget) { return true; }
-            }
-            return false;
-        },
-        _ => { return true; },
+        _ => { return false; },
     }
 }
-fn sameCountExpr(m: const Module&, a: u32, b: u32) -> bool {
-    if a == 0 || b == 0 { return false; }
-    let la = localRef(m, a);
-    let lb = localRef(m, b);
-    if la != 0 && la == lb { return true; }
-    let na = m.node(a);
-    let nb = m.node(b);
-    return na.tag == core::Tag.constant && nb.tag == core::Tag.constant && na.a == nb.a;
+
+fn fillLengthOwner(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> u32 {
+    let n = m.node(id);
+    if n.tag != core::Tag.project { return lengthReceiver(m, id); }
+    let b = localRef(m, n.a);
+    if b == 0 || !readsLength(g, m, n.a, m.projection(n.b).field, f.env) { return 0; }
+    return b;
 }
+
+fn sameCountExpr(g: Generator&, f: const Fn&, m: const Module&, a: u32, b: u32) -> bool {
+    if a == 0 || b == 0 { return false; }
+    let literal, count = loopLiteral(m, a);
+    if literal { return isConstIntVal(m, b, count); }
+    var owner = localRef(m, a);
+    if owner != 0 {
+        if owner != localRef(m, b) { return false; }
+    } else {
+        owner = fillLengthOwner(g, f, m, a);
+        if owner == 0 || owner != fillLengthOwner(g, f, m, b) { return false; }
+    }
+    let _, cell = withCellType(g, f, owner);
+    return !cell;
+}
+
+// A fact belongs only to the true arm, and to these exact SSA bindings.
+// In particular i - 1 wraps at zero, so require a separate nonzero proof.
+recursive fn prefixGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32,
+    index: u32, parent: u32&, positive: bool&) {
+    let n = m.node(id);
+    if n.tag == core::Tag.logical && n.op == core::Op.and_ {
+        prefixGuard(g, f, m, n.a, index, parent, positive);
+        prefixGuard(g, f, m, n.b, index, parent, positive);
+        return;
+    }
+    if !isScalarOrAssocOp(n) || n.b == 0 || m.typeOf(n.a) != types::u32_type || m.typeOf(n.b) != types::u32_type { return; }
+    if localRef(m, n.a) == index && isConstIntVal(m, n.b, 0) &&
+        spanScalarOp(g, f, m, id, wasmty::u32_, core::Op.greater) {
+        positive = true;
+        return;
+    }
+    let p = localRef(m, n.a);
+    if p == 0 { return; }
+    let _, cell = withCellType(g, f, p);
+    if cell { return; }
+    if localRef(m, n.b) == index && spanScalarOp(g, f, m, id, wasmty::u32_, core::Op.less) {
+        parent = p;
+    } else if positive && spanScalarOp(g, f, m, id, wasmty::u32_, core::Op.less_equal) {
+        let sub = m.node(n.b);
+        if spanScalarOp(g, f, m, n.b, wasmty::u32_, core::Op.sub) &&
+            localRef(m, sub.a) == index && isConstIntVal(m, sub.b, 1) { parent = p; }
+    }
+}
+
+// The only allowed use of the carried owner is a read of a complete,
+// earlier row. Reject transfers, captures and all nonlocal control flow.
+// Count accepted references to catch implicit uses in branch merges too.
+recursive fn prefixSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32,
+    dst: u32, index: u32, parent: u32, positive: bool, reads: u32&, left: i64&) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 { return false; }
+    left -= 1;
+    let n = m.node(id);
+    fn child(node: u32) -> bool {
+        return prefixSafe(g, f, m, node, dst, index, parent, positive, reads, left);
+    }
+    match n.tag {
+        constant => { return true; },
+        reference => { return localRef(m, id) != dst; },
+        scalar, logical => { return child(n.a) && child(n.b); },
+        associated => { return isScalarOrAssocOp(n) && child(n.a) && child(n.b); },
+        construct => { return child(n.b); },
+        bind => { return n.c < 2 && child(n.b); },
+        update => {
+            let update = m.updateInfo(id);
+            if !child(update.root) || !child(update.value) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index && !child(sel.index) { return false; }
+            }
+            return true;
+        },
+        project => {
+            if localRef(m, n.a) == dst && fillLengthOwner(g, f, m, id) == dst { reads += 1; return true; }
+            return child(n.a);
+        },
+        if_stmt, if_value => {
+            if !child(n.a) || !child(n.c) { return false; }
+            var p = parent;
+            var nonzero = positive;
+            prefixGuard(g, f, m, n.a, index, p, nonzero);
+            return prefixSafe(g, f, m, n.b, dst, index, p, nonzero, reads, left);
+        },
+        call => {
+            let call = m.call(id);
+            if !coreCallTypeIsPure(m, call.callee_type, call.arguments.len) { return false; }
+            for arg in call.arguments { if !child(arg) { return false; } }
+            return true;
+        },
+        array_op, storage => {
+            let args = m.children(id);
+            if lengthReceiver(m, id) == dst { reads += 1; return true; }
+            if args.len == 2 && localRef(m, args[0]) == dst {
+                if parent == 0 || localRef(m, args[1]) != parent { return false; }
+                if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get { return false; }
+                if n.tag == core::Tag.storage && n.c != ops::opCode(ops::Op.read) { return false; }
+                reads += 1;
+                return true;
+            }
+            for arg in args { if !child(arg) { return false; } }
+            return true;
+        },
+        suite, product, record => {
+            for part in m.children(id) { if !child(part) { return false; } }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
 // Use a method as a primitive only when it passes each parameter through
 // once, in order. A method can read a different index or return a new array.
 fn forwardedCollectionOp(g: Generator&, m: const Module&, receiver: u32, field: u32, arity: i64, env: Env) -> u32, u32 {
@@ -3823,105 +3930,68 @@ fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&
     return checkDirectArrayUses(g, f, m, body_root, b_set, b_len, rset, cbudget, saw_decl, needs_addr, allow_inline_helpers, 0, seen_targets, seen_len, -2, 0xffffffff) && saw_decl;
 }
 
+fn initializesPrefix(g: Generator&, f: const Fn&, m: const Module&, loop_id: u32, dst: u32, count: u32) -> bool {
+    let info = m.loopInfo(loop_id);
+    if info.kind != core::LoopKind.range || info.can_exit || info.pattern == 0 || info.body == 0 ||
+        !isConstIntVal(m, info.first, 0) || !sameCountExpr(g, f, m, count, info.end) { return false; }
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind || pat.a == 0 { return false; }
+    let body = m.node(info.body);
+    if body.tag != core::Tag.suite && body.tag != core::Tag.block_ { return false; }
+    for carry in m.loopCarries(loop_id) {
+        if carry.incoming != dst { continue; }
+        let row = carry.iteration;
+        if row == 0 || carry.backedge == 0 || bindingCaptured(g, f, row) { return false; }
+        var left: i64 = 256;
+        var reads: u32 = 0;
+        var wrote = false;
+        for stmt_id in m.children(info.body) {
+            let stmt = m.node(stmt_id);
+            if stmt.tag == core::Tag.bind && stmt.a == carry.backedge {
+                if wrote || stmt.c >= 2 || m.node(stmt.b).tag != core::Tag.update { return false; }
+                let update = m.updateInfo(stmt.b);
+                let selectors = m.updateSelectors(stmt.b);
+                if localRef(m, update.root) != row || selectors.len != 1 || selectors[0].kind != core::UpdateKind.index ||
+                    localRef(m, selectors[0].index) != pat.a || (update.self_binding != 0 &&
+                    (uses(g, f, update.self_binding) != 0 || bindingCaptured(g, f, update.self_binding))) { return false; }
+                if !prefixSafe(g, f, m, update.value, row, pat.a, 0, false, reads, left) { return false; }
+                wrote = true;
+            } else if !prefixSafe(g, f, m, stmt_id, row, pat.a, 0, false, reads, left) { return false; }
+        }
+        return wrote && uses(g, f, row) == reads + 1;
+    }
+    return false;
+}
+
 fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]) {
-    if mayFork(g, f) || f.tco_inhibit != 0 || children.len < 2 || f.skip_fill_len >= 8 { return; }
+    if mayFork(g, f) || f.tco_inhibit != 0 || children.len < 2 { return; }
     for k in 0..(children.len - 1) {
         if f.skip_fill_len >= 8 { return; }
-        let cn = m.node(children[k]);
-        if cn.tag != core::Tag.bind || cn.c >= 2 { continue; }
-        let fill_id = cn.b;
-        let fn_ = m.node(fill_id);
-        if fn_.tag != core::Tag.array_op || m.arrayOperation(fill_id) != collections::Op.fill {
-            continue;
-        }
-        let fch = m.children(fill_id);
-        if fch.len < 2 { continue; }
-        let fill_b = cn.a;
-        let count_node = fch[0];
-        let count_b = localRef(m, count_node);
-        let fill_ty = m.types.node(m.binding(fill_b).ty);
-        if fill_ty.tag != types::Tag.array { continue; }
-        let etag = m.types.node(fill_ty.a).tag;
-        if !types::isNumeric(etag) && etag != types::Tag.boolean {
-            continue;
-        }
-        for j in (k + 1)..children.len {
-            let jn = m.node(children[j]);
-            if jn.tag == core::Tag.loop_ {
-                let linfo = m.loopInfo(children[j]);
-                if linfo.kind != core::LoopKind.range || linfo.pattern == 0 || linfo.body == 0 { break; }
-                let first_n = m.node(linfo.first);
-                if first_n.tag != core::Tag.constant || first_n.a != 0 { break; }
-                if !sameCountExpr(m, count_node, linfo.end) { break; }
-                let pat = m.pattern(linfo.pattern);
-                if pat.tag != core::PatternTag.bind { break; }
-                let iter_b = pat.a;
-                var iter_arr_b: u32 = 0;
-                for carry in m.loopCarries(children[j]) {
-                    if carry.incoming == fill_b { iter_arr_b = carry.iteration; break; }
-                }
-                if iter_arr_b == 0 { break; }
-                var stmts: u32[16] = [0; 16];
-                var stmts_len: i64 = 0;
-                let lbn = m.node(linfo.body);
-                if lbn.tag == core::Tag.suite || lbn.tag == core::Tag.block_ {
-                    let bch = m.children(linfo.body);
-                    if bch.len == 0 || bch.len > 16 { break; }
-                    for si in 0..bch.len { stmts[si] = bch[si]; }
-                    stmts_len = bch.len;
-                } else {
-                    stmts[0] = linfo.body;
-                    stmts_len = 1;
-                }
-                var wrote_full = false;
-                var safe = true;
-                var upd_res_b: u32 = 0;
-                var budget: i64 = 128;
-                for si in 0..stmts_len {
-                    let sn = m.node(stmts[si]);
-                    var upd_id: u32 = 0;
-                    var bind_out: u32 = 0;
-                    if sn.tag == core::Tag.update {
-                        upd_id = stmts[si];
-                    } else if sn.tag == core::Tag.bind && sn.c < 2 && m.node(sn.b).tag == core::Tag.update {
-                        upd_id = sn.b;
-                        bind_out = sn.a;
-                    }
-                    if upd_id != 0 {
-                        let uinfo = m.updateInfo(upd_id);
-                        let sels = m.updateSelectors(upd_id);
-                        if sels.len != 1 || sels[0].kind != core::UpdateKind.index { safe = false; break; }
-                        let root_b = localRef(m, uinfo.root);
-                        if root_b == iter_arr_b || root_b == fill_b || (upd_res_b != 0 && root_b == upd_res_b) {
-                            if localRef(m, sels[0].index) != iter_b { safe = false; break; }
-                            if uinfo.self_binding != 0 && uses(g, f, uinfo.self_binding) != 0 { safe = false; break; }
-                            if deadFillExprUsesOrCalls(g, m, uinfo.value, fill_b, iter_arr_b, upd_res_b, budget) { safe = false; break; }
-                            wrote_full = true;
-                            if bind_out != 0 { upd_res_b = bind_out; }
-                        } else {
-                            if deadFillExprUsesOrCalls(g, m, sels[0].index, fill_b, iter_arr_b, upd_res_b, budget) ||
-                                deadFillExprUsesOrCalls(g, m, uinfo.value, fill_b, iter_arr_b, upd_res_b, budget) {
-                                safe = false; break;
-                            }
-                        }
-                    } else if sn.tag == core::Tag.bind && sn.c < 2 {
-                        if deadFillExprUsesOrCalls(g, m, sn.b, fill_b, iter_arr_b, upd_res_b, budget) { safe = false; break; }
-                    } else {
-                        safe = false; break;
-                    }
-                }
-                if safe && wrote_full {
-                    recordSkipFillNode(f, fill_id);
+        let bind = m.node(children[k]);
+        if bind.tag != core::Tag.bind || bind.c >= 2 { continue; }
+        let count, seed, fill = matchArrayFillCall(g, m, bind.b);
+        if !fill || bindingCaptured(g, f, bind.a) { continue; }
+        let ty, ok = lowerInEnv(g, m, m.binding(bind.a).ty, f.env);
+        if !ok || tagOf(g, ty) != wasmty::Tag.array || !plainRowElement(g, g.types.node(ty).a) { continue; }
+        var left: i64 = 128;
+        if !totalFillValue(g, m, seed, left) { continue; }
+        var lengths: u32 = 0;
+        for next in children[k + 1..] {
+            let n = m.node(next);
+            if n.tag == core::Tag.loop_ {
+                if uses(g, f, bind.a) == lengths + 1 && initializesPrefix(g, f, m, next, bind.a, count) {
+                    // Inline callees share Fn but have their own node numbering.
+                    recordSkipFillNode(f, ensureNodeParents(g, m) + bind.b);
                 }
                 break;
             }
-            if jn.tag == core::Tag.bind && jn.c < 2 {
-                if count_b != 0 && jn.a == count_b { break; }
-                var budget: i64 = 64;
-                if deadFillExprUsesOrCalls(g, m, jn.b, fill_b, 0, 0, budget) { break; }
-                continue;
-            }
-            break;
+            if n.tag != core::Tag.bind || n.c >= 2 { break; }
+            if fillLengthOwner(g, f, m, n.b) == bind.a { lengths += 1; continue; }
+            let rhs = m.node(n.b);
+            if rhs.tag == core::Tag.array_op && m.arrayOperation(n.b) == collections::Op.fill {
+                let other = m.children(n.b);
+                if other.len != 2 || !totalFillValue(g, m, other[0], left) || !totalFillValue(g, m, other[1], left) { break; }
+            } else if !totalFillValue(g, m, n.b, left) { break; }
         }
     }
 }
@@ -9628,7 +9698,7 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
             match shape.tag {
                 tuple => {
                     for child, index in children {
-                        let item, error = cachedTupleItem(g, f, value, index, id);
+                        let item, error = cachedTupleItem(g, f, value, index, id, child);
                         if error != Error.none { return error; }
                         let tested = test_(g, f, child, item, has_fail, fail, id, proven, child_owned, may_alias_root);
                         if tested != Error.none { return tested; }
@@ -9887,7 +9957,7 @@ recursive fn recordPattern(g: Generator&, f: Fn&, pattern_id: u32, single: bool,
         if !has_fname { return g.fail(m, id, "record pattern field without a spelling"); }
         let position = g.types.findField(value.ty, fname);
         if position < 0 { return g.fail(m, id, "record pattern field missing"); }
-        let part, error = cachedRecordField(g, f, value, position, id);
+        let part, error = cachedRecordField(g, f, value, position, id, child);
         if error != Error.none { return error; }
         let tested = test_(g, f, child, part, has_fail, fail, id, false, child_owned, may_alias_root);
         if tested != Error.none { return tested; }
@@ -13869,6 +13939,47 @@ fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, back
     let ok, value = matchPushOnSet(g, m, ty, bind.b, same, 1);
     if !ok { return 0; }
     return value;
+}
+
+// prepareCollect already evaluated the source, checked its length, and
+// reserved exactly this many pushes. A direct, unchanged row needs no
+// intermediate locals. The own check excludes a live borrow of dst. Resolve
+// the source again after growth and use overlap-safe memory.copy.
+fn copyCollectedRows(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    outgoing: Vals, source: Val, index: u32, end: u32) -> bool, Error {
+    if info.kind != core::LoopKind.array || tagOf(g, source.ty) != wasmty::Tag.array ||
+        f.append_limit != 0xffffffff || mayFork(g, f) || findDirectArrayBySlot(f, w(g, source, 0)) >= 0 {
+        return false, Error.none;
+    }
+    let m .= g.units[f.unit - 1];
+    let pat = m.pattern(info.pattern);
+    let dst = g.s.vals[iteration.start];
+    if pat.tag != core::PatternTag.bind || pat.a == 0 || tagOf(g, dst.ty) != wasmty::Tag.array { return false, Error.none; }
+    if w(g, dst, 0) == w(g, source, 0) { return false, Error.none; }
+    let elem = g.types.node(dst.ty).a;
+    if elem != g.types.node(source.ty).a || isScalarTag(tagOf(g, elem)) || !plainRowElement(g, elem) { return false, Error.none; }
+    let boxed, berr = g.types.boxed(elem);
+    if berr != Error.none || boxed { return false, Error.none; }
+    let carry = m.loopCarries(id)[0];
+    let item = onlyPush(g, m, info.body, dst.ty, carry.iteration, carry.backedge);
+    if localRef(m, item) != pat.a { return false, Error.none; }
+    let step, err = stride(g, f, elem, id);
+    if err != Error.none || step < 16 { return false, Error.none; }
+    lget(g, index); lget(g, end); op(g, OP_i32_lt_u);
+    let nonempty = open(g, f, OP_if_);
+    let count = local32(g, f);
+    lget(g, end); lget(g, index); op(g, OP_i32_sub); lset(g, count);
+    let src = emitOffsetAddress(g, f, baseOf(g, f, source), index, step);
+    let tail = emitOffsetAddress(g, f, f.append_base, f.append_length, step);
+    let bytes = emitScaledBytes(g, f, count, step);
+    emitAppendCopy(g, f, tail, src, 0, count, bytes, step, true);
+    lget(g, f.append_entry);
+    lget(g, f.append_length); lget(g, count); op(g, OP_i32_add);
+    storeI32(g, rt::entry_length);
+    popCheckedArraysAt(f, nonempty);
+    close(g, f);
+    reportDecision(g, f, id, "loop", "proven", "append_rows");
+    return true, assign(g, f, iteration, outgoing, id);
 }
 
 // The bytes and the offset of a number that is loaded, there or by a function
@@ -28687,7 +28798,14 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let collecting = (has_index && ramp_flag == 0xffffffff &&
             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
             prepareStreamCursor(g, f, id, cursor_state);
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
+        var copied = false;
+        var cerr = Error.none;
+        if collecting && has_source && ptr_view_step == 0 {
+            copied, cerr = copyCollectedRows(g, f, id, info, iteration, outgoing, source, index, end_loc);
+        }
+        if !copied {
+            cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
+        }
         if collecting {
             f.append_slot = 0xffffffff;
             f.append_limit = 0xffffffff;

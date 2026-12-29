@@ -1348,21 +1348,152 @@ recursive fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: T
     }
     return value, err;
 }
-fn cachedTupleItem(g: Generator&, f: Fn&, value: Val, position: i64, id: u32) -> Val, Error {
+// A mask describes register words, not bytes. Never put a partial value
+// in the field cache. Unknown consumers (including implicit loop carries
+// and merges) demand every word, as do any captures or writebacks.
+fn lowWords(count: u32) -> u32 {
+    if count >= 32 { return 0xffffffff; }
+    return ((1 as u32) << count) - 1;
+}
+
+recursive fn bindingWordDemand(g: Generator&, f: const Fn&, m: const Module&, b: u32, ty: Ty, depth: i64) -> u32 {
+    if depth > 8 || b == 0 || bindingCaptured(g, f, b) || update_wb_depth != 0 { return 0xffffffff; }
+    let _, cell = withCellType(g, f, b);
+    if cell { return 0xffffffff; }
+    for spark in m.sparks {
+        for cap in m.extra[spark.captures.start..spark.captures.start + spark.captures.len] {
+            if cap == b { return 0xffffffff; }
+        }
+    }
+    let parents = ensureNodeParents(g, m);
+    let refs = ensureLocalRefs(g, m);
+    var link = g.s.local_refs_head[refs + b];
+    var count: u32 = 0;
+    var mask: u32 = 0;
+    while link != 0 {
+        let ref = g.s.local_refs_node[link - 1];
+        link = g.s.local_refs_next[link - 1];
+        count += 1;
+        let parent = g.s.node_parent_vals[parents + ref];
+        if parent == 0 { return 0xffffffff; }
+        let n = m.node(parent);
+        if n.tag == core::Tag.project && n.a == ref {
+            let at, field, found = unboxedFieldWordOffset(g, m, ty, n.b);
+            if !found { return 0xffffffff; }
+            let words, err = g.types.layout(field);
+            if err != Error.none || at + words.len > 32 { return 0xffffffff; }
+            if words.len != 0 { mask |= lowWords(words.len as u32) << at; }
+        } else if n.tag == core::Tag.pattern_bind && n.b == ref {
+            mask |= patternWordDemand(g, f, m, n.a, ty, depth + 1);
+        } else { return 0xffffffff; }
+    }
+    if count != uses(g, f, b) { return 0xffffffff; }
+    return mask;
+}
+
+// Mirror test_ and recordPattern. Pattern order is declaration order,
+// while the physical record can have a different field order.
+recursive fn patternWordDemand(g: Generator&, f: const Fn&, m: const Module&, id: u32, ty: Ty, depth: i64) -> u32 {
+    if depth > 8 || id == 0 { return 0xffffffff; }
+    let pat = m.pattern(id);
+    if pat.tag == core::PatternTag.wildcard { return 0; }
+    if pat.tag == core::PatternTag.bind { return bindingWordDemand(g, f, m, pat.a, ty, depth); }
+    let tag = tagOf(g, ty);
+    if pat.tag == core::PatternTag.constructor && tag == wasmty::Tag.nominal {
+        let packed, _, perr = g.types.packedBitfieldCarrier(ty);
+        let cases, err = g.types.variants(ty);
+        if packed || perr != Error.none || err != Error.none || cases.len != 1 { return 0xffffffff; }
+        return patternWordDemand(g, f, m, pat.b, g.types.variant_payloads[cases.payloads], depth + 1);
+    }
+    var product = id;
+    let shape = m.types.node(squid_check_storage_types::unwrapShared(m.types, pat.ty));
+    if pat.tag == core::PatternTag.record_payload && tag == wasmty::Tag.record && shape.b > 1 {
+        product = pat.b;
+    }
+    if m.pattern(product).tag != core::PatternTag.product { return 0xffffffff; }
+    let children = m.patternChildren(product);
+    var mask: u32 = 0;
+    var at: u32 = 0;
+    for child, i in children {
+        var field: Ty = 0;
+        if tag == wasmty::Tag.record && shape.tag == types::Tag.record && i < shape.b {
+            let name, known = g.types.fieldNameOf(m, m.types.recordField(shape, i).name, true);
+            if !known { return 0xffffffff; }
+            let pos = g.types.findField(ty, name);
+            if pos < 0 { return 0xffffffff; }
+            let off, _, err = g.types.recordFieldWordSlice(ty, pos);
+            if err != Error.none { return 0xffffffff; }
+            at = off;
+            field = g.types.recordField(ty, pos).ty;
+        } else if tag == wasmty::Tag.tuple && i < g.types.tupleItems(ty).len {
+            field = g.types.tupleItems(ty)[i];
+        } else { return 0xffffffff; }
+        let words, err = g.types.layout(field);
+        if err != Error.none || at + words.len > 32 { return 0xffffffff; }
+        let width = words.len as u32;
+        if width == 0 { continue; }
+        let used = patternWordDemand(g, f, m, child, field, depth + 1);
+        mask |= (used & lowWords(width)) << at;
+        at += width;
+    }
+    return mask;
+}
+
+fn loadWordDemand(g: Generator&, f: const Fn&, ty: Ty, id: u32, pattern: u32 = 0) -> u32 {
+    if !g.hasUnit(f.unit) { return 0xffffffff; }
+    let m .= g.units[f.unit - 1];
+    let tag = tagOf(g, ty);
+    var binding: u32 = 0;
+    var pat = pattern;
+    if pat == 0 {
+        if id == 0 || id >= m.nodes.len || (tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal) { return 0xffffffff; }
+        let n = m.node(id);
+        let get = n.tag == core::Tag.array_op && m.arrayOperation(id) == squid_backend_collection_ops::Op.get;
+        let read = n.tag == core::Tag.storage && (n.c == ops::opCode(ops::Op.read) || n.c == ops::opCode(ops::Op.load));
+        if n.tag != core::Tag.project && !get && !read { return 0xffffffff; }
+        let parents = ensureNodeParents(g, m);
+        let pid = g.s.node_parent_vals[parents + id];
+        if pid == 0 { return 0xffffffff; }
+        let parent = m.node(pid);
+        if parent.b != id { return 0xffffffff; }
+        if parent.tag == core::Tag.bind && parent.c == 0 { binding = parent.a; }
+        else if parent.tag == core::Tag.pattern_bind { pat = parent.a; }
+        else { return 0xffffffff; }
+        let actual, known = lowerInEnv(g, m, n.ty, f.env);
+        if !known || actual != ty { return 0xffffffff; }
+    }
+    if !plainRowElement(g, ty) { return 0xffffffff; }
+    let boxed, err = g.types.boxed(ty);
+    if boxed || err != Error.none { return 0xffffffff; }
+    if pat != 0 { return patternWordDemand(g, f, m, pat, ty, 0); }
+    return bindingWordDemand(g, f, m, binding, ty, 0);
+}
+
+fn cachedTupleItem(g: Generator&, f: Fn&, value: Val, position: i64, id: u32, pattern: u32 = 0) -> Val, Error {
     let boxed, err = isBoxed(g, f, value.ty, id);
     if err != Error.none { return neverVal(), err; }
     if !boxed { return tupleItem(g, f, value, position, id); }
     let off, oerr = itemOffset(g, f, value.ty, position, id);
     if oerr != Error.none { return neverVal(), oerr; }
-    return cachedFlatField(g, f, w(g, value, 0), off, g.types.tupleItems(value.ty)[position], id);
+    let ty = g.types.tupleItems(value.ty)[position];
+    if pattern != 0 {
+        let mask = loadWordDemand(g, f, ty, id, pattern);
+        if mask != 0xffffffff { return loadAt(g, f, w(g, value, 0), off, ty, id, 0, mask); }
+    }
+    return cachedFlatField(g, f, w(g, value, 0), off, ty, id);
 }
-fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32) -> Val, Error {
+fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32, pattern: u32 = 0) -> Val, Error {
     let boxed, err = isBoxed(g, f, record.ty, id);
     if err != Error.none { return neverVal(), err; }
     if !boxed { return recordField(g, f, record, position, id); }
     let off, oerr = fieldOffset(g, f, record.ty, position, id);
     if oerr != Error.none { return neverVal(), oerr; }
-    return cachedFlatField(g, f, w(g, record, 0), off, g.types.recordField(record.ty, position).ty, id);
+    let ty = g.types.recordField(record.ty, position).ty;
+    if pattern != 0 {
+        let mask = loadWordDemand(g, f, ty, id, pattern);
+        if mask != 0xffffffff { return loadAt(g, f, w(g, record, 0), off, ty, id, 0, mask); }
+    }
+    return cachedFlatField(g, f, w(g, record, 0), off, ty, id);
 }
 // [lo, hi] covers every possible start of the write. A different pointer
 // local may be an alias, even at a different offset into the same box.

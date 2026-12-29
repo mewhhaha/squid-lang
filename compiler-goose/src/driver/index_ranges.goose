@@ -2117,3 +2117,66 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     }
     return unknown;
 }
+
+// Match only the primitive operations. The returned input is positive,
+// hence the quotient is strictly below it even when it equals the end.
+fn heapParentInput(units: const Module[:], m: const Module&, definitions: const u32[:],
+    node: core::Node, facts: const Fact[:]) -> u32 {
+    let divisor, known = sameConstU32(m, definitions, node.b);
+    if !known { return 0; }
+    let op = scalarOperator(units, m, node);
+    if !((op == core::Op.div && divisor == 2) || (op == core::Op.shift_right && divisor == 1)) { return 0; }
+    let pos, step, safe = matchSubConst(units, m, definitions, node.a, facts);
+    if safe && step == 1 { return pos; }
+    return 0;
+}
+
+// Include a strict intermediate bound such as pos < count <= length.
+fn positionWithinOwner(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, position: u32, facts: const Fact[:]) -> bool {
+    if hasLeOwnerLen(units, m, definitions, owner, position, facts) { return true; }
+    for &fact in facts {
+        var limit: u32 = 0;
+        if fact.comparison == core::Op.less && sameTerm(units, m, definitions, position, fact.left) {
+            limit = fact.right;
+        } else if fact.comparison == core::Op.greater && sameTerm(units, m, definitions, position, fact.right) {
+            limit = fact.left;
+        }
+        if limit != 0 && hasLeOwnerLen(units, m, definitions, owner, limit, facts) { return true; }
+    }
+    return false;
+}
+
+// p < floor((end - slack) / 2) implies 2*p + 2 <= end - slack.
+// A direct child comparison already bounds the computed U32. This
+// stronger rule proves the arithmetic itself fits without assuming any
+// address width or storage stride for the receiver.
+fn childPositionLimit(units: const Module[:], m: const Module&, definitions: const u32[:],
+    child: u32, facts: const Fact[:]) -> u32 {
+    var product, lane, added = matchAddConst(units, m, definitions, child);
+    if !added || lane > 2 { return 0; }
+    if lane == 1 {
+        let first, extra, nested = matchAddConst(units, m, definitions, product);
+        if nested && extra == 1 { product = first; lane = 2; }
+    }
+    let pos, factor, scaled = matchSmallMultiple(units, m, definitions, product);
+    if !scaled || factor != 2 { return 0; }
+    for &fact in facts {
+        var half: u32 = 0;
+        if fact.comparison == core::Op.less && sameTerm(units, m, definitions, pos, fact.left) {
+            half = fact.right;
+        } else if fact.comparison == core::Op.greater && sameTerm(units, m, definitions, pos, fact.right) {
+            half = fact.left;
+        }
+        if half == 0 { continue; }
+        let h = m.node(origin(m, definitions, half));
+        if h.ty != types::u32_type || (h.tag != core::Tag.scalar && h.tag != core::Tag.associated) { continue; }
+        let op = scalarOperator(units, m, h);
+        let divisor, known = sameConstU32(m, definitions, h.b);
+        if !known || !((op == core::Op.div && divisor == 2) || (op == core::Op.shift_right && divisor == 1)) { continue; }
+        let end, slack, safe = matchSubConst(units, m, definitions, h.a, facts);
+        if safe && slack >= 1 { return end; }
+        if lane == 1 { return h.a; }
+    }
+    return 0;
+}

@@ -254,6 +254,9 @@ struct PackedF32x4 {
     w3: u32 = 0,
     vloc: u32 = 0,
     depth: u32 = 0,
+    is_float: bool = true,
+    epoch: u64 = 0,
+    written: u64 = 0,
 }
 struct CheckedPool {
     unit: u32 = 0,
@@ -639,9 +642,11 @@ struct Fn {
     return_ignores_nan: bool = false,
     // Active block node whose result consumer ignores NaN payloads.
     elide_nan_block: u32 = 0,
-    // Local F32 bindings statically proved finite and bounded (|x| <= 2^33).
-    finite_f32: u32[32] = [0; 32],
+    // Immutable let bindings and arm-local refinements, newest first on lookup.
+    finite_f32: F32Fact[32] = [F32Fact {}; 32],
     finite_f32_len: i64 = 0,
+    f32_branch: u32 = 0,
+    f32_scope: u64 = 0,
     // Set on prefix iterations 0..end-2 of a pure-FP counted loop whose final
     // iteration canonicalizes all overwritten F32 outputs to exact 0x7fc00000.
     defer_f32_nan: bool = false,
@@ -889,7 +894,10 @@ recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool, elide_nan: bool
     let mark = g.s.held_arrays.len;
     f.arms_depth = f.depth;
     f.arms_falling = 0;
+    let saved_branch = f.f32_branch;
+    if is_if { f.f32_branch = id; }
     let value, error = if is_if { ifNode(g, f, id, elide_nan) } else { match_(g, f, id) };
+    f.f32_branch = saved_branch;
     if error != Error.none || f.arms_falling != 1 { g.s.held_arrays.resize(mark); }
     restoreArrays(g, f, mark);
     f.arms_depth = depth;
@@ -1138,34 +1146,47 @@ fn findCheckedSub1(f: const Fn&, res: u32, src: u32) -> i64 {
     }
     return -1;
 }
-fn findPackedF32x4(f: const Fn&, w0: u32, w1: u32, w2: u32, w3: u32) -> i64 {
+// The local writers have no Fn. Keep a small per-emitter-thread write
+// history, including writes inside an inline frame whose cache is later
+// discarded. Bucket collisions only discard a possible hit. Both entry
+// unpacking and ordinary packing record immediately after their last set.
+var pack_write_clock: u64 = 0;
+var pack_write_epoch: u64 = 0;
+var pack_last_write: u64[1024] = [0; 1024];
+
+fn packWordUnchanged(g: const Generator&, word: u32, since: u64) -> bool {
+    var lid = word;
+    if isShadowWord(word) { lid = g.s.v128_shadows[shadowIndex(word)].vloc; }
+    return pack_last_write[lid & 1023] <= since;
+}
+fn recordPackedF32x4(f: Fn&, w0: u32, w1: u32, w2: u32, w3: u32, vloc: u32, is_float: bool = true) {
+    if f.packed_f32x4_len != 0 && f.packed_f32x4[0].epoch != pack_write_epoch { f.packed_f32x4_len = 0; }
+    if f.packed_f32x4_len >= f.packed_f32x4.len { return; }
+    f.packed_f32x4[f.packed_f32x4_len] = PackedF32x4 { w0, w1, w2, w3, vloc, f.depth, is_float, pack_write_epoch, pack_write_clock };
+    f.packed_f32x4_len += 1;
+}
+fn packF32x4Cached(g: Generator&, f: Fn&, w0: u32, w1: u32, w2: u32, w3: u32, is_float: bool = true) -> u32 {
     var i = f.packed_f32x4_len;
     while i > 0 {
         i -= 1;
         let e = f.packed_f32x4[i];
-        if e.w0 == w0 && e.w1 == w1 && e.w2 == w2 && e.w3 == w3 { return i; }
+        if e.epoch != g.s.shadow_epoch { break; }
+        if e.depth > f.depth || e.is_float != is_float ||
+            e.w0 != w0 || e.w1 != w1 || e.w2 != w2 || e.w3 != w3 { continue; }
+        if packWordUnchanged(g, w0, e.written) && packWordUnchanged(g, w1, e.written) &&
+            packWordUnchanged(g, w2, e.written) && packWordUnchanged(g, w3, e.written) &&
+            packWordUnchanged(g, e.vloc, e.written) { return e.vloc; }
+        break;
     }
-    return -1;
-}
-fn recordPackedF32x4(f: Fn&, w0: u32, w1: u32, w2: u32, w3: u32, vloc: u32) {
-    if f.packed_f32x4_len >= 16 { return; }
-    f.packed_f32x4[f.packed_f32x4_len] = PackedF32x4 { w0, w1, w2, w3, vloc, f.depth };
-    f.packed_f32x4_len += 1;
-}
-fn packF32x4Cached(g: Generator&, f: Fn&, w0: u32, w1: u32, w2: u32, w3: u32) -> u32 {
-    let hit = findPackedF32x4(f, w0, w1, w2, w3);
-    if hit >= 0 { return f.packed_f32x4[hit].vloc; }
     let vloc = local(g, f, VT_v128);
     lget(g, w0);
-    simdOp(g, SIMD_f32x4_splat);
-    lget(g, w1);
-    simdLaneOp(g, SIMD_f32x4_replace_lane, 1);
-    lget(g, w2);
-    simdLaneOp(g, SIMD_f32x4_replace_lane, 2);
-    lget(g, w3);
-    simdLaneOp(g, SIMD_f32x4_replace_lane, 3);
+    simdOp(g, if is_float { SIMD_f32x4_splat } else { SIMD_i32x4_splat });
+    let replace = if is_float { SIMD_f32x4_replace_lane } else { SIMD_i32x4_replace_lane };
+    if w1 != w0 { lget(g, w1); simdLaneOp(g, replace, 1); }
+    if w2 != w0 { lget(g, w2); simdLaneOp(g, replace, 2); }
+    if w3 != w0 { lget(g, w3); simdLaneOp(g, replace, 3); }
     lset(g, vloc);
-    recordPackedF32x4(f, w0, w1, w2, w3, vloc);
+    recordPackedF32x4(f, w0, w1, w2, w3, vloc, is_float);
     return vloc;
 }
 fn isMutableOwnerTag(tag: wasmty::Tag) -> bool {
@@ -1197,15 +1218,29 @@ fn recordMutableScoped(g: const Generator&, f: Fn&, owner: Val) {
     recordMutableAtDepth(g, f, owner, f.depth);
 }
 
+// Some lowering paths temporarily switch units or compile a field default
+// with different bindings. Neither node IDs nor binding IDs cross frames.
+fn activeF32(f: const Fn&) -> bool { return f.f32_scope == emit::key64(f.unit, f.serial); }
 fn hasFiniteF32(f: const Fn&, binding: u32) -> bool {
-    for i in 0..f.finite_f32_len {
-        if f.finite_f32[i] == binding { return true; }
+    if !activeF32(f) || binding == 0 { return false; }
+    var i = f.finite_f32_len;
+    while i > 0 {
+        i -= 1;
+        if f.finite_f32[i].binding == binding { return f.finite_f32[i].spark_leaf; }
     }
     return false;
 }
-fn recordFiniteF32(f: Fn&, binding: u32) {
-    if binding == 0 || hasFiniteF32(f, binding) || f.finite_f32_len >= 32 { return; }
-    f.finite_f32[f.finite_f32_len] = binding;
+fn recordFiniteF32(g: const Generator&, f: Fn&, binding: u32, r: F32Range) {
+    if binding == 0 || !activeF32(f) || !r.ordered || f.finite_f32_len >= f.finite_f32.len { return; }
+    // Spark's leaf query supplies only a binding ID, even inside helpers
+    // from another unit. Only expose unambiguous IDs and its original bound.
+    var leaf = magnitudeF32(r) <= f32_one + 33;
+    if leaf {
+        for unit in g.units {
+            if unit.unit != f.unit && binding < unit.bindings.len { leaf = false; break; }
+        }
+    }
+    f.finite_f32[f.finite_f32_len] = F32Fact { binding, r, leaf };
     f.finite_f32_len += 1;
 }
 
@@ -1217,14 +1252,17 @@ inline fn op(g: Generator&, value: u8) {
     }
     g.s.code.push(value);
 }
-inline fn invalidatePackedPair(g: Generator&, index: u32) {
+inline fn noteLocalWrite(g: Generator&, index: u32) {
+    pack_write_clock += 1;
+    pack_write_epoch = g.s.shadow_epoch;
+    pack_last_write[index & 1023] = pack_write_clock;
     if g.s.packed_pair.epoch != 0 && (index == g.s.packed_pair.first ||
         index == g.s.packed_pair.second || index == g.s.packed_pair.vloc) {
         g.s.packed_pair.epoch = 0;
     }
 }
 fn opIndex(g: Generator&, value: u8, index: u32) {
-    if value == OP_local_set || value == OP_local_tee { invalidatePackedPair(g, index); }
+    if value == OP_local_set || value == OP_local_tee { noteLocalWrite(g, index); }
     if value == OP_local_get && isShadowWord(index) { lget(g, index); return; }
     g.s.code.push(value);
     if g.s.parallel_readonly {
@@ -1237,7 +1275,7 @@ inline fn uleb(g: Generator&, value: u32) {
     if value < 128 { g.s.code.push(value as u8); } else { wasm::uleb(g.s.code, value); }
 }
 inline fn opIndexRaw(g: Generator&, value: u8, index: u32) {
-    if value == OP_local_set || value == OP_local_tee { invalidatePackedPair(g, index); }
+    if value == OP_local_set || value == OP_local_tee { noteLocalWrite(g, index); }
     g.s.code.push(value);
     if index < 128 { g.s.code.push(index as u8); } else { wasm::uleb(g.s.code, index); }
 }
@@ -2958,6 +2996,12 @@ fn layoutLen(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error {
 fn w(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
 
 fn bindPut(g: Generator&, f: Fn&, binding: u32, value: Val) {
+    // Unrolling can emit the same Core binder again with different inputs.
+    if value.ty == wasmty::f32_ && activeF32(f) {
+        for i in 0..f.finite_f32_len {
+            if f.finite_f32[i].binding == binding { f.finite_f32[i].binding = 0; }
+        }
+    }
     g.s.vals.push(value);
     intmap::put(g.s.map_pool, f.bindings, binding, (g.s.vals.len - 1) as u32);
     if g.types.isDomain(value.ty) { recordDomainMask(g, f, value); }
@@ -3228,7 +3272,19 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
     let labels = s.labels.len;
     let before = f.abort_sources;
     var abort_checked = false;
+    // Both structured branches and select lowering enter the arm via stmt.
+    let facts = f.finite_f32_len;
+    var guarded = false;
+    if f.f32_scope == 0 { f.f32_scope = emit::key64(f.unit, f.serial); }
+    if f.f32_branch != 0 && id != 0 && g.s.float_bits_observable && activeF32(f) {
+        let choice = m.node(f.f32_branch);
+        if id == choice.b && choice.b != choice.c {
+            guarded = true;
+            guardF32(g, f, m, choice.a);
+        }
+    }
     var value, error = exprInner(g, f, id, first_statement_done, abort_checked);
+    if guarded { f.finite_f32_len = facts; }
     if error != Error.none {
         if error == Error.unsupported { g.recordFailure(m, id); }
         // The rest is unreachable; close what the operand left open.
@@ -3776,11 +3832,13 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if mark_agg_writable && !f.exported && bty > types::never && !squid_check_storage_types::isShared(m.types, bty) {
                 seedWritableLeaves(g, f, m, bty, value);
             }
-        } else if n.c == 0 && value.ty == wasmty::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
-            recordFiniteF32(f, n.a);
         }
     }
     bindPut(g, f, n.a, value);
+    if n.c == 0 && value.ty == wasmty::f32_ && f.finite_f32_len < f.finite_f32.len && g.s.float_bits_observable {
+        let bounds = rangeF32(g, f, m, n.b);
+        recordFiniteF32(g, f, n.a, bounds);
+    }
     if !has_direct && n.c < 2 && value.ty != wasmty::never {
         var src_da: i64 = -1;
         let rhs_u = unwrapDirectBindRhs(m, n.b);
@@ -5006,6 +5064,51 @@ recursive fn scanCalleeNanUses(
         },
         _ => { overflow = true; },
     }
+}
+// A return bound depends on actual argument magnitudes. Evaluate only
+// small, pure, single-result bodies with a fresh binding environment.
+// Do not cache these facts in the payload-observation mask cache.
+recursive fn calleeRangeF32(g: Generator&, m: const Module&, id: u32, facts: const F32Fact[:], budget: i64&, depth: i64) -> F32Range {
+    let ci = m.call(id);
+    if ci.arguments.len > 8 || depth >= 12 { return F32Range {}; }
+    let target = recordAliasChain(g, g.resolve(m, ci.target));
+    if !g.hasUnit(target.unit) { return F32Range {}; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    // The original binding can still have open effect variables. Check
+    // each applied arrow of the finalized scheme, as for direct calls.
+    if !body || !body.is_function || body.runtime || body.exported ||
+        !coreCallTypeIsPure(tm, body.scheme.root, ci.arguments.len) { return F32Range {}; }
+    let params = tm.bodyParameters(body);
+    if params.len != ci.arguments.len { return F32Range {}; }
+    var check: i64 = 64;
+    if returnsEarlyOrRegion(tm, body.root, true, check) { return F32Range {}; }
+    g.recordInlined(target.unit, target.binding);
+    var locals: F32Fact[16] = [F32Fact {}; 16];
+    var count: i64 = 0;
+    for arg, at in ci.arguments {
+        let r = exprRangeF32(g, m, arg, facts, budget, depth + 1);
+        if r.ordered {
+            locals[count] = F32Fact { params[at].binding, r, false };
+            count += 1;
+        }
+    }
+    var result = forwardingRoot(tm, body.root);
+    if result == 0 { return F32Range {}; }
+    let root = tm.node(result);
+    if root.tag == core::Tag.suite || root.tag == core::Tag.block_ {
+        let items = tm.children(result);
+        if items.len == 0 || count + items.len > locals.len + 1 { return F32Range {}; }
+        for item, at in items {
+            if at + 1 == items.len { result = forwardingRoot(tm, item); break; }
+            let n = tm.node(item);
+            if n.tag != core::Tag.bind || n.c != 0 { return F32Range {}; }
+            let r = exprRangeF32(g, tm, n.b, locals[..count], budget, depth + 1);
+            locals[count] = F32Fact { n.a, r, false };
+            count += 1;
+        }
+    }
+    return exprRangeF32(g, tm, result, locals[..count], budget, depth + 1);
 }
 recursive fn calleeNanParamSummaryRec(g: Generator&, target: BindingRef, arity: i64, float_arg_mask: u32, depth: i64, min_cycle: i64&, hit_limit: bool&) -> u32, u32 {
     if arity <= 0 || arity > 16 || !g.hasUnit(target.unit) { return 0, 0; }
