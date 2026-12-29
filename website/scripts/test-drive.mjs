@@ -1314,11 +1314,12 @@ function checkSaloonWings(points, indices) {
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
-// The AE86 and 601 use the same mount for both exterior meshes and
-// the driver's door. Project the mirror from the driver's eye
-// and make sure the boot does not cross the useful part of the glass.
+// The driver's door and both exterior meshes use the same mount.
+// Project both mirrors from the driver's eye and check that the
+// rubber boot and the window frame leave the glass clear.
 const wingCentres = new Map([
   [0, [830, 912, 521]],
+  [3, [801, 971, 618]],
   [5, [734, 1032, 603]],
 ]);
 function checkWings(points, indices, car) {
@@ -1356,7 +1357,7 @@ function checkWings(points, indices, car) {
             hub = project(i);
             assert.deepEqual(
               [Math.abs(points[i]), points[i + 1], points[i + 2]].map((n) => Math.round(n * 1000)),
-              centre,
+              car === 3 && sign < 0 ? [822, 984, 557] : centre,
             );
           }
         }

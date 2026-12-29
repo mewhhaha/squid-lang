@@ -709,9 +709,10 @@ on each side. The [front](https://commons.wikimedia.org/wiki/File:1983-1985_Toyo
 and [rear](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg)
 views of the same three-door show the cover joint and the mirror
 sitting just above the belt. The case dimensions and angles are
-estimates from those photos and the catalogue. Both the AE86 and
-601 share the same door mirror centres across the cockpit, exterior
-and distant views. All six exterior cases collect rain and road spray.
+estimates from those photos and the catalogue. The AE86, 601 and
+Mk I Escort share the same door mirror centres across the cockpit,
+exterior and distant views. All six exterior cases collect rain and
+road spray.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
 Each body has its own plan taper, shoulder, rocker, wheel flare and
@@ -888,7 +889,7 @@ tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the frame is 93 mm below the crown on the 601 S,
-101 mm below on the Escort, 66 mm on the 325i, 58 mm on the Golf and
+59 mm below on the Escort, 55 mm on the 325i, 58 mm on the Golf and
 42 mm on the two remaining cars.
 A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
@@ -1042,6 +1043,14 @@ specifies seven-inch round headlamps with separate indicators. The
 shows the grille pinch, the short arm of the round mirror, the chrome
 quarter bumpers and how the vinyl follows the bonnet return. Scaling
 the amber faces against the lamps gives about 120 mm across each lens.
+
+The Mk I carries round four-inch glasses in shallow chrome cases.
+Compare the door fitting in that view with the [green 1974 car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_2.jpg)
+and the [rear view](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_3.jpg)
+below. The cases, stalks and foot dimensions are estimates for this
+rally pair. The two feet sit opposite one another. The passenger
+stalk places its glass 61 mm farther back and 13 mm higher to clear
+the vent frame when viewed from the left seat.
 
 On the [1974 two-door car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_3.jpg)
 the smooth rear bumper carries a pair of white lamps. The model
