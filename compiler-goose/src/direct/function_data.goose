@@ -1213,6 +1213,83 @@ recursive fn recordUnboxedFieldVals(g: Generator&, f: Fn&, ptr: u32, base_off: u
         woff += elen;
     }
 }
+fn wireWord(ty: Ty) -> bool { return ty == wasmty::f32_ || ty == wasmty::u32_ || ty == wasmty::i32_; }
+
+fn wireLoad(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, float: bool, mem: u32) -> Val {
+    lget(g, ptr);
+    simdMemOpMem(g, SIMD_v128_load, 2, offset, mem);
+    let reg = local(g, f, VT_v128);
+    lset(g, reg);
+    return shadowOf(g, f, ty, reg, float, false, 0);
+}
+
+fn startsWireRun(layout: const ValType[:], i: i64) -> bool {
+    return i + 3 < layout.len && layout[i + 1] == layout[i] && layout[i + 2] == layout[i] && layout[i + 3] == layout[i];
+}
+
+// Keep each full four-word run of a plain snapshot as a vector. Scalar
+// consumers extract lanes from that snapshot, never by rereading memory.
+// Demand-filtered, boxed, padded and handle-bearing rows use the normal path.
+fn wireRow(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u32 = 0) -> Val, bool {
+    let tag = tagOf(g, ty);
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.nominal && tag != wasmty::Tag.tuple { return Val {}, false; }
+    let words, werr = g.types.layout(ty);
+    if werr != Error.none || words.len < 4 { return Val {}, false; }
+    let plain, perr = g.types.isPlainMem(ty);
+    if perr != Error.none || !plain || !plainRowElement(g, ty) || loadWordDemand(g, f, ty, id) != 0xffffffff {
+        return Val {}, false;
+    }
+    // Type queries above may have grown the layout table.
+    let layout, err = g.types.layout(ty);
+    if err != Error.none { return Val {}, false; }
+    for kind in layout {
+        if kind != VT_f32 && kind != VT_i32 { return Val {}, false; }
+    }
+    let start = g.s.words.len as u32;
+    var i: i64 = 0;
+    while i < layout.len {
+        let kind = layout[i];
+        let off = offset + (i as u32) * 4;
+        if startsWireRun(layout, i) {
+            let _ = wireLoad(g, f, ptr, off, ty, kind == VT_f32, mem);
+            i += 4;
+        } else if i + 3 < layout.len && !startsWireRun(layout, i + 1) &&
+            !startsWireRun(layout, i + 2) && !startsWireRun(layout, i + 3) {
+            // A mixed F32/integer snapshot has no single lane type. Extract
+            // each word in its actual type, leaving any conversions to users.
+            lget(g, ptr);
+            simdMemOpMem(g, SIMD_v128_load, 2, off, mem);
+            let reg = local(g, f, VT_v128);
+            lset(g, reg);
+            for lane in 0..4 {
+                let word = local(g, f, layout[i + lane]);
+                lget(g, reg);
+                if layout[i + lane] == VT_f32 { simdLaneOp(g, SIMD_f32x4_extract_lane, lane as u8); }
+                else { simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8); }
+                lset(g, word);
+                g.s.words.push(word);
+            }
+            i += 4;
+        } else {
+            lget(g, ptr);
+            if kind == VT_f32 { op(g, OP_f32_load); } else { op(g, OP_i32_load); }
+            emitMemArg(g, 2, off, mem);
+            let word = local(g, f, kind);
+            lset(g, word);
+            g.s.words.push(word);
+            i += 1;
+        }
+    }
+    return Val { ty, start, layout.len as u32 }, true;
+}
+
+fn wireElement(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u32 = 0, lanes: bool = false) -> Val, Error {
+    let row, loaded = wireRow(g, f, ptr, offset, ty, id, mem);
+    if loaded { return row, Error.none; }
+    if lanes { return readElementAt(g, f, ptr, offset, ty, id, mem); }
+    return loadElement(g, f, ptr, offset, ty, id, mem);
+}
+
 recursive fn readFlatCached(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, depth: i64 = 0) -> Val, Error {
     if depth > 4 || ty == wasmty::unit || ty == wasmty::never {
         return readFlat(g, f, ptr, offset, ty, id);
@@ -1228,6 +1305,8 @@ recursive fn readFlatCached(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty
     }
     let bytes, fberr = g.types.flatBytes(ty);
     if fberr != Error.none || bytes == 0 || !hasCachedFieldInRange(f, ptr, offset, offset + bytes) {
+        let row, loaded = wireRow(g, f, ptr, offset, ty, id);
+        if loaded { return row, Error.none; }
         return loadAt(g, f, ptr, offset, ty, id);
     }
     if tag == wasmty::Tag.nominal {
@@ -1296,19 +1375,18 @@ recursive fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: T
         is_boxed_sub = boxed;
     }
     if !cache {
-        var value = neverVal();
-        var err = Error.none;
         if f.checked_field_vals_len != 0 &&
             (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
             let bytes, berr = g.types.flatBytes(ty);
             if berr == Error.none && bytes != 0 && hasCachedFieldInRange(f, ptr, offset, offset + bytes) {
-                value, err = readFlatCached(g, f, ptr, offset, ty, id, 0);
-            } else {
-                value, err = readFlat(g, f, ptr, offset, ty, id);
+                let value, err = readFlatCached(g, f, ptr, offset, ty, id, 0);
+                if err == Error.none && value.len >= 2 { propagateFlatFieldWritable(g, f, ptr, offset, value, 0); }
+                return value, err;
             }
-        } else {
-            value, err = readFlat(g, f, ptr, offset, ty, id);
         }
+        let row, loaded = wireRow(g, f, ptr, offset, ty, id);
+        if loaded { return row, Error.none; }
+        let value, err = readFlat(g, f, ptr, offset, ty, id);
         if err == Error.none && f.checked_field_vals_len != 0 && value.len >= 2 &&
             (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
             propagateFlatFieldWritable(g, f, ptr, offset, value, 0);
@@ -2204,11 +2282,63 @@ fn fieldSlice(g: Generator&, f: const Fn&, ty: Ty, index: i64, id: u32) -> u32, 
 // A slot of `ordered` in product() that no field has filled.
 let absent_ty: Ty = 0xffffffff;
 
+// Only direct, inline field paths of one already-bound box qualify. No
+// index calculations, method calls, cells or intervening expressions.
+fn wireProjections(g: Generator&, f: Fn&, ids: const u32[:]) -> Val, bool {
+    let m .= g.units[f.unit - 1];
+    var base: u32 = 0;
+    var owner: u32 = 0;
+    var offset: u32 = 0;
+    var elem: Ty = 0;
+    if ids.len != 4 { return Val {}, false; }
+    for id, lane in ids {
+        var path: u32[8] = [0; 8];
+        var depth: i64 = 0;
+        var root = id;
+        while depth < path.len && m.node(root).tag == core::Tag.project {
+            path[depth] = root;
+            depth += 1;
+            root = m.node(root).a;
+        }
+        let binding = localRef(m, root);
+        if depth == 0 || binding == 0 || isProjectedLoopRow(g, f, binding) { return Val {}, false; }
+        let _, cell = withCellType(g, f, binding);
+        let box, known = bindGet(g, f, binding);
+        if cell || !known || box.len != 1 || handlerStateRoot(g, f, m, root) != 0 { return Val {}, false; }
+        let boxed, err = g.types.boxed(box.ty);
+        if err != Error.none || !boxed { return Val {}, false; }
+        let off, ty, ok = resolveInlineProjectionChain(g, m, box.ty, path, depth);
+        if !ok || !wireWord(ty) { return Val {}, false; }
+        if lane == 0 {
+            base = w(g, box, 0);
+            owner = binding;
+            offset = off;
+            elem = ty;
+            if offset > 0xfffffff3 { return Val {}, false; }
+        } else if binding != owner || w(g, box, 0) != base || ty != elem || off != offset + (lane as u32) * 4 {
+            return Val {}, false;
+        }
+    }
+    return wireLoad(g, f, base, offset, elem, elem == wasmty::f32_, 0), true;
+}
+
 // Keep each field available separately for immediate tuple consumers.
 recursive fn emitProductFields(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Vals, Error {
     let children = g.units[f.unit - 1].children(id);
     let values = g.reserveVals(children.len);
+    var end: i64 = 0;
     for child, at in children {
+        if at < end { continue; }
+        if at + 4 <= children.len && g.units[f.unit - 1].node(child).tag == core::Tag.project {
+            let group, loaded = wireProjections(g, f, children[at..at + 4]);
+            if loaded {
+                for lane in 0..4 {
+                    g.s.vals[values.start + at + lane] = Val { group.ty, group.start + (lane as u32), 1 };
+                }
+                end = at + 4;
+                continue;
+            }
+        }
         if elide_nan { f.elide_f32_nan_node = child; }
         let value, error = fieldValue(g, f, child);
         f.elide_f32_nan_node = 0;
@@ -4679,7 +4809,7 @@ fn loadElementAtOffset(g: Generator&, f: Fn&, addr: u32, offset: u32, ty: Ty, id
         lset(g, target);
         return loadElement(g, f, target, 0, ty, id);
     }
-    return loadElement(g, f, addr, offset, ty, id);
+    return wireElement(g, f, addr, offset, ty, id);
 }
 recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, budget: i64&, depth: i64) -> bool {
     if id == 0 { return true; }

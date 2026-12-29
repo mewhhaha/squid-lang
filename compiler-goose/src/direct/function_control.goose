@@ -677,7 +677,7 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -
             then_vals[at] = tv;
         }
         f.bindings = intmap::clone(g.s.map_pool, saved_bindings);
-        let else_val, eerr = stmt(g, f, else_id);
+        let else_val, eerr = elseArmF32(g, f, cond_id, else_id);
         if eerr != Error.none { f.bindings = saved_bindings; return else_val, true, eerr; }
         var else_vals: Val[4] = [neverVal(); 4];
         for at in 0..merge_count {
@@ -705,9 +705,10 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -
     f.elide_f32_nan_node = 0;
     if terr != Error.none { return tv, true, terr; }
     if elide_nan { f.elide_f32_nan_node = else_id; }
-    let ev, eerr = expr(g, f, else_id);
+    let ev, eerr = elseArmF32(g, f, cond_id, else_id);
     f.elide_f32_nan_node = 0;
     if eerr != Error.none { return ev, true, eerr; }
+    if ev.ty == wasmty::never { return ev, true, Error.diverged; }
     let out_loc = local(g, f, localKindForScalar(g, tv.ty));
     lget(g, w(g, tv, 0));
     lget(g, w(g, ev, 0));
@@ -860,6 +861,55 @@ fn tryIfShortCircuitBreak(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     for ci in 0..saved_ce_len { f.checked_elems[ci] = saved_ce[ci]; }
     recordCondBounds(g, f, g.units[f.unit - 1], cond_id, true);
     return unitVal(), true, Error.none;
+}
+
+// Replay only guards that dominate this expression. The facts are temporary:
+// a break, a zero-trip loop or a sibling match arm can bypass a whole suite.
+// This also covers short-circuit break/return lowering and inlined blocks.
+fn precedingGuardsF32(g: Generator&, f: Fn&, m: const Module&, id: u32) {
+    let parents = ensureNodeParents(g, m);
+    var path: u32[17] = [0; 17];
+    path[0] = id;
+    var depth: i64 = 0;
+    while depth + 1 < path.len {
+        let parent = g.s.node_parent_vals[parents + path[depth]];
+        if parent == 0 { break; }
+        depth += 1;
+        path[depth] = parent;
+    }
+    // Follow source order. A scale test in an inner arm can depend on
+    // finiteness established by an earlier return in the enclosing suite.
+    var budget: i64 = 64;
+    while depth > 0 {
+        let parent = path[depth];
+        depth -= 1;
+        let child = path[depth];
+        let n = m.node(parent);
+        if (n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value) && n.b != n.c &&
+            (child == n.b || child == n.c) {
+            guardF32(g, f, m, n.a, 0, child == n.c);
+        }
+        if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
+            for item in m.children(parent) {
+                if item == child { break; }
+                if budget <= 0 { return; }
+                budget -= 1;
+                let branch_ = m.node(item);
+                if branch_.tag != core::Tag.if_stmt { continue; }
+                let yes = stmtAlwaysDiverges(m, branch_.b);
+                let no = stmtAlwaysDiverges(m, branch_.c);
+                if yes != no { guardF32(g, f, m, branch_.a, 0, yes); }
+            }
+        }
+    }
+}
+
+fn elseArmF32(g: Generator&, f: Fn&, condition: u32, arm: u32) -> Val, Error {
+    let mark = f.finite_f32_len;
+    if g.s.float_bits_observable { guardF32(g, f, g.units[f.unit - 1], condition, 0, true); }
+    let value, error = stmt(g, f, arm);
+    f.finite_f32_len = mark;
+    return value, error;
 }
 
 // Returns true if executing `id` always diverges (return, break, or panic).
@@ -1547,7 +1597,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                 f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
                 f.exiting_arm_len += 1;
             }
-            var otherwise, error = stmt(g, f, n.c);
+            var otherwise, error = elseArmF32(g, f, n.a, n.c);
             f.exiting_arm_len = else_exit_mark;
             f.dead_subtrees_len = else_dead_mark;
             f.excl_arm_len = else_arm_mark;
@@ -4292,7 +4342,17 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     }
     if count < 2 { return unitVal(), 0, Error.none; }
     var vals: Val[32] = [Val {}; 32];
+    var end: i64 = 0;
     for j in 0..count {
+        if j < end { continue; }
+        if j + 4 <= count && wireWord(element) {
+            let group, loaded = wireProjections(g, f, val_nodes[j..j + 4]);
+            if loaded {
+                for lane in 0..4 { vals[j + lane] = Val { group.ty, group.start + (lane as u32), 1 }; }
+                end = j + 4;
+                continue;
+            }
+        }
         let v, verr = expr(g, f, val_nodes[j]);
         if verr != Error.none { return neverVal(), count, verr; }
         if v.ty == wasmty::never { return neverVal(), count, Error.none; }
@@ -4320,7 +4380,20 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     loadI32(g, rt::entry_base);
     lset(g, base);
     let ptr = emitOffsetAddress(g, f, base, len, step);
+    end = 0;
     for j in 0..count {
+        if j < end { continue; }
+        if j + 4 <= count && wireWord(element) && step == 4 {
+            let first = w(g, vals[j], 0);
+            if isShadowWord(first) && (first & 3) == 0 && w(g, vals[j + 1], 0) == first + 1 &&
+                w(g, vals[j + 2], 0) == first + 2 && w(g, vals[j + 3], 0) == first + 3 {
+                lget(g, ptr);
+                lget(g, g.s.v128_shadows[shadowIndex(first)].vloc);
+                simdMemOp(g, SIMD_v128_store, 2, (j as u32) * step);
+                end = j + 4;
+                continue;
+            }
+        }
         let werr = writeElement(g, f, ptr, (j as u32) * step, vals[j], stmt_ids[j]);
         if werr != Error.none { return neverVal(), count, werr; }
     }
@@ -5753,7 +5826,7 @@ fn restoreSlotOwners(g: Generator&, f: Fn&, slot: u32) {
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
-        if isShadowVal(g, value) {
+        if shadowLanes(g, value, 0) == value.len && value.len != 0 {
             let made = freshShadowLike(g, f, value, 0);
             g.s.slots[slot] = emit::Slot { true, made, 0, Val {} };
         } else {
@@ -17975,6 +18048,32 @@ recursive fn scanScalarFloatDeferBody(
         _ => { return false; },
     }
 }
+// A single scalar assignment in a counted loop has one backedge. Widen
+// from the entry interval until the transfer maps it into itself. Reject
+// other exits, including continue, before using that interval at the join.
+fn carryRangeF32(g: Generator&, f: Fn&, m: const Module&, info: core::LoopInfo, carry: core::LoopCarry) -> F32Range {
+    if !activeF32(f) || info.kind != core::LoopKind.range || carry.backedge == 0 ||
+        f.finite_f32_len >= f.finite_f32.len { return F32Range {}; }
+    let n = m.node(unwrapSingleBody(m, info.body));
+    if n.tag != core::Tag.bind || n.a != carry.backedge || n.c >= 2 || m.typeOf(n.b) != types::f32_type { return F32Range {}; }
+    let _, cell = withCellType(g, f, carry.iteration);
+    var check: i64 = 64;
+    if cell || returnsEarlyOrRegion(m, n.b, false, check) { return F32Range {}; }
+    let mark = f.finite_f32_len;
+    var bound = lookupF32(f.finite_f32[..mark], carry.incoming);
+    for pass in 0..3 {
+        if !isBoundedFiniteF32(bound) { break; }
+        recordFiniteF32(g, f, carry.iteration, bound);
+        var budget: i64 = 96;
+        let next = exprRangeF32(g, m, n.b, f.finite_f32[..f.finite_f32_len], budget, 0);
+        f.finite_f32_len = mark;
+        if !isBoundedFiniteF32(next) { break; }
+        if next.lo >= bound.lo && next.hi <= bound.hi { return bound; }
+        bound = F32Range { min(bound.lo, next.lo), max(bound.hi, next.hi), true };
+    }
+    return F32Range {};
+}
+
 fn canDeferScalarFloatLoop(g: const Generator&, f: const Fn&, m: const Module&, loop_id: u32, info: core::LoopInfo) -> bool {
     if info.kind != core::LoopKind.range || info.body == 0 { return false; }
     if info.pattern != 0 && m.pattern(info.pattern).tag != core::PatternTag.wildcard { return false; }
@@ -23304,16 +23403,49 @@ fn projectIteration(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, source
     if err != Error.none { return empty, err; }
     row.mask = mask;
     row.fields = g.reserveVals(layout.b as i64);
+    var end: i64 = 0;
     for pos in 0..(layout.b as i64) {
+        if pos < end { continue; }
         if (mask & (1 << (pos as u32))) == 0 { continue; }
         let field = g.types.recordField(record, pos).ty;
         let offset, err = fieldOffset(g, f, record, pos, id);
         if err != Error.none { return empty, err; }
+        if wireWord(field) && pos + 4 <= layout.b && ((mask >> (pos as u32)) & 15) == 15 {
+            var contiguous = true;
+            for lane in 1..4 {
+                let off, ferr = g.types.recordFieldByteOffset(record, pos + lane);
+                if ferr != Error.none || off != offset + (lane as u32) * 4 ||
+                    g.types.recordField(record, pos + lane).ty != field { contiguous = false; break; }
+            }
+            if contiguous {
+                let group = wireLoad(g, f, addr, offset, field, field == wasmty::f32_, 0);
+                for lane in 0..4 {
+                    g.s.vals[row.fields.start + pos + lane] = Val { field, group.start + (lane as u32), 1 };
+                }
+                end = pos + 4;
+                continue;
+            }
+        }
         let value, err = loadElementAtOffset(g, f, addr, offset, field, id);
         if err != Error.none { return empty, err; }
         g.s.vals[row.fields.start + pos] = value;
     }
     return row, Error.none;
+}
+
+fn readLoopElement(g: Generator&, f: Fn&, source: Val, index: u32, id: u32) -> Val, Error {
+    let tag = tagOf(g, source.ty);
+    if (tag == wasmty::Tag.array || tag == wasmty::Tag.view) && viewMemKind(g, f, source) == 0 {
+        let ty, err = elementOf(g, f, source.ty, id);
+        if err != Error.none { return neverVal(), err; }
+        let kind = tagOf(g, ty);
+        if kind == wasmty::Tag.record || kind == wasmty::Tag.tuple || kind == wasmty::Tag.nominal {
+            let addr, error = elementAddress(g, f, source, index, id);
+            if error != Error.none { return neverVal(), error; }
+            return wireElement(g, f, addr, 0, ty, id, 0, true);
+        }
+    }
+    return readElement(g, f, source, index, id);
 }
 
 fn advanceLoopIndex(g: Generator&, index: u32, inc_step: u32, range_step: u32) {
@@ -23558,7 +23690,7 @@ recursive fn emitLoopCore(
                 if ptr_view_step != 0 {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
-                    let loaded, lerr = readElementAt(g, f, current, 0, element, id, 1);
+                    let loaded, lerr = wireElement(g, f, current, 0, element, id, 1, true);
                     if lerr != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
                     item = loaded;
                 } else if source_base != 0xffffffff {
@@ -23580,7 +23712,7 @@ recursive fn emitLoopCore(
                     lget(g, slow_addr);
                     lset(g, addr);
                     close(g, f);
-                    let loaded, lerr = readElementAt(g, f, addr, 0, element, id);
+                    let loaded, lerr = wireElement(g, f, addr, 0, element, id, 0, true);
                     if lerr != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
                     item = loaded;
                 } else {
@@ -23589,7 +23721,7 @@ recursive fn emitLoopCore(
                     let element, error = if g.types.isZipped(source.ty) {
                         readZippedItem(g, f, zipped_views, zipped_columns, current, id, g.types.nominalArguments(source.ty)[1])
                     } else {
-                        readElement(g, f, source, current, id)
+                        readLoopElement(g, f, source, current, id)
                     };
                     f.checked_range = previous_range;
                     if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
@@ -27092,6 +27224,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         return emitUpdateLoop(g, f, id, info);
     }
     let input_locals = localCount(g, f);
+    var carry_range = F32Range {};
     var seed_flags: u32 = 0;
     var incoming = Vals {};
     var iteration = Vals {};
@@ -27303,6 +27436,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
         for carry, at in carries {
             bindPut(g, f, carry.iteration, g.s.vals[iteration.start + at]);
+            if g.s.float_bits_observable && carries.len == 1 && g.s.vals[iteration.start + at].ty == wasmty::f32_ {
+                carry_range = carryRangeF32(g, f, m, info, carry);
+                recordFiniteF32(g, f, carry.iteration, carry_range);
+            }
             if at < 64 && carry_in_place[at] {
                 let da_idx = findDirectArray(f, carry.incoming);
                 if da_idx >= 0 {
@@ -28825,6 +28962,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     for carry, at in carries {
         let ov = g.s.vals[outgoing.start + at];
         bindPut(g, f, carry.outgoing, ov);
+        if carry_range.ordered { recordFiniteF32(g, f, carry.outgoing, carry_range); }
         if g.s.words[slots.start + at] != 0 && ov.len == 1 && !bindingCaptured(g, f, carry.outgoing) {
             var obbud: i64 = 512;
             if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, obbud, true) {

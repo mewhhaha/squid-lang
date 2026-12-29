@@ -5109,7 +5109,14 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&, allow_d
         roots[pi] = value;
         addParamAlias(scan, param.binding, value);
     }
-    if scan.count == 0 { return; }
+    if scan.count == 0 {
+        if params.len == 1 && !small_nonloop && !spec.is_recursive && spec.param_modes[0] == 0 &&
+            inst.result == g.s.tys[inst.parameters.start] && (own & 1) != 0 {
+            let boxed, err = g.types.boxed(inst.result);
+            if err == Error.none && boxed { collectReturnLeaves(g, id, spec, true, 1); }
+        }
+        return;
+    }
     scanParamContainerUses(g, probe, m, body.root, scan, 0, false);
     // Expanded AST budget check: avoid emitting dual ordinary+worker bodies for
     // small wrappers whose inlined callees expand into large functions.
@@ -5163,6 +5170,49 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&, allow_d
             break;
         }
     }
+    // A field update binds a new `self`, which the parameter read scan
+    // cannot identify. Pass its entry only on already checked edges. The
+    // ordinary body keeps the original first-use checks and trap order.
+    if !expanded_small || spec.is_recursive || spec.leaves_len == 0 || params.len != 1 ||
+        spec.param_modes[0] != 0 || roots[0].len < 2 || roots[0].len > 64 || roots[0].ty != inst.result { return; }
+    collectReturnLeaves(g, id, spec, false, roots[0].len);
+}
+
+fn collectReturnLeaves(g: Generator&, id: u32, spec: emit::WorkerSpec&, boxed: bool, width: u32) {
+    let inst = g.s.instances[id];
+    let key = inst.key;
+    let m .= g.units[key.unit - 1];
+    let summary_id, found = g.s.field_summaries.get(emit::key64(key.unit, key.id));
+    if !found || summary_id == 0 || !fieldProduct(g, inst.result) { return; }
+    let summary = g.s.field_returns[summary_id - 1];
+    if summary.parameter != 0 || (boxed && summary.len > 8) { return; }
+    for effect in g.s.field_effects[summary.start..summary.start + summary.len] {
+        if spec.leaves_len == 24 { break; }
+        if effect.unit != key.unit || effect.update == 0 { continue; }
+        let n = m.node(effect.update);
+        var offset: u32 = 0;
+        var ty: Ty = 0;
+        var ok = false;
+        if n.tag == core::Tag.project {
+            if !boxed || effect.preserved != field_stable { continue; }
+            offset, ty, ok = boxedRecordFieldOffset(g, m, inst.result, n.b);
+        } else {
+            if (fieldPreservation(g, m, effect) & same_handle_gen) == 0 { continue; }
+            offset, ty, ok = fieldEffectOffset(g, m, effect.update, inst.result, boxed);
+        }
+        if !ok || offset > 65535 || (!boxed && offset + 1 >= width) ||
+            tagOf(g, ty) != wasmty::Tag.array || g.types.arrayFrozen(ty) { continue; }
+        var seen = false;
+        for leaf in spec.leaves[..spec.leaves_len] {
+            if leaf.word_off == offset { seen = true; break; }
+        }
+        if seen { continue; }
+        spec.leaves[spec.leaves_len] = emit::CheckedLeaf { word_off: offset as u16, kind: 2 };
+        if boxed { spec.leaves[spec.leaves_len].kind = 4; }
+        spec.leaf_tys[spec.leaves_len] = ty;
+        spec.leaves_len += 1;
+        spec.keep_ordinary_body = true;
+    }
 }
 
 fn workerLeaf(g: const Generator&, inputs: Vals, spec: const emit::WorkerSpec&, i: i64) -> Val {
@@ -5171,9 +5221,22 @@ fn workerLeaf(g: const Generator&, inputs: Vals, spec: const emit::WorkerSpec&, 
     return Val { spec.leaf_tys[i], root.start + leaf.word_off, if leaf.kind == 3 { 4 } else { 2 } };
 }
 
+// A boxed worker receives the exact previously loaded pair. Never materialize
+// a missing field or touch the box on a path that has not read it.
+fn checkedInputLeaf(g: const Generator&, f: const Fn&, inputs: Vals, spec: const emit::WorkerSpec&, i: i64) -> Val {
+    let leaf = spec.leaves[i];
+    if leaf.kind != 4 { return workerLeaf(g, inputs, spec, i); }
+    let ptr = w(g, g.s.vals[inputs.start + leaf.param_idx], 0);
+    if isImmutableBoxPtr(f, ptr) { return neverVal(); }
+    let at = findCheckedFieldVal(f, ptr, leaf.word_off, spec.leaf_tys[i]);
+    if at < 0 { return neverVal(); }
+    return f.checked_field_vals[at].val;
+}
+
 fn pushCheckedLeaves(g: Generator&, f: Fn&, inputs: Vals, spec: const emit::WorkerSpec&, id: u32) {
     for leaf, i in spec.leaves[..spec.leaves_len] {
-        let v = workerLeaf(g, inputs, spec, i);
+        let v = checkedInputLeaf(g, f, inputs, spec, i);
+        if leaf.kind == 4 { push(g, v); }
         if leaf.kind == 3 {
             lget(g, ensureCheckedGuestView(g, f, v, leaf.step, id));
         } else {
@@ -5408,6 +5471,19 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         }
     }
     for leaf, i in spec.leaves[..spec.leaves_len] {
+        if leaf.kind == 4 {
+            let ptr = w(g, g.s.vals[inputs.start + leaf.param_idx], 0);
+            let slot = local32(g, f);
+            let gen = local32(g, f);
+            let entry = local32(g, f);
+            let value = valOf2(g, spec.leaf_tys[i], slot, gen);
+            recordCheckedFieldVal(f, ptr, leaf.word_off, value);
+            recordCheckedGrow(f, slot, gen, entry);
+            // Only preferCheckedWorker can select this private entry, and
+            // it requires the caller's existing writable fact for the pair.
+            recordMutable(g, f, value);
+            continue;
+        }
         let v = workerLeaf(g, inputs, spec, i);
         let slot = w(g, v, 0);
         let gen = w(g, v, 1);
@@ -5838,15 +5914,19 @@ fn registerWorkerSpec(g: Generator&, id: u32, from: emit::WorkerSpec, from_exter
         }
     }
     if !all_ok { return -1, -1; }
-    for _ in 0..(spec.leaves_len as i64) { wparams.push(VT_i32); }
+    for leaf in spec.leaves[..spec.leaves_len] {
+        if leaf.kind == 4 { wparams.push(VT_i32); wparams.push(VT_i32); }
+        wparams.push(VT_i32);
+    }
     if spec.checked_return { wresults.push(VT_i32); }
     if g.s.parallel_readonly { return emit::addParallelWorkerSpec(g, id, spec, from_external), 0; }
     let wsig = g.module.signature(wparams[..], wresults[..]);
     for si in 0..(spec.scc_len as i64) {
         let wfn = g.module.addFunction(wsig);
+        let binding = spec.scc_bindings[si];
         var name: u8[>..<] = [];
         name.append("worker");
-        let member .= m.body(spec.scc_bindings[si]);
+        let member .= m.body(binding);
         if member && m.name(member.declaration_name).len != 0 {
             name.push('.');
             name.append(m.name(member.declaration_name));
@@ -6435,6 +6515,7 @@ fn finish(g: Generator&, function: u32, f: const Fn&) {
 var finish_body_scratch: u8[>..<] = [];
 var fwd_reads: u32[>..] = [];
 var fwd_epoch: u32 = 0;
+let overwritten_before_read: u32 = 0xffffffff;
 struct LocalCandidate {
     start: i64,
     end: i64,
@@ -6479,6 +6560,45 @@ let fwd_op_kind: u8[256] = [
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
 ];
 
+// Decode the memory-zero snapshots emitted by loadPlainWords and wireRow.
+// Zero means unrecognized. Widen before adding the access width because a
+// Wasm effective address does not wrap at the end of the 32-bit memory.
+fn floatLoadEnd(code: const u8[:], at: i64&) -> u64 {
+    if at >= code.len { return 0; }
+    let opcode = code[at];
+    at += 1;
+    var width: u64 = 4;
+    if opcode == OP_prefix_fd {
+        let sub, ok = wasm::codeU32(code, at);
+        if !ok || sub != SIMD_v128_load { return 0; }
+        width = 16;
+    } else if opcode != OP_f32_load { return 0; }
+    // Both producers use alignment 2. This also excludes explicit memories.
+    if at >= code.len || code[at] != 2 { return 0; }
+    at += 1;
+    let offset, valid = wasm::codeU32(code, at);
+    if !valid { return 0; }
+    return width + offset;
+}
+
+// Keep the final access and all address computation. An adjacent load on
+// the same base covers the first trap only if it reaches at least as far.
+// Also report whether its store kills the first value before any possible read.
+fn coveredFloatLoad(code: const u8[:], get: i64, next: i64, index: u32) -> bool, bool {
+    if next >= code.len || code[next] != OP_local_get { return false, false; }
+    var p = get + 1;
+    var q = next + 1;
+    let base, ok = wasm::codeU32(code, p);
+    let other, valid = wasm::codeU32(code, q);
+    if !ok || !valid || base != other || base == index { return false, false; }
+    let first = floatLoadEnd(code, p);
+    if first == 0 || first > floatLoadEnd(code, q) { return false, false; }
+    if q >= code.len || code[q] != OP_local_set { return true, false; }
+    q += 1;
+    let dest, decoded = wasm::codeU32(code, q);
+    return true, decoded && dest == index;
+}
+
 // A set immediately followed by the only read of that local can leave the
 // value on the operand stack. Count reads across the whole function, including
 // unreachable blocks and loop backedges, before deleting either instruction.
@@ -6507,6 +6627,9 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
     var at = f.code_base;
     var const_start: i64 = -1;
     var const_end: i64 = -1;
+    var get_start: i64 = -1;
+    var get_end: i64 = -1;
+    var float_end: i64 = -1;
     var prev_set: i64 = -1;
     var prev_local: u32 = 0;
     while at < end {
@@ -6542,11 +6665,20 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
                 // its original pure producer only if no path reads the local.
                 if start == const_end {
                     addLocalCandidate(cand_len, LocalCandidate { const_start, at, index, 0 });
+                } else if start == float_end {
+                    let covered, overwritten = coveredFloatLoad(code, get_start, at, index);
+                    if covered {
+                        var reads: u32 = 0;
+                        if overwritten { reads = overwritten_before_read; }
+                        addLocalCandidate(cand_len, LocalCandidate { get_start, at, index, reads });
+                    }
                 }
                 prev_set = start;
                 prev_local = index;
                 continue;
             }
+            get_start = start;
+            get_end = at;
             let cur = fwd_reads[index];
             let cnt = if (cur & 0xfffffffc) == ep_base { cur & 3 } else { 0 };
             if cnt < 2 { fwd_reads[index] = ep_base | (cnt + 1); }
@@ -6590,6 +6722,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
             } else if !wasm::skipCodeMemarg(code, at) {
                 return false, false;
             }
+            if opcode == OP_f32_load && start == get_end { float_end = at; }
         } else if kind == 3 {
             at += 4;
             if at > end { return false, false; }
@@ -6601,6 +6734,8 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
         } else if opcode == OP_prefix_fd && code[start + 1] == SIMD_v128_const {
             const_start = start;
             const_end = at;
+        } else if opcode == OP_prefix_fd && start == get_end && code[start + 1] == SIMD_v128_load {
+            float_end = at;
         }
         prev_set = -1;
     }
@@ -6613,7 +6748,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
         let candidate = fwd_candidates[ci];
         let reads = fwd_reads[candidate.index];
         let count = if (reads & 0xfffffffc) == ep_base { reads & 3 } else { 0 };
-        if count != candidate.expected_reads { continue; }
+        if candidate.expected_reads != overwritten_before_read && count != candidate.expected_reads { continue; }
         let kept = candidate.start - read;
         if read != write && kept != 0 {
             code[write..write + kept].move_from(code[read..candidate.start]);

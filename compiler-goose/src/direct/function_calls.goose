@@ -4587,6 +4587,462 @@ recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&, range_end: 
     }
 }
 
+// A missing path preserves every property. Effects on the same path meet by
+// intersection, including across branches and repeated calls. No proof comes
+// from a method spelling, a parameter mode, or an unexecuted check.
+let same_handle_gen: u8 = 1;
+let same_backing_addr: u8 = 2;
+let same_length: u8 = 4;
+let nondecreasing_length: u8 = 8;
+let no_escaping_borrow: u8 = 16;
+let no_surviving_temp_owner: u8 = 32;
+let field_identity: u8 = same_handle_gen | no_escaping_borrow | no_surviving_temp_owner;
+let field_stable: u8 = field_identity | same_backing_addr | same_length | nondecreasing_length;
+
+fn storagePreserves(op: ops::Op) -> u8 {
+    match op {
+        push, push_sized, extend => { return field_identity | nondecreasing_length; },
+        reserve => { return field_identity | same_length | nondecreasing_length; },
+        truncate => { return field_identity | same_backing_addr; },
+        swap => { return field_stable; },
+        _ => { return 0; },
+    }
+}
+
+// Only SSA names proven to denote the entire input may acquire an alias.
+// Keep Core paths until instantiation. An update of a scalar, an array
+// element and replacement of a whole subrecord have different footprints.
+struct FieldFlow {
+    aliases: u32[64] = [0; 64],
+    count: i64 = 0,
+    effects: emit::FieldEffect[64] = [emit::FieldEffect {}; 64],
+    used: i64 = 0,
+    budget: i64 = 1024,
+}
+fn fieldAlias(flow: const FieldFlow&, binding: u32) -> bool {
+    if binding == 0 { return false; }
+    for b in flow.aliases[..flow.count] { if b == binding { return true; } }
+    return false;
+}
+fn addFieldAlias(flow: FieldFlow&, binding: u32) -> bool {
+    if binding == 0 || flow.count == flow.aliases.len { return false; }
+    flow.aliases[flow.count] = binding;
+    flow.count += 1;
+    return true;
+}
+fn addFieldEffect(flow: FieldFlow&, effect: emit::FieldEffect) -> bool {
+    if flow.used == flow.effects.len { return false; }
+    flow.effects[flow.used] = effect;
+    flow.used += 1;
+    return true;
+}
+
+// The two results are "safe to summarize" and "returns the input product".
+// Inspect every evaluated subtree, even discarded expressions. A loan, a
+// callback, a region exit or an unrecognized write rejects the whole proof.
+recursive fn scanFieldFlow(g: Generator&, m: const Module&, id: u32, flow: FieldFlow&, depth: i64) -> bool, bool {
+    if id == 0 { return true, false; }
+    if depth > 48 || flow.budget <= 0 { return false, false; }
+    flow.budget -= 1;
+    let n = m.node(id);
+    fn visit(child: u32) -> bool {
+        let ok, _ = scanFieldFlow(g, m, child, flow, depth + 1);
+        return ok;
+    }
+    match n.tag {
+        reference => { return true, fieldAlias(flow, localRef(m, id)); },
+        constant => { return true, false; },
+        return_ => {
+            if n.c != 0 { return false, false; }
+            let ok, alias = scanFieldFlow(g, m, n.a, flow, depth + 1);
+            return ok && alias, alias;
+        },
+        block_, suite => {
+            if n.tag == core::Tag.block_ && n.c == 1 { return false, false; }
+            var alias = false;
+            for child in m.children(id) {
+                let ok, next = scanFieldFlow(g, m, child, flow, depth + 1);
+                if !ok { return false, false; }
+                alias = next;
+            }
+            return true, alias;
+        },
+        bind, pattern_bind => {
+            let ok, alias = scanFieldFlow(g, m, n.b, flow, depth + 1);
+            if !ok { return false, false; }
+            var b = n.a;
+            if n.tag == core::Tag.pattern_bind {
+                if n.c != 0 || m.pattern(n.a).tag != core::PatternTag.bind { return false, false; }
+                b = m.pattern(n.a).a;
+            } else if n.c >= 2 { return false, false; }
+            if !alias { return !fieldAlias(flow, b), false; }
+            return addFieldAlias(flow, b), false;
+        },
+        if_stmt, if_value => {
+            if !visit(n.a) { return false, false; }
+            let ok, yes = scanFieldFlow(g, m, n.b, flow, depth + 1);
+            let valid, no = scanFieldFlow(g, m, n.c, flow, depth + 1);
+            if !ok || !valid { return false, false; }
+            for merge in m.branchMerges(id) {
+                if fieldAlias(flow, merge.then_binding) && fieldAlias(flow, merge.else_binding) &&
+                    !addFieldAlias(flow, merge.result) { return false, false; }
+            }
+            return true, yes && no;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            if info.kind == core::LoopKind.update_ || !visit(info.first) || !visit(info.end) { return false, false; }
+            for carry in m.loopCarries(id) {
+                if fieldAlias(flow, carry.incoming) && !addFieldAlias(flow, carry.iteration) { return false, false; }
+            }
+            if !visit(info.body) { return false, false; }
+            for carry in m.loopCarries(id) {
+                if !fieldAlias(flow, carry.incoming) { continue; }
+                if !fieldAlias(flow, carry.backedge) || !addFieldAlias(flow, carry.outgoing) { return false, false; }
+            }
+            return true, false;
+        },
+        update => {
+            let info = m.updateInfo(id);
+            let alias = fieldAlias(flow, localRef(m, info.root));
+            if !alias { return isCoreScalar(m, info.root) && visit(info.value), false; }
+            let selectors = m.updateSelectors(id);
+            if selectors.len == 0 && m.updatePath(id).len == 0 {
+                if !addFieldAlias(flow, info.self_binding) { return false, false; }
+                return scanFieldFlow(g, m, info.value, flow, depth + 1);
+            }
+            var indexed = false;
+            for step in selectors {
+                if step.kind == core::UpdateKind.comptime_field { return false, false; }
+                if step.kind == core::UpdateKind.index {
+                    if !visit(step.index) { return false, false; }
+                    indexed = true;
+                }
+            }
+            let rhs = m.node(info.value);
+            // A literal replacement cannot escape a borrow of the old
+            // field, but its new owner must not inherit any validation.
+            var kept: u8 = no_escaping_borrow;
+            if indexed {
+                // Element writes cannot resize the enclosing array.
+                return visit(info.value), true;
+            }
+            if rhs.tag == core::Tag.storage && info.self_binding != 0 &&
+                m.children(info.value).len != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding {
+                let op, err = ops::opFromCode(rhs.c);
+                if err != squid_error::Error.none { return false, false; }
+                kept = storagePreserves(op);
+                if kept == 0 { return false, false; }
+                for arg in m.children(info.value)[1..] { if !visit(arg) { return false, false; } }
+            } else if rhs.tag == core::Tag.call && info.self_binding != 0 {
+                let call = m.call(info.value);
+                if call.target.binding == 0 || call.arguments.len == 0 ||
+                    localRef(m, call.arguments[0]) != info.self_binding { return false, false; }
+                let target = g.resolve(m, call.target);
+                if !g.hasUnit(target.unit) || target.binding == 0 { return false, false; }
+                let tm .= g.units[target.unit - 1];
+                let body .= tm.body(target.binding);
+                if !body || body.runtime || body.exported || !body.is_function ||
+                    !coreCallTypeIsPure(tm, body.scheme.root, call.arguments.len) ||
+                    bodyHasAnyLentEdge(tm, body.lent_result) { return false, false; }
+                let root = forwardingRoot(tm, body.root);
+                if root == 0 || tm.node(root).tag != core::Tag.storage { return false, false; }
+                let op, err = ops::opFromCode(tm.node(root).c);
+                if err != squid_error::Error.none || !forwardsStorageOp(tm, body, op, call.arguments.len) { return false, false; }
+                kept = storagePreserves(op);
+                if kept == 0 || !addFieldEffect(flow, emit::FieldEffect { unit: target.unit, binding: target.binding }) { return false, false; }
+                for arg in call.arguments[1..] { if !visit(arg) { return false, false; } }
+            } else if rhs.tag == core::Tag.apply || (rhs.tag == core::Tag.associated && rhs.op == core::Op.none) {
+                // Resolve the method and verify its forwarding body in the
+                // caller so incremental compilation records the dependency.
+                var head = rhs;
+                while head.tag == core::Tag.apply {
+                    if !visit(head.b) { return false, false; }
+                    head = m.node(head.a);
+                }
+                if head.tag == core::Tag.associated && !visit(head.b) { return false, false; }
+                if (head.tag != core::Tag.project && head.tag != core::Tag.associated) ||
+                    info.self_binding == 0 || localRef(m, head.a) != info.self_binding { return false, false; }
+            } else if !visit(info.value) { return false, false; }
+            return addFieldEffect(flow, emit::FieldEffect { unit: m.unit, update: id, preserved: kept }), true;
+        },
+        call => {
+            let call = m.call(id);
+            if call.target.binding == 0 { return false, false; }
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) || target.binding == 0 { return false, false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || tm.bodyParameters(body).len != call.arguments.len { return false, false; }
+            let index = summarizeFieldBody(g, tm, body, depth + 1);
+            if index == 0 { return false, false; }
+            let sub = g.s.field_returns[index - 1];
+            for arg, i in call.arguments {
+                let ok, alias = scanFieldFlow(g, m, arg, flow, depth + 1);
+                if !ok || alias != (i == sub.parameter) { return false, false; }
+            }
+            if !addFieldEffect(flow, emit::FieldEffect { unit: target.unit, binding: target.binding }) { return false, false; }
+            for effect in g.s.field_effects[sub.start..sub.start + sub.len] {
+                if !addFieldEffect(flow, effect) { return false, false; }
+            }
+            return true, true;
+        },
+        project => {
+            if !visit(n.a) { return false, false; }
+            // A projection can also dispatch a parameterless method.
+            if m.projectionVariants(n.b).len == 0 && m.types.node(m.typeOf(n.a)).tag != types::Tag.record {
+                return addFieldEffect(flow, emit::FieldEffect { unit: m.unit, update: id }), false;
+            }
+            if fieldAlias(flow, localRef(m, n.a)) {
+                return addFieldEffect(flow, emit::FieldEffect { unit: m.unit, update: id, preserved: field_stable }), false;
+            }
+            return true, false;
+        },
+        scalar, logical, associated => {
+            if n.tag == core::Tag.associated && (!isScalarOrAssocOp(n) || !isCoreScalar(m, n.a) ||
+                (n.b != 0 && !isCoreScalar(m, n.b))) { return false, false; }
+            return visit(n.a) && visit(n.b), false;
+        },
+        construct => { return visit(n.b), false; },
+        storage, array_op, product, record, array => {
+            if n.tag == core::Tag.storage {
+                let op, err = ops::opFromCode(n.c);
+                if err != squid_error::Error.none || (op != ops::Op.read && op != ops::Op.length &&
+                    op != ops::Op.index && op != ops::Op.index_value && op != ops::Op.copy) { return false, false; }
+            }
+            if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get &&
+                m.arrayOperation(id) != collections::Op.length { return false, false; }
+            for child in m.children(id) { if !visit(child) { return false, false; } }
+            return true, false;
+        },
+        _ => { return false, false; },
+    }
+}
+
+recursive fn summarizeFieldBody(g: Generator&, m: const Module&, body: const core::Body&, depth: i64) -> u32 {
+    if depth > 32 || !body.is_function || body.runtime || body.exported || body.root == 0 { return 0; }
+    let own = m.binding(body.binding).capability_parameters.own;
+    if own == 0 || (own & (own - 1)) != 0 { return 0; }
+    let key = emit::key64(m.unit, body.binding);
+    let known, found = g.s.field_summaries.get(key);
+    if found { return known; }
+    // Zero is both the recursion barrier and the conservative result.
+    g.s.field_summaries.put(key, 0);
+    let params = m.bodyParameters(body);
+    if params.len > 32 || bodyHasAnyLentEdge(m, body.lent_result) ||
+        !coreCallTypeIsPure(m, body.scheme.root, params.len) { return 0; }
+    for p, pi in params {
+        if (own & (1 << (pi as u32))) == 0 { continue; }
+        var flow = FieldFlow {};
+        if !addFieldAlias(flow, p.binding) { return 0; }
+        let ok, alias = scanFieldFlow(g, m, body.root, flow, depth + 1);
+        if !ok || !alias { return 0; }
+        let first = g.s.field_effects.len as u32;
+        g.s.field_effects.append(flow.effects[..flow.used]);
+        g.s.field_returns.push(emit::FieldReturn { pi as u32, first, flow.used as u32 });
+        let index = g.s.field_returns.len as u32;
+        g.s.field_summaries.put(key, index);
+        return index;
+    }
+    return 0;
+}
+fn summarizeFieldReturns(g: Generator&) {
+    g.s.field_summaries.clear();
+    g.s.field_returns.clear();
+    g.s.field_effects.clear();
+    for m in g.units {
+        for body in m.bodies { let _ = summarizeFieldBody(g, m, body, 0); }
+    }
+}
+
+// Offsets are Wasm words for flat arguments and bytes for boxes. Copy
+// descriptors before invalidation, never by emitting a speculative load.
+struct CallField {
+    offset: u32 = 0,
+    source: Val = Val {},
+    preserved: u8 = field_stable,
+    array: CheckedArray = CheckedArray {},
+    checked: bool = false,
+}
+fn collectCallFields(g: Generator&, f: const Fn&, arg: Val, boxed: bool, fields: CallField[64]&, count: i64&) -> bool {
+    if boxed {
+        let ptr = w(g, arg, 0);
+        if isImmutableBoxPtr(f, ptr) { return false; }
+        for e in f.checked_field_vals[..f.checked_field_vals_len] {
+            if e.ptr != ptr || e.val.len != 2 || tagOf(g, e.val.ty) != wasmty::Tag.array { continue; }
+            if count == fields.len { return false; }
+            fields[count] = CallField { offset: e.offset, source: e.val };
+            count += 1;
+        }
+    } else {
+        var mask: u64 = 0;
+        if arg.len > 64 || !markUnboxedArrayLeafWords(g, arg.ty, 0, mask) { return false; }
+        for i in 0..(arg.len as i64) {
+            let word = i as u32;
+            if (mask & ((1 as u64) << word)) == 0 { continue; }
+            let ty = flatLeafArrayTy(g, arg.ty, word);
+            if ty == 0 || word + 1 >= arg.len { return false; }
+            fields[count] = CallField { offset: word, source: Val { ty, arg.start + word, 2 } };
+            count += 1;
+        }
+    }
+    for i in 0..count {
+        let src = fields[i].source;
+        let slot = w(g, src, 0);
+        let gen = w(g, src, 1);
+        let nested, err = g.contentsHoldMemory(g.types.node(src.ty).a);
+        if err != Error.none || nested || slot == gen || g.types.arrayFrozen(src.ty) ||
+            findCheckedPoolByHandle(f, slot, gen) >= 0 || findDirectArrayBySlot(f, slot) >= 0 ||
+            findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 { return false; }
+        for j in 0..i {
+            if w(g, fields[j].source, 0) == slot { return false; }
+        }
+        let ca = findCheckedArray(f, slot, gen);
+        if ca >= 0 {
+            fields[i].array = f.checked_arrays[ca];
+            fields[i].checked = true;
+        }
+    }
+    return count != 0;
+}
+
+fn fieldEffectOffset(g: Generator&, m: const Module&, id: u32, ty: Ty, boxed: bool) -> u32, Ty, bool {
+    var off: u32 = 0;
+    var cur = ty;
+    let steps = m.updateSelectors(id);
+    let path = m.updatePath(id);
+    if steps.len != 0 && steps.len < path.len { return 0, 0, false; }
+    for i in 0..max(steps.len, path.len) {
+        var proj: u32 = 0;
+        if steps.len != 0 { proj = steps[i].projection; }
+        else { proj = path[i]; }
+        var delta: u32 = 0;
+        var child: Ty = 0;
+        var ok = false;
+        if boxed { delta, child, ok = boxedRecordFieldOffset(g, m, cur, proj); }
+        else { delta, child, ok = unboxedFieldWordOffset(g, m, cur, proj); }
+        if !ok { return 0, 0, false; }
+        off += delta;
+        cur = child;
+    }
+    return off, cur, true;
+}
+
+fn fieldPreservation(g: Generator&, m: const Module&, effect: emit::FieldEffect) -> u8 {
+    let info = m.updateInfo(effect.update);
+    let rhs = m.node(info.value);
+    if rhs.tag != core::Tag.apply && (rhs.tag != core::Tag.associated || rhs.op != core::Op.none) {
+        return effect.preserved;
+    }
+    let recv, code = forwardedStorageReceiver(g, m, info.value, Env {});
+    if recv == 0 || localRef(m, recv) != info.self_binding { return 0; }
+    let op, err = ops::opFromCode(code);
+    if err != squid_error::Error.none { return 0; }
+    return storagePreserves(op);
+}
+
+fn meetFieldEffect(g: Generator&, ty: Ty, boxed: bool, effect: emit::FieldEffect, fields: CallField[:], all: u8&) -> bool {
+    let m .= g.units[effect.unit - 1];
+    let id = effect.update;
+    if id == 0 {
+        g.recordInlined(effect.unit, effect.binding);
+        return true;
+    }
+    let n = m.node(id);
+    if n.tag == core::Tag.project {
+        if effect.preserved == field_stable { return true; }
+        return readsLength(g, m, n.a, m.projection(n.b).field, Env {});
+    }
+    let kept = fieldPreservation(g, m, effect);
+    if kept == 0 { return false; }
+    let off, cur, resolved = fieldEffectOffset(g, m, id, ty, boxed);
+    if !resolved { return false; }
+    let holds, err = g.contentsHoldMemory(cur);
+    if err != Error.none { return false; }
+    if !holds { return true; }
+    if tagOf(g, cur) != wasmty::Tag.array || g.types.arrayFrozen(cur) { return false; }
+    all &= kept;
+    for &leaf in fields {
+        if leaf.offset != off { continue; }
+        if leaf.source.ty != cur { return false; }
+        leaf.preserved &= kept;
+    }
+    return true;
+}
+
+fn fieldProduct(g: Generator&, ty: Ty) -> bool {
+    let tag = tagOf(g, ty);
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return false; }
+    if g.types.node(ty).tag != wasmty::Tag.nominal { return true; }
+    let identity = g.types.nominalIdentity(ty);
+    if !g.hasUnit(identity.unit) { return false; }
+    let owner .= g.units[identity.unit - 1];
+    let ordinal, error = g.types.nominalOrdinal(owner, identity);
+    return error == Error.none && !owner.nominal(ordinal).is_opaque && owner.nominalConstructors(ordinal).len == 1;
+}
+
+// The original owner words are still available in both ordinary and
+// checked-leaf calls. Only a proven same-position return can carry their
+// checks onto the new locals. An entry outlives buffer growth, its loaded
+// address and length do not.
+fn applyFieldReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val) -> bool {
+    if f.exported || !guestCallCanKeepBorrows(g, f) || f.handles_len != 0 ||
+        !g.s.has_rt || (g.s.rt.has_fork && !isBodyForkFree(g, target.unit, target.binding)) { return false; }
+    let index, found = g.s.field_summaries.get(emit::key64(target.unit, target.binding));
+    if !found || index == 0 { return false; }
+    let summary = g.s.field_returns[index - 1];
+    if summary.parameter >= direct.len { return false; }
+    let arg = g.s.vals[direct.start + summary.parameter];
+    if arg.ty != result.ty || arg.len != result.len || arg.len == 0 { return false; }
+    if !fieldProduct(g, arg.ty) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || tm.bodyParameters(body).len != direct.len { return false; }
+    let param = tm.bodyParameters(body)[summary.parameter];
+    if squid_check_storage_types::isShared(tm.types, param.ty) { return false; }
+    for i in 0..(direct.len as i64) {
+        let t = tagOf(g, g.s.vals[direct.start + i].ty);
+        if t == wasmty::Tag.provider || t == wasmty::Tag.state_provider || t == wasmty::Tag.cell ||
+            t == wasmty::Tag.function { return false; }
+    }
+    let boxed, err = g.types.boxed(arg.ty);
+    if err != Error.none || (boxed && arg.len != 1) { return false; }
+    var fields: CallField[64] = [CallField {}; 64];
+    var count: i64 = 0;
+    if !collectCallFields(g, f, arg, boxed, fields, count) { return false; }
+    var all = field_stable;
+    for effect in g.s.field_effects[summary.start..summary.start + summary.len] {
+        if !meetFieldEffect(g, arg.ty, boxed, effect, fields[..count], all) { return false; }
+    }
+    g.recordInlined(target.unit, target.binding);
+    if boxed {
+        // Other projections may have different pointer locals into this
+        // block. Forget them and restore only the proven leaf descriptors.
+        if all != field_stable { invalidateCheckedArrayState(f, false, true); }
+        dropCachedFieldVals(f, (all & field_identity) == field_identity);
+    }
+    for leaf in fields[..count] {
+        let src = leaf.source;
+        let bits = leaf.preserved;
+        let stable = (bits & field_stable) == field_stable;
+        if !boxed && !stable { invalidateCheckedOwner(g, f, src, (bits & nondecreasing_length) != 0); }
+        if (bits & field_identity) != field_identity { continue; }
+        var dst = src;
+        if boxed {
+            recordCheckedFieldVal(f, w(g, result, 0), leaf.offset, src);
+        } else {
+            dst = Val { src.ty, result.start + leaf.offset, 2 };
+            let cg = findCheckedGrow(f, w(g, src, 0), w(g, src, 1));
+            if cg >= 0 { recordCheckedGrow(f, w(g, dst, 0), w(g, dst, 1), f.checked_grows[cg].entry); }
+            if knownMutable(g, f, src) { recordMutableScoped(g, f, dst); }
+        }
+        if stable && leaf.checked {
+            recordCheckedArray(f, w(g, dst, 0), w(g, dst, 1), leaf.array.base, leaf.array.length);
+        }
+    }
+    return true;
+}
+
 // Selectively invalidate only the array/seq/packed handles contained inside a
 // flat `own` argument (e.g. `#[T]`, single-ctor flat wrapper like `Writer`, or
 // flat tuple/record of arrays and scalars). Returns `false` if the argument may
@@ -6637,7 +7093,25 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
 // Recursive peer calls already enter the worker before this decision.
 fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::WorkerSpec&, direct: Vals,
     target: BindingRef) -> bool {
-    if spec.keep_ordinary_body && f.loop_depth == 0 && !f.enclosing_loop { return false; }
+    if spec.keep_ordinary_body {
+        // A resize may be conditional or follow a trap. Only use this
+        // variant when every entry is already validated in this scope.
+        var forwarded = false;
+        for leaf in spec.leaves[..spec.leaves_len] {
+            if leaf.kind == 2 || leaf.kind == 4 { forwarded = true; break; }
+        }
+        if forwarded {
+            if f.exported || !guestCallCanKeepBorrows(g, f) { return false; }
+            for i in 0..(spec.leaves_len as i64) {
+                let v = checkedInputLeaf(g, f, direct, spec, i);
+                if v.len != 2 || findCheckedPoolByHandle(f, w(g, v, 0), w(g, v, 1)) >= 0 { return false; }
+                if findDirectArrayBySlot(f, w(g, v, 0)) >= 0 || w(g, v, 0) == w(g, v, 1) { return false; }
+                if (spec.leaves[i].kind == 4 || spec.leaves[i].kind == 2) && !knownMutable(g, f, v) { return false; }
+                if findCheckedGrow(f, w(g, v, 0), w(g, v, 1)) < 0 { return false; }
+            }
+            return true;
+        } else if f.loop_depth == 0 && !f.enclosing_loop { return false; }
+    }
     let count, found = g.s.direct_call_sites.get(emit::key64(target.unit, target.binding));
     let caller = g.s.instances[f.instance_id];
     let key = caller.key;
@@ -6669,7 +7143,7 @@ fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::Work
         let mode = spec.param_modes[i];
         if mode != 0 && mode != 4 { check(g.s.vals[direct.start + i], mode); }
     }
-    for i in 0..(spec.leaves_len as i64) { check(workerLeaf(g, direct, spec, i), 0); }
+    for i in 0..(spec.leaves_len as i64) { check(checkedInputLeaf(g, f, direct, spec, i), 0); }
     return private_arg || !missing;
 }
 
@@ -7326,11 +7800,30 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         lset(g, returned_entry);
                     }
                     f.checked_elems_len = 0;
+                    let res_ty = g.s.instances[instance].result;
+                    if !spec.no_scope_alloc {
+                        let holds, herr = g.holdsMemory(res_ty);
+                        if herr != Error.none { return neverVal(), herr; }
+                        if holds { noteAllocation(f); }
+                    }
+                    if spec.drop_param != 0xff {
+                        let drop_arg = g.s.vals[direct.start + (spec.drop_param as i64)];
+                        let popped, perr = popWorkerResult(g, f, res_ty, spec.drop_word_start, drop_arg, id);
+                        if perr != Error.none { return neverVal(), perr; }
+                        value = popped;
+                    } else {
+                        let popped, perr = pop(g, f, res_ty, id);
+                        if perr != Error.none { return neverVal(), perr; }
+                        value = popped;
+                    }
+                    let transferred = external_worker_call && leaf_exit == 0 && evidence_context == 0 &&
+                        !spec.is_recursive && applyFieldReturn(g, f, target, direct, value);
                     // Invalidate CheckedArray ONLY for potentially resized `own` args (Mode 3 or
                     // non-worker own params); keep Mode-2 non-resizing arrays and Mode-3 CheckedGrow entries!
                     let own_mask = tm.binding(body.binding).capability_parameters.own;
                     var invalidate_fields = f.evidence_context != 0;
                     for at in 0..(direct.len as i64) {
+                        if transferred { break; }
                         let arg_v = g.s.vals[direct.start + at];
                         let atag = tagOf(g, arg_v.ty);
                         if atag == wasmty::Tag.provider || atag == wasmty::Tag.state_provider || atag == wasmty::Tag.cell {
@@ -7370,22 +7863,6 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                                 if av.len == 1 { dropBoxFieldVals(f, w(g, av, 0), true); }
                             }
                         }
-                    }
-                    let res_ty = g.s.instances[instance].result;
-                    if !spec.no_scope_alloc {
-                        let holds, herr = g.holdsMemory(res_ty);
-                        if herr != Error.none { return neverVal(), herr; }
-                        if holds { noteAllocation(f); }
-                    }
-                    if spec.drop_param != 0xff {
-                        let drop_arg = g.s.vals[direct.start + (spec.drop_param as i64)];
-                        let popped, perr = popWorkerResult(g, f, res_ty, spec.drop_word_start, drop_arg, id);
-                        if perr != Error.none { return neverVal(), perr; }
-                        value = popped;
-                    } else {
-                        let popped, perr = pop(g, f, res_ty, id);
-                        if perr != Error.none { return neverVal(), perr; }
-                        value = popped;
                     }
                     let worker_own_writable = !body.runtime && !f.exported && leaf_exit == 0 && evidence_context == 0 &&
                         allOwnArgsWritable(g, f, tm, body, direct);
@@ -7444,7 +7921,6 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                             }
                         }
                     }
-                    invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct, guestCallCanKeepBorrows(g, f));
                 }
                 let w_idx, has_w = g.s.worker_map.get(instance as u64);
                 let skip_alloc_note = has_w && w_idx != 0 && ((w_idx - 1) as i64) < g.s.worker_specs.len && g.s.worker_specs[(w_idx - 1) as i64].no_scope_alloc;
@@ -7456,6 +7932,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     let returned, error = received(g, f, g.s.instances[instance].result, id);
                     if error != Error.none { return neverVal(), error; }
                     value = returned;
+                }
+                if !body.runtime && (evidence_context != 0 || !applyFieldReturn(g, f, target, direct, value)) {
+                    invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct, guestCallCanKeepBorrows(g, f));
                 }
                 if !body.runtime && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value, callee, id, call_own_writable); }
             }

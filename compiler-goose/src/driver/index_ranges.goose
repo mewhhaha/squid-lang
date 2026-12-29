@@ -2180,3 +2180,109 @@ fn childPositionLimit(units: const Module[:], m: const Module&, definitions: con
     }
     return 0;
 }
+
+// An interior column is not the final element only for complete rows.
+// Without the divisibility test even cell < length and column+1 < width
+// admit the last cell of a short row.
+fn fullRows(units: const Module[:], m: const Module&, definitions: const u32[:],
+    length: u32, width: u32, facts: const Fact[:]) -> bool {
+    for &f in facts {
+        if f.comparison != core::Op.equal { continue; }
+        let zero, known = sameConstU32(m, definitions, f.right);
+        if !known || zero != 0 { continue; }
+        let rem = m.node(origin(m, definitions, f.left));
+        if rem.ty == types::u32_type && scalarOperator(units, m, rem) == core::Op.rem &&
+            sameTerm(units, m, definitions, rem.a, length) &&
+            sameTerm(units, m, definitions, rem.b, width) { return true; }
+    }
+    return false;
+}
+
+fn boundedStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, step: core::Node, tested: const Fact&, facts: const Fact[:]) -> bool {
+    let op = scalarOperator(units, m, step);
+    if step.ty != types::u32_type || (op != core::Op.add && op != core::Op.sub) { return false; }
+    let base = local(m, step.a);
+    if base == 0 { return false; }
+    let target = local(m, owner);
+    let delta, fixed = sameConstU32(m, definitions, step.b);
+    if op == core::Op.add && tested.comparison == core::Op.less && local(m, tested.left) == base {
+        let gap = m.node(origin(m, definitions, tested.right));
+        // base < end - delta is useful only if the subtraction cannot wrap.
+        if gap.ty == types::u32_type && scalarOperator(units, m, gap) == core::Op.sub &&
+            sameTerm(units, m, definitions, gap.b, step.b) &&
+            hasLeOwnerLen(units, m, definitions, target, gap.a, facts) &&
+            (hasLeFact(units, m, definitions, gap.b, gap.a, facts) ||
+                fullRows(units, m, definitions, gap.a, gap.b, facts) &&
+                isStrictlyLessThanNode(units, m, definitions, step.a, gap.a, facts)) { return true; }
+    }
+    var column_width: u32 = 0;
+    if op == core::Op.sub {
+        var safe = tested.comparison == core::Op.greater_equal && local(m, tested.left) == base &&
+            sameTerm(units, m, definitions, tested.right, step.b);
+        if !safe && fixed && delta == 1 && tested.comparison == core::Op.greater {
+            let column = m.node(origin(m, definitions, tested.left));
+            safe = column.ty == types::u32_type &&
+                (scalarOperator(units, m, column) == core::Op.rem || scalarOperator(units, m, column) == core::Op.bit_and) &&
+                local(m, column.a) == base;
+        }
+        if !safe { return false; }
+    } else {
+        if !fixed || delta != 1 || tested.comparison != core::Op.less { return false; }
+        let x, amount, added = matchAddConst(units, m, definitions, tested.left);
+        if !added || amount != 1 { return false; }
+        let column = m.node(origin(m, definitions, x));
+        if column.ty != types::u32_type || scalarOperator(units, m, column) != core::Op.rem ||
+            local(m, column.a) != base || !sameTerm(units, m, definitions, column.b, tested.right) { return false; }
+        column_width = column.b;
+    }
+    for &f in facts {
+        var end: u32 = 0;
+        if f.comparison == core::Op.less && local(m, f.left) == base { end = f.right; }
+        if f.comparison == core::Op.greater && local(m, f.right) == base { end = f.left; }
+        if f.index == base && !f.upper_only && f.loop_end != 0 { end = f.loop_end; }
+        if end == 0 || !hasLeOwnerLen(units, m, definitions, target, end, facts) { continue; }
+        if column_width == 0 || fullRows(units, m, definitions, end, column_width, facts) { return true; }
+    }
+    return false;
+}
+
+// Pair each test with exactly the same arm of the index. Comparing
+// only the set of predicates would also accept swapped directions.
+recursive fn pairedOffsets(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, value: u32, predicate: u32, facts: const Fact[:], budget: i64&) -> bool {
+    if budget <= 0 { return false; }
+    budget--;
+    let step = m.node(origin(m, definitions, unwrapSingleExpr(m, value)));
+    let test = origin(m, definitions, unwrapSingleExpr(m, predicate));
+    let g = m.node(test);
+    if step.tag != core::Tag.if_value {
+        let condition = guardFact(units, m, definitions, test, true);
+        return boundedStep(units, m, definitions, owner, step, condition, facts);
+    }
+    if g.tag != core::Tag.if_value || !sameTerm(units, m, definitions, step.a, g.a) { return false; }
+    return pairedOffsets(units, m, definitions, owner, step.b, g.b, facts, budget) &&
+        pairedOffsets(units, m, definitions, owner, step.c, g.c, facts, budget);
+}
+
+fn guardedOffset(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, index: u32, facts: const Fact[:]) -> bool {
+    let step = m.node(origin(m, definitions, index));
+    let op = scalarOperator(units, m, step);
+    if step.tag != core::Tag.if_value && op != core::Op.add && op != core::Op.sub { return false; }
+    // The width or remainder can be a saved expression over a different
+    // array. Checking only the destination's version would miss that resize.
+    for &f in facts {
+        if f.invalidated != 0 { return false; }
+    }
+    for &f in facts {
+        if step.tag == core::Tag.if_value {
+            if f.cond_node == 0 || f.implied_guard != 0 || !f.cond_truth || hasLengthShrink(m, definitions) { continue; }
+            var budget: i64 = 16;
+            if pairedOffsets(units, m, definitions, owner, index, f.cond_node, facts, budget) { return true; }
+        } else if f.comparison != core::Op.none && boundedStep(units, m, definitions, owner, step, f, facts) {
+            return true;
+        }
+    }
+    return false;
+}

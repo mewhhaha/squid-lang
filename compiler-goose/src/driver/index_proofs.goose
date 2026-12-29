@@ -87,7 +87,7 @@ struct Fact {
     guarded_limit: u32 = 0,
     element_marker: u32 = 0,
     element_other: u32 = 0, // A second explicit marker, e.g. closed = n + 1.
-    // A validated row ties two field symbols to the same target version.
+    // A validated row ties two projection nodes to a target node and source witness.
     row_target: u32 = 0,
     row_start: u32 = 0,
     row_count: u32 = 0,
@@ -2052,12 +2052,6 @@ fn isBoolNotCall(units: const Module[:], m: const Module&, id: u32) -> u32, bool
                 return n.b, true;
             }
         }
-        if fn_n.tag == core::Tag.project {
-            let sp = m.fieldSpelling(m.projection(fn_n.b).field);
-            if sp.present && sp.value == "not" && m.types.node(m.typeOf(fn_n.a)).tag == types::Tag.boolean {
-                return fn_n.a, true;
-            }
-        }
     }
     return 0, false;
 }
@@ -2334,6 +2328,13 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         return;
     }
     let n = m.node(id);
+    if yes && n.tag == core::Tag.if_value && m.types.node(n.ty).tag == types::Tag.boolean {
+        // The value of this choice is true. Its selector determines
+        // which test applies to a corresponding conditional index.
+        out[count] = Fact {owner: 0, index: 0, cond_node: id, cond_truth: true, ..};
+        count++;
+        return;
+    }
     if n.tag == core::Tag.logical {
         if (yes && n.op == core::Op.and_) || (!yes && n.op == core::Op.or_) {
             collectGuardFacts(units, m, definitions, n.a, yes, out, count, depth + 1);
@@ -2587,7 +2588,7 @@ recursive fn collectImpliedFacts(units: const Module[:], m: const Module&, defin
     for fi in 0..facts.len {
         if count >= out.len { break; }
         let f = facts[fi];
-        if f.cond_node == 0 || f.cond_truth != want { continue; }
+        if f.implied_guard == 0 || f.cond_node == 0 || f.cond_truth != want { continue; }
         var matched = sameTerm(units, m, definitions, f.cond_node, cur);
         if !matched {
             let fb = local(m, f.cond_node);
@@ -2967,6 +2968,9 @@ recursive fn hasLeFact(units: const Module[:], m: const Module&, definitions: co
                     else if sameTerm(units, m, definitions, cf.right, add_a) { le_mid = cf.left; }
                 }
                 if lt_mid != 0 {
+                    // A scan can remember the exclusive end of its last
+                    // matching row. i < end also rules out wrap at i + 1.
+                    if add_c == 1 && sameTerm(units, m, definitions, lt_mid, b) { return true; }
                     let big, d, ok_sub = matchSubConstOrSat(units, m, definitions, lt_mid, facts);
                     if ok_sub && d >= add_c - 1 && hasLeFact(units, m, definitions, big, b, facts, depth + 1) {
                         return true;
@@ -3148,6 +3152,9 @@ recursive fn hasLeOwnerLen(units: const Module[:], m: const Module&, definitions
     while fi > 0 {
         fi--;
         let current = facts[fi];
+        if current.access_owner != 0 && local(m, val) != 0 &&
+            local(m, val) == local(m, current.access_index) &&
+            accessExtent(units, m, definitions, current.access_owner, owner_binding, facts) { return true; }
         if current.minimum_node != 0 && hasLeFact(units, m, definitions, val, current.minimum_node, facts) &&
             (keepsLength(m, definitions, owner_binding, current.minimum_owner) ||
              growsOrKeepsLength(units, m, definitions, owner_binding, current.minimum_owner)) { return true; }
@@ -3743,8 +3750,6 @@ fn hasSpanForOffset(
     while fi > 0 {
         fi--;
         let current = facts[fi];
-        if current.row_target == owner_binding && extra_c == 0 &&
-            validatedRowOffset(m, definitions, current, base_node, offset_node, facts) { return true; }
         if current.span_owner != 0 && lastOwnerInvalidation(m, definitions, current.span_owner, facts) < 0 &&
             growsOrKeepsLength(units, m, definitions, owner_binding, current.span_owner) &&
             sameTerm(units, m, definitions, current.span_start, base_node) &&
@@ -6321,19 +6326,30 @@ fn learnReads(pass: const ProofPass&, m: const Module&, definitions: const u32[:
     completedReads(pass.units, m, definitions, id, facts, budget, known, truth);
 }
 
-// A structurally proven validation call guarantees its predicate evaluated
-// to `check.truth`, so all short-circuiting operands on that path completed.
-fn learnValidatedReads(pass: const ProofPass&, m: const Module&, definitions: const u32[:],
-    call_id: u32, facts: Fact[>..<]&, epoch: u32) {
-    if !pass.opportunistic || pass.end != 0 || pass.epoch != epoch || m.node(call_id).tag != core::Tag.call { return; }
-    var budget: i64 = 192;
-    let checks = validationForCall(pass.units, m, call_id, Outcome.normal, budget, 0);
-    let args = m.call(call_id).arguments;
-    for check in checks.items[..checks.len] {
-        if check.predicate >= 0 && check.predicate < args.len {
-            learnReads(pass, m, definitions, args[check.predicate], facts, epoch, true, check.truth);
+// A returned value may be bound or discarded. In either case, intersect
+// the normal exits once and use that summary for both comparisons and
+// completed short-circuit reads. Parallel batch siblings never call this.
+fn learnNormalReturn(pass: const ProofPass&, m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&, epoch: u32, bound: bool) {
+    let args = m.call(id).arguments;
+    if bound {
+        var predicate = false;
+        for arg in args {
+            if m.types.node(m.typeOf(arg)).tag == types::Tag.boolean { predicate = true; break; }
         }
+        if !predicate || epoch != pass.epoch { return; }
     }
+    var budget: i64 = 192;
+    let checks = validationForCall(pass.units, m, id, Outcome.normal, budget, 0);
+    if checks.len == 0 { return; }
+    var added: Fact[16] = [Fact {0, 0, ..}; 16];
+    var count: i64 = 0;
+    for check in checks.items[..checks.len] {
+        if check.predicate < 0 { continue; }
+        learnReads(pass, m, definitions, args[check.predicate], facts, epoch, true, check.truth);
+    }
+    instantiateValidations(pass.units, m, definitions, args, checks, added[..], count, 0, bound);
+    addEvidence(pass, m, definitions, facts, added[..count]);
 }
 
 // If x+a < x+b as U32 and a < b, the ordinary gap is exactly b-a.
@@ -6408,6 +6424,7 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
+            if validatedRowSum(units, m, definitions, owner, 0, index, facts) { return Failure {..}; }
             let choice = m.node(origin(m, definitions, index));
             if choice.tag == core::Tag.if_value && choice.ty == types::u32_type &&
                 selectedIndex(units, m, definitions, owner, choice, facts) { return Failure {..}; }
@@ -6469,6 +6486,9 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
                         return Failure {..};
                     }
                 }
+            }
+            if owner_binding != 0 && guardedOffset(units, m, definitions, owner, index, facts) {
+                return Failure {..};
             }
             let alt, grew = lengthRoot(units, m, definitions, owner, index, facts);
             if grew { return Failure {..}; }
@@ -6618,6 +6638,7 @@ fn sliceAccess(units: const Module[:], m: const Module&, definitions: const u32[
     let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
     let active = facts[start_fi..];
 
+    if inv_pos < 0 && validatedRowSpan(m, definitions, owner, start, count, facts) { return Failure {..}; }
     var budget: i64 = 256;
     let length = lengthRange(units, m, definitions, owner, facts, budget);
     let r_start = numberRange(units, m, definitions, start, facts, [], budget);
@@ -6674,6 +6695,7 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
     let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
     let active = facts[start_fi..];
 
+    if inv_pos < 0 && start != 0 && validatedRowSum(units, m, definitions, owner, start, end, facts) { return Failure {..}; }
     var budget: i64 = 256;
     let length = lengthRange(units, m, definitions, owner, facts, budget);
     let r_start = numberRange(units, m, definitions, start, facts, [], budget);
@@ -8481,6 +8503,9 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
                 var added: Fact[8] = [Fact {0, 0, ..}; 8];
                 var count: i64 = 0;
                 collectGuardFacts(units, m, definitions, m.node(branch).a, arm, added[..], count);
+                // A direct read in an eager comparison has completed on
+                // either successor. This does not prove that read itself.
+                testedPositions(units, m, definitions, m.node(branch).a, facts);
                 facts.append(added[..count]);
             }
             let input = if arm { left } else { right };
@@ -9071,6 +9096,17 @@ fn collectLoopCarryFacts(
                 out[count] = Fact {owner: local(m, loop_.first), index: carry.iteration, ..};
                 count++;
             } else if loop_.kind == core::LoopKind.range && loop_.first != 0 && stride != 0 {
+                // A cursor that starts at the lower endpoint and advances
+                // by at most one never passes the implicit range index.
+                // This is an entry fact only, including after a continue.
+                if !for_outgoing && stride == 1 && local(m, loop_.first) == carry.incoming &&
+                    carry.incoming != 0 && loop_.end != 0 &&
+                    lastPathInvalidation(m, definitions, projectedOwner(m,
+                        lengthTargetNode(units, m, origin(m, definitions, loop_.end))), facts[..]) < 0 {
+                    out[count] = Fact {owner: 0, index: carry.iteration, loop_end: loop_.end, ..};
+                    count++;
+                    if count >= out.len { break; }
+                }
                 let c0, k0 = sameConstU32(m, definitions, loop_.first);
                 if k0 && c0 == 0 && (stride > 1 || !inc_is_zero) && loop_.end != 0 {
                     var budget: i64 = 64;
@@ -13077,13 +13113,18 @@ recursive fn collectValidationFacts(units: const Module[:], m: const Module&, de
     if depth > 12 { return; }
     var budget: i64 = 192;
     let checks = validationForCall(units, m, id, outcome, budget, 0);
-    let args = m.call(id).arguments;
+    instantiateValidations(units, m, definitions, m.call(id).arguments, checks, out, count, depth, false);
+}
+
+recursive fn instantiateValidations(units: const Module[:], m: const Module&, definitions: const u32[:],
+    args: const u32[:], checks: const Guarantees&, out: Fact[:], count: i64&, depth: i64, predicates_only: bool) {
     for check in checks.items[..checks.len] {
         if count >= out.len { return; }
         if check.predicate >= 0 {
             collectGuardFacts(units, m, definitions, args[check.predicate], check.truth, out, count, depth + 1);
             continue;
         }
+        if predicates_only { continue; }
         // A full borrow has the same origin and extent as its receiver.
         // Keep the actual read as the witness for saved predicate invalidation.
         let witness = fullViewReceiver(m, args[check.collection]);
@@ -13200,7 +13241,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             if bn.tag != core::Tag.update {
                 learnReads(pass, m, definitions, n.b, facts, epoch);
                 if bn.tag == core::Tag.call {
-                    learnValidatedReads(pass, m, definitions, n.b, facts, epoch);
+                    learnNormalReturn(pass, m, definitions, n.b, facts, epoch, true);
                 }
             } else {
                 let uinfo = m.updateInfo(n.b);
@@ -13327,11 +13368,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         // statements in a sequential suite can rely on normal return.
         if ordered && n.tag == core::Tag.call {
             learnReads(pass, m, definitions, id, facts, epoch);
-            learnValidatedReads(pass, m, definitions, id, facts, epoch);
-            var added: Fact[16] = [Fact {0, 0, ..}; 16];
-            var count: i64 = 0;
-            collectValidationFacts(units, m, definitions, id, Outcome.normal, added[..], count, 0);
-            addEvidence(pass, m, definitions, facts, added[..count]);
+            learnNormalReturn(pass, m, definitions, id, facts, epoch, false);
         }
         if n.tag == core::Tag.loop_ {
             if ordered {
@@ -13480,6 +13517,10 @@ fn joinCollectionLengths(pass: const ProofPass&, units: const Module[:], m: cons
     definitions: const u32[:], id: u32, facts: Fact[>..<]&) {
     let n = m.node(id);
     for merge in m.branchMerges(id) {
+        if merge.result != 0 && m.binding(merge.result).ty == types::u32_type {
+            joinIndexBound(units, m, definitions, merge.result, facts);
+            continue;
+        }
         if merge.result == 0 || !isCollectionType(m, m.binding(merge.result).ty) { continue; }
         joinContent(units, m, definitions, merge.result, merge.then_binding, facts);
         var exact: u32 = 0;
@@ -13642,8 +13683,8 @@ recursive fn visitLoop(pass: ProofPass&, units: const Module[:], graph: const Gr
     } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
         let pattern = m.pattern(loop_.pattern);
         let source = local(m, loop_.first);
-        if pattern.tag == core::PatternTag.bind && source != 0 {
-            facts.push(Fact {owner: 0, index: 0, element_source: source, element_binding: pattern.a, ..});
+        if pattern.tag == core::PatternTag.bind {
+            facts.push(Fact {owner: 0, index: 0, witness: loop_.first, element_source: source, element_binding: pattern.a, ..});
         }
     }
     var added: Fact[32] = [Fact {0, 0, ..}; 32];
@@ -14056,6 +14097,7 @@ let tables: i64 = 6;
 let length_shrunk: u32 = 1;
 let length_continue: u32 = 2;
 let length_break: u32 = 4;
+let length_resized: u32 = 8;
 
 fn introduces(definitions: u32[>..<]&, base: i64, binding: u32, node: i64) {
     if definitions[base + binding] == 0 { definitions[base + binding] = node as u32; }
@@ -14315,6 +14357,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     bindingDefinitions(m, definitions);
     pass.may_shrink = m.bindings.len != 0 && (definitions[4 * m.bindings.len] & length_shrunk) != 0;
     pass.may_resize = resizesInPlace(m);
+    if pass.may_resize && m.bindings.len != 0 { definitions[4 * m.bindings.len] |= length_resized; }
     if pass.may_shrink {
         pass.observed.resize(m.nodes.len, 0);
         pass.epoch = 1;

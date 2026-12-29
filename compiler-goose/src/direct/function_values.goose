@@ -214,20 +214,64 @@ fn primitiveF32(g: Generator&, m: const Module&, id: u32, known_receiver: u32 = 
 }
 
 fn rangeF32(g: Generator&, f: Fn&, m: const Module&, id: u32) -> F32Range {
-    if !activeF32(f) { return F32Range {}; }
+    if !activeF32(f) || id == 0 { return F32Range {}; }
+    if m.node(id).tag == core::Tag.constant && m.typeOf(id) == types::f32_type { return literalF32(m, id); }
+    let mark = f.finite_f32_len;
+    precedingGuardsF32(g, f, m, id);
+    let result = guardedRangeF32(g, f, m, id);
+    f.finite_f32_len = mark;
+    return result;
+}
+
+fn guardedRangeF32(g: Generator&, f: Fn&, m: const Module&, id: u32) -> F32Range {
     var budget: i64 = 96;
     let n = m.node(id);
     // Re-establish the guard when summarizing a let after both arms closed.
     if n.tag == core::Tag.if_value {
         let mark = f.finite_f32_len;
         guardF32(g, f, m, n.a);
-        let yes = exprRangeF32(g, m, n.b, f.finite_f32[..f.finite_f32_len], budget, 0);
+        let yes = exprRangeF32(g, m, unwrapSingleBody(m, n.b), f.finite_f32[..f.finite_f32_len], budget, 0);
         f.finite_f32_len = mark;
-        let no = exprRangeF32(g, m, n.c, f.finite_f32[..mark], budget, 0);
+        guardF32(g, f, m, n.a, 0, true);
+        let no = exprRangeF32(g, m, unwrapSingleBody(m, n.c), f.finite_f32[..f.finite_f32_len], budget, 0);
+        f.finite_f32_len = mark;
         if !yes.ordered || !no.ordered { return F32Range {}; }
         return F32Range { min(yes.lo, no.lo), max(yes.hi, no.hi), true };
     }
-    return exprRangeF32(g, m, id, f.finite_f32[..f.finite_f32_len], budget, 0);
+    let op_, a, b = primitiveF32(g, m, id);
+    if op_ == core::Op.div && m.typeOf(id) == types::f32_type {
+        let scale = stableF32(g, f, m, b);
+        let component = stableF32(g, f, m, a);
+        if scale != 0 && stableComponentF32(g, f, m, a) {
+            let r = lookupF32(f.finite_f32[..f.finite_f32_len], scale);
+            if isBoundedFiniteF32(r) && r.lo > 0 {
+                var parts: u32[8] = [0; 8];
+                var count: i64 = 0;
+                let init = m.binding(scale).initializer;
+                if scalePartsF32(g, f, m, init, parts, count) {
+                    for part in parts[..count] {
+                        if sameProjectionPath(m, part, a) { return F32Range { -f32_one, f32_one, true }; }
+                    }
+                }
+                let root, sum, _ = primitiveF32(g, m, init);
+                if root == core::Op.sqrt && component != 0 {
+                    let squared = stableF32(g, f, m, sum);
+                    if squared != 0 && squareSumF32(g, f, m, m.binding(squared).initializer, component) {
+                        // The positive rounded sum dominates each rounded square.
+                        // Even at the subnormal boundary allow a factor of two
+                        // for rounding the square, sqrt and final quotient.
+                        return F32Range { -f32_one - 1, f32_one + 1, true };
+                    }
+                }
+            }
+        }
+    }
+    let result = exprRangeF32(g, m, id, f.finite_f32[..f.finite_f32_len], budget, 0);
+    if op_ == core::Op.sqrt && isBoundedFiniteF32(result) && result.lo == 0 &&
+        scaledSquaresF32(g, f, m, a) {
+        return F32Range { f32_one, result.hi, true };
+    }
+    return result;
 }
 recursive fn exprRangeF32(g: Generator&, m: const Module&, id: u32, facts: const F32Fact[:], budget: i64&, depth: i64) -> F32Range {
     if id == 0 || depth >= 16 || budget <= 0 { return F32Range {}; }
@@ -284,70 +328,275 @@ fn stableF32(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> u3
     if cell || !bound || value.ty != wasmty::f32_ { return 0; }
     return b;
 }
-// A finite sum cannot contain an infinite or NaN square. In particular
-// |x| >= 2^64 would have overflowed x*x, independently of rounding.
-recursive fn guardSquaresF32(g: Generator&, f: Fn&, m: const Module&, id: u32, depth: i64 = 0) {
-    if id == 0 || depth > 8 || m.typeOf(id) != types::f32_type { return; }
+// A finite sum cannot contain an infinite or NaN square. Require an
+// all-square tree for nonnegativity and for relating a quotient to its norm.
+recursive fn squareTermsF32(g: Generator&, f: Fn&, m: const Module&, id: u32,
+    parts: u32[8]&, count: i64&, depth: i64 = 0) -> bool {
+    if id == 0 || depth >= 8 || count >= parts.len || m.typeOf(id) != types::f32_type { return false; }
     let op_, a, b = primitiveF32(g, m, id);
     if op_ == core::Op.add {
-        guardSquaresF32(g, f, m, a, depth + 1);
-        guardSquaresF32(g, f, m, b, depth + 1);
-    } else if op_ == core::Op.mul {
-        let binding = stableF32(g, f, m, a);
-        if binding != 0 && binding == localRef(m, b) {
-            let prev = lookupF32(f.finite_f32[..f.finite_f32_len], binding);
-            recordFiniteF32(g, f, binding, F32Range { max(prev.lo, -f32_one - 64), min(prev.hi, f32_one + 64), true });
+        let left = squareTermsF32(g, f, m, a, parts, count, depth + 1);
+        let right = squareTermsF32(g, f, m, b, parts, count, depth + 1);
+        return left && right;
+    }
+    if op_ != core::Op.mul { return false; }
+    let binding = stableF32(g, f, m, a);
+    if binding == 0 || binding != localRef(m, b) { return false; }
+    parts[count] = binding;
+    count += 1;
+    return true;
+}
+fn squareSumF32(g: Generator&, f: Fn&, m: const Module&, id: u32, member: u32) -> bool {
+    var parts: u32[8] = [0; 8];
+    var count: i64 = 0;
+    if !squareTermsF32(g, f, m, id, parts, count) { return false; }
+    for part in parts[..count] { if part == member { return true; } }
+    return false;
+}
+
+// Resolve both direct intrinsics and the prelude's generic ABS projection
+// and MAX comparison. Match their implementations, never their names.
+fn scaleOpF32(g: Generator&, m: const Module&, id: u32) -> Op, u32, u32 {
+    let op_, a, b = primitiveF32(g, m, id);
+    if op_ != core::Op.none || m.node(id).tag != core::Tag.call { return op_, a, b; }
+    let ci = m.call(id);
+    let target = recordAliasChain(g, g.resolve(m, ci.target));
+    if !g.hasUnit(target.unit) { return core::Op.none, 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported { return core::Op.none, 0, 0; }
+    let params = tm.bodyParameters(body);
+    if params.len != ci.arguments.len { return core::Op.none, 0, 0; }
+    let root = forwardingRoot(tm, body.root);
+    let n = tm.node(root);
+    if params.len == 2 && n.tag == core::Tag.if_value &&
+        localRef(tm, unwrapSingleBody(tm, n.b)) == params[0].binding &&
+        localRef(tm, unwrapSingleBody(tm, n.c)) == params[1].binding {
+        let cmp, l, r = primitiveF32(g, tm, n.a, params[0].binding);
+        if cmp == core::Op.greater && localRef(tm, l) == params[0].binding && localRef(tm, r) == params[1].binding {
+            g.recordInlined(target.unit, target.binding);
+            return core::Op.max, ci.arguments[0], ci.arguments[1];
         }
     }
+    if params.len == 1 && n.tag == core::Tag.project && tm.projectionVariants(n.b).len == 0 &&
+        localRef(tm, n.a) == params[0].binding && m.typeOf(ci.arguments[0]) == types::f32_type {
+        let member = tm.projection(n.b).field;
+        let actual, impl, ok = resolveSparkScalarOp(g, tm, core::Op.none, member, true, wasmty::f32_);
+        if ok && actual == core::Op.abs && impl.unit != 0 {
+            g.recordInlined(target.unit, target.binding);
+            g.recordInlined(impl.unit, impl.binding);
+            return core::Op.abs, ci.arguments[0], 0;
+        }
+    }
+    return core::Op.none, 0, 0;
 }
+
+recursive fn maxAbsTermsF32(g: Generator&, m: const Module&, id: u32, parts: u32[8]&, count: i64&, depth: i64 = 0) -> bool {
+    if id == 0 || depth >= 8 || count >= parts.len || m.typeOf(id) != types::f32_type { return false; }
+    let op_, a, b = scaleOpF32(g, m, id);
+    if op_ == core::Op.max {
+        return maxAbsTermsF32(g, m, a, parts, count, depth + 1) &&
+            maxAbsTermsF32(g, m, b, parts, count, depth + 1);
+    }
+    if op_ != core::Op.abs || m.typeOf(a) != types::f32_type || localRef(m, a) == 0 { return false; }
+    parts[count] = a;
+    count += 1;
+    return true;
+}
+
+// Repeated projections are interchangeable only for a stored field of
+// the same immutable, unboxed value. A method or cell can change on read.
+fn stableComponentF32(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    if stableF32(g, f, m, id) != 0 { return true; }
+    if id == 0 || m.typeOf(id) != types::f32_type { return false; }
+    let n = m.node(id);
+    if n.tag != core::Tag.project || m.projectionVariants(n.b).len != 1 { return false; }
+    let base = localRef(m, n.a);
+    if base == 0 { return false; }
+    let _, cell = withCellType(g, f, base);
+    let value, bound = bindGet(g, f, base);
+    if cell || !bound || value.len < 2 || !plainRowElement(g, value.ty) { return false; }
+    var path: u32[8] = [0; 8];
+    path[0] = id;
+    let _, ty, ok = resolveInlineProjectionChain(g, m, value.ty, path, 1);
+    return ok && ty == wasmty::f32_;
+}
+
+recursive fn requiresFiniteF32(g: Generator&, m: const Module&, id: u32, binding: u32, depth: i64 = 0) -> bool {
+    if id == 0 || depth >= 8 { return false; }
+    let n = m.node(id);
+    if n.tag == core::Tag.logical && n.op == core::Op.and_ {
+        return requiresFiniteF32(g, m, n.a, binding, depth + 1) || requiresFiniteF32(g, m, n.b, binding, depth + 1);
+    }
+    let arg, _ = finitePredicateF32(g, m, id);
+    return arg != 0 && localRef(m, arg) == binding;
+}
+
+// A finite maximum alone is insufficient: a comparison can discard NaN.
+// Require finite operands, or a pure helper returning zero on guard failure.
+fn scalePartsF32(g: Generator&, f: Fn&, m: const Module&, init: u32, parts: u32[8]&, count: i64&) -> bool {
+    if init == 0 { return false; }
+    if maxAbsTermsF32(g, m, init, parts, count) {
+        for arg in parts[..count] {
+            let binding = stableF32(g, f, m, arg);
+            if binding == 0 || !isBoundedFiniteF32(lookupF32(f.finite_f32[..f.finite_f32_len], binding)) { return false; }
+        }
+        return true;
+    }
+    if m.node(init).tag != core::Tag.call { return false; }
+    let ci = m.call(init);
+    if ci.arguments.len == 0 || ci.arguments.len > parts.len { return false; }
+    let target = recordAliasChain(g, g.resolve(m, ci.target));
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported || !coreCallTypeIsPure(tm, body.scheme.root, ci.arguments.len) ||
+        tm.bodyParameters(body).len != ci.arguments.len { return false; }
+    let root = forwardingRoot(tm, body.root);
+    let tag = tm.node(root).tag;
+    if tag != core::Tag.block_ && tag != core::Tag.suite { return false; }
+    let items = tm.children(root);
+    if items.len != 2 { return false; }
+    let guard_node = tm.node(items[0]);
+    if guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 || tm.branchMerges(items[0]).len != 0 { return false; }
+    let cond = tm.node(guard_node.a);
+    let exit = tm.node(unwrapSingleBody(tm, guard_node.b));
+    if cond.tag != core::Tag.scalar || cond.op != core::Op.not_ || exit.tag != core::Tag.return_ ||
+        (exit.b != root && exit.b != body.root) || tm.node(exit.a).tag != core::Tag.constant || tm.typeOf(exit.a) != types::f32_type { return false; }
+    let zero = literalF32(tm, exit.a);
+    if !zero.ordered || magnitudeF32(zero) != 0 { return false; }
+    count = 0;
+    if !maxAbsTermsF32(g, tm, forwardingRoot(tm, items[1]), parts, count) { return false; }
+    for i in 0..count {
+        let binding = localRef(tm, parts[i]);
+        if !requiresFiniteF32(g, tm, cond.a, binding) { return false; }
+        var actual: u32 = 0;
+        for param, at in tm.bodyParameters(body) {
+            if param.binding == binding { actual = ci.arguments[at]; }
+        }
+        if !stableComponentF32(g, f, m, actual) { return false; }
+        parts[i] = actual;
+    }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+// The sum must cover every possible winner of the maximum. At least one
+// ratio then equals +/-1 exactly, even for a subnormal scale.
+fn scaledSquaresF32(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    var terms: u32[8] = [0; 8];
+    var count: i64 = 0;
+    if !squareTermsF32(g, f, m, id, terms, count) { return false; }
+    var scale: u32 = 0;
+    for i in 0..count {
+        let op_, a, b = primitiveF32(g, m, m.binding(terms[i]).initializer);
+        if op_ != core::Op.div { return false; }
+        let divisor = stableF32(g, f, m, b);
+        if divisor == 0 || (i != 0 && scale != divisor) { return false; }
+        scale = divisor;
+        if !stableComponentF32(g, f, m, a) { return false; }
+        terms[i] = a;
+    }
+    let r = lookupF32(f.finite_f32[..f.finite_f32_len], scale);
+    if !isBoundedFiniteF32(r) || r.lo <= 0 { return false; }
+    var parts: u32[8] = [0; 8];
+    var size: i64 = 0;
+    if !scalePartsF32(g, f, m, m.binding(scale).initializer, parts, size) { return false; }
+    for part in parts[..size] {
+        var found = false;
+        for term in terms[..count] { if sameProjectionPath(m, part, term) { found = true; break; } }
+        if !found { return false; }
+    }
+    return true;
+}
+
 fn refineF32(g: Generator&, f: Fn&, m: const Module&, id: u32, lo: i32, hi: i32) {
     let binding = stableF32(g, f, m, id);
     if binding == 0 { return; }
     let prev = lookupF32(f.finite_f32[..f.finite_f32_len], binding);
-    let r = F32Range { max(prev.lo, lo), min(prev.hi, hi), true };
+    var r = F32Range { max(prev.lo, lo), min(prev.hi, hi), true };
+    var parts: u32[8] = [0; 8];
+    var count: i64 = 0;
+    let squares = squareTermsF32(g, f, m, m.binding(binding).initializer, parts, count);
+    if squares { r.lo = max(0, r.lo); }
     if r.lo > r.hi { return; }
+    if prev.ordered && r.lo == prev.lo && r.hi == prev.hi { return; }
     recordFiniteF32(g, f, binding, r);
-    if isBoundedFiniteF32(r) && !isBoundedFiniteF32(prev) {
-        guardSquaresF32(g, f, m, m.binding(binding).initializer);
+    if count != 0 && isBoundedFiniteF32(r) {
+        // Even in a mixed sum a component of magnitude 2^64 would
+        // overflow its square. Only an all-square sum bounds every term.
+        var limit = f32_one + 64;
+        if squares {
+            // Allow one power of two for rounding, including underflow.
+            limit = min(limit, (max(1, r.hi) + f32_one + 1) / 2 + 1);
+        }
+        for part in parts[..count] {
+            let old = lookupF32(f.finite_f32[..f.finite_f32_len], part);
+            if old.ordered && magnitudeF32(old) <= limit { continue; }
+            recordFiniteF32(g, f, part, F32Range { max(old.lo, -limit), min(old.hi, limit), true });
+        }
     }
 }
-recursive fn guardF32(g: Generator&, f: Fn&, m: const Module&, id: u32, depth: i64 = 0) {
-    if id == 0 || depth >= 8 || !activeF32(f) { return; }
+fn finitePredicateF32(g: Generator&, m: const Module&, id: u32) -> u32, i32 {
+    if id == 0 || m.node(id).tag != core::Tag.call { return 0, 0; }
+    let ci = m.call(id);
+    if ci.arguments.len != 1 || m.typeOf(ci.arguments[0]) != types::f32_type { return 0, 0; }
+    let target = recordAliasChain(g, g.resolve(m, ci.target));
+    if !g.hasUnit(target.unit) { return 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || tm.bodyParameters(body).len != 1 ||
+        !coreCallTypeIsPure(tm, body.scheme.root, 1) { return 0, 0; }
+    let test, a, k = primitiveF32(g, tm, forwardingRoot(tm, body.root));
+    if test != core::Op.less_equal && test != core::Op.less { return 0, 0; }
+    let unary, x, _ = primitiveF32(g, tm, a);
+    if unary != core::Op.abs || localRef(tm, x) != tm.bodyParameters(body)[0].binding ||
+        tm.node(k).tag != core::Tag.constant || tm.typeOf(k) != types::f32_type { return 0, 0; }
+    let limit = literalF32(tm, k);
+    if !isBoundedFiniteF32(limit) { return 0, 0; }
+    g.recordInlined(target.unit, target.binding);
+    return ci.arguments[0], limit.hi;
+}
+
+recursive fn guardF32(g: Generator&, f: Fn&, m: const Module&, id: u32, depth: i64 = 0, invert: bool = false) {
+    if id == 0 || depth >= 12 || !activeF32(f) { return; }
     let n = m.node(id);
-    if n.tag == core::Tag.logical && n.op == core::Op.and_ {
-        guardF32(g, f, m, n.a, depth + 1);
-        guardF32(g, f, m, n.b, depth + 1);
+    if n.tag == core::Tag.scalar && n.op == core::Op.not_ {
+        guardF32(g, f, m, n.a, depth + 1, !invert);
+        return;
+    }
+    if n.tag == core::Tag.logical {
+        if (!invert && n.op == core::Op.and_) || (invert && n.op == core::Op.or_) {
+            // Visit the right side first on false OR: its finite test can
+            // make the false edge of an earlier ordered comparison usable.
+            if invert {
+                guardF32(g, f, m, n.b, depth + 1, true);
+                guardF32(g, f, m, n.a, depth + 1, true);
+            } else {
+                guardF32(g, f, m, n.a, depth + 1);
+                guardF32(g, f, m, n.b, depth + 1);
+            }
+        }
         return;
     }
     var cmp, left, right = primitiveF32(g, m, id);
-    if cmp == core::Op.none && n.tag == core::Tag.call {
-        // Recognize a pure predicate by its body, never by its spelling.
-        let ci = m.call(id);
-        if ci.arguments.len != 1 || m.typeOf(ci.arguments[0]) != types::f32_type { return; }
-        let target = recordAliasChain(g, g.resolve(m, ci.target));
-        if !g.hasUnit(target.unit) { return; }
-        let tm .= g.units[target.unit - 1];
-        let body .= tm.body(target.binding);
-        if !body || !body.is_function || body.runtime || tm.bodyParameters(body).len != 1 ||
-            !coreCallTypeIsPure(tm, body.scheme.root, 1) { return; }
-        let test, a, k = primitiveF32(g, tm, forwardingRoot(tm, body.root));
-        if test != core::Op.less_equal && test != core::Op.less { return; }
-        let unary, x, _ = primitiveF32(g, tm, a);
-        if unary != core::Op.abs || localRef(tm, x) != tm.bodyParameters(body)[0].binding ||
-            tm.node(k).tag != core::Tag.constant || tm.typeOf(k) != types::f32_type { return; }
-        let limit = literalF32(tm, k);
-        if !isBoundedFiniteF32(limit) { return; }
-        g.recordInlined(target.unit, target.binding);
-        refineF32(g, f, m, ci.arguments[0], -limit.hi, limit.hi);
+    if !invert && cmp == core::Op.none {
+        let arg, high = finitePredicateF32(g, m, id);
+        if arg != 0 { refineF32(g, f, m, arg, -high, high); }
         return;
     }
-    if !isComparisonOp(cmp) || cmp == core::Op.not_equal || m.typeOf(left) != types::f32_type ||
+    if !isComparisonOp(cmp) || m.typeOf(left) != types::f32_type ||
         m.typeOf(right) != types::f32_type { return; }
     if m.node(left).tag == core::Tag.constant {
         let tmp = left;
         left = right;
         right = tmp;
         cmp = flipU8CmpOp(cmp);
+    }
+    if invert {
+        if cmp != core::Op.equal && cmp != core::Op.not_equal &&
+            !lookupF32(f.finite_f32[..f.finite_f32_len], stableF32(g, f, m, left)).ordered { return; }
+        cmp = core::inverseIntegerComparison(cmp);
     }
     if m.node(right).tag != core::Tag.constant {
         if cmp == core::Op.equal && localRef(m, left) == localRef(m, right) {
@@ -357,6 +606,17 @@ recursive fn guardF32(g: Generator&, f: Fn&, m: const Module&, id: u32, depth: i
     }
     let c = literalF32(m, right);
     if !isBoundedFiniteF32(c) { return; }
+    if c.lo == 0 && c.hi == 0 && (cmp == core::Op.not_equal || cmp == core::Op.greater) {
+        let b = stableF32(g, f, m, left);
+        if b != 0 {
+            var parts: u32[8] = [0; 8];
+            var count: i64 = 0;
+            if scalePartsF32(g, f, m, m.binding(b).initializer, parts, count) {
+                refineF32(g, f, m, left, 1, f32_limit);
+                return;
+            }
+        }
+    }
     if cmp == core::Op.less || cmp == core::Op.less_equal {
         let unary, x, _ = primitiveF32(g, m, left);
         if unary == core::Op.abs { refineF32(g, f, m, x, -c.hi, c.hi); return; }
@@ -1849,6 +2109,20 @@ fn ensureV128(g: Generator&, f: Fn&, value: Val) -> u32 {
         assert(at >= f.shadows_base && shadow.depth <= f.depth);
         return shadow.vloc;
     }
+    // Record order can differ from stream order (e.g. w,x,y,z vs x,y,z,w).
+    // Permute the captured vector, never reinterpret a reordered tuple as a copy.
+    if isShadowWord(first) && (first >> 2) == (second >> 2) && (first >> 2) == (third >> 2) &&
+        (first >> 2) == (fourth >> 2) {
+        let shadow = g.s.v128_shadows[shadowIndex(first)];
+        if !shadow.is_wide {
+            let reg = local(g, f, VT_v128);
+            lget(g, shadow.vloc);
+            lget(g, shadow.vloc);
+            emitI32x4Shuffle(g, first & 3, second & 3, third & 3, fourth & 3);
+            lset(g, reg);
+            return reg;
+        }
+    }
     return packF32x4Cached(g, f, first, second, third, fourth, localType(g, f, first) == VT_f32);
 }
 
@@ -2675,7 +2949,10 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false)
         op(g, OP_else_);
         if lhs_has_snap { applyCondSnap(f, lhs_snap); }
         recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
+        let mark = f.finite_f32_len;
+        if g.s.float_bits_observable { guardF32(g, f, g.units[f.unit - 1], n.a, 0, true); }
         let right, error = pushCondition(g, f, n.b, true);
+        f.finite_f32_len = mark;
         if error != Error.none { return right, error; }
         if right.ty != wasmty::never {
             let merge_rhs = f.cond_snap.valid && f.cond_snap.unit == f.unit && f.cond_snap.node == n.b &&

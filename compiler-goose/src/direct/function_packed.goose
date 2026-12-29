@@ -1691,7 +1691,7 @@ fn emitPackedDecodeStep(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_ptrs
                 g.s.vals[field_vals.start + fi] = Val { fty, 0, 0 };
                 continue;
             }
-            let fv, lerr = loadElement(g, f, cur_ptrs[s], 0, fty, id);
+            let fv, lerr = wireElement(g, f, cur_ptrs[s], 0, fty, id);
             if lerr != Error.none { return neverVal(), lerr; }
             lget(g, cur_ptrs[s]);
             i32Const(g, plan.stream_stride[s]);
@@ -3352,7 +3352,7 @@ recursive fn emitPackedLoopCore(
     // Load element / push virtual state according to mode.
     var pushed_split_frame = false;
     if plan.mode == PACKED_FLAT {
-        let item, lerr = loadElement(g, f, flat_cur, 0, elem_ty, id);
+        let item, lerr = wireElement(g, f, flat_cur, 0, elem_ty, id);
         if lerr != Error.none { return lerr; }
         lget(g, flat_cur);
         i32Const(g, flat_step);
@@ -3377,7 +3377,7 @@ recursive fn emitPackedLoopCore(
                 let fty = plan.soa_field_ty[fi];
                 var fv = Val { fty, 0, 0 };
                 if s >= 0 {
-                    let loaded, lerr = loadElement(g, f, cur_ptrs[s], 0, fty, id);
+                    let loaded, lerr = wireElement(g, f, cur_ptrs[s], 0, fty, id);
                     if lerr != Error.none { return lerr; }
                     lget(g, cur_ptrs[s]);
                     i32Const(g, plan.stream_stride[s]);
@@ -3394,7 +3394,7 @@ recursive fn emitPackedLoopCore(
                 let fty = plan.soa_field_ty[fi];
                 var fv = Val { fty, 0, 0 };
                 if s >= 0 {
-                    let loaded, lerr = loadElement(g, f, cur_ptrs[s], 0, fty, id);
+                    let loaded, lerr = wireElement(g, f, cur_ptrs[s], 0, fty, id);
                     if lerr != Error.none { return lerr; }
                     lget(g, cur_ptrs[s]);
                     i32Const(g, plan.stream_stride[s]);

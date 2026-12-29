@@ -2,11 +2,13 @@
 // The scan, optional array build and consumers must be ordered siblings
 // in the function body. A consumer can repeat inside a counted loop.
 namespace squid_index_proofs;
+namespace collections = squid_backend_collection_ops;
 namespace core = squid_check_core;
 namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 import .index_proofs;
+import backend.collection_ops;
 import check.core;
 import check.storage_types;
 import check.storage_ops;
@@ -515,43 +517,118 @@ fn searchResult(units: const Module[:], m: const Module&, definitions: const u32
     return Fact {owner: 0, index: 0, search_index: carry.outgoing, search_owner: owner, sentinel: sentinel, ..};
 }
 
-// On fallthrough every row satisfies start <= length and count <= length - start.
-// Require the exact field reads here so a skipped row or wrapping sum cannot qualify.
+// A complete traversal checks one immutable source. Keep Core expressions
+// for both fields so nested projections retain every component of their path.
 fn checkedRowSpans(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact {
     let empty = Fact {0, 0, ..};
-    let test, failed = scanRejection(m, id, root);
-    if failed == 0 { return empty; }
-    let reject = m.node(test);
-    if reject.tag != core::Tag.logical || reject.op != core::Op.or_ { return empty; }
-    let first = guardFact(units, m, [], reject.a, false);
-    let second = guardFact(units, m, [], reject.b, false);
-    if first.comparison != core::Op.less_equal || first.owner == 0 ||
-        second.comparison != core::Op.less_equal { return empty; }
+    let scan = m.loopInfo(id);
     let row = loopItemBinding(m, id);
-    let start = rowField(m, first.left, row);
-    let count = rowField(m, second.left, row);
-    if start == 0 || count == 0 { return empty; }
-    let diff = m.node(second.right);
-    if diff.ty != types::u32_type || scalarOperator(units, m, diff) != core::Op.sub ||
-        lengthOwner(units, m, diff.a) != first.owner ||
-        !sameFieldSymbol(m, rowField(m, diff.b, row), start) { return empty; }
-    return Fact {owner: 0, index: 0, element_source: local(m, m.loopInfo(id).first),
-        row_target: first.owner, row_start: start, row_count: count, ..};
+    if row == 0 || scan.can_exit || m.loopCarries(id).len != 0 { return empty; }
+    let source = projectedOwner(m, scan.first);
+    if source.binding == 0 || source.open_fields { return empty; }
+    let stmt = singleStatement(m, scan.body);
+    if stmt == 0 { return empty; }
+    var guards: Fact[16] = [Fact {0, 0, ..}; 16];
+    var count: i64 = 0;
+    var budget: i64 = 96;
+    if m.node(stmt).tag == core::Tag.call {
+        // No hidden continue in an argument. Only assertions common to
+        // every normal return of the actual callee reach the next row.
+        if !simpleOperand(m, stmt, budget) { return empty; }
+        collectValidationFacts(units, m, [], stmt, Outcome.normal, guards[..], count, 0);
+    } else {
+        let test, failed = scanRejection(m, id, root);
+        if failed == 0 || !simpleOperand(m, test, budget) { return empty; }
+        collectGuardFacts(units, m, [], test, false, guards[..], count);
+    }
+    for &first in guards[..count] {
+        if first.comparison != core::Op.less_equal || m.typeOf(first.left) != types::u32_type { continue; }
+        let start = projectedOwner(m, first.left);
+        if start.binding != row || start.open_fields || start.field1 == 0 { continue; }
+        let target = lengthTargetNode(units, m, first.right);
+        let path = projectedOwner(m, target);
+        if path.binding == 0 || path.binding == row || path.open_fields || !isCollectionType(m, m.typeOf(target)) { continue; }
+        for &second in guards[..count] {
+            if second.comparison != core::Op.less_equal || m.typeOf(second.left) != types::u32_type { continue; }
+            let size = projectedOwner(m, second.left);
+            if size.binding != row || size.open_fields || size.field1 == 0 { continue; }
+            let diff = m.node(second.right);
+            if scalarOperator(units, m, diff) != core::Op.sub ||
+                !sameTerm(units, m, [], diff.b, first.left) { continue; }
+            let other = projectedOwner(m, lengthTargetNode(units, m, diff.a));
+            if other.binding != path.binding || other.open_fields || !sameOwnerPath(m, [], path, other) { continue; }
+            var jumps = m.nodes.len;
+            if skipsIteration(m, id, jumps) { return empty; }
+            return Fact {owner: 0, index: 0, witness: scan.first, row_target: target,
+                row_start: first.left, row_count: second.left, ..};
+        }
+    }
+    return empty;
 }
 
-fn validatedRowOffset(m: const Module&, definitions: const u32[:], scan: const Fact&,
-    base: u32, offset: u32, facts: const Fact[:]) -> bool {
-    let index = local(m, offset);
-    let field = origin(m, definitions, base);
-    let n = m.node(field);
-    if index == 0 || n.tag != core::Tag.project { return false; }
-    let row = local(m, n.a);
-    if row == 0 || !sameFieldSymbol(m, rowField(m, field, row), scan.row_start) ||
-        elementSource(m, definitions, n.a, facts) != scan.element_source ||
-        lastOwnerInvalidation(m, definitions, scan.element_source, facts) >= 0 { return false; }
+// Length equality alone never identifies the rows. Follow only direct
+// aliases to a field or local, never a synthetic definition for a merge.
+fn scanPath(m: const Module&, definitions: const u32[:], id: u32) -> OwnerPath {
+    let init = directDefinition(m, definitions, local(m, id));
+    if init != 0 && (local(m, init) != 0 || m.node(init).tag == core::Tag.project) {
+        return projectedOwner(m, init);
+    }
+    return projectedOwner(m, id);
+}
+
+fn sameScanPath(m: const Module&, definitions: const u32[:], a: u32, b: u32, facts: const Fact[:]) -> bool {
+    let x = scanPath(m, definitions, a);
+    let y = scanPath(m, definitions, b);
+    return x.binding != 0 && x.binding == y.binding && !x.open_fields && !y.open_fields &&
+        sameOwnerPath(m, definitions, x, y) && lastPathInvalidation(m, definitions, x, facts) < 0 &&
+        lastPathInvalidation(m, definitions, projectedOwner(m, a), facts) < 0 &&
+        lastPathInvalidation(m, definitions, projectedOwner(m, b), facts) < 0;
+}
+
+// A row can come from an array loop or a separately checked indexed read.
+// Retain the receiver node so different fields of one record stay distinct.
+fn rowSource(m: const Module&, definitions: const u32[:], binding: u32, facts: const Fact[:]) -> u32 {
+    let receiver, _ = readOperands(m, directDefinition(m, definitions, binding));
+    if receiver != 0 { return receiver; }
+    for &item in facts {
+        if item.element_binding == binding { return item.witness; }
+    }
+    return 0;
+}
+
+fn validatedRowSpan(m: const Module&, definitions: const u32[:], owner: u32,
+    base: u32, size: u32, facts: const Fact[:]) -> bool {
+    let start = projectedOwner(m, origin(m, definitions, base));
+    if start.binding == 0 || start.field1 == 0 || start.open_fields { return false; }
+    let count = projectedOwner(m, origin(m, definitions, size));
+    if count.binding != start.binding || count.open_fields { return false; }
+    let source = rowSource(m, definitions, start.binding, facts);
+    if source == 0 { return false; }
+    for &scan in facts {
+        if scan.row_target == 0 || !sameScanPath(m, definitions, source, scan.witness, facts) ||
+            !sameScanPath(m, definitions, owner, scan.row_target, facts) { continue; }
+        var a = projectedOwner(m, scan.row_start);
+        var b = projectedOwner(m, scan.row_count);
+        a.binding = start.binding;
+        b.binding = start.binding;
+        if sameOwnerPath(m, definitions, start, a) && sameOwnerPath(m, definitions, count, b) { return true; }
+    }
+    return false;
+}
+
+fn validatedRowSum(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, start: u32, sum: u32, facts: const Fact[:]) -> bool {
+    let n = m.node(origin(m, definitions, sum));
+    if n.ty != types::u32_type || scalarOperator(units, m, n) != core::Op.add { return false; }
+    if start != 0 {
+        return sameTerm(units, m, definitions, start, n.a) &&
+            validatedRowSpan(m, definitions, owner, start, n.b, facts);
+    }
+    let index = local(m, n.b);
+    if index == 0 { return false; }
     for &fact in facts {
         if fact.index == index && fact.loop_end != 0 && !fact.upper_only &&
-            sameFieldSymbol(m, rowField(m, origin(m, definitions, fact.loop_end), row), scan.row_count) { return true; }
+            validatedRowSpan(m, definitions, owner, n.a, fact.loop_end, facts) { return true; }
     }
     return false;
 }
@@ -890,4 +967,91 @@ fn returnedSpan(units: const Module[:], caller: const Module&, pattern: u32, id:
         if result.span_start != 0 && result.span_len != 0 { return result; }
     }
     return empty;
+}
+
+// Recover a bound on a value stored under a comparison that already
+// indexed another array of the same size. Only a fixed scalar allocation
+// size can be carried backwards through the loop induction.
+fn testedPositions(units: const Module[:], m: const Module&, definitions: const u32[:],
+    condition: u32, facts: Fact[>..<]&) {
+    var test = condition;
+    for _ in 0..8 {
+        let n = m.node(test);
+        if n.tag != core::Tag.logical {
+            if n.tag != core::Tag.scalar && n.tag != core::Tag.associated { return; }
+            for child in [n.a, n.b] {
+                let array, index = readOperands(m, child);
+                if local(m, array) == 0 || local(m, index) == 0 || m.typeOf(index) != types::u32_type { continue; }
+                let size, _ = arrayConstructor(units, m, origin(m, definitions, array), collections::Op.fill);
+                if local(m, size) != 0 && (definitions[4 * m.bindings.len] & length_resized) == 0 {
+                    facts.push(Fact {owner: 0, index: local(m, index), loop_end: size, ..});
+                }
+            }
+            return;
+        }
+        // The left operand is always evaluated. Do not follow a saved
+        // Boolean back into an earlier iteration or another branch.
+        test = n.a;
+    }
+}
+
+// Prove each predecessor using its own comparison. An assignment may
+// itself be a conditional merge (e.g. picking one of two children).
+recursive fn mergedBelow(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    if binding == 0 || budget <= 0 { return false; }
+    budget--;
+    let value = directDefinition(m, definitions, binding);
+    if value != 0 {
+        if isStrictlyLessThanNode(units, m, definitions, value, limit, facts[..]) { return true; }
+        let source = elementSource(m, definitions, value, facts[..]);
+        if source != 0 {
+            let domain = contentEvidence(facts[..], source);
+            if sameIndexBound(units, m, definitions, contentLimit(domain), limit) &&
+                (domain.element_marker == 0 || excludesMarker(units, m, definitions, value, domain.element_marker, facts[..])) &&
+                (domain.element_other == 0 || excludesMarker(units, m, definitions, value, domain.element_other, facts[..])) {
+                return true;
+            }
+        }
+        let ref = local(m, origin(m, definitions, value));
+        if ref != 0 { return mergedBelow(units, m, definitions, ref, limit, facts, budget); }
+    }
+    for &fact in facts[..] {
+        if fact.index == binding && !fact.upper_only && fact.loop_end != 0 &&
+            sameTerm(units, m, definitions, limit, fact.loop_end) { return true; }
+        if fact.comparison == core::Op.less && local(m, fact.left) == binding &&
+            sameTerm(units, m, definitions, limit, fact.right) { return true; }
+    }
+    let left, right, branch, found = carryMerge(m, definitions, binding);
+    if !found || branch == 0 { return false; }
+    for yes in [true, false] {
+        var added: Fact[8] = [Fact {0, 0, ..}; 8];
+        var count: i64 = 0;
+        collectGuardFacts(units, m, definitions, m.node(branch).a, yes, added[..], count);
+        let saved = facts.len;
+        facts.append(added[..count]);
+        let ok = mergedBelow(units, m, definitions, if yes { left } else { right }, limit, facts, budget);
+        facts.resize(saved, Fact {0, 0, ..});
+        if !ok { return false; }
+    }
+    return true;
+}
+
+fn joinIndexBound(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, facts: Fact[>..<]&) {
+    if hasLengthShrink(m, definitions) || (definitions[4 * m.bindings.len] & length_resized) != 0 { return; }
+    var budget: i64 = 24;
+    var at = facts.len;
+    while at > 0 && budget > 0 {
+        at--;
+        let fact = facts[at];
+        var limit = fact.guarded_limit;
+        if fact.comparison == core::Op.less { limit = fact.right; }
+        if fact.comparison == core::Op.greater { limit = fact.left; }
+        if limit == 0 || m.typeOf(limit) != types::u32_type { continue; }
+        if mergedBelow(units, m, definitions, binding, limit, facts, budget) {
+            facts.push(Fact {owner: 0, index: binding, loop_end: limit, ..});
+            return;
+        }
+    }
 }

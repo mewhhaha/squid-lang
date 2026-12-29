@@ -315,10 +315,23 @@ struct RodataFieldEntry {
     field_name: u32 = 0,
     entry_idx: u32 = 0,
 }
+// Sparse summaries use Core paths, so open records and different concrete
+// layouts of the same function share a single immutable description.
+struct FieldEffect {
+    unit: u32 = 0,
+    binding: u32 = 0,
+    update: u32 = 0,
+    preserved: u8 = 0,
+}
+struct FieldReturn {
+    parameter: u32,
+    start: u32,
+    len: u32,
+}
 struct CheckedLeaf {
     param_idx: u8 = 0,
-    word_off: u16 = 0,
-    kind: u8 = 0, // 1 array entry, 3 guest view base
+    word_off: u16 = 0, // byte offset for a boxed field (kind 4)
+    kind: u8 = 0, // 1 array entry, 2 previously validated entry, 3 guest view base, 4 boxed handle + entry
     step: u32 = 0,
 }
 // Specialized recursive worker descriptor for a 1..4 function SCC.
@@ -738,6 +751,9 @@ root struct State {
     seq_helpers: U64Map = U64Map {},
     // Resolved function uses, capped at two before parallel emission.
     direct_call_sites: U64Map = U64Map {},
+    field_summaries: U64Map = U64Map {},
+    field_returns: FieldReturn[>..<] = [],
+    field_effects: FieldEffect[>..<] = [],
     // Specialized worker specs: instance_id -> 1-based index into worker_specs.
     worker_map: U64Map = U64Map {},
     worker_specs: WorkerSpec[>..] = [],
@@ -6039,6 +6055,7 @@ fn rememberOutcome(g: const Generator&) {
 fn emitAll(g: Generator&) -> Error {
     spec_outcomes.clear();
     nan_param_cache.clear();
+    squid_direct_function::summarizeFieldReturns(g);
     // Frozen before openEmitPool forks. Count a curried apply chain once
     // at its head, including imported references and function values.
     g.s.direct_call_sites.clear();
