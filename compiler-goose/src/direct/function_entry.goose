@@ -1270,7 +1270,7 @@ fn isSmallScalarPackedFillExpr(m: const Module&, id: u32) -> bool {
     if ch.len != 2 { return false; }
     let cn = m.node(ch[0]);
     var ok_cnt = cn.tag == core::Tag.constant && cn.a > 0 && cn.a <= 16;
-    if !ok_cnt {
+    if cn.tag != core::Tag.constant {
         let slen, has_slen = coreSizedLengthConst(m, m.typeOf(id));
         ok_cnt = has_slen && slen > 0 && slen <= 16;
     }
@@ -1327,7 +1327,8 @@ recursive fn bodyNoScopeAlloc(
                 var da_cnt: i64 = 0;
                 if isDirectLocalArrayBinding(g, f, m, body_root, n.a, da_addr, da_cnt) && !da_addr {
                     let ch = m.children(n.b);
-                    return bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
+                    return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
+                        bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
                 }
             }
             return bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);

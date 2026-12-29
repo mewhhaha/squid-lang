@@ -2450,24 +2450,39 @@ fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
     return made;
 }
 
+// Dynamic descriptors carry the actual length only in len_local.
+const dynamic_array_length: u32 = 0xffffffff;
+
+fn directArrayLength(g: Generator&, f: Fn&, da: emit::DirectArray) -> u32 {
+    if da.length == dynamic_array_length { return da.len_local; }
+    let length = constLocal(g, f, da.length);
+    recordConstU32(f, length, da.length);
+    return length;
+}
+
 fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) {
     var skip_bounds = proven || isProvenAccess(f, id);
-    let cf, known = constU32(f, index);
-    if known && cf.value < da.length {
-        useConstU32(cf);
+    let range = f.checked_range;
+    let in_range = !range.is_view && range.end_local != 0xffffffff && index == range.index;
+    if !skip_bounds && in_range && provesUnsignedLe(f, range.end_local, da.len_local) {
         skip_bounds = true;
     }
-    if !skip_bounds {
+    if !skip_bounds && da.length != dynamic_array_length {
+        let cf, known = constU32(f, index);
+        if known && cf.value < da.length {
+            useConstU32(cf);
+            skip_bounds = true;
+        }
         let cm = findCheckedMask(f, index);
         if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const < da.length {
             skip_bounds = true;
         }
-    }
-    if !skip_bounds && !f.checked_range.is_view && f.checked_range.end_local != 0xffffffff && index == f.checked_range.index {
-        let ce, ek = constU32(f, f.checked_range.end_local);
-        if ek && ce.value <= da.length {
-            useConstU32(ce);
-            skip_bounds = true;
+        if !skip_bounds && in_range {
+            let ce, ek = constU32(f, range.end_local);
+            if ek && ce.value <= da.length {
+                useConstU32(ce);
+                skip_bounds = true;
+            }
         }
     }
     if !skip_bounds && findCheckedBound(f, index, da.len_local) >= 0 {
@@ -2477,7 +2492,7 @@ fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, inde
         if skip_bounds { "direct-array-bound" } else { "unknown-index" });
     if !skip_bounds {
         lget(g, index);
-        i32Const(g, da.length);
+        lget(g, da.len_local);
         op(g, OP_i32_ge_u);
         trapBounds(g, f, id);
         recordCheckedBound(f, index, da.len_local);
@@ -2500,7 +2515,10 @@ fn directArrayAddrOffset(g: Generator&, f: Fn&, da: emit::DirectArray, index: u3
                 has_base = true;
             }
         }
+        // Boxed snapshots copy from a complete address, never a Wasm offset.
         if has_base {
+            let boxed, err = g.types.boxed(da.elem_ty);
+            if boxed || err != Error.none { return emitOffsetAddress(g, f, da.base, index, da.step), 0; }
             let ci, ki = constU32(f, index);
             if ki && ci.value < da.length {
                 useConstU32(ci);
@@ -2547,6 +2565,10 @@ fn hasConstantBound(f: const Fn&, index: u32, limit: u32) -> bool {
 
 fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, lane_count: u32, id: u32) {
     var skip_bounds = isProvenAccess(f, id);
+    if da.length == dynamic_array_length {
+        if !skip_bounds { emitSimdBoundsCheck(g, f, da.len_local, index, lane_count, id); }
+        return;
+    }
     if !skip_bounds && da.length >= lane_count {
         let max_idx = da.length - lane_count;
         let cf, known = constU32(f, index);
@@ -3572,39 +3594,34 @@ fn coreSizedLengthConst(m: const Module&, ty: TId) -> u32, bool {
     }
     return 0, false;
 }
-fn matchArrayFillCall(g: const Generator&, m: const Module&, init_id: u32) -> u32, u32, bool {
-    let init_n = m.node(init_id);
-    if init_n.tag == core::Tag.array_op && m.arrayOperation(init_id) == collections::Op.fill {
-        let ch = m.children(init_id);
-        if ch.len == 2 { return ch[0], ch[1], true; }
-        return 0, 0, false;
+// A zero count node means this is neither fill nor generate. Recognize
+// wrappers only if both operands are forwarded unchanged and in order.
+fn matchArrayInit(g: const Generator&, m: const Module&, id: u32) -> u32, u32, bool {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op {
+        let kind = m.arrayOperation(id);
+        let args = m.children(id);
+        if args.len == 2 && (kind == collections::Op.fill || kind == collections::Op.generate) {
+            return args[0], args[1], kind == collections::Op.generate;
+        }
     }
-    if init_n.tag != core::Tag.call { return 0, 0, false; }
-    let call_info = m.call(init_id);
-    if call_info.arguments.len != 2 { return 0, 0, false; }
-    let ref = call_info.target;
-    let unit = if ref.unit == 0 { m.unit } else { ref.unit };
-    if !g.hasUnit(unit) { return 0, 0, false; }
+    if n.tag != core::Tag.call { return 0, 0, false; }
+    let call = m.call(id);
+    let unit = if call.target.unit == 0 { m.unit } else { call.target.unit };
+    if call.arguments.len != 2 || !g.hasUnit(unit) { return 0, 0, false; }
     let tm .= g.units[unit - 1];
-    if ref.binding >= tm.bindings.len { return 0, 0, false; }
-    let body .= tm.body(ref.binding);
+    if call.target.binding >= tm.bindings.len { return 0, 0, false; }
+    let body .= tm.body(call.target.binding);
     if !body || !body.is_function { return 0, 0, false; }
     let params = tm.bodyParameters(body);
-    if params.len != 2 { return 0, 0, false; }
     let root = forwardingRoot(tm, body.root);
-    if tm.node(root).tag != core::Tag.array_op || tm.arrayOperation(root) != collections::Op.fill {
-        return 0, 0, false;
-    }
-    let ch = tm.children(root);
-    if ch.len != 2 { return 0, 0, false; }
-    if tm.node(ch[0]).tag != core::Tag.reference || tm.node(ch[1]).tag != core::Tag.reference {
-        return 0, 0, false;
-    }
-    let r0 = tm.reference(ch[0]);
-    let r1 = tm.reference(ch[1]);
-    if (r0.unit != 0 && r0.unit != tm.unit) || (r1.unit != 0 && r1.unit != tm.unit) { return 0, 0, false; }
-    if r0.binding != params[0].binding || r1.binding != params[1].binding { return 0, 0, false; }
-    return call_info.arguments[0], call_info.arguments[1], true;
+    if params.len != 2 || root == 0 || tm.node(root).tag != core::Tag.array_op { return 0, 0, false; }
+    let kind = tm.arrayOperation(root);
+    if kind != collections::Op.fill && kind != collections::Op.generate { return 0, 0, false; }
+    let args = tm.children(root);
+    if args.len != 2 || localRef(tm, args[0]) != params[0].binding ||
+        localRef(tm, args[1]) != params[1].binding { return 0, 0, false; }
+    return call.arguments[0], call.arguments[1], kind == collections::Op.generate;
 }
 
 fn lookupAssociatedTarget(g: const Generator&, m: const Module&, identity: types::NominalIdentity, member: u32) -> BindingRef, bool {
@@ -3841,39 +3858,60 @@ fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, u3
     return base_loc, addr, true;
 }
 
+// Pure aggregate construction may allocate boxes even though the stored
+// bytes contain no pointers. Reclaim those boxes after each element copy.
+recursive fn directGeneratorBody(g: Generator&, f: Fn&, m: const Module&, id: u32, left: i64&) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 { return false; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        return_, construct => {
+            let child = if n.tag == core::Tag.construct { n.b } else { n.a };
+            return directGeneratorBody(g, f, m, child, left);
+        },
+        block_, suite, product, record => {
+            for child in m.children(id) {
+                if !directGeneratorBody(g, f, m, child, left) { return false; }
+            }
+            return true;
+        },
+        _ => { return bodyNoAlloc(g, f, m, id, left); },
+    }
+}
+
 recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_id: u32, id: u32, skip_escape_check: bool = false, explicit_core_ty: u32 = 0) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let core_ty = if explicit_core_ty != 0 { explicit_core_ty } else { m.binding(binding).ty };
     let init_n = m.node(init_id);
-    var is_lit = false;
-    var count_val: u32 = 0;
-    var count_node: u32 = 0;
-    var fill_val_node: u32 = 0;
-    if init_n.tag == core::Tag.array {
+    let is_lit = init_n.tag == core::Tag.array;
+    let count_node, fill_val_node, generate = matchArrayInit(g, m, init_id);
+    var count_val = dynamic_array_length;
+    var release_item = false;
+    if is_lit {
         let ch = m.children(init_id);
         if ch.len < 1 || ch.len > 32 { return neverVal(), false, Error.none; }
-        is_lit = true;
         count_val = ch.len as u32;
     } else {
-        let cn_id, fv_id, is_fill = matchArrayFillCall(g, m, init_id);
-        if !is_fill { return neverVal(), false, Error.none; }
-        let cn = m.node(cn_id);
-        var got_count = false;
-        if cn.tag == core::Tag.constant && cn.a >= 1 && cn.a <= 65536 {
-            count_val = cn.a;
-            count_node = cn_id;
-            got_count = true;
+        if count_node == 0 { return neverVal(), false, Error.none; }
+        let cn = m.node(count_node);
+        if cn.tag == core::Tag.constant {
+            if cn.a >= 1 && cn.a <= 65536 { count_val = cn.a; }
         } else {
-            let slen, has_slen = coreSizedLengthConst(m, core_ty);
-            if has_slen && slen >= 1 && slen <= 65536 {
-                count_val = slen;
-                got_count = true;
+            let size, known = coreSizedLengthConst(m, core_ty);
+            if known && size >= 1 && size <= 65536 { count_val = size; }
+        }
+        if generate {
+            if m.node(fill_val_node).tag != core::Tag.closure { return neverVal(), false, Error.none; }
+            let info = m.closure(fill_val_node);
+            if info.parameter.binding == 0 { return neverVal(), false, Error.none; }
+            var budget: i64 = 256;
+            if !bodyNoAlloc(g, f, m, info.body, budget) {
+                budget = 256;
+                if !directGeneratorBody(g, f, m, info.body, budget) { return neverVal(), false, Error.none; }
+                release_item = true;
             }
         }
-        if !got_count {
-            return neverVal(), false, Error.none;
-        }
-        fill_val_node = fv_id;
     }
     let arr_ty, ty_err = g.types.lower(m, core_ty, f.env);
     if ty_err != Error.none {
@@ -3885,20 +3923,13 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     if eerr != Error.none {
         return neverVal(), false, Error.none;
     }
-    let elem_is_sn, _, _, _, _, elem_sn_bytes, elem_sn_signed, elem_sn_err = g.types.scalarNiche(elem_ty);
-    let elem_is_dn, _, _, _, elem_dn_bytes, elem_dn_signed, elem_dn_err = g.types.disjointNiche(elem_ty);
-    let ok_elem = isScalarTag(tagOf(g, elem_ty)) || (elem_sn_err == Error.none && elem_is_sn) || (elem_dn_err == Error.none && elem_is_dn);
-    if !ok_elem {
-        reportAllocNote(g, f, binding, "runtime-heap", count_val, "non-scalar-element");
-        return neverVal(), false, Error.none;
-    }
+    let held, herr = g.contentsHoldMemory(elem_ty);
+    if herr != Error.none || held { return neverVal(), false, Error.none; }
     let step, serr = stride(g, f, elem_ty, id);
     if serr != Error.none { return neverVal(), false, serr; }
-    let total_bytes = count_val * step;
-    if total_bytes > 65536 {
-        reportAllocNote(g, f, binding, "runtime-heap", total_bytes, "size>64KiB");
-        return neverVal(), false, Error.none;
-    }
+    if step == 0 || step > 256 { return neverVal(), false, Error.none; }
+    let dynamic = count_val == dynamic_array_length;
+    let total_bytes = if dynamic { 0 } else { count_val * step };
     var needs_addr = skip_escape_check;
     if !skip_escape_check {
         let root = currentBodyRoot(g, f);
@@ -3908,16 +3939,42 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             return neverVal(), false, Error.none;
         }
     }
+    var pack_scalar = false;
+    if !dynamic && !generate && !needs_addr && step == 1 && count_val <= 16 {
+        let sn, _, _, _, _, sn_bytes, sn_signed, sn_err = g.types.scalarNiche(elem_ty);
+        let dn, _, _, _, dn_bytes, dn_signed, dn_err = g.types.disjointNiche(elem_ty);
+        let words, layout_err = g.types.layout(elem_ty);
+        pack_scalar = layout_err == Error.none && words.len == 1 && words[0] == VT_i32 &&
+            (tagOf(g, elem_ty) == wasmty::Tag.u8_ || tagOf(g, elem_ty) == wasmty::Tag.boolean ||
+             (g.types.isDomain(elem_ty) && g.types.domainMemBytes(elem_ty) == 1 && !g.types.domainMemSigned(elem_ty)) ||
+             (sn_err == Error.none && sn && sn_bytes == 1 && !sn_signed) ||
+             (dn_err == Error.none && dn && dn_bytes == 1 && !dn_signed));
+    }
+    // Inlining resets loop_depth. Neither an enclosing loop nor a tail
+    // backedge is guaranteed to rewind the scope on every iteration.
+    let repeated = f.loop_depth != 0 || f.enclosing_loop || f.self_tco_loop != 0xffffffff;
+    if repeated && !pack_scalar { return neverVal(), false, Error.none; }
     let rec_binding = if binding != 0 { binding } else { 0xffffffff };
     let slot_local = constLocal(g, f, 0);
-    let len_local = constLocal(g, f, count_val);
-    recordConstU32(f, len_local, count_val);
-    let unsigned_byte_dom = g.types.isDomain(elem_ty) && g.types.domainMemBytes(elem_ty) == 1 && !g.types.domainMemSigned(elem_ty);
-    let unsigned_byte_sn = elem_sn_err == Error.none && elem_is_sn && elem_sn_bytes == 1 && !elem_sn_signed;
-    let unsigned_byte_dn = elem_dn_err == Error.none && elem_is_dn && elem_dn_bytes == 1 && !elem_dn_signed;
-    let pack_scalar = !needs_addr && step == 1 && count_val <= 16 &&
-        (tagOf(g, elem_ty) == wasmty::Tag.u8_ || tagOf(g, elem_ty) == wasmty::Tag.boolean ||
-         unsigned_byte_dom || unsigned_byte_sn || unsigned_byte_dn);
+    var len_local: u32 = 0;
+    if init_n.tag == core::Tag.call {
+        let target = g.resolve(m, m.call(init_id).target);
+        g.recordInlined(target.unit, target.binding);
+    }
+    if dynamic || (count_node != 0 && m.node(count_node).tag != core::Tag.constant) {
+        // A sized result proves the value, but its count expression may trap.
+        let counted, cerr = expr(g, f, count_node);
+        if cerr != Error.none { return counted, false, cerr; }
+        let count, lerr = scalarLocal(g, f, counted, init_id);
+        if lerr != Error.none { return neverVal(), false, lerr; }
+        len_local = count;
+    } else if count_node != 0 {
+        reloc::unpatchableOperand(m.unit, count_node);
+    }
+    if !dynamic {
+        len_local = constLocal(g, f, count_val);
+        recordConstU32(f, len_local, count_val);
+    }
     if pack_scalar {
         let pack_lo = local(g, f, VT_i64);
         let pack_hi = if count_val > 8 { local(g, f, VT_i64) } else { 0xffffffff };
@@ -3943,12 +4000,15 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         } else {
             let val, verr = expr(g, f, fill_val_node);
             if verr != Error.none { return val, false, verr; }
-            if count_node != 0 { reloc::unpatchableOperand(m.unit, count_node); }
             let skip_fill = consumeDeadFill(g, f, init_id);
             let vf, vknown = constU32(f, w(g, val, 0));
             let is_zero_fill = vknown && (vf.value & 0xff) == 0;
             if is_zero_fill { useConstU32(vf); }
-            if !skip_fill && !is_zero_fill {
+            if !skip_fill && is_zero_fill && repeated {
+                i64Const(g, 0);
+                lset(g, pack_lo);
+                if pack_hi != 0xffffffff { i64Const(g, 0); lset(g, pack_hi); }
+            } else if !skip_fill && !is_zero_fill {
                 lget(g, w(g, val, 0));
                 i32Const(g, 0xff);
                 op(g, OP_i32_and);
@@ -3969,88 +4029,107 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         recordMutable(g, f, dummy);
         return dummy, true, Error.none;
     }
+    // Evaluate arguments before capacity checks. A closure literal only
+    // captures already-bound values. Its body runs after allocation.
+    var values = Vals {};
+    var val = neverVal();
     if is_lit {
         let ch = m.children(init_id);
-        let values = g.reserveVals(ch.len);
+        values = g.reserveVals(ch.len);
         for child, at in ch {
             let v, verr = expr(g, f, child);
             if verr != Error.none { return v, false, verr; }
             g.s.vals[values.start + at] = v;
         }
-        let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
-        let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
+    } else if !generate {
+        let v, verr = expr(g, f, fill_val_node);
+        if verr != Error.none { return v, false, verr; }
+        val = v;
+    }
+    var base: u32 = 0;
+    var static_addr: u32 = 0;
+    var bytes: u32 = 0;
+    if dynamic || total_bytes > 65536 {
+        guardAllocationCount(g, f, len_local, step);
+        bytes = emitScaledBytes(g, f, len_local, step);
+        // open_array uses the remaining stack budget before spilling to the
+        // heap. The scope keeps the slot for cleanup. Accesses only need base.
+        noteAllocation(f);
+        base = local32(g, f);
+        lget(g, bytes);
+        lget(g, len_local);
+        callf(g, g.runtime_().open_array);
+        lset(g, base);
+        op(g, OP_drop); // generation
+        op(g, OP_drop); // slot
+        reportAllocNote(g, f, binding, "direct", total_bytes, "runtime-size");
+    } else {
+        let static_base, addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        static_addr = addr;
+        base = if is_static { static_base } else { allocate(g, f, total_bytes) };
         reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
+    }
+    if is_lit {
         for i in 0..(count_val as i64) {
             let werr = writeElement(g, f, base, (i as u32) * step, g.s.vals[values.start + i], id);
             if werr != Error.none { return neverVal(), false, werr; }
         }
-        recordDirectArray(f, rec_binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
-    } else {
-        let val, verr = expr(g, f, fill_val_node);
-        if verr != Error.none { return val, false, verr; }
-        if count_node != 0 { reloc::unpatchableOperand(m.unit, count_node); }
-        let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
-        let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
-        reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
-        let skip_fill = consumeDeadFill(g, f, init_id);
-        if !skip_fill {
-            let fvn = m.node(fill_val_node);
-            var is_const_zero = fvn.tag == core::Tag.constant && fvn.a == 0 && fvn.b == 0;
-            var const_zero_from_node = is_const_zero;
-            if !is_const_zero && val.len == 1 && localType(g, f, w(g, val, 0)) == VT_i32 {
-                let cfv, kfv = constU32(f, w(g, val, 0));
-                if kfv && cfv.value == 0 {
-                    useConstU32(cfv);
-                    is_const_zero = true;
-                }
-            }
-            if is_static && is_const_zero {
-                // Single-shot static .bss runs at most once on freshly zeroed Wasm linear memory.
-                if const_zero_from_node {
-                    reloc::unpatchableOperand(m.unit, fill_val_node);
-                }
-            } else if step == 1 && val.len == 1 {
-                lget(g, base);
-                lget(g, w(g, val, 0));
-                i32Const(g, total_bytes);
-                memoryFillOp(g);
-            } else if is_const_zero {
-                lget(g, base);
-                i32Const(g, 0);
-                i32Const(g, total_bytes);
-                memoryFillOp(g);
-            } else if count_val <= 8 {
-                for i in 0..(count_val as i64) {
-                    let werr = writeElement(g, f, base, (i as u32) * step, val, id);
-                    if werr != Error.none { return neverVal(), false, werr; }
-                }
-            } else {
-                let ptr = local32(g, f);
-                let end_ptr = local32(g, f);
-                lget(g, base);
-                ltee(g, ptr);
-                i32Const(g, total_bytes);
-                op(g, OP_i32_add);
-                lset(g, end_ptr);
-                let exit = open(g, f, OP_block);
-                let top = open(g, f, OP_loop);
-                lget(g, ptr);
-                lget(g, end_ptr);
-                op(g, OP_i32_ge_u);
-                br(g, f, OP_br_if, exit);
-                let werr = writeElement(g, f, ptr, 0, val, id);
-                if werr != Error.none { return neverVal(), false, werr; }
-                lget(g, ptr);
-                i32Const(g, step);
-                op(g, OP_i32_add);
-                lset(g, ptr);
-                br(g, f, OP_br, top);
-                close(g, f);
-                close(g, f);
+    } else if generate {
+        let info = m.closure(fill_val_node);
+        refine(g, f, info.parameter.ty, wasmty::u32_);
+        let error = emitGenerateInto(g, f, base, len_local, fill_val_node, elem_ty, step, init_id, release_item);
+        if error != Error.none { return neverVal(), false, error; }
+    } else if !consumeDeadFill(g, f, init_id) {
+        let fvn = m.node(fill_val_node);
+        let scalar = isScalarTag(tagOf(g, elem_ty)) && val.len == 1;
+        let zero_literal = scalar && fvn.tag == core::Tag.constant && fvn.a == 0 && fvn.b == 0;
+        var zero = zero_literal;
+        if scalar && !zero && localType(g, f, w(g, val, 0)) == VT_i32 {
+            let cf, known = constU32(f, w(g, val, 0));
+            if known && cf.value == 0 {
+                useConstU32(cf);
+                zero = true;
             }
         }
-        recordDirectArray(f, rec_binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
+        if zero_literal { reloc::unpatchableOperand(m.unit, fill_val_node); }
+        if zero || (step == 1 && scalar && localType(g, f, w(g, val, 0)) == VT_i32) {
+            if !zero || static_addr == 0 {
+                lget(g, base);
+                if zero { i32Const(g, 0); } else { lget(g, w(g, val, 0)); }
+                if dynamic { lget(g, bytes); } else { i32Const(g, total_bytes); }
+                memoryFillOp(g);
+            }
+        } else if count_val <= 8 {
+            for i in 0..(count_val as i64) {
+                let werr = writeElement(g, f, base, (i as u32) * step, val, id);
+                if werr != Error.none { return neverVal(), false, werr; }
+            }
+        } else {
+            let ptr = local32(g, f);
+            let end_ptr = local32(g, f);
+            lget(g, base);
+            ltee(g, ptr);
+            if dynamic { lget(g, bytes); } else { i32Const(g, total_bytes); }
+            op(g, OP_i32_add);
+            lset(g, end_ptr);
+            let exit = open(g, f, OP_block);
+            let top = open(g, f, OP_loop);
+            lget(g, ptr);
+            lget(g, end_ptr);
+            op(g, OP_i32_eq);
+            br(g, f, OP_br_if, exit);
+            let werr = writeElement(g, f, ptr, 0, val, id);
+            if werr != Error.none { return neverVal(), false, werr; }
+            lget(g, ptr);
+            i32Const(g, step);
+            op(g, OP_i32_add);
+            lset(g, ptr);
+            br(g, f, OP_br, top);
+            close(g, f);
+            close(g, f);
+        }
     }
+    recordDirectArray(f, rec_binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
     let dummy = valOf2(g, arr_ty, slot_local, slot_local);
     recordMutable(g, f, dummy);
     return dummy, true, Error.none;
@@ -4099,26 +4178,13 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
     for child, ci in ch {
         if ci >= 16 { break; }
         let cn = m.node(child);
-        if cn.tag != core::Tag.array &&
-            !(cn.tag == core::Tag.array_op && m.arrayOperation(child) == collections::Op.fill) &&
-            cn.tag != core::Tag.call {
-            continue;
-        }
-        var ok_size = false;
         if cn.tag == core::Tag.array {
-            ok_size = m.children(child).len >= 1 && m.children(child).len <= 32;
+            let count = m.children(child).len;
+            if count < 1 || count > 32 { continue; }
         } else {
-            let cn_id, _, is_fill = matchArrayFillCall(g, m, child);
-            if is_fill {
-                let cnode = m.node(cn_id);
-                if cnode.tag == core::Tag.constant && cnode.a >= 1 && cnode.a <= 65536 { ok_size = true; }
-                else {
-                    let slen, hsl = coreSizedLengthConst(m, m.typeOf(child));
-                    if hsl && slen >= 1 && slen <= 65536 { ok_size = true; }
-                }
-            }
+            let count, _, _ = matchArrayInit(g, m, child);
+            if count == 0 { continue; }
         }
-        if !ok_size { continue; }
         let fsym = m.types.recordField(source, dests[ci]).name;
         var f_needs_addr = true;
         var f_b_count: i64 = 0;
@@ -4246,8 +4312,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));
             if da_idx >= 0 {
-                let klen = constLocal(g, f, f.direct_arrays[da_idx].length);
-                recordConstU32(f, klen, f.direct_arrays[da_idx].length);
+                let klen = directArrayLength(g, f, f.direct_arrays[da_idx]);
                 return valOf1(g, wasmty::u32_, klen), Error.none;
             }
             let slen, has_slen = coreSizedLengthConst(m, m.typeOf(children[0]));
@@ -4715,7 +4780,7 @@ fn emitSimdLoadOp(
                 var full = vlen == da.len_local;
                 if !full {
                     let cvl, kvl = constU32(f, vlen);
-                    if kvl && cvl.value == da.length {
+                    if da.length != dynamic_array_length && kvl && cvl.value == da.length {
                         useConstU32(cvl);
                         full = true;
                     }
@@ -5298,8 +5363,6 @@ fn generateMapper(g: Generator&, f: Fn&, m: const Module&, body: u32) -> bool {
 
 recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32, count: u32, closure_node: u32, out_ty: Ty, id: u32) -> Val, bool, Error {
     if tagOf(g, out_ty) != wasmty::Tag.array { return neverVal(), false, Error.none; }
-    var param_binding: u32 = 0;
-    var body_node: u32 = 0;
     {
         let m .= g.units[f.unit - 1];
         if m.node(closure_node).tag != core::Tag.closure { return neverVal(), false, Error.none; }
@@ -5321,8 +5384,6 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
         if !bodyNoAlloc(g, f, m, cinfo.body, no_alloc_budget) && !generateMapper(g, f, m, result) {
             return neverVal(), false, Error.none;
         }
-        param_binding = cinfo.parameter.binding;
-        body_node = cinfo.body;
     }
     let elem_ty, eerr = elementOf(g, f, out_ty, id);
     if eerr != Error.none || tagOf(g, elem_ty) == wasmty::Tag.never {
@@ -5333,6 +5394,14 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     let handle, base, herr = createUninit(g, f, out_ty, count, id);
     if herr != Error.none { return handle, false, herr; }
 
+    let error = emitGenerateInto(g, f, base, count, closure_node, elem_ty, step, id, false);
+    return handle, true, error;
+}
+
+recursive fn emitGenerateInto(g: Generator&, f: Fn&, base: u32, count: u32, closure_node: u32, elem_ty: Ty, step: u32, id: u32, release_item: bool) -> Error {
+    let info = g.units[f.unit - 1].closure(closure_node);
+    let param_binding = info.parameter.binding;
+    let body_node = info.body;
     let index = constLocal(g, f, 0);
     let ptr = local32(g, f);
     lget(g, base);
@@ -5340,7 +5409,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     let stage = StreamStage { unit: f.unit, param: param_binding, expr: body_node, env: f.env };
     let none = KnownClosure {};
     let vg_err = tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, elem_ty), step, index, ptr, none);
-    if vg_err != Error.none { return neverVal(), false, vg_err; }
+    if vg_err != Error.none { return vg_err; }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -5350,6 +5419,13 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     br(g, f, OP_br_if, exit);
     recordCheckedBound(f, index, count);
 
+    var owner_mark: u32 = 0;
+    var stack_mark: u32 = 0;
+    if release_item {
+        owner_mark = local32(g, f);
+        stack_mark = local32(g, f);
+        markInto(g, g.s.code, owner_mark, stack_mark);
+    }
     let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let saved_labels_base = f.labels_base;
     let s .= g.s;
@@ -5358,7 +5434,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     let made, merr = fresh(g, f, elem_ty, id);
     if merr != Error.none {
         f.bindings = saved_bindings;
-        return neverVal(), false, merr;
+        return merr;
     }
     s.slots[body_slot] = emit::Slot { true, made };
     let body_exit = open(g, f, OP_block);
@@ -5366,19 +5442,22 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     s.labels.push(emit::Label { target: closure_node, depth: body_exit, result: body_slot, kind: emit::LabelKind.function });
     bindPut(g, f, param_binding, valOf1(g, wasmty::u32_, index));
 
+    f.loop_depth += 1;
     let body_val, berr = stmt(g, f, body_node);
+    f.loop_depth -= 1;
     s.labels.resize(labels_mark);
     f.labels_base = saved_labels_base;
     f.bindings = saved_bindings;
-    if berr != Error.none { return neverVal(), false, berr; }
+    if berr != Error.none { return berr; }
     if body_val.ty != wasmty::never {
         let delivered = deliver(g, f, body_val, body_slot, id);
-        if delivered != Error.none { return neverVal(), false, delivered; }
+        if delivered != Error.none { return delivered; }
     }
     close(g, f);
 
     let written = writeElement(g, f, ptr, 0, g.s.slots[body_slot].value, id);
-    if written != Error.none { return neverVal(), false, written; }
+    if written != Error.none { return written; }
+    if release_item { releaseTo(g, owner_mark, stack_mark); }
     lget(g, ptr);
     i32Const(g, step);
     op(g, OP_i32_add);
@@ -5390,7 +5469,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     br(g, f, OP_br, top);
     close(g, f);
     close(g, f);
-    return handle, true, Error.none;
+    return Error.none;
 }
 // A variable-size memory.copy can cost more than the original loop on
 // small spans. Inline up to three elements when appending in a loop.
@@ -5476,7 +5555,10 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
                 if g.s.labels[i].kind == emit::LabelKind.loop_ { in_loop = true; break; }
             }
         }
-        let svm = viewMemKind(g, f, src);
+        // Direct views always refer to guest memory. baseOf resolves their
+        // backing pointer directly and lengthOf already supplied the slice length.
+        let source_da = findDirectArrayBySlot(f, w(g, src, 0));
+        let svm = if source_da >= 0 { 0 } else { viewMemKind(g, f, src) };
         if svm == 1 {
             let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
             emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
@@ -6184,8 +6266,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));
             if da_idx >= 0 {
-                let klen = constLocal(g, f, f.direct_arrays[da_idx].length);
-                recordConstU32(f, klen, f.direct_arrays[da_idx].length);
+                let klen = directArrayLength(g, f, f.direct_arrays[da_idx]);
                 return valOf1(g, wasmty::u32_, klen), Error.none;
             }
             let slen, has_slen = coreSizedLengthConst(m, m.typeOf(children[0]));

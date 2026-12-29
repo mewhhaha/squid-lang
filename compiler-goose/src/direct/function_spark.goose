@@ -7492,8 +7492,9 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         receiver = node;
         source = value;
     } else if localRef(m, item) != pat.a { return false, Error.none; }
-    if (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
-        findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
+    if tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array { return false, Error.none; }
+    let source_da = findDirectArrayBySlot(f, w(g, source, 0));
+    if source_da >= 0 && f.direct_arrays[source_da].scalar_packed { return false, Error.none; }
     let element = heldType(g, g.types.node(dst.ty).a);
     if !isScalarTag(tagOf(g, element)) || element != heldType(g, g.types.node(source.ty).a) ||
         findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }

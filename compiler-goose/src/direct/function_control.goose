@@ -1872,7 +1872,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             var propagated_da = false;
             if at < 64 {
                 if !then_diverges && else_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -2837,7 +2837,7 @@ recursive fn exprPreservesRecordField(
             let sfid, has_sf = updateFirstFieldId(g, m, id, step_count);
             if !has_sf { return false; }
             if sfid != field_id { return true; }
-            if sels.len == 2 && sels[1].kind == core::UpdateKind.index { return true; }
+            if sels.len >= 2 && sels[1].kind == core::UpdateKind.index { return true; }
             if step_count == 1 && info.self_binding != 0 {
                 var s_arr: u32[64] = [0; 64];
                 s_arr[0] = info.self_binding;
@@ -2948,7 +2948,7 @@ recursive fn collectDirectArrayAliases(
                 } else if rn.tag == core::Tag.update {
                     let uinfo = m.updateInfo(rhs_id);
                     let sels = m.updateSelectors(rhs_id);
-                    if sels.len == 1 && sels[0].kind == core::UpdateKind.index {
+                    if sels.len >= 1 && sels[0].kind == core::UpdateKind.index {
                         from_b = localRef(m, uinfo.root);
                     } else {
                         let ri = findDirectRec(rset, localRef(m, uinfo.root));
@@ -2959,7 +2959,7 @@ recursive fn collectDirectArrayAliases(
                                 let rfid = rset.items[ri].field_id;
                                 if sfid != rfid {
                                     addDirectRec(rset, n.a, rfid, changed, ok);
-                                } else if sels.len == 2 && sels[1].kind == core::UpdateKind.index {
+                                } else if sels.len >= 2 && sels[1].kind == core::UpdateKind.index {
                                     addDirectRec(rset, n.a, rfid, changed, ok);
                                 } else if step_count == 1 && uinfo.self_binding != 0 {
                                     addDirectBind(b_set, b_len, uinfo.self_binding, changed, ok);
@@ -2977,7 +2977,7 @@ recursive fn collectDirectArrayAliases(
                     if ch.len >= 3 { from_b = localRef(m, ch[0]); }
                 } else if rn.tag == core::Tag.storage {
                     let sop, sok = ops::opFromCode(rn.c);
-                    if sok == err::Error.none && ops::formsView(sop) {
+                    if sok == err::Error.none && (ops::formsView(sop) || sop == ops::Op.swap) {
                         let ch = m.children(rhs_id);
                         if ch.len >= 1 { from_b = localRef(m, ch[0]); }
                     }
@@ -3353,7 +3353,7 @@ recursive fn checkDirectArrayHelperCall(
         collectDirectArrayAliases(g, f, tm, tbody.root, inner_b, inner_len, inner_rset, changed, ok, abud, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     seen_targets[seen_len] = target;
     var inner_decl = false;
     var inner_needs_addr = true;
@@ -3479,10 +3479,14 @@ recursive fn checkDirectArrayUses(
                     if rn.tag == core::Tag.update {
                         let uinfo = m.updateInfo(rhs_id);
                         let sels = m.updateSelectors(rhs_id);
-                        if sels.len == 1 && sels[0].kind == core::UpdateKind.index &&
+                        if sels.len >= 1 && sels[0].kind == core::UpdateKind.index &&
                             inDirectSet(b_set, b_len, localRef(m, uinfo.root)) {
-                            return checkDirectArrayUses(g, f, m, sels[0].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
-                                checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                            if sels.len > 1 { needs_addr = true; }
+                            for sel in sels {
+                                if sel.kind == core::UpdateKind.index &&
+                                    !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                            }
+                            return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
                         }
                     }
                     if rn.tag == core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(rhs_id)) {
@@ -3497,7 +3501,7 @@ recursive fn checkDirectArrayUses(
                     }
                     if rn.tag == core::Tag.storage {
                         let sop, sok = ops::opFromCode(rn.c);
-                        if sok == err::Error.none && ops::formsView(sop) {
+                        if sok == err::Error.none && (ops::formsView(sop) || sop == ops::Op.swap) {
                             let ch = m.children(rhs_id);
                             if ch.len >= 1 && extractDirectRefOrProj(g, m, ch[0], b_set, b_len, rset) {
                                 needs_addr = true;
@@ -3564,9 +3568,12 @@ recursive fn checkDirectArrayUses(
                             }
                             if hsf && sfid == rfid {
                                 needs_addr = true;
-                                if sels.len == 2 && sels[1].kind == core::UpdateKind.index {
-                                    return checkDirectArrayUses(g, f, m, sels[1].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
-                                        checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                                if sels.len >= 2 && sels[1].kind == core::UpdateKind.index {
+                                    for sel in sels {
+                                        if sel.kind == core::UpdateKind.index &&
+                                            !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                                    }
+                                    return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
                                 }
                                 if step_count == 1 && uinfo.self_binding != 0 && inDirectSet(b_set, b_len, uinfo.self_binding) {
                                     let uv = unwrapDirectBindRhs(m, uinfo.value);
@@ -3694,8 +3701,20 @@ recursive fn checkDirectArrayUses(
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            if !checkDirectArrayUses(g, f, m, linfo.first, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) ||
-                !checkDirectArrayUses(g, f, m, linfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            var is_view = false;
+            let source = unwrapDirectViewArg(m, linfo.first, is_view);
+            if linfo.kind == core::LoopKind.array && extractDirectRefOrProj(g, m, source, b_set, b_len, rset) {
+                // Keep local traversals direct without forcing loop workers inline.
+                if inline_depth != 0 { return false; }
+                needs_addr = true;
+                if is_view {
+                    let args = m.children(linfo.first);
+                    for i in 1..args.len {
+                        if !checkDirectArrayUses(g, f, m, args[i], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                    }
+                }
+            } else if !checkDirectArrayUses(g, f, m, linfo.first, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            if !checkDirectArrayUses(g, f, m, linfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             for carry in m.loopCarries(id) {
                 let inc_in = inDirectSet(b_set, b_len, carry.incoming);
                 let back_in = inDirectSet(b_set, b_len, carry.backedge);
@@ -3921,7 +3940,7 @@ fn isDirectLocalArrayBinding(g: Generator&, f: const Fn&, m: const Module&, body
         collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     for i in 0..b_len {
         if bindingCaptured(g, f, b_set[i]) { return false; }
     }
@@ -3960,7 +3979,7 @@ fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&
         collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     for i in 0..b_len {
         if bindingCaptured(g, f, b_set[i]) { return false; }
     }
@@ -4019,8 +4038,8 @@ fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]
         if f.skip_fill_len >= 8 { return; }
         let bind = m.node(children[k]);
         if bind.tag != core::Tag.bind || bind.c >= 2 { continue; }
-        let count, seed, fill = matchArrayFillCall(g, m, bind.b);
-        if !fill || bindingCaptured(g, f, bind.a) { continue; }
+        let count, seed, generate = matchArrayInit(g, m, bind.b);
+        if count == 0 || generate || bindingCaptured(g, f, bind.a) { continue; }
         let ty, ok = lowerInEnv(g, m, m.binding(bind.a).ty, f.env);
         if !ok || tagOf(g, ty) != wasmty::Tag.array || !plainRowElement(g, g.types.node(ty).a) { continue; }
         var left: i64 = 128;
@@ -7641,7 +7660,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                                     let nb = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
                                     let nda = heldDirectArray(g, f, nb);
                                     if nda >= 0 && !f.direct_arrays[nda].scalar_packed &&
-                                        f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].length == da.length {
+                                        f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].len_local == da.len_local {
                                         skip_this = true;
                                         skip_da_deliver[at] = true;
                                         skip_da_ty[at] = value.ty;
@@ -7752,7 +7771,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
             var bound_val = if is_skipped_da { Val {} } else { slot.value };
             if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -8325,7 +8344,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 var bound_val = slot.value;
                 if at < 64 {
                     if lm_arm0_falls && lm_arm1_falls && lm_t_da_ok[at] && lm_e_da_ok[at] &&
-                        lm_t_da[at].base == lm_e_da[at].base && lm_t_da[at].length == lm_e_da[at].length {
+                        lm_t_da[at].base == lm_e_da[at].base && lm_t_da[at].len_local == lm_e_da[at].len_local {
                         let da = lm_t_da[at];
                         bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                         recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -9611,7 +9630,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var bound_val = slot.value;
             if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -10462,7 +10481,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
             lget(g, vstart);
             op(g, OP_i32_ge_u);
             lget(g, end_pos);
-            i32Const(g, da.length);
+            lget(g, da.len_local);
             op(g, OP_i32_le_u);
             op(g, OP_i32_and);
             let ext_ok = open(g, f, OP_if_);
@@ -12211,7 +12230,7 @@ recursive fn exprPreservesHandle(
         },
         storage => {
             let op_kind, ok = ops::opFromCode(n.c);
-            if ok != err::Error.none || (op_kind != ops::Op.push && op_kind != ops::Op.reserve && op_kind != ops::Op.extend && op_kind != ops::Op.push_front && op_kind != ops::Op.insert) { return false; }
+            if ok != err::Error.none || (op_kind != ops::Op.push && op_kind != ops::Op.reserve && op_kind != ops::Op.extend && op_kind != ops::Op.push_front && op_kind != ops::Op.insert && op_kind != ops::Op.swap) { return false; }
             let ch = m.children(id);
             return ch.len > 0 && exprPreservesHandle(g, m, ch[0], same, same_len, depth + 1, allow_calls, call_depth);
         },
@@ -27808,7 +27827,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             var full_v = ks_v && cs_v.value == 0 && (vlen == da.len_local || findCheckedLe(f, vlen, da.len_local) >= 0);
                             if !full_v && ks_v && cs_v.value == 0 {
                                 let cvl_v, kvl_v = constU32(f, vlen);
-                                if kvl_v && cvl_v.value <= da.length {
+                                if da.length != dynamic_array_length && kvl_v && cvl_v.value <= da.length {
                                     useConstU32(cvl_v);
                                     full_v = true;
                                 }
