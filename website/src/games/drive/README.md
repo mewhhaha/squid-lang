@@ -1145,6 +1145,15 @@ driving lamps from the cover. The rear glass ends above a ribbed insert
 and wraparound amber lights. Brochure scan 8 shows the twelve circular
 openings, four bolt recesses and flush centre on the 14-inch alloy.
 
+Compare the door mirror in [the 1985 photograph](https://commons.wikimedia.org/wiki/File:1985_Peugeot_205_GTi.jpg)
+with [the Lane Motor Museum car](https://commons.wikimedia.org/wiki/File:1986_Peugeot_205_GTI_1.6_Lane_Motor_Museum.jpg)
+and [the 1986 GTI displayed in Paris](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_-_1986_-_Mondial_de_l%27Automobile_de_Paris_2018_-_001.jpg).
+The early housing curves into a narrow rubber joint with five folds.
+The side profile on the first spread of the brochure and [this rear view](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_1.6%2C_white.jpg)
+help locate the lip. The exposed glass measures about 117 × 82 mm
+in the model, estimated from these images. [mirrors.sq](mirrors.sq)
+uses the same mounting point and glass angle inside and outside.
+
 Start at the rear view on [brochure page 5](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=5).
 The lower window corners turn up over the rounded shoulders. The rubber
 lip at the top follows the roof. Compare the washer jet and the bent

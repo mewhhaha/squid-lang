@@ -310,7 +310,6 @@ func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32) -> (offs
   return out
 func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let p = profile car.id
-  let w = car.width * 0.5
   let (low, high) = front_glass car
   let corner = waist car
   let roof = high.y
@@ -381,7 +380,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       let foot = base + x*0.012 - z*0.045
       let upright = sill_end + x*0.017 + z*0.432
       out := beading self foot upright 0.008 0.007 10 seal
-    out := mirrors.outside self car.id base way w false
+    out := mirrors.outside self car.id way false
   if car.id == fleet.peugeot:
     out := peugeot.spoiler self lintel false
   if car.id == fleet.golf:
@@ -828,7 +827,6 @@ pub func silhouette (car: Chassis): Shape =>
 func outer_shell (car: Chassis): Shape =>
   let p = profile car.id
   let trabi = car.id == fleet.trabant
-  let w = car.width * 0.5
   let end = car.length * 0.5
   let out = coach.outline car p
   out := floor_pan self car true
@@ -847,7 +845,7 @@ func outer_shell (car: Chassis): Shape =>
     out := pillar self d c way (-1.0) car.id true
     out := sideglass.side self car.id way a b c d false true
     out := sideglass.side self car.id way a b c d true true
-    out := mirrors.outside self car.id a way w true
+    out := mirrors.outside self car.id way true
     out := fittings self car p way true
   let coupe = car.id == fleet.trueno
   let hatch = car.id == fleet.peugeot

@@ -1333,11 +1333,12 @@ const wingCentres = new Map([
   [1, [818, 981, 565]],
   [2, [828, 988, 223]],
   [3, [801, 971, 618]],
+  [4, [863, 919, 388]],
   [5, [734, 1032, 603]],
 ]);
 function checkWings(points, indices, car) {
   const centre = wingCentres.get(car);
-  if (!centre) return;
+  assert(centre);
   const eye = car === 0 ? -0.317 : 0.317;
   const raw = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const channel = (j) => (raw[j + 7] >>> 16) & 255;
@@ -2678,7 +2679,7 @@ for (let batch = 0; batch < 64; batch++) {
             if (points[j + 4] !== 0.5 || points[j + 5] !== 0.5) continue;
             assert(Math.abs(x / -z - (surface === 14 ? 0.47 : 0)) < 0.004);
             assert(Math.abs(y / z - 0.044) < 0.004);
-            if (surface === 14 && wingCentres.has(name - 571)) {
+            if (surface === 14) {
               // Restore the offset from the panel in millimetres.
               const pivot = [points[j] + 249, points[j + 1] + 1107, points[j + 2] - 182];
               assert.deepEqual(pivot.map(Math.round), wingCentres.get(name - 571));
