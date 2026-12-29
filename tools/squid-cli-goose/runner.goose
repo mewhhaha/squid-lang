@@ -283,6 +283,27 @@ fn check_build(suite: Suite, build: Build, status: i64, report: Text) {
     else if suite.counts.passed > passed { suite.counts.modules++; }
 }
 
+// The source check is only a prefilter. Keep the common spellings cheap,
+// but let the compiler lexer recognize other spacing and io let bindings.
+// The compiled test metadata and ABI decide which cases actually run.
+fn may_have_tests(s: Text) -> bool {
+    if find(s,"test \"") >= 0 || find(s,"test expect_trap ") >= 0 || find(s,"io test_") >= 0 || find(s,"io trap_") >= 0 { return true; }
+    if find(s,"test") < 0 && find(s,"trap_") < 0 { return false; }
+    var words: Word[>..] = [];
+    var layout: u32[>..] = [];
+    if !scan(s,words,layout) { return true; }
+    for word,i in words {
+        if word.text == "test" {
+            let label = if at(words,i+1) == "expect_trap" { i+2 } else { i+1 };
+            if starts_with(at(words,label),"\"") { return true; }
+        } else if word.text == "io" {
+            let name = if at(words,i+1) == "let" { at(words,i+2) } else { at(words,i+1) };
+            if starts_with(name,"test_") || starts_with(name,"trap_") { return true; }
+        }
+    }
+    return false;
+}
+
 fn test_command(argv: u8[:][:]) -> i32 {
     let started = clock();
     var engine = Engine {..};
@@ -372,7 +393,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
         var flags: u8[>..] = [];
         if !directives(s,flags,codes,messages) { failed(suite,str("Invalid directives in ",path)); break; }
         let rejected = codes.len+messages.len > 0 || find(path,"/rejected/") >= 0;
-        if !rejected && find(s,"test \"") < 0 && find(s,"test expect_trap ") < 0 && find(s,"io test_") < 0 && find(s,"io trap_") < 0 { continue; }
+        if !rejected && !may_have_tests(s) { continue; }
         if filter.len > 0 && find(path,filter) < 0 && (rejected || find(s,filter) < 0) { continue; }
         let mark = data.len;
         data.append(temporary_path());
