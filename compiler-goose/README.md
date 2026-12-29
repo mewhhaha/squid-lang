@@ -192,6 +192,12 @@ describes invalidation and the first edit after a hit.
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
   tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites.
+- The full gate retries up to eight recently failing guest files before the
+  CLI tests, including compilation failures and unmet rejection expectations.
+  Use `python3 scripts/test_compiler.py --preflight tests/std/array.sq` to
+  include a specific file. Repeat the option for more files. A successful
+  preflight continues through every normal check, including the full suites.
+  The retry list lives in `recent-failures.json` under the timings directory.
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the specified `.sq` files, defaulting to `tests/std`. Use
   `squid test tests/std` and `squid test tests/lang` to run the native suites

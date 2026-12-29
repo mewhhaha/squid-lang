@@ -46,6 +46,9 @@ def failed_guest_files(report, root):
         if not isinstance(failure, str):
             continue
         match = re.match(r"FAIL (.+?\.sq)(?=:| :: | \()", failure)
+        # check_build reports module failures without case_result's FAIL prefix.
+        if not match:
+            match = re.match(r"(.+?\.sq): (?:compile failed|expected rejection) ", failure)
         if match and (path := repo_test_path(root, match[1])):
             files.add(path)
     return sorted(files)
