@@ -1026,6 +1026,14 @@ both discs on each side while the outer lamps set the aim of the dipped
 beam. For a second check of the spacing, compare the [1986 automatic](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_Automatic_2.5_Front.jpg)
 and [another 1986 front view](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_1.jpg).
 
+The [door mirror](mirrors.sq) sits on a triangular rubber base just
+above the chrome. Compare the front crease with the two 1986 cars,
+then look back at the rim in the [rear view of the same automatic](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_Automatic_2.5_Rear.jpg).
+Both cases taper into the hinge. Each has a separate convex glass
+aimed from the driving position. The exposed 130 × 86 mm area and
+the centre 818 mm off the car's centre line are estimates from the
+photographs. The cockpit and exterior use the same fitting.
+
 The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
 show the two-door Mk I from three angles. The 2400 mm wheelbase sets
 the scale. The centre pillar starts about 230 mm behind the body

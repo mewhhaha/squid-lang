@@ -1330,6 +1330,7 @@ function checkSaloonWings(points, indices) {
 // rubber boot and the window frame leave the glass clear.
 const wingCentres = new Map([
   [0, [830, 912, 521]],
+  [1, [818, 981, 565]],
   [2, [828, 988, 223]],
   [3, [801, 971, 618]],
   [5, [734, 1032, 603]],
