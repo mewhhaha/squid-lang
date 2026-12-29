@@ -2785,6 +2785,16 @@ function checkApertures(car, points, indices, raw) {
     const n = cross3(delta(b), delta(c));
     const area = Math.hypot(...n) * 0.5;
     const k = Math.abs(n[0]) > 1.4 * area ? (points[a * 8] < 0 ? 2 : 3) : n[2] > 0 ? 0 : 1;
+    // The outside camera draws exit panes first, with front faces
+    // culled. A reversed triangle would float above a seat or leave
+    // a hole. All the glazing faces away from the cabin centre.
+    const fromCabin = [points[8 * a], points[8 * a + 1] - 1.04, points[8 * a + 2] + 0.3];
+    assert(dot3(fromCabin, n) > 0, "glass faces into cabin " + car);
+    for (const index of [a, b, c]) {
+      const packed = raw[8 * index + 3];
+      const normal = [0, 10, 20].map((shift) => ((packed << (22 - shift)) >> 22) / 511);
+      assert(dot3(normal, n) > 0.98 * 2 * area, "inconsistent pane normal " + car);
+    }
     assert.equal(i >= sideFirst, k >= 2);
     if (k === 3) {
       // The signed edge integrals need one outward-facing surface.

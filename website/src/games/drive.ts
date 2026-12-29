@@ -582,6 +582,7 @@ class Painter {
   #air: Target | undefined;
   #pasts: Target[] = [];
   #sharp: Target | undefined;
+  #exits: Array<ReturnType<typeof paneArea>> = [];
   #meters: [Target, Target];
   #autofocus: Target;
   #displays: Target;
@@ -1755,11 +1756,13 @@ class Painter {
     const gl = this.#gl;
     let hasMirrorGlass = false;
     const pane = bit === GLAZING || bit === DOORS;
+    const exitPane = pass === "EXIT";
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
     for (const draw of this.#draws) {
       if (!(draw.passes & bit)) continue;
+      if (exitPane && !this.#exits[draw.model / FRAMES_PER_CAR]) continue;
       if (insideGlass) gl.cullFace(draw.model === 0 ? gl.FRONT : gl.BACK);
       if (lamp >= 0) {
         if (draw.model === lamp * FRAMES_PER_CAR) continue;
@@ -1847,6 +1850,7 @@ class Painter {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
         if (bit === MIRRORED && moving) gl.uniform3f(program.at("eye_offset"), 0, 0, 0);
+        if (pane && !door) gl.uniform1i(program.at("exit_pane"), Number(exitPane));
         if (door) gl.uniform1f(program.at("pupil"), pass === "LIVE" ? 0.00165 : 0);
         if (bit === SEEN && kind === 0)
           gl.uniform2f(program.at("wake_cells"), this.#waterX, this.#waterZ);
@@ -2904,39 +2908,56 @@ class Painter {
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
     this.#cover();
 
-    // Reuse the motion blur target until the glass pass is complete.
-    // Copy before drawing any of the panes so distant cars, door
-    // frames and the driver can all appear inside a refracted drop.
+    // The first copy backs the beads on the exit pane. Keep the
+    // rectangles for the second copy. Interior cameras see only one
+    // sheet of their own car, including the dedicated driving view.
+    const insideGlass = head[28] === -1;
+    const exits = this.#exits;
+    exits.length = 0;
     if (!this.#weak) {
       this.#bind("sharp", first(sharp));
       for (const draw of this.#draws) {
         if (!(draw.passes & GLAZING)) continue;
         const mesh = this.#meshes.get(draw.mesh);
         if (!mesh) continue;
+        const slot = draw.model / FRAMES_PER_CAR;
         const area = paneArea(
           (mesh.cabin ? this.#meshes.get(draw.mesh - 6)?.bounds : undefined) ?? mesh.bounds,
           this.#blockData,
           this.#models,
-          draw.model / FRAMES_PER_CAR,
+          slot,
           eye,
           this.#width,
           this.#height,
         );
-        if (area) {
-          const [x, y, w, h] = area;
-          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, w, h);
-        }
+        if (!area) continue;
+        const [x, y, w, h] = area;
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, w, h);
+        if (!mesh.cabin && !(insideGlass && slot === 0)) exits[slot] = area;
       }
     }
 
     // With the road reflections resolved, this sampler is available
     // until the motion pass. Windows still read the sharp scene.
     if (this.#wetRear && this.#backlight) this.#bind("fresh", first(this.#backlight));
-    // Smoke and spray hang in front of what is lit.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.CULL_FACE);
-    this.#drawAll(GLAZING, "", undefined, eye, -1, head[28] === -1);
+    if (exits.length) {
+      // Draw the far side first. Its colour, heater wires and rain
+      // now sit behind the nearer drops. Opaque depth still masks
+      // the back window where a seat or a pillar blocks the view.
+      gl.cullFace(gl.FRONT);
+      this.#drawAll(GLAZING, "EXIT", undefined, eye);
+      gl.cullFace(gl.BACK);
+      this.#bind("sharp", first(sharp));
+      for (const area of exits) {
+        if (!area) continue;
+        const [x, y, w, h] = area;
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, w, h);
+      }
+    }
+    this.#drawAll(GLAZING, "", undefined, eye, -1, insideGlass);
     gl.cullFace(gl.BACK);
     gl.disable(gl.CULL_FACE);
     this.#drawLoose(

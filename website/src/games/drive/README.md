@@ -2607,6 +2607,21 @@ the regions behind the nearby panes. Refraction reaches up to 3% of the
 image height and a depth test keeps the rays from picking up foreground
 objects.
 
+The [window shader](shaders/window.frag) draws the far panes of a
+nearby car first and updates the same rectangles. A drop on the near
+window can then bend the image of the far window, its heater wires
+and the forest beyond. Opaque depth keeps the driver and the pillars
+in front of the far glass. The second layer fades out between 2 and
+10 m. The car containing the camera and the smaller graphics preset
+skip this extra draw.
+
+For a dry pane the shader uses a refractive index of 1.52. It sums
+internal reflections separately for both polarisations, with absorption
+along the actual path through the glass. Looking straight through, the
+green channel transmits about 80% through the windscreen, 77% through
+a side window and 71% through the rear. These are colour choices shared
+by all six cars. The game has no period tint measurements for them.
+
 The [driver's view](shaders/side.frag) draws the same door glass after
 the scenery has taken on its motion blur. Drops refract the sharp image
 already saved for rain. The front and rear quads stay out of this pass

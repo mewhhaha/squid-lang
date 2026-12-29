@@ -12,6 +12,7 @@ uniform sampler2D clouds;
 uniform vec4 badge;
 uniform vec4 sweep;
 uniform vec4 windscreen;
+uniform bool exit_pane;
 uniform bool wet_front;
 uniform bool wet_rear;
 uniform sampler2D backlight;
@@ -70,9 +71,27 @@ float rear_clear(vec2 pane, inout float rim) {
 #ifndef LOW_COST
 uniform highp sampler2D sharp;
 
+// A non-polarised ray through two faces of soda-lime glass. Snell's law
+// sets the path length through the absorbing layer. Sum the internal
+// returns separately for s and p polarisation before averaging them.
+void plate_light(float cosine, float thickness, out vec3 trans, out vec3 gloss, out vec3 dye) {
+  const float eta = 1.52;
+  float t = sqrt(1.0-(1.0-cosine*cosine)/(eta*eta));
+  vec2 a = vec2(cosine,eta*cosine);
+  vec2 b = vec2(eta*t,t);
+  vec2 r = (a-b)/(a+b);
+  r *= r;
+  dye = exp((-thickness/t)*vec3(1.32,0.96,0.87));
+  vec2 air = (1.0-r)*(1.0-r);
+  vec3 one = dye*air.x/(1.0-r.x*r.x*dye*dye);
+  vec3 two = dye*air.y/(1.0-r.y*r.y*dye*dye);
+  trans = 0.5*(one+two);
+  gloss = 0.5*(r.x*(1.0+dye*one)+r.y*(1.0+dye*two));
+}
+
 // Trace between the curved water surface and the parallel faces of
 // the pane. Viewed from inside, the flat interface comes first.
-vec3 through_pane(vec3 d, vec3 plate, vec3 cap, bool inward, float depth, vec3 reflected) {
+vec3 through_pane(vec3 d, vec3 plate, vec3 cap, bool inward, float depth, vec3 reflected, vec3 wet_light) {
   vec3 entry = inward ? -plate : cap;
   vec3 exit_face = inward ? -cap : plate;
   vec3 wet = refract(d,entry,1.0/1.333);
@@ -93,7 +112,7 @@ vec3 through_pane(vec3 d, vec3 plate, vec3 cap, bool inward, float depth, vec3 r
   vec3 scene = textureLod(sharp,sample_uv,0.0).rgb;
   float incidence = clamp(-dot(d,entry),0.0,1.0);
   float fresnel = 0.035 + 0.965*pow(1.0-incidence,5.0);
-  return mix(scene*(inward?0.94:0.66),reflected,fresnel);
+  return mix(scene*wet_light,reflected,fresnel);
 }
 #endif
 
@@ -106,7 +125,7 @@ void main() {
   vec3 vertical = normalize(cross(facing,horizontal));
   bool side = abs(face_local.x) > 0.7;
   bool inward = !gl_FrontFacing;
-  bool traced = inward && !side && face_local.z > 0.0;
+  bool traced = inward && !exit_pane && !side && face_local.z > 0.0;
   // Pitch and roll must not make water swim over the windows.
   vec3 plane = normalize(face_local);
   vec3 across = normalize(cross(up,plane));
@@ -129,7 +148,7 @@ void main() {
     float x = badge.w==86.0 ? -local.x : local.x;
     vec2 st = vec2(x,dot(local.yz-windscreen.xy,windscreen.zw));
     clear = max(wiped(st,0.0),wiped(st,1.0));
-    if (wet_front && !inward) {
+    if (wet_front && (!inward || exit_pane)) {
       // The grid is in millimetres. Positive u runs towards the
       // driver. Recover the slope in the rotating chassis frame.
       vec2 uv = st*1000.0/vec2(textureSize(droplets,0)) + vec2(0.5,0);
@@ -240,17 +259,35 @@ void main() {
     heater *= 1.0 - smoothstep(4.0,9.0,far);
   }
   float tint = rear ? 0.404 : 0.29;
-  float alpha = mix(clamp(tint + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
+  float alpha = clamp(tint + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94);
   if (inward) {
-    // Interior reflections are limited by the dark cabin. The front
-    // screen uses the actual wiped rain film in the final lens pass.
+    // Reflections of the dark cabin. A camera inside the car already
+    // has a dedicated windscreen exposure over the moving picture.
     reflection *= traced ? 0.025 : 0.086;
-    alpha = mix(clamp(0.055+0.38*fresnel+bead*0.49+drops*0.037,0.0,0.77),1.0,seal);
+    alpha = clamp(0.055+0.38*fresnel+bead*0.49+drops*0.037,0.0,0.77);
   }
-  vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
+  vec3 energy = reflection*fresnel;
+  #ifndef LOW_COST
+  vec3 wet_light = vec3(inward ? 0.94 : 0.66);
+  if (near > 0.0 && (!inward || exit_pane)) {
+    vec3 trans, gloss, dye;
+    plate_light(nv,rear ? 0.27 : side ? 0.184 : 0.146,trans,gloss,dye);
+    // Keep broadband transmission in the blend factor. Use the scene
+    // copy for the difference between the channels. No second colour
+    // target or extra sampler is needed for either pass.
+    vec3 scene = texelFetch(sharp,ivec2(gl_FragCoord.xy),0).rgb;
+    float fog = clamp(drops*0.11+bead*0.42,0.0,1.0);
+    trans *= 1.0-fog;
+    energy = mix(energy,gloss*reflection+scene*(trans-trans.r),near);
+    alpha = mix(alpha,1.0-trans.r,near);
+    wet_light = mix(wet_light,dye*0.956,near);
+  }
+  #endif
+  alpha = mix(alpha,1.0,seal);
+  vec3 c = energy/alpha + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
   #ifndef LOW_COST
   if (bead > 0.01) {
-    vec3 refracted = through_pane(d,plate,cap,inward,depth,reflection);
+    vec3 refracted = through_pane(d,plate,cap,inward,depth,reflection,wet_light);
     float cover = mix(alpha,1.0,bead);
     c = mix(c*alpha,refracted,bead)/cover;
     alpha = cover;
@@ -276,5 +313,5 @@ void main() {
     }
     c = mix(c,vec3(0.041,0.026,0.014),silt*0.68);
   }
-  light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
+  light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far) * (exit_pane ? near : 1.0));
 }
