@@ -163,6 +163,16 @@ pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) ->
     let n = radial * span + axis * (thick - thin)
     shape := corner self (from + radial * thick) n 0.0 0.0 made
     shape := corner self (to + radial * thin) n 1.0 0.0 made
+  // A point at one end collapses each quad to a single triangle.
+  // Keep the per-sector normal at the tip, but skip the zero area face.
+  if thin == 0.0 or thick == 0.0:
+    for side in 0..sides:
+      let a = first + side*2
+      if thin == 0.0:
+        shape := triangle self a (a+2) (a+1)
+      else:
+        shape := triangle self (a+1) (a+2) (a+3)
+    return shape
   return weave shape first (sides + 1) 2 true
 
 // Soft caps at both ends of a rubber seal. Adjacent runs can

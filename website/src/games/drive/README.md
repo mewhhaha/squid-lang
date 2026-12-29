@@ -839,6 +839,14 @@ lower curve at the scuttle. The host checks both directions of every
 boundary edge. The basic parabola gives 31.7 mm of wrap at
 600 mm from the centre.
 
+The folded edge of each window meets a post under the gutter. On the
+liftbacks the return extends halfway down each rear pillar. The two
+curves have different spacing near the roof, so each strip uses the
+existing points on both parts. The distant side windows keep the points
+where the Escort vent, Golf quarter light and BMW and Toyota rear
+windows join the posts. The tests check that the metal and the seal
+share each edge, including the versions used for reflections.
+
 The front screen of the 601 turns more sharply into the A pillars.
 The side view shows a narrow strip of glass ahead of the post, widening
 towards the bonnet. To match it and the two front views, the centre

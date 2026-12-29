@@ -48,11 +48,24 @@ pub func station (id: U32) -> (front: Bool) -> (i: U32): F32 =>
     return if i < 4 then k else 1.0-k
   return if id == fleet.escort and front and i == 7 then 0.818 else division i
 
-func rail (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3): #[Vec3] =>
+// Even on the straight part of a distant post, both faces must
+// have identical edges. Keep the extra knots at the Escort vent,
+// the clipped quarter windows and both corners of the 601.
+pub func keep (id: U32) -> (front: Bool) -> (i: U32): Bool =>
+  if i%2 == 0: return true
+  if id == fleet.trabant: return i == 1 or i == 7
+  if front: return id == fleet.escort and i == 7
+  return (id == fleet.trueno or id == fleet.bmw) and i == 1
+
+func joint (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3) -> (i: U32): Vec3 =>
+  let k = station id front i
+  return foot * (1.0-k) + head * k
+
+func rail (id: U32) -> (front: Bool) -> (foot: Vec3) -> (head: Vec3) -> (simple: Bool): #[Vec3] =>
   let path: #[Vec3] = #[]
   for i in 0u32..9u32:
-    let k = station id front i
-    path := self.push (foot * (1.0-k) + head * k)
+    if simple and not (keep id front i): continue
+    path := self.push (joint id front foot head i)
   return path
 
 func knot (path: #[Vec3]) -> (p: Vec3): U32 =>
@@ -207,9 +220,8 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let head = hi + x * 0.018
   let (a,b) = jamb base front c way true
   let (d,e) = jamb back end c way false
-  let lead = rail id true a b
-  let trail = rail id false d e
-  if lead.length < 9 or trail.length < 9: return out
+  let lead = rail id true a b simple
+  let trail = rail id false d e simple
   let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else if id == fleet.trabant then 0.058 else 0.031) / (hi.y - lo.y)
   let top = 1.0 - (if id == fleet.trabant then 0.043 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
   let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.062 else 0.055
@@ -225,7 +237,7 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let bar_z = 0.310
     let pin = between a foot ((a.z-bar_z)/(a.z-foot.z))
     let w = between q fore ((q.z-bar_z)/(q.z-fore.z))
-    let peak = lead[7]
+    let peak = joint id true a b 7
     let tip = between q r 0.759
     let nose = tip + z*(bar_z+0.016-tip.z)
     let upper_edge = between high r ((bar_z-0.022-high.z)/(r.z-high.z))
@@ -240,7 +252,7 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   else if id == fleet.golf:
     // The front quarter light terminates against the sloping A post.
     let pin = between a foot 0.338
-    let peak = lead[6]
+    let peak = joint id true a b 6
     let w = between q fore 0.30
     let tip = between q r 0.69
     let t = tip + (q - r).normalized * 0.064
@@ -268,11 +280,11 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     // the sill. Give the return its own vertex on the pressed edge.
     let heel = last + z * 0.118
     let tip = between last high_back 0.119 - z * 0.031
-    out := light self trail #[foot, d, trail[1], e, head] #[rear, heel, tip, high_back, crown] c.quarter way paint false pane simple
+    out := light self trail #[foot, d, joint id false d e 1, e, head] #[rear, heel, tip, high_back, crown] c.quarter way paint false pane simple
   else if id == fleet.bmw:
     // Reverse the rake at the foot of the E30 quarter window.
     let hook = between last high_back 0.154 - z * 0.028
-    out := light self trail #[foot, d, trail[1], e, head] #[rear, last + z * 0.104, hook, high_back, crown] c.quarter way paint true pane simple
+    out := light self trail #[foot, d, joint id false d e 1, e, head] #[rear, last + z * 0.104, hook, high_back, crown] c.quarter way paint true pane simple
   else:
     out := light self trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.peugeot or id == fleet.golf then paint else metal) bright pane simple
   return out

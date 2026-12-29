@@ -832,6 +832,40 @@ function checkArches(points, indices, car) {
   }
 }
 
+// The last row of the folded flange meets the inside of the
+// post at an oblique angle. In a rear seat view a gap there can
+// show daylight. Each boundary segment on the return needs the
+// opposite directed edge on the painted metal, also in mirrors.
+function checkCornerSeals(points, indices, car) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const metal = new Set();
+  const seams = [];
+  const joins = new Uint8Array(4);
+  const lip = (a) =>
+    packed[a + 6] === 0xff0e0c0b &&
+    points[a + 5] === 0 &&
+    (points[a + 4] === 0 || points[a + 4] === 1);
+  for (let k = 0; k < indices.length; k += 3) {
+    const index = indices[k] * 8;
+    if (points[index + 1] < 1 || Math.abs(points[index]) < 0.46) continue;
+    const paint = ((packed[index + 7] >>> 16) & 255) === 3;
+    if (!paint && !(lip(index) && lip(indices[k + 1] * 8) && lip(indices[k + 2] * 8))) continue;
+    for (let j = 0; j < 3; j++) {
+      const a = indices[k + j] * 8,
+        b = indices[k + ((j + 1) % 3)] * 8;
+      if (paint) metal.add(pointTag(points, a) + "/" + pointTag(points, b));
+      else if (points[a + 4] === points[b + 4]) {
+        seams.push(pointTag(points, b) + "/" + pointTag(points, a));
+        const post = Number(points[a] > 0) + (points[a + 2] > 0 ? 2 : 0);
+        joins[post] |= 1 << points[a + 4];
+      }
+    }
+  }
+  for (const join of seams)
+    assert(metal.has(join), "open window frame on car " + car + " at " + join);
+  for (const mask of joins) assert.equal(mask, 3, "unconnected pillar return on car " + car);
+}
+
 // The return on each 601 pillar and the outer rim of each screen
 // share vertices along their full height. A few mm of separation can
 // expose the inner weatherstrip under the gutter.
@@ -1097,6 +1131,7 @@ function checkSaloonWings(points, indices) {
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
+  if (car !== 5) checkCornerSeals(points, indices, car);
   if (car === 2) {
     checkGolfGrille(points, indices, distant);
     checkGolfLamps(points, indices);

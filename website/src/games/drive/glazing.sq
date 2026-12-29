@@ -267,6 +267,41 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
     end := self - s.across*(0.012*u*turn) + vec 0.0 0.0 (bow + 0.041*side*sill - 0.049*turn)
   return end
 
+// The return at each roof corner bridges the inner lip of the
+// pillar and the pressed flange on either side of the glass.
+// The two curves have different spacing near the roof. Join the
+// existing knots in order, always taking the shorter diagonal.
+pub func channel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (sign: F32) -> (begin: U32) -> (rail: #[Vec3]) -> (simple: Bool): Shape =>
+  let s = frame id low high sign
+  let i = if way*sign > 0.0 then cols else 0u32
+  let hem: #[Vec3] = #[]
+  let first = out.count
+  let normal = vec way 0.0 0.0 - s.face
+  for p in rail:
+    out := corner self p normal 0.0 0.0 seal
+  for j in 2*begin..rows+1:
+    if simple and not (line j): continue
+    let at = flange s i j
+    hem := self.push at
+    out := corner self at normal 1.0 0.0 seal
+  let a = 0u32
+  let b = 0u32
+  while a < rail.length and b < hem.length:
+    if a+1 >= rail.length and b+1 >= hem.length: break
+    let left = first+a
+    let right = first+rail.length+b
+    let along = b+1 >= hem.length
+    if a+1 < rail.length and b+1 < hem.length:
+      along := (rail[a+1]-hem[b]).length < (hem[b+1]-rail[a]).length
+    let next = if along then left+1 else right+1
+    if way*sign < 0.0:
+      out := shape.triangle self left right next
+    else:
+      out := shape.triangle self right left next
+    if along: a := self+1
+    else: b := self+1
+  return out
+
 // Both corners of the 601 roll continuously into the pillars. The
 // front meets a narrow door post, the back carries the extractor.
 // Share both edges even in the reduced mesh used in mirrors.

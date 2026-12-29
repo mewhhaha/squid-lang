@@ -153,9 +153,14 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   // The Golf's upright rear post ends behind a swept lamp corner.
   // Stop the buried foot just inside the rolled wing.
   if id == fleet.golf and sign < 0.0: toe := z*(-0.017) - vertical*0.046 - x*0.014
+  let hatch = sign < 0.0 and (id == fleet.trueno or id == fleet.golf or id == fleet.peugeot)
+  // A liftgate opens away from the long rear pillars, so its
+  // weatherstrip extends down to the middle of the opening.
+  let start = if hatch then 4u32 else 6u32
+  let inner: #[Vec3] = #[]
   let first = out.count
   for i in 0u32..9u32:
-    if simple and i%2 == 1: continue
+    if simple and not (sideglass.keep id (sign > 0.0) i): continue
     let k = sideglass.station id (sign > 0.0) i
     let eased = 1.0 - k
     let root = eased * eased * eased * eased
@@ -168,13 +173,15 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     // Slide the last part of the pillar under the rolled shoulder.
     // Stand it a little farther back on the more upright panes.
     axis := self - x * (0.006 * tip) - z * ((0.004 + 0.003*normal.z*normal.z) * tip) + vertical * (0.011 * tip)
+    let lip = axis - x*0.014 + face*0.009
+    if i >= start: inner := self.push lip
     if simple:
-      out := corner self (axis - x*0.014 + face*0.009) normal k 0.0 metal
+      out := corner self lip normal k 0.0 metal
       out := corner self (axis + x*0.002 + face*0.024) (normal+n*0.15) k 0.0 metal
       out := corner self (axis + x*0.025 - z*0.006) (n+normal*0.17) k 0.0 metal
       out := corner self v n k 0.0 metal
       continue
-    out := corner self (axis - x * 0.014 + face * 0.009) normal k 0.0 metal
+    out := corner self lip normal k 0.0 metal
     out := corner self (axis - x * 0.009 + face * 0.022) normal k 0.0 metal
     out := corner self (axis + x * 0.002 + face * 0.024) (normal + n * 0.15) k 0.0 metal
     out := corner self (axis + x * 0.018 + face * 0.017) (normal + n) k 0.0 metal
@@ -183,8 +190,12 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     out := corner self v n k 0.0 metal
     out := corner self v (n - z) k 0.0 seal
     out := corner self (v - x * 0.021 - z * 0.009) (n * (-0.44) - z) k 0.0 seal
-  if simple: return weave out first 5 4 (sign*way < 0.0)
-  out := shape.bands self first 9 #[7,2] (sign * way < 0.0)
+  let rows = (out.count-first) / (if simple then 4u32 else 9u32)
+  let car = fleet.spec id
+  let (a,b) = if sign < 0.0 then rear_glass car else front_glass car
+  out := glazing.channel self id a b way sign start inner simple
+  if simple: return weave out first rows 4 (sign*way < 0.0)
+  out := shape.bands self first rows #[7,2] (sign * way < 0.0)
   return out
 
 // The windows are a separate mesh. They are lit after the interior so
