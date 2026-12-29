@@ -13,6 +13,7 @@ import * as recess from "./recess"
 import * as peugeot from "./peugeot"
 import * as golf from "./golf"
 import * as escort from "./escort"
+import * as escort_grille from "./escort_grille"
 import * as bmw from "./bmw"
 import * as trabant from "./trabant"
 import * as upright from "./trabant_lamp"
@@ -475,7 +476,7 @@ func head_out (car: Chassis): F32 =>
 
 func head_up (p: Profile) -> (id: U32): F32 =>
   if id == fleet.bmw: return p.nose - 0.097
-  if id == fleet.escort: return p.nose - 0.140
+  if id == fleet.escort: return p.nose - escort_grille.drop
   if id == fleet.peugeot: return p.nose - 0.102
   return p.nose + (if id == fleet.trueno then 0.064 else if id == fleet.trabant then -0.112 else -0.115)
 
@@ -725,7 +726,7 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   if car.id == fleet.golf:
     out := golf.nose self end y
   else if car.id == fleet.escort:
-    out := escort.nose self (end-coach.escort_front) y
+    out := escort.nose self car (end-coach.escort_front) y
   else if car.id == fleet.trabant:
     out := trabant.nose self car
   else:
@@ -913,7 +914,7 @@ func outer_shell (car: Chassis): Shape =>
     out := mouldings.number self car.id (vec 0.0 0.383 (end+0.025)) 0.003 false
     return mouldings.number out car.id (vec 0.0 0.626 (0.074-end)) 0.003 false
   if chrome:
-    out := escort.distant self (end-coach.escort_front) up
+    out := escort.distant self (end-coach.escort_front)
     out := mouldings.number self car.id (escort.plate_seat (end-coach.escort_front)) 0.004 false
     return escort.rear out car height true
   if car.id == fleet.bmw:

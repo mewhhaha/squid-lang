@@ -1881,7 +1881,7 @@ function checkEscortPressings(points, indices, distant) {
   for (let k = 0; k < indices.length; k += 3) {
     const i = 8 * indices[k];
     const kind = (traits[i + 7] >>> 16) & 255;
-    if (points[i + 2] > 1.76 && points[i + 1] < 0.72)
+    if (points[i + 2] > 1.76 && points[i + 1] < 0.81)
       nose.push([traits[i + 6] & 0xffffff, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
     if (points[i] < -0.62 && points[i + 2] < -1.32 && points[i + 1] > 0.59) {
       if (Math.hypot(points[i + 1] - 0.804, points[i + 2] + 1.582) < 0.063) {
@@ -1898,6 +1898,31 @@ function checkEscortPressings(points, indices, distant) {
     }
   }
   for (const sign of [-1, 1]) {
+    // The recess follows the pinch around both lamps, including in
+    // reflections. A flat rectangle misses the two outboard samples.
+    for (const side of [-1, 1]) {
+      const [bright, z] = sampleFace(nose, 1, sign * 0.711, 0.616 + side * 0.031);
+      assert.equal(bright, 0xe8eceb, "missing RS2000 grille return");
+      assert(z > 1.96 && z < 1.984, "RS2000 grille return depth " + z);
+      for (const [x, dy] of [
+        [0.671, 0.057],
+        [0.681, 0.027],
+        [0.48, 0.094],
+        [0.022, 0.055],
+      ]) {
+        const colour = visibleFace(nose, 1, sign * x, 0.616 + side * dy);
+        assert.equal(
+          colour,
+          0x090606,
+          "exposed RS2000 wing behind grille at " + [sign * x, side * dy, distant],
+        );
+      }
+    }
+    for (const x of [0.531, 0.605]) {
+      const [amber, depth] = sampleFace(nose, 1, sign * x, 0.454);
+      assert.equal(amber, 0x0d7cff, "RS2000 indicator");
+      assert(Math.abs(depth - 1.966) < 0.004);
+    }
     for (const x of [0.062, 0.181, 0.3]) {
       const [paint, lip] = sampleFace(nose, 1, x * sign, 0.342);
       assert.equal(paint, 0xffffff);
@@ -2047,8 +2072,13 @@ function checkPanelRims(points, indices, car, distant = false) {
         Math.min(points[first + 1], points[second + 1]) > 0.69 &&
         Math.max(points[first + 1], points[second + 1]) < 0.88 &&
         Math.max(Math.abs(points[first + 2] + 1.582), Math.abs(points[second + 2] + 1.582)) < 0.14;
+      const nose =
+        car === 3 &&
+        Math.min(points[first + 2], points[second + 2]) > 1.852 &&
+        Math.min(points[first + 1], points[second + 1]) > 0.44;
       if (
         !filler &&
+        !nose &&
         Math.min(Math.abs(points[first + 2]), Math.abs(points[second + 2])) < length / 2 - 0.0771
       )
         continue;
@@ -2058,6 +2088,25 @@ function checkPanelRims(points, indices, car, distant = false) {
       const edge = start < end ? start + "/" + end : end + "/" + start;
       edges.set(edge, (edges.get(edge) ?? 0) + (start < end ? 1 : -1));
     }
+  }
+  if (car === 3) {
+    // The Mk I front pressing now ends at the rubber grille gasket.
+    // Count only seal edges shared at both endpoints with the metal.
+    // A missing face, a gap or reversed winding still fails the balance.
+    let contacts = 0;
+    for (let k = 0; k < indices.length; k += 3) {
+      const row = indices[k] * 8;
+      if (traits[row + 6] !== 0xff191614 || points[row + 2] < 1.87) continue;
+      for (let j = 0; j < 3; j++) {
+        const a = position(8 * indices[k + j]);
+        const b = position(8 * indices[k + ((j + 1) % 3)]);
+        const edge = a < b ? a + "/" + b : b + "/" + a;
+        if (!edges.has(edge)) continue;
+        edges.set(edge, edges.get(edge) + (a < b ? 1 : -1));
+        contacts++;
+      }
+    }
+    assert.equal(contacts, 4 * 33, "RS2000 grille seam");
   }
   assert(Math.abs(high - heights[car]) < 0.0001);
   if (car === 4) assert(mast > 1.49 && mast < 1.508, "205 aerial " + mast);

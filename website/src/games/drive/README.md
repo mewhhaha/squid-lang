@@ -1163,6 +1163,13 @@ specifies seven-inch round headlamps with separate indicators. The
 shows the grille pinch, the short arm of the round mirror, the chrome
 quarter bumpers and how the vinyl follows the bonnet return. Scaling
 the amber faces against the lamps gives about 120 mm across each lens.
+The front wings turn in just outside the lamp surrounds. The
+[pressing](escort.sq) joins the bonnet, sides and lower apron to the
+rubber seal around the [grille](escort_grille.sq). Its 132 edges
+meet the seal at both ends. The indicator lenses lean with the apron.
+In mirrors, six stations per quadrant retain the narrow centre and
+the raised ends of the opening. The curvature and the lamp recess
+depths are estimates from the white and green cars below.
 
 The Mk I carries round four-inch glasses in shallow chrome cases.
 Compare the door fitting in that view with the [green 1974 car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_2.jpg)

@@ -4,12 +4,12 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
+import { lip, rim, bow } from "./escort_grille"
 import * as mouldings from "./mouldings"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, corner, oriented, rod, rounded, stuff, triangle, weave } from "./shape"
 
-const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const seal = stuff 0x141619 0.56 0.0 shape.plain 0.52
 const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
 const alloy = stuff 0xadaea9 0.29 0.78 shape.plain 0.91
@@ -26,38 +26,95 @@ const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 // and the pair of narrow slots. The mounting lip is 13 mm deep.
 pub func plate_seat (end: F32): Vec3 => vec 0.0 0.459 (end+0.001)
 
-// One quadrant, from the top of the middle slot, around the
-// shoulder of a headlight, to the point of maximum breadth.
-func lip (i: U32) -> (way: F32) -> (sign: F32): (Vec3,Vec3) =>
-  if i <= 16:
-    let at = if i < 6 then U32.to_f32 i * 0.058 else 0.348 + U32.to_f32 (i - 6) * 0.011
-    let t = clamp 0.0 1.0 ((at - 0.348) / 0.110)
-    let top = 0.067 + 0.046 * (t * t * (3.0 - 2.0 * t))
-    let slope = 0.046 * (6.0 * t * (1.0 - t)) / 0.110
-    return (vec (way * at) (sign * top) 0.0, (vec (0.0 - way * slope) sign 0.0).normalized)
-  if i < 20:
-    let at = 0.458 + U32.to_f32 (i - 16) * 0.047
-    return (vec (way * at) (sign * 0.113) 0.0, y * sign)
-  let a = U32.to_f32 (min 12 (i - 20)) * 0.130899694
-  let (s,c) = sin_cos a
-  let h = if i == 33 then 0.0 else 0.054 + 0.059 * c
-  return (vec (way * (0.635 + 0.059 * s)) (sign * h) 0.0, vec (way * s) (sign * c) 0.0)
+// Match the grille perimeter to distance along the wing. At the
+// outer turn there is more metal below the lamp than there is above.
+func along (i: U32) -> (a: Vec3) -> (top: Bool) -> (length: F32): F32 =>
+  if i <= 16: return abs a.x
+  let shoulder = if top then 0.615 else 0.648
+  if i <= 20: return lerp 0.458 shoulder ((i-16).to_f32 / 4.0)
+  if i == 33: return length
+  let side = if top then 0.828 else 0.846
+  return lerp shoulder side ((i-20).to_f32 / 12.0)
 
-func bow (point: Vec3): Vec3 =>
-  let t = point.x / 0.694
-  return point - z * (0.037 * t * t * t * t)
+type Curve is data = $Curve { a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3, side: Vec3, run: F32 }
 
-func surround (out: own Shape) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape =>
+func section (s: Curve) -> (t: F32): Vec3 =>
+  let h = 1.0 - t
+  return s.a * (h*h*h) + (s.b*h + s.c*t) * (3.0*t*h) + s.d * (t*t*t)
+
+// Form a continuous pressing between the chrome and the surrounding
+// panels. Project each cubic's end tangents into the two surfaces.
+func wing (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape =>
+  let upper = sign > 0.0
+  let edge = coach.grille_edge car way upper
+  if edge.length < 2: return out
+  let series: #[Curve] = #[]
+  let j = 0u32
+  for i in 0u32..34u32:
+    let (a,n) = lip i way sign
+    let at = rim p a + n * 0.016 + z * 0.001
+    let front = (n * 0.34 + z - y * 0.076).normalized
+    let run = along i a upper edge[edge.length-1].run
+    while j+1 < edge.length:
+      if j+2 >= edge.length or edge[j+1].run >= run: break
+      j := self+1
+    if j >= edge.length or j+1 >= edge.length: return out
+    let lo = edge[j]
+    let hi = edge[j+1]
+    let t = (run-lo.run)/(hi.run-lo.run)
+    let target = lo.p.lerp hi.p t
+    let side = (lo.n.lerp hi.n t).normalized
+    let d = target-at
+    let b = at + (d-front*(d.dot front))*0.32
+    let c = target - (d-side*(d.dot side))*0.32
+    series := self.push ($Curve { a: at, b, c, d: target, n: front, side, run })
+
+  let first = out.count
+  let steps = #[0.0,0.11,0.26,0.45,0.65,0.82]
+  let flip = way*sign < 0.0
+  for t in steps:
+    let h = 1.0-t
+    for i in 0..series.length:
+      let s = series[i]
+      let prev = if i == 0 then s else series[i-1]
+      let next = if i+1 < series.length then series[i+1] else s
+      let u = section next t - section prev t
+      let v = (s.b-s.a)*(h*h) + (s.c-s.b)*(2.0*h*t) + (s.d-s.c)*(t*t)
+      let normal = if t == 0.0 then s.n else (u.cross v * (way*sign)).normalized
+      if i == 0: normal.x := 0.0
+      if i+1 == series.length: normal := s.n.lerp s.side t
+      out := corner self (section s t) normal 0.0 0.0 coach.skin
+  out := weave self first steps.length series.length flip
+
+  // Join unlike vertex counts at the middle of each interval. Keep
+  // every original edge of the bonnet, side panel and lower apron.
+  let start = out.count
+  for v in edge:
+    out := corner self v.p v.n 0.0 0.0 coach.skin
+  let i = 0u32
+  j := 0
+  while i+1 < series.length or j+1 < edge.length:
+    let inner = j+1 == edge.length
+    if i >= series.length or j >= edge.length: return out
+    if i+1 < series.length and j+1 < edge.length:
+      inner := series[i].run + series[i+1].run < edge[j].run + edge[j+1].run
+    let a = start-series.length+i
+    let b = start+j
+    let c = if inner then a+1 else b+1
+    out := if flip then triangle self a b c else triangle self a c b
+    if inner: i := self+1
+    else: j := self+1
+  return out
+
+func surround (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape =>
   let flip = way * sign < 0.0
+  out := wing self car p way sign
   let first = out.count
   for i in 0u32..34u32:
     let (a,n) = lip i way sign
-    let at = bow (p + a)
-    let front = z + x * (a.x * a.x * a.x * 0.63)
+    let at = rim p a
+    let front = z - y * 0.076
     let u = U32.to_f32 i / 33.0
-    out := corner self (at + n * 0.028 - z * 0.066) n u 0.00 paint
-    out := corner self (at + n * 0.023 - z * 0.009) (n + front * 0.73) u 0.14 paint
-    out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 paint
     out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 seal
     out := corner self (at + n * 0.014 + z * 0.001) (n * 0.14 + front) u 0.36 seal
     out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 seal
@@ -67,8 +124,8 @@ func surround (out: own Shape) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape 
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 chrome
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 seal
     out := corner self (at - n * 0.003 + z * 0.001) (front - n) u 0.76 seal
-    out := corner self (at - n * 0.006 - z * 0.011) (front * 0.27 - n) u 1.0 seal
-  out := shape.bands self first 34 #[3,3,4,3] flip
+    out := corner self (bow (p + a) - n * 0.006 - z * 0.011) (front * 0.27 - n) u 1.0 seal
+  out := shape.bands self first 34 #[3,4,3] flip
 
   // Fill the dark recess behind the louvres from a point at the
   // shoulder. A fan centred on the car would cross the lower lip.
@@ -90,24 +147,24 @@ pub func quarter (out: own Shape) -> (way: F32) -> (end: F32) -> (simple: Bool):
   let width = if simple then 5u32 else 17u32
   let rows = 0u32
   for i in 0u32..25u32:
-    if simple and i != 0 and i != 2 and i != 24 and (i < 6 or (i-6) % 4 != 0): continue
+    if simple and i != 0 and i != 6 and i != 11 and i != 17 and i != 22 and i != 24: continue
     rows := self+1
     let cut = i == 0 or i == 24
     let tip = i == 1 or i == 23
     let s = U32.to_f32 (min 16 (max 6 i - 6))
     let (a,b) = sin_cos (s * 0.09817477)
     let n = vec (way * a) 0.0 b
-    let across = if i == 0 then 0.379 else if i == 1 then 0.389 else if i < 6 then 0.410 + 0.043 * U32.to_f32 (i - 2) else 0.582
+    let across = if i == 0 and not simple then 0.379 else if i <= 1 then 0.389 else if i < 6 then 0.410 + 0.043 * U32.to_f32 (i - 2) else 0.582
     let back = if i == 24 then 0.064 else if i == 23 then 0.052 else 0.0
     let p = vec (way * across) (0.367 + a * 0.013) (end - 0.145 - back) + n * 0.124
     let edge = if i < 6 then x * (0.0 - way) else z * (-1.0)
-    let fit = if cut then 0.64 else if tip then 0.95 else 1.0
+    let fit = if simple then 1.0 else if cut then 0.64 else if tip then 0.95 else 1.0
     for j in 0u32..17u32:
       if simple and j % 4 != 0: continue
       let (v,u) = sin_cos (U32.to_f32 j * 0.39269908)
       let normal = n * u + up * (v * 1.8)
       let point = p + (n * (0.067 * u) + up * (0.036 * v)) * fit
-      let shine = if cut then normal * 0.13 + edge else if tip then normal + edge * 0.31 else normal
+      let shine = if simple then normal else if cut then normal * 0.13 + edge else if tip then normal + edge * 0.31 else normal
       out := corner self point shine 0.0 0.0 chrome
   out := weave self first rows width (way > 0.0)
   for i in #[0u32,24u32]:
@@ -118,17 +175,31 @@ pub func quarter (out: own Shape) -> (way: F32) -> (end: F32) -> (simple: Bool):
       out := if facing then triangle self k c (c+1) else triangle self k (c+1) c
   return out
 
-pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
-  let p = vec 0.0 height (end - 0.004)
-  out := mouldings.plate self p x y 0.664 0.092 0.065 alloy
-  out := mouldings.plate self (p+z*0.004) x y 0.654 0.084 0.058 black
+// Rake the indicator with the apron. Locate the front lens first so
+// the two models retain the same spacing and apparent height.
+func indicator (end: F32) -> (way: F32): (Vec3,Vec3,Vec3) =>
+  let across = (x - z * (way * 0.045)).normalized
+  let rise = (y + (across.cross y) * 0.53).normalized
+  return (vec (way * 0.568) 0.454 (end + 0.020), across, rise)
+
+pub func distant (out: own Shape) -> (end: F32): Shape =>
   for way in #[-1.0,1.0]:
     out := quarter self way end true
     let inlet = vec (way*0.181) 0.368 (end-0.042)
-    out := mouldings.plate self inlet x (vec 0.0 0.977 0.212) 0.151 0.020 0.012 black
-    let at = vec (way*0.568) 0.454 (end+0.010)
-    let along = (x - z*(way*0.135)).normalized
-    out := mouldings.plate self at along y 0.062 0.027 0.008 (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
+    let half = x * 0.151
+    let rise = vec 0.0 0.01954 0.00424
+    out := shape.quad self (inlet-half-rise) (inlet+half-rise) (inlet+half+rise) (inlet-half+rise) black
+    let (at,along,up) = indicator end way
+    let dx = along * 0.062
+    let dy = up * 0.027
+    let corners = #[at-dx-dy,at+dx-dy,at+dx+dy,at-dx+dy,at-dx-dy]
+    let base = out.count
+    for v in corners:
+      let ray = v-at
+      out := corner self (v - z * 0.082) ray 0.0 0.0 seal
+      out := corner self v ray 0.0 0.0 seal
+    out := weave self base 5 2 true
+    out := shape.quad self (at-dx-dy) (at+dx-dy) (at+dx+dy) (at-dx+dy) (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
   return out
 
 // Cursive badge cast in one piece on the right of the boot.
@@ -201,16 +272,16 @@ func script (out: own Shape): Shape =>
 // pair follows the local tangent across the 22 mm height of its face.
 // The two panels have opposite slopes and face opposite directions.
 func lettering (out: own Shape) -> (front: Bool): Shape =>
-  let inner = if front then vec 0.084 0.75372 1.93575 else vec 0.084 0.735 (-1.92058)
-  let outer = if front then vec 0.252 0.75146 1.93437 else vec 0.252 0.735 (-1.91894)
+  let inner = if front then vec 0.084 0.75372 1.9331 else vec 0.084 0.735 (-1.92058)
+  let outer = if front then vec 0.252 0.75146 1.93273 else vec 0.252 0.735 (-1.91894)
   let sign = if front then 1.0 else -1.0
   let centre = (func (way: F32) -> (p: Vec3): Vec3 => vec (way*sign*p.x) p.y p.z)
   let across = (func (way: F32) -> (p: Vec3): Vec3 =>
-    let t = if p.x < 0.12 then -0.0106 else -0.0363
+    let t = if p.x < 0.12 then -0.00696 else -0.01896
     let r = if p.x < 0.12 then 0.0048 else 0.0144
     return (vec sign 0.0 (way * (if front then t else r))) * 0.001)
   let down = (func (p: Vec3): Vec3 =>
-    let normal = if p.x < 0.12 then vec 0.0 (-0.7831) 0.6219 else vec 0.0 (-0.7645) 0.6440
+    let normal = if p.x < 0.12 then vec 0.0 (-0.77295) 0.63447 else vec 0.0 (-0.75354) 0.65741
     return (if front then normal else vec 0.0 (-0.8976) (-0.4406)) * 0.001)
   let f = #[
     (-19,-11),(19,-11),(19,-6),(-11,-6),(-11,-2),(11,-2),(11,3),(-11,3),
@@ -259,20 +330,19 @@ func lettering (out: own Shape) -> (front: Bool): Shape =>
     d #[12,8] d_faces lettering_face chrome undercut
   return out
 
-pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+pub func nose (out: own Shape) -> (car: Chassis) -> (end: F32) -> (height: F32): Shape =>
   out := lettering self true
   let p = vec 0.0 height (end + 0.011)
   let amber = stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0
   for way in #[-1.0,1.0]:
     for up in #[-1.0,1.0]:
-      out := surround self p way up
+      out := surround self car p way up
     out := quarter self way end false
     // The small amber lens spans about 70% of a seven-inch lamp.
     // The pair of slot screws sits just inside the chrome rim.
-    let light = vec (way * 0.568) 0.454 (end - 0.017)
-    let along = (x - z * (way * 0.135)).normalized
-    let up = (y + (along.cross y) * 0.136).normalized
+    let (face,along,up) = indicator end way
     let n = along.cross up
+    let light = face - n * 0.031
     out := oriented self (light - n * 0.011) along up 0.068 0.032 0.020 0.010 0.0 5 seal
     out := oriented self (light + n * 0.011) along up 0.065 0.030 0.005 0.008 0.0 5 chrome
     out := oriented self (light + n * 0.021) along up 0.061 0.026 0.010 0.006 0.0 5 amber

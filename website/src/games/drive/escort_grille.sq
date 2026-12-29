@@ -1,0 +1,108 @@
+// Outline of the one-piece Mk I Escort grille. Both shells share
+// the same pressing. The reduced one closes against the grille here.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, stuff, triangle } from "./shape"
+
+const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
+const chrome = stuff 0xebece8 0.16 0.94 shape.trim 0.98
+const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+pub const drop: F32 = 0.140
+
+// One quadrant, from the top of the middle slot, around the
+// shoulder of a headlight, to the point of maximum breadth.
+pub func lip (i: U32) -> (way: F32) -> (sign: F32): (Vec3,Vec3) =>
+  if i <= 16:
+    let at = if i < 6 then U32.to_f32 i * 0.058 else 0.348 + U32.to_f32 (i - 6) * 0.011
+    let t = clamp 0.0 1.0 ((at - 0.348) / 0.110)
+    let top = 0.067 + 0.046 * (t * t * (3.0 - 2.0 * t))
+    let slope = 0.046 * (6.0 * t * (1.0 - t)) / 0.110
+    return (vec (way * at) (sign * top) 0.0, (vec (0.0 - way * slope) sign 0.0).normalized)
+  if i < 20:
+    let at = 0.458 + U32.to_f32 (i - 16) * 0.047
+    return (vec (way * at) (sign * 0.113) 0.0, y * sign)
+  let a = U32.to_f32 (min 12 (i - 20)) * 0.130899694
+  let (s,c) = sin_cos a
+  let h = if i == 33 then 0.0 else 0.054 + 0.059 * c
+  return (vec (way * (0.647 + 0.059 * s)) (sign * h) 0.0, vec (way * s) (sign * c) 0.0)
+
+// The front rim leans forward above the lights. Its inside edge
+// returns to a bowed recess, leaving room for the headlamp buckets.
+pub func rim (p: Vec3) -> (a: Vec3): Vec3 =>
+  let wing = smoothstep 0.34 0.68 (abs a.x)
+  return p + a + z * (0.011 * wing + 0.076 * a.y)
+
+pub func bow (point: Vec3): Vec3 =>
+  let t = point.x / 0.706
+  return point - z * (0.037 * t * t * t * t)
+
+// The shadow mesh uses a single face across each lamp. Keep it
+// behind the glass, bringing the outer edge back up to the rim.
+func far_rim (p: Vec3) -> (a: Vec3): Vec3 =>
+  let back = bow (p + a)
+  return back + (rim p a - back) * smoothstep 0.651 0.706 (abs a.x)
+
+pub type End is data = $End { point: Vec3, normal: Vec3 }
+
+pub func close (out: own Shape) -> (edge: #[End]) -> (end: F32) -> (height: F32) -> (way: F32) -> (skin: Stuff): Shape =>
+  // Keep the waist and the two raised lamp shoulders in the mirrors.
+  // Three strips share the same six stations as the full surround.
+  let p = vec 0.0 height (end + 0.009)
+  let stations = #[0u32,6u32,16u32,20u32,26u32,32u32]
+  let first = out.count
+  for i in stations:
+    let (low,down) = lip i way (-1.0)
+    let (high,up) = lip i way 1.0
+    let a = far_rim p low
+    let b = far_rim p high
+    let front = z - y * 0.076
+    out := corner self (a + down * 0.011) front 0.0 0.0 chrome
+    out := corner self a front 0.0 0.0 chrome
+    out := corner self a front 0.0 0.0 black
+    out := corner self b front 0.0 0.0 black
+    out := corner self b front 0.0 0.0 chrome
+    out := corner self (b + up * 0.011) front 0.0 0.0 chrome
+  out := shape.bands self first 6 #[2,2,2] (way > 0.0)
+  // Join the two ends of the bright strip around the outside edge.
+  let k = out.count - 6
+  if way > 0.0:
+    out := triangle self (k+1) k (k+5)
+    out := triangle self (k+1) (k+5) (k+4)
+  else:
+    out := triangle self k (k+1) (k+4)
+    out := triangle self k (k+4) (k+5)
+
+  // Match the ten existing outer corners, the twelve vertices around
+  // the grille and two rows through the lower apron. The centre edge
+  // is shared by the two halves. There are no separate lamp cheeks.
+  let start = out.count
+  for v in edge:
+    out := corner self v.point v.normal 0.0 0.0 skin
+  for sign in #[-1.0,1.0]:
+    for k in 0u32..6u32:
+      let i = if sign < 0.0 then k else 5-k
+      if i >= stations.length: return out
+      let (a,n) = lip stations[i] way sign
+      let at = far_rim p a + n * 0.011
+      out := corner self at (z + n * 0.57) 0.0 0.0 skin
+  let apron = #[
+    (0.0,0.360,0.052),(0.355,0.360,0.056),(0.655,0.360,0.058),
+    (0.0,0.450,0.017),(0.355,0.450,0.022),(0.650,0.450,0.031),
+  ]
+  for (across,up,back) in apron:
+    let at = vec (way*across) up (end-back)
+    out := corner self at (vec (way*0.16*across) (-0.39) 1.0) 0.0 0.0 skin
+  let faces = #[
+    (0,1,22),(1,23,22),(1,2,23),(2,24,23),(2,3,24),
+    (22,23,25),(23,26,25),(23,24,26),(24,27,26),
+    (25,26,10),(26,11,10),(26,12,11),(26,27,12),(27,13,12),
+    (3,27,24),(3,4,27),(27,4,14),(27,14,13),
+    (4,15,14),(4,5,15),(5,16,15),(5,17,16),(5,6,17),(6,18,17),
+    (6,7,18),(7,19,18),(7,8,19),(8,20,19),(8,9,20),(9,21,20)
+  ]
+  for (i,j,k) in faces:
+    if way > 0.0: out := triangle self (start+i) (start+j) (start+k)
+    else: out := triangle self (start+i) (start+k) (start+j)
+  return out
