@@ -1792,7 +1792,7 @@ function checkGolfGutters(points, indices, distant) {
 
 function checkPanelRims(points, indices, car, distant = false) {
   checkWings(points, indices, car);
-  if (!distant) checkArches(points, indices, car);
+  checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
   const crown = car !== 5 ? checkRoofPressing(points, indices, car, distant) : null;

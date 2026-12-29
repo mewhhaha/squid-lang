@@ -1466,7 +1466,13 @@ Each of the six smaller bodies stays below 5,000 triangles, excluding
 the four rotating wheels. The test in [test-drive.mjs](../../../scripts/test-drive.mjs)
 pairs the directed edges of the closed skin at their exact exported
 positions, including the lining and floor, then checks the roof height.
-It projects rays at the working lights and checks the first visible face.
+Both resolutions must clear the swept tyre at full suspension bump.
+On the Escort, Trueno and BMW, and at the rear of the 601, the small
+mesh turns the lip up into a second curve above the tyre. A triangle
+fan closes the flat wall behind it. This keeps the lower edge of the
+painted wing at the same height as on the detailed car.
+
+The test projects rays at the working lights and checks the first visible face.
 This catches grilles that hide correctly placed bulbs. At full lock the
 rim can show beyond a wing in the reflection, and a beam can shine
 through the gap between the tyre and the arch.

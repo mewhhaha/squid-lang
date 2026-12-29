@@ -1077,6 +1077,54 @@ func pocket (out: own Shape) -> (car: Chassis) -> (way: F32) -> (start: U32) -> 
     out := if flip then shape.quad self a b r l dark else shape.quad self l r b a dark
   return out
 
+// A straight strip from the inner wall to the visible arch would
+// cut across the tyre at full bump. Leave the outside lip in place
+// and roll the lining up behind it, as on the detailed shell.
+// A fan on each flat wall and two quads on the pan pay for the fold.
+func lined_arch (out: own Shape) -> (first: U32): Shape =>
+  let steps = corners/2
+  let half = steps/2
+  let stride = section_size
+  out := shape.strip self (first+21) 3 2 (half*stride) true
+  for (base,tip,sign) in #[(0u32,3u32,-1.0),(20,17,1.0)]:
+    let left = sign < 0.0
+    let hub = first + base + half*stride
+    let high = if left then first+1 else first+19
+    let ledge = if left then first+2 else first+18
+    let low = first+base
+    let span = steps*stride
+    out := if left then triangle self hub high low else triangle self hub low high
+    out := if left then triangle self hub (low+span) (high+span) else triangle self hub (high+span) (low+span)
+    let last = first+tip
+    for i in 0..steps:
+      let inside = high + i*stride
+      out := if left then triangle self hub (inside+stride) inside else triangle self hub inside (inside+stride)
+      let a = ledge+i*stride
+      let b = a+stride
+      let lip = first+tip+i*stride
+      let stop = lip+stride
+      let next = stop
+      if i+1 < steps:
+        let floor = position out b
+        let outer = position out stop
+        let at = vec (outer.x-sign*0.008) floor.y floor.z
+        let turn = position out lip - outer
+        let n = (at - outer).cross turn * sign
+        next := out.count
+        out := corner self at n 0.0 0.0 dark
+      if left:
+        out := triangle self a b last
+        out := triangle self last b next
+        if last != lip: out := triangle self last next lip
+        if next != stop: out := triangle self lip next stop
+      else:
+        out := triangle self a last b
+        out := triangle self last next b
+        if last != lip: out := triangle self last lip next
+        if next != stop: out := triangle self lip stop next
+      last := next
+  return out
+
 // In reflections, mirrors and the shadow maps keep the cut-out for
 // each moving wheel. Use alternate sections of the same rolled arch,
 // wider spacing along the doors and a dark return to the floor pan.
@@ -1088,6 +1136,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
   let shut = (sideglass.cut car.id).foot
   let rows = 0u32
   let deck_rows = 0u32
+  let cuts = #[]
   for j in 0..count+1:
     let k = min j (count-j)
     let housing = k >= apron and k <= apron+corners
@@ -1096,10 +1145,18 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
       continue
     let (z,y) = station car j
     let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
+    let fold = housing and (car.id == fleet.escort or car.id == fleet.trueno or car.id == fleet.bmw or (car.id == fleet.trabant and z < 0.0))
+    let foot = if z < 0.0 then apron else far
+    if fold and j == foot: cuts := self.push rows
     let bottom = if k == 0 then keel car (if j == 0 then -1.0 else 1.0) else vec 0.0 0.170 (z + apron_offset car z y 1.0)
     let inward = if housing then (vec 0.0 (min 0.0 (car.radius-y)) (back-z)).normalized else vec 0.0 (-1.0) 0.0
+    let ceiling = vec 0.0 y bottom.z
+    if fold and j > foot and j < foot+corners:
+      let (a,h) = tub car (z > 0.0) (j-foot)
+      // The coarser chords lose a few millimetres near the crown.
+      ceiling := vec 0.0 (h+0.006) (back+a)
     for way in #[-1.0,1.0]:
-      let floor = vec (way*inset) y bottom.z
+      let floor = vec (way*inset) ceiling.y ceiling.z
       let (lip,n) = jamb car p d way z y 0
       let inner = vec (way*inset) bottom.y bottom.z
       let wall = vec way 0.0 0.0
@@ -1133,8 +1190,16 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     rows := self+1
     if car.id != fleet.trueno or z <= recess.aft: deck_rows := rows
   // Keep the wings continuous either side of the shorter deck.
-  for (from,span) in #[(0u32,2u32),(2,2),(4,4),(13,4),(17,2),(19,2),(21,2)]:
-    out := shape.strip self from rows span section_size true
+  for from in #[4u32,13u32]:
+    out := shape.strip self from rows 4 section_size true
+  let start = 0u32
+  cuts := self.push (rows-1)
+  for stop in cuts:
+    for from in #[0u32,2u32,17u32,19u32,21u32]:
+      out := shape.strip self (start*section_size+from) (stop-start+1) 2 section_size true
+    if stop == rows-1: break
+    out := lined_arch self (stop*section_size)
+    start := stop+corners/2
   out := shape.strip self 7 deck_rows 7 section_size true
   if deck_rows < rows:
     for way in #[-1.0,1.0]:
