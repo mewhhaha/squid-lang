@@ -1,0 +1,54 @@
+// Early E30 two-door. Section dimensions are fitted to the chrome-bumper
+// car from BMW Group Classic and five road views. At the base of the
+// rear pillar the edge turns back towards the door before the sill.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+
+// The first five stations meet the roof, the last two the side windows.
+pub func rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
+  let nose = case i of
+    0 => (0.568,1.332,0.340)
+    1 => (0.578,1.331,0.338)
+    2 => (0.587,1.329,0.333)
+    3 => (0.593,1.326,0.323)
+    4 => (0.595,1.322,0.309)
+    5 => (0.589,1.315,0.300)
+    6 => (0.583,1.311,0.294)
+    _ => (0.579,1.324,-0.384)
+  let tail = case i of
+    0 => (0.568,1.330,-0.935)
+    1 => (0.578,1.329,-0.932)
+    2 => (0.587,1.327,-0.926)
+    3 => (0.593,1.324,-0.912)
+    4 => (0.595,1.320,-0.893)
+    5 => (0.587,1.316,-0.879)
+    6 => (0.575,1.317,-0.871)
+    _ => (0.579,1.324,-0.384)
+  let (x,y,z) = if front then nose else tail
+  return vec (x*way) y z
+
+pub func post (a: Vec3) -> (b: Vec3) -> (t: F32): Vec3 =>
+  let way = if a.x > 0.0 then 1.0 else -1.0
+  let bow = if a.z > 0.0 then 0.011 else if a.z < -1.0 then 0.017 else 0.014
+  return a*(1.0-t) + b*t + vec (way*bow*4.0*t*(1.0-t)) 0.0 0.0
+
+// The two panes curve out about 14 mm from the chord of the B post.
+// Each section also tapers in plan towards the end of the car.
+pub func sheet (way: F32) -> (door: Bool) -> (p: Vec3): (Vec3,Vec3) =>
+  let t = (p.y-0.898)/0.428
+  let sweep = if door then -0.007 else 0.021
+  let slope = (if door then -0.006 else 0.013)+sweep*t
+  let base = if door then 0.715 else 0.718
+  let x = base-0.161*t+0.056*t*(1.0-t)+slope*(p.z+0.366)
+  let up = (0.105+0.112*t-sweep*(p.z+0.366))/0.428
+  return (vec (way*x) p.y p.z, (vec way up (0.0-slope)).normalized)
+
+pub func opening (door: Bool): (Vec3,Vec3,Vec3,Vec3,Vec3) =>
+  let p = vec 0.0
+  let bend = p 0.985 (-1.169)
+  if door: return (p 0.906 0.724, p 0.913 (-0.238), p 1.293 (-0.319), p 1.280 0.267, bend)
+  return (p 0.918 (-0.434), p 0.930 (-1.157), p 1.286 (-0.858), p 1.295 (-0.453), bend)
+
+pub func tangent (door: Bool) -> (front: Bool): (F32,F32) =>
+  if door: return if front then (0.026,0.066) else (0.010,0.009)
+  return if front then (0.013,0.007) else (0.022,0.095)

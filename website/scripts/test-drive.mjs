@@ -1056,6 +1056,7 @@ function checkCornerSeals(points, indices, car) {
 // expose the inner weatherstrip under the gutter.
 function checkPillars(points, indices, car, front, distant) {
   const coupe = car === 0;
+  const e30 = car === 1;
   const hatch = car === 4;
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const metal = new Set();
@@ -1073,6 +1074,14 @@ function checkPillars(points, indices, car, front, distant) {
         : 0.7405 - 0.1655 * t + 0.056 * t * (1 - t);
       return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
     }
+    if (e30) {
+      const t = (points[i + 1] - (front ? 0.893 : 0.897)) / (front ? 0.418 : 0.42);
+      const z = front ? 0.866 - 0.572 * t : -1.332 + 0.461 * t;
+      const x = front
+        ? 0.7435 - 0.1605 * t + 0.044 * t * (1 - t)
+        : 0.7235 - 0.1485 * t + 0.068 * t * (1 - t);
+      return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
+    }
     if (hatch) {
       const t = (points[i + 1] - (front ? 0.847 : 0.848)) / (front ? 0.433 : 0.429);
       const z = front ? 0.647 - 0.515 * t : -1.102 + 0.048 * t;
@@ -1085,11 +1094,11 @@ function checkPillars(points, indices, car, front, distant) {
   for (let i = 0; i < indices.length; i += 3) {
     const j = indices[i] * 8;
     if (
-      (((packed[j + 7] >>> 16) & 255) !== 3 && !(hatch && packed[j + 6] === 0xff1e1b18)) ||
+      (((packed[j + 7] >>> 16) & 255) !== 3 && !((hatch || e30) && packed[j + 6] === 0xff1e1b18)) ||
       (front
-        ? points[j + 2] < (coupe ? -0.46 : hatch ? 0.1 : 0.42)
+        ? points[j + 2] < (coupe ? -0.46 : hatch || e30 ? 0.1 : 0.42)
         : points[j + 2] > (coupe ? -0.44 : -0.7)) ||
-      points[j + 1] < (coupe || hatch ? 0.78 : 0.84)
+      points[j + 1] < (coupe || hatch || e30 ? 0.78 : 0.84)
     )
       continue;
     for (let k = 0; k < 3; k++) {
@@ -1110,7 +1119,7 @@ function checkPillars(points, indices, car, front, distant) {
       // its end runs on the 30 by 16 perimeter of the screen.
       const step = (points[a + 4] + points[b + 4]) * 0.5;
       if (
-        coupe
+        coupe || e30
           ? !((step > 30 && step < 46) || (step > 76 && step < 92))
           : rise < Math.abs(points[a] - points[b])
       )
@@ -1120,6 +1129,13 @@ function checkPillars(points, indices, car, front, distant) {
     }
   }
   for (const join of seam) assert(metal.has(join), "open pillar " + car + " " + join);
+  if (e30) {
+    for (const rise of jamb)
+      assert(Math.abs(rise - (front ? 0.418 : 0.42)) < 0.0001, "325i jamb height " + rise);
+    for (const rise of extent) assert(rise > 0.4 && rise < 0.49, "325i pillar height " + rise);
+    assert.equal(seam.length, (distant ? 6 : 16) * 6);
+    return;
+  }
   if (coupe) {
     for (const rise of jamb)
       assert(Math.abs(rise - (front ? 0.43 : 0.381)) < 0.0001, "Trueno jamb height " + rise);
@@ -1704,8 +1720,10 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
   const crown =
-    car === 0 || car === 3 || car === 4 ? checkRoofPressing(points, indices, car, distant) : null;
-  if (car === 0 || car === 4 || car === 5) {
+    car === 0 || car === 1 || car === 3 || car === 4
+      ? checkRoofPressing(points, indices, car, distant)
+      : null;
+  if (car === 0 || car === 1 || car === 4 || car === 5) {
     checkPillars(points, indices, car, true, distant);
     checkPillars(points, indices, car, false, distant);
   } else checkCornerSeals(points, indices, car);
@@ -2314,7 +2332,7 @@ function checkFascia(car, dash, glass, indices) {
 
 // The outside edges of both panes follow the same turn in the B
 // pillar. Intersect the actual outline at three equally spaced heights.
-function checkLiftbackGlass(points, edges) {
+function checkCurvedGlass(car, points, edges) {
   const ring = Array.from(edges, (pair) => pair.map((i) => points.subarray(i, i + 3)));
   const section = (height) => {
     const cuts = [];
@@ -2326,6 +2344,23 @@ function checkLiftbackGlass(points, edges) {
     assert.equal(cuts.length, 4);
     return cuts.toSorted(([a], [b]) => a - b);
   };
+  if (car === 1) {
+    // At the E30 centre pillar both panes bow outward. At the back of
+    // the quarter window, the Hofmeister kink returns towards the door.
+    const a = section(0.935),
+      b = section(1.1),
+      c = section(1.265);
+    for (const j of [1, 2]) {
+      const bow = b[j][1] - (a[j][1] + c[j][1]) / 2;
+      assert(bow > 0.007 && bow < 0.01, "325i glass curvature " + bow);
+    }
+    const turn = section(0.97)[0][0];
+    assert(Math.abs(turn + 1.164) < 0.003, "325i lower bend");
+    assert(section(0.934)[0][0] > turn + 0.009 && section(1.03)[0][0] > turn + 0.035);
+    assert(Math.abs(a[2][0] - a[1][0] - 0.192) < 0.004);
+    assert(Math.abs(c[2][0] - c[1][0] - 0.138) < 0.004);
+    return;
+  }
   const lower = section(0.92),
     mid = section(1.08),
     upper = section(1.24);
@@ -2460,7 +2495,7 @@ function checkSideGlass(car, points, indices) {
     assert(cross * sign > 0);
   }
   for (const side of lights) {
-    if (car === 0) checkLiftbackGlass(points, side.values());
+    if (car === 0 || car === 1) checkCurvedGlass(car, points, side.values());
     const next = new Map();
     for (const [j, l] of side.values()) {
       const a = pointTag(points, j),

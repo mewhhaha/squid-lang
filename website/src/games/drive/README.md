@@ -941,12 +941,12 @@ spray strike the triangles, then the wet film integrates in millimetres
 along the centre tangent. The driver's dashboard reflection uses that
 tangent as a planar approximation.
 
-[roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the frame is 93 mm below the crown on the 601 S,
-59 mm below on the Escort, 55 mm on the 325i, 58 mm on the Golf and
-42 mm on the two remaining cars.
-A shallow crown rolls into a tighter
-bend above the windscreen and rear window. Each bend takes its final
+[roof.sq](roof.sq) sets the upper screen datum. It sits 93 mm below
+the crown on the 601 S, 59 mm below on the Escort, 55 mm on the 325i,
+58 mm on the Golf, 60 mm on the 205 and 42 mm on the GT Apex.
+On the 325i, Escort, 205 and GT Apex the [roof pressing](pressing.sq)
+shares its perimeter with the pillars and both glass surrounds.
+A shallow crown rolls into a tighter bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
 the metal strip tucks behind the pillar before turning down the side.
 The host checks the painted return at seven places across each pane.
@@ -1072,6 +1072,16 @@ the number plate and the axle positions to estimate scale and perspective.
 The panel curves, fittings and glass contours are estimates. The roll
 cage, harness, mudflaps, tow strap, bonnet pins and rally numbers are
 additions for the game.
+
+A [low side view of the 1986 two-door](https://commons.wikimedia.org/wiki/File:1986_%28D%29_BMW_3-Series_Coupe.jpg)
+shows the two seals either side of the centre post. Across those six
+views, 222 points along the glass edges guided the [window curves](bmw_window.sq).
+The sheets bow about 14 mm out from the straight line between the sill
+and the roof. The rear edge runs aft to its widest point about 970 mm
+above the road, then turns back towards the door at the foot of the
+C pillar. One strip of chrome follows both apertures. The [roof pressing](pressing.sq)
+and both pillars share their edges with the screen flanges and the
+window frames, including in the mirrors.
 
 The four 134 mm lenses sit in separate circular wells. The inner
 reflector on each side sits 175 mm inboard of the outer one and 31 mm

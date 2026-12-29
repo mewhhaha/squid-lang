@@ -3,13 +3,6 @@
 // and the short clipped corner above the rear wheel.
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
-import * as shape from "./shape"
-import { Shape, corner, triangle } from "./shape"
-
-const paint = shape.stuff 0xffffff 0.29 0.0 shape.paint 0.0
-const seal = shape.stuff 0x08090a 0.65 0.0 shape.plain 0.43
-const black = shape.stuff 0x181b1e 0.37 0.14 shape.plain 0.65
-const glass = shape.stuff 0x12161a 0.06 0.0 shape.glass 0.0
 
 // Traverse the top of each pillar from the flange to the door.
 // The last knot is the shared top corner at the door shut line.
@@ -45,163 +38,23 @@ pub func post (a: Vec3) -> (b: Vec3) -> (k: F32): Vec3 =>
   let sweep = if a.z < -1.0 then -0.542*k*(1.0-k)*(1.0-k) else 0.0
   return a*(1.0-k) + b*k + vec (way*bow*4.0*k*(1.0-k)) 0.0 sweep
 
-// In side elevation a glass edge is a series of tangent arcs,
-// connected by straight runs. Sample more often at the corners.
-// Each strip goes from the sill up to the roof.
-type Edge is data = $Edge { lip: Vec3, n: Vec3, outer: Vec3, across: Vec3 }
-type Side is data = $Side { way: F32, door: Bool, front: Bool, simple: Bool }
-
-func section (s: Side) -> (p: Vec3) -> (along: Vec3): Edge =>
+pub func sheet (way: F32) -> (door: Bool) -> (p: Vec3): (Vec3,Vec3) =>
   let t = (p.y-0.870)/0.42
-  let slope = if s.door then -0.015 else 0.029
+  let slope = if door then -0.015 else 0.029
   let x = 0.750 - 0.195*t + 0.088*t*(1.0-t) + slope*(p.z+0.523-0.075*t)
-  let n = (vec s.way ((0.107+0.176*t+slope*0.075)/0.42) (0.0-slope)).normalized
-  let lip = vec (s.way*x) p.y p.z
-  let tangent = along - vec (n.dot along * s.way / abs n.x) 0.0 0.0
-  let across = (n.cross tangent).normalized * (if s.front then s.way else 0.0-s.way)
-  let reach = 0.021 - 0.008*max 0.0 (0.0-across.y)
-  let outer = lip + n*0.009 + across*reach
-  return $Edge { lip, n, outer, across }
+  let n = (vec way ((0.107+0.176*t+slope*0.075)/0.42) (0.0-slope)).normalized
+  let lip = vec (way*x) p.y p.z
+  return (lip,n)
 
-func arc (path: own #[Edge]) -> (s: Side) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3) -> (steps: U32): #[Edge] =>
-  for i in 0u32..steps+1:
-    let k = i.to_f32 / steps.to_f32
-    let l = 1.0-k
-    let p = a*(l*l) + b*(2.0*k*l) + c*(k*k)
-    let tangent = (b-a)*l + (c-b)*k
-    path := self.push (section s p tangent)
-  return path
-
-// Preserve the larger bends at the two ends of the car even in
-// the mirrors. The B pillar turns much more tightly on both sides.
-func divisions (simple: Bool) -> (door: Bool) -> (front: Bool): U32 =>
-  return if not simple then 8u32 else if door == front then 2u32 else 1u32
-
-func contour (s: Side): #[Edge] =>
+pub func opening (door: Bool): (Vec3,Vec3,Vec3,Vec3,Vec3) =>
   let station = vec 0.0
-  let a = if s.door then station 0.867 0.662 else station 0.895 (-0.625)
-  let b = if s.door then station 0.894 (-0.438) else station 0.919 (-1.555)
-  let c = if s.door then station 1.259 (-0.393) else station 1.245 (-0.817)
-  let d = if s.door then station 1.241 0.113 else station 1.254 (-0.527)
+  let a = if door then station 0.867 0.662 else station 0.895 (-0.625)
+  let b = if door then station 0.894 (-0.438) else station 0.919 (-1.555)
+  let c = if door then station 1.259 (-0.393) else station 1.245 (-0.817)
+  let d = if door then station 1.241 0.113 else station 1.254 (-0.527)
   let clip = station 0.956 (-1.590)
-  let cut = not s.door and not s.front
-  let low = if s.front then a else b
-  let high = if s.front then d else c
-  let base = ((if s.front then b else a)-low).normalized
-  let top = ((if s.front then c else d)-high).normalized
-  let first = ((if cut then clip else high)-low).normalized
-  let last = (high-(if cut then clip else low)).normalized
-  let toe = if s.front then (if s.door then 0.041 else 0.018) else if s.door then 0.008 else 0.024
-  let heel = if s.front then (if s.door then 0.084 else 0.016) else if s.door then 0.015 else 0.153
-  let start = low+first*toe
-  let end = high-last*heel
-  let path: #[Edge] = #[]
-  let steps = divisions s.simple s.door s.front
-  path := arc self s (low+base*toe) low start steps
-  let run = start
-  if cut:
-    run := clip+last*0.009
-    path := arc self s (clip-first*0.009) clip run (if s.simple then 1u32 else 5u32)
-  let count = if s.simple then 2u32 else 16u32
-  for i in 1u32..count:
-    let k = i.to_f32/count.to_f32
-    path := self.push (section s (run*(1.0-k) + end*k) last)
-  return arc path s end high (high+top*heel) steps
+  return (a,b,c,d,clip)
 
-// Join two ascending curves, keeping the diagonals short in height.
-// Each edge of a strip is also an edge of the adjacent material.
-// In particular, the triangular corner on the quarter light needs
-// more points than the long edge on the centre post.
-func join (out: own Shape) -> (first: U32) -> (a: #[Vec3]) -> (b: #[Vec3]) -> (way: F32) -> (arc: U32): Shape =>
-  let i = 0u32
-  let j = 0u32
-  while i+1 < a.length or j+1 < b.length:
-    let step = j+1 == b.length
-    if i >= a.length or j >= b.length: return out
-    if j+1 < b.length and i+1 < a.length:
-      let p = a[i+1]-b[j]
-      let q = b[j+1]-a[i]
-      // Each end fillet turns around a single knot on the jamb.
-      step := j >= arc and (j+1+arc >= b.length or abs p.y < abs q.y)
-    let u = first+i
-    let v = first+a.length+j
-    let w = if step then u+1 else v+1
-    out := if way>0.0 then triangle self u v w else triangle self u w v
-    if step: i := self+1
-    else: j := self+1
-  return out
-
-func pane (out: own Shape) -> (way: F32) -> (a: #[Edge]) -> (b: #[Edge]): Shape =>
-  let first = out.count
-  let nose: #[Vec3] = #[]
-  let rear: #[Vec3] = #[]
-  for front in #[true,false]:
-    let line = if front then a else b
-    for q in line:
-      let p = q.lip
-      out := corner self p q.n (0.5-way*(p.z+0.464)*0.396) (0.5+(p.y-1.063)*1.21) glass
-      if front: nose := self.push p
-      else: rear := self.push p
-  return join out first nose rear way 0
-
-func jamb (out: own Shape) -> (s: Side) -> (front: Bool) -> (metal: #[Vec3]) -> (edge: #[Edge]): Shape =>
-  let way = s.way
-  let first = out.count
-  let rows: #[Vec3] = #[]
-  for p in metal:
-    let n = vec way (0.270+0.994*(p.y-0.87)) 0.0
-    out := corner self p n 0.0 0.0 paint
-  for q in edge:
-    rows := self.push q.outer
-    out := corner self q.outer q.n 0.0 0.0 paint
-  return join out first metal rows (if front then way else 0.0-way) (divisions s.simple s.door front)
-
-func surround (out: own Shape) -> (s: Side) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (a: #[Edge]) -> (b: #[Edge]): Shape =>
-  let way = s.way
-  if left.length == 0 or right.length == 0 or a.length == 0 or b.length == 0: return out
-  out := jamb self s true left a
-  out := jamb self s false right b
-  for low in #[true,false]:
-    let i = if low then 0u32 else a.length-1
-    let j = if low then 0u32 else b.length-1
-    let l = if low then 0u32 else left.length-1
-    let r = if low then 0u32 else right.length-1
-    if i>=a.length or j>=b.length or l>=left.length or r>=right.length: return out
-    let base = out.count
-    out := corner self left[l] a[i].n 0.0 0.0 paint
-    out := corner self right[r] b[j].n 0.0 0.0 paint
-    out := corner self a[i].outer a[i].n 0.0 0.0 paint
-    out := corner self b[j].outer b[j].n 0.0 0.0 paint
-    out := shape.weave self base 2 2 ((way<0.0)==low)
-  let first = out.count
-  let count = a.length+b.length
-  for i in 0u32..count+1:
-    let k = i%count
-    let j = if k < a.length then a.length-1-k else k-a.length
-    let line = if k < a.length then a else b
-    if j >= line.length: return out
-    let q = line[j]
-    let n = q.n
-    let w = q.across
-    if s.simple:
-      out := corner self q.lip n 0.0 0.0 seal
-      out := corner self q.outer n 0.0 0.0 seal
-    else:
-      let d = q.outer-q.lip
-      let heel = q.lip + d*0.153 + n*0.007
-      let top = q.lip + d*0.807 + n*0.003
-      out := corner self q.lip (n*0.18-w) 0.0 0.0 seal
-      out := corner self heel (n-w*0.36) 0.0 0.0 seal
-      out := corner self heel (n-w*0.21) 0.0 0.0 black
-      out := corner self top (n+w*0.09) 0.0 0.0 black
-      out := corner self top (n+w*0.55) 0.0 0.0 seal
-      out := corner self q.outer (n+w*1.6) 0.0 0.0 seal
-  if s.simple: return shape.weave out first (count+1) 2 (way<0.0)
-  return shape.bands out first (count+1) #[2,2,2] (way<0.0)
-
-pub func light (out: own Shape) -> (way: F32) -> (door: Bool) -> (left: #[Vec3]) -> (right: #[Vec3]) -> (clear: Bool) -> (simple: Bool): Shape =>
-  let s = $Side { way, door, front: false, simple }
-  let a = contour ($Side { way, door, front: true, simple })
-  let b = contour s
-  if clear: return pane out way a b
-  return surround out s left right a b
+pub func tangent (door: Bool) -> (front: Bool): (F32,F32) =>
+  if door: return if front then (0.041,0.084) else (0.008,0.015)
+  return if front then (0.018,0.016) else (0.024,0.153)

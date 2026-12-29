@@ -430,7 +430,7 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
       let end = sideglass.rim id way front index
       if j == rows: return end
       let join = sideglass.rim id way front 0
-      if id == fleet.trueno:
+      if id == fleet.trueno or id == fleet.bmw:
         let weight = case index of
           1 => 0.073
           2 => 0.216
@@ -553,6 +553,11 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
       roll := c
     let row = k.to_f32
     if simple:
+      // A single strip spans the metal return in the mirrors.
+      // Use its actual tangent in place of the two finer rolls.
+      if s.id == fleet.bmw:
+        flat := ((end-toe).cross along).normalized
+        roll := flat
       out := corner self knot.p (n-away) row 0.0 seal
       out := corner self toe n row 1.0 seal
       out := corner self toe flat row 1.0 skin

@@ -44,15 +44,32 @@ func fastback (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
   let blend = lerp (v*v) (turn*turn*turn) (if u<0.0 then 0.30 else 0.38)
   return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.382) end.z v)
 
+// The early two-door E30 carries a long, shallow crown. The shoulder
+// rolls in sharply just above the bright window moulding. Keep the
+// middle of the pressing high over the centre post.
+func saloon (back: Vec3) -> (front: Vec3) -> (u: F32): Vec3 =>
+  let end = if u < 0.0 then back else front
+  let v = abs u
+  let mid = 0.5*(back.x+front.x)
+  let t = mid/0.595
+  let a = t*t
+  let b = a*a*a
+  let high = 1.380-0.017*a-0.007*b-0.014*b*b
+  let turn = max 0.0 (1.0-(1.0-v)*abs (end.z+0.29)/(if u<0.0 then 0.135 else 0.102))
+  let blend = lerp (v*v) (turn*turn*turn) 0.43
+  return vec (lerp mid end.x (v*v)) (lerp high end.y blend) (lerp (-0.29) end.z v)
+
 // The seam along the side has fewer stations than the crown.
 // Fan the extra points into the nearest jamb. Both ends are
 // already common points on the tops of the A and C pillars.
 func return_edge (out: own Shape) -> (id: U32) -> (top: #[Vec3]) -> (way: F32) -> (simple: Bool): Shape =>
   let high = out.count
   let last = top.length-1
-  let n = vec way 0.27 0.0
+  // The E30 lip rolls back under the chrome gutter. Its inside
+  // return faces down, even where the exterior crown faces up.
+  let n = vec way (if id == fleet.bmw then -0.46 else 0.27) 0.0
   for p in top:
-    let roll = if id != fleet.escort then vec way 0.73 0.0 else n
+    let roll = if id == fleet.bmw then vec way 0.10 0.0 else if id != fleet.escort then vec way 0.73 0.0 else n
     out := corner self p roll p.z 0.0 paint
   let low = out.count
   let jamb: #[Vec3] = #[]
@@ -79,7 +96,7 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
   let back = header_edge id sill lintel false simple
   let width = front.length
   if back.length != width or width < 3: return out
-  let steps = if not simple then 32u32 else if id == fleet.trueno then 6u32 else 8u32
+  let steps = if not simple then 32u32 else if id == fleet.trueno or id == fleet.bmw then 6u32 else 8u32
   let nodes: #[Vec3] = #[]
   for i in 0u32..steps+1:
     let u = sin ((i.to_f32 / steps.to_f32 - 0.5)*3.14159265)
@@ -87,6 +104,7 @@ pub func panel (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (
       // Copy the actual end knots, including their exact float bits.
       let p = if i == 0 then back[j] else if i == steps then front[j]
         else if id == fleet.trueno then fastback back[j] front[j] u
+        else if id == fleet.bmw then saloon back[j] front[j] u
         else if id == fleet.peugeot then hatch back[j] front[j] u
         else escort_roof.crown back[j] front[j] u
       nodes := self.push p
