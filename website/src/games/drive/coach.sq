@@ -29,17 +29,18 @@ pub func profile (id: U32): Profile => case id of
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.264, roof_z: -0.835, hatch_z: -1.198, narrow: 0.596 }
   4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.141, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.571 }
-  _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.147, roof_z: -0.904, hatch_z: -1.783, narrow: 0.621 }
+  _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.150, roof_z: -0.904, hatch_z: -1.783, narrow: 0.583 }
 
 // The 601 saloon narrows towards the rear window. Carry the same
 // taper through the C pillars, the glazing, the roof and the liner.
 pub func rear_width (p: Profile): F32 =>
-  return if p.id == fleet.trabant then 0.540 else p.narrow
+  return if p.id == fleet.trabant then 0.540 else if p.id == fleet.trueno then 0.571 else p.narrow
 
 // On both short hatches the centre of the pressing sits aft of the
 // wing corners. The roof lip and the wiper share this tangent.
 pub func backlight (p: Profile) -> (half: F32): Vec3 =>
   let low = vec half p.tail p.hatch_z
+  if p.id == fleet.trueno: return low + vec 0.0 0.036 (-0.036)
   if p.id == fleet.golf: return low + vec 0.0 0.014 (-0.085)
   if p.id == fleet.peugeot: return low + vec 0.0 0.0 (-0.098)
   return low
@@ -431,7 +432,10 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let slope = smoothstep 0.827 1.0 arc
     return (0.008+0.020*run-0.015*slope)*(1.0-t*t)+0.0065*rise*run*(1.0-slope)
   if car.id == fleet.trueno and z < 0.0:
-    return 0.008*(1.0-t*t)
+    // The centre of the liftback carries the rear wiper spindle.
+    // Blend it back into the shallow roll above the lamp panel.
+    let rise = 0.027 * (1.0-smoothstep 1.821 2.003 (0.0-z))
+    return (0.008+rise)*(1.0-t*t)
   if car.id == fleet.trueno and z > 0.0:
     let distance = z-p.sill_z
     let rise = 0.007+0.026*smoothstep 0.0 0.097 distance

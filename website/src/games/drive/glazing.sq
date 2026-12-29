@@ -30,16 +30,16 @@ func profile (id: U32) -> (front: Bool): Cut => case id of
   3 => $Cut { radius: if front then 0.074 else 0.095, border: 0.051, arch: 0.033, sink: 0.018, bead: 0.022 }
   4 => if front then $Cut { radius: 0.052, border: 0.054, arch: 0.023, sink: 0.017, bead: 0.022 } else $Cut { radius: 0.052, border: 0.103, arch: 0.003, sink: 0.0, bead: 0.021 }
   5 => $Cut { radius: if front then 0.060 else 0.073, border: if front then 0.110 else 0.102, arch: if front then 0.022 else 0.041, sink: if front then 0.010 else 0.018, bead: if front then 0.031 else 0.025 }
-  _ => $Cut { radius: if front then 0.052 else 0.041, border: if front then 0.059 else 0.100, arch: 0.019, sink: 0.014, bead: if front then 0.025 else 0.020 }
+  _ => $Cut { radius: if front then 0.050 else 0.035, border: if front then 0.048 else 0.103, arch: 0.011, sink: if front then 0.0 else 0.007, bead: if front then 0.022 else 0.019 }
 
 type Screen is data = $Screen {
-  base: Vec3, across: Vec3, up: Vec3, face: Vec3, wrap: Bool, bowed: Bool, golf: Bool, peugeot: Bool, bmw: Bool,
+  base: Vec3, across: Vec3, up: Vec3, face: Vec3, wrap: Bool, bowed: Bool, golf: Bool, peugeot: Bool, id: U32,
   lower: F32, upper: F32, length: F32, cut: Cut, brow: F32, foot: F32,
 }
 
 // At the top of the deeply domed 601, the steel flange bows upward
 // within the plane of the screen. The roof follows exactly this arc.
-pub func arch (id: U32): F32 => if id == fleet.trabant then 0.037 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.015 else if id == fleet.golf then 0.018 else 0.0
+pub func arch (id: U32): F32 => if id == fleet.trabant then 0.037 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.015 else if id == fleet.golf then 0.018 else if id == fleet.trueno then 0.007 else 0.0
 
 pub func header (brow: F32) -> (x: F32) -> (span: F32): F32 =>
   let t = x/span
@@ -65,7 +65,7 @@ func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
   let across = vec sign 0.0 0.0
   let up = rise.normalized
   return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up,
-    bmw: id == fleet.bmw, golf: id == fleet.golf and sign < 0.0, peugeot: id == fleet.peugeot and sign < 0.0,
+    id, golf: id == fleet.golf and sign < 0.0, peugeot: id == fleet.peugeot and sign < 0.0,
     wrap: id == fleet.trabant and sign < 0.0, bowed: id == fleet.trabant and sign > 0.0,
     lower: a.x, upper: b.x, length: rise.length, brow: arch id, cut: profile id (sign > 0.0),
     foot: if sign > 0.0 then scuttle id else 0.0 }
@@ -140,7 +140,17 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
   let low = (if s.wrap then 0.066 else if s.bowed then 0.081 else 0.024) + s.cut.sink*(1.0-t*t)
   let brow = if s.wrap then -0.006 else if s.bowed then -0.012 else 0.60*header s.brow t 1.0 - 0.023
   let top = s.length + brow - s.cut.arch*t*t
-  if s.bmw:
+  if s.id == fleet.trueno:
+    // The liftback glass stops well short of the hinge line. The
+    // bottom gasket sits above the spindle on the painted hatch.
+    if s.face.z < 0.0:
+      x := self - t*(1.0-v)*0.024
+      low := self + 0.054
+      top := self - 0.064
+    else:
+      low := self + 0.041
+      top := self - 0.019
+  if s.id == fleet.bmw:
     // The rear seal sits above a wider painted flange than the
     // front. Keep the raised lower corners clear of the parcel tray.
     low := self + (if s.face.z > 0.0 then 0.035 else 0.058)
@@ -251,7 +261,17 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   let side = smoothstep 0.77 1.0 (abs u)
   let h = s.length*v - s.foot*(1.0-v) + (0.006 - 0.10*s.brow + header s.brow x s.upper)*top - 0.019*base
   let depth = 0.017 - top*s.brow*0.050 + side*0.004 - base*0.028
+  // Turn the outer edge under the post before joining its inner
+  // rubber. Otherwise the reverse face of the return is visible
+  // through the paint near the two upper corners.
+  if s.id != fleet.trabant and (s.face.z > 0.0 or s.id == fleet.escort):
+    depth := self - 0.015*side*side*smoothstep 0.60 0.84 v
   let end = s.base + s.across*x + s.up*h + s.face*depth
+  if s.id == fleet.trueno and s.face.z < 0.0:
+    // Return the rolled outer flange to the lower, inset wing
+    // corners without tilting the centre of the glazing.
+    let turn = side*(1.0-v)
+    end := self + vec 0.0 (-0.036*max (base*u*u) turn) (0.036*turn)
   if s.golf:
     // The outer corners fold forward onto the C posts. The centre
     // of the pressing turns down towards the lock and the lamps.

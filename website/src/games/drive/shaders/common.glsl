@@ -105,7 +105,7 @@ vec2 wiper_pin(vec4 spindles,float slot) {
 const float HATCH_STROKE = 0.39;
 // Pivot, first station along the strip and its perpendicular offset.
 vec4 hatch_linkage(float number) {
-  if (number == 86.0) return vec4(-0.202,0.019,0.245,0.0);
+  if (number == 86.0) return vec4(-0.235,-0.006,0.282,-0.088);
   if (number == 9.0) return vec4(-0.082,0.014,0.125,0.0);
   return vec4(-0.096,-0.008,0.200,-0.126);
 }

@@ -28,6 +28,7 @@ pub func dimensions (id: U32) -> (low: Vec3) -> (high: Vec3): Glass =>
 // both ends of each parked strip and the curved lower window seal.
 // The upright 601 parks farther uphill and ends past the driver's eye.
 pub func limits (id: U32): (F32,F32) =>
+  if id == fleet.trueno: return (-0.7085,0.7925)
   if id == fleet.trabant: return (-0.476,0.854)
   if id == fleet.bmw: return (-0.725,0.777)
   let park = if id == fleet.escort then -1.370 else if id == fleet.peugeot then -1.430 else -1.462
@@ -37,6 +38,13 @@ pub func limits (id: U32): (F32,F32) =>
 // Choose rally blades in 25 mm steps. Leave room next to the roof
 // at the top of the stroke and the far A pillar when returning to park.
 pub func linkage (glass: Glass) -> (right: Bool): Blade =>
+  if glass.id == fleet.trueno:
+    // The JDM pair parks towards the left of the cabin. The driver's
+    // blade is longer. Its spindle sits higher so the arms overlap.
+    return $wiper.Blade {
+      x: if right then 447.0 else -79.0, y: if right then 41.0 else 23.0,
+      heel: if right then 134.0 else 136.0, tip: if right then 584.0 else 561.0, offset: 49.0,
+    }
   // The saloon's pair sits left of the common rally linkage in
   // pane coordinates. The two 300 mm blades share a 442 mm pitch.
   if glass.id == fleet.trabant:
@@ -140,7 +148,7 @@ pub func backlight (seed: U32) -> (reach: F32): Screen =>
 // The three-door Trueno's offset arm parks towards the right in a
 // rear view. Both the water solver and the mesh use these dimensions.
 pub func rear_linkage (id: U32) -> (reach: F32): Blade =>
-  if id == fleet.trueno: return $wiper.Blade { x: -202.0, y: 19.0, heel: 245.0, tip: reach, offset: 0.0 }
+  if id == fleet.trueno: return $wiper.Blade { x: -235.0, y: -6.0, heel: 282.0, tip: reach, offset: -88.0 }
   // The GTI spindle lies on the painted apron below the light. Its
   // 400 mm blade parks diagonally towards the left in a rear view.
   if id == fleet.golf: return $wiper.Blade { x: -82.0, y: 14.0, heel: 125.0, tip: reach, offset: 0.0 }
@@ -157,7 +165,8 @@ func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
 const cycle: F32 = 4.0
 const stroke: F32 = 1.56
 const rear_rate: F32 = 6.2831853/stroke
-const trueno_arc: F32 = 0.938
+const trueno_centre: F32 = 0.6295
+const trueno_arc: F32 = 0.8605
 const peugeot_centre: F32 = 0.598
 
 pub func rear_clock (time: F32) -> (number: U32): F32 =>
@@ -166,7 +175,7 @@ pub func rear_clock (time: F32) -> (number: U32): F32 =>
 pub func rear_angle (id: U32) -> (motor: F32): F32 =>
   let phase = min 1.0 (wrap cycle motor / stroke)
   let crank = cos (6.2831853 * phase)
-  if id == fleet.trueno: return 0.493 + trueno_arc*crank
+  if id == fleet.trueno: return trueno_centre + trueno_arc*crank
   if id == fleet.golf: return -0.806*crank
   return peugeot_centre + 0.888*crank
 
@@ -872,6 +881,15 @@ func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fr
               anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
               birth: time-0.058, life: 3.2+seed*4.8,
             })
+      else if water > 0.0:
+        // Below the release volume the meniscus clings to the end
+        // of the strip. Keep the water and its suspended dirt on
+        // the adjacent section when the motor reverses.
+        let edge = if i == 0 then 1u32 else wiper.sections
+        let residue = line[i]
+        if edge < line.length:
+          let end = line[edge]
+          line[edge] := $wiper.Pool { water: end.water + water, dirt: end.dirt + residue.dirt }
       line[i] := wiper.dry
   return (line,fresh,film)
 
@@ -1159,7 +1177,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     let alpha = 0.0
     if moving and (near_arm.offset != 0.0 or far_arm.offset != 0.0):
       let (centre,_) = limits surface.id
-      let mid = if arc.rear then peugeot_centre else centre
+      let mid = if not arc.rear then centre else if surface.id == fleet.trueno then trueno_centre else peugeot_centre
       let crank_rate = if arc.rear then rear_rate else 6.2831853/(period*0.91)*min 1.5 (arc.delta*arc.inverse)
       alpha := crank_rate*crank_rate*(mid-0.5*(blade+glass.blade))
     if near_arm.tip > near_arm.heel:

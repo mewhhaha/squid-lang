@@ -936,6 +936,13 @@ and the upper set of drawings on
 The wheel centres, window openings, door joints, bonnet and lower apron
 share this outline.
 
+The three-door roof narrows towards the rear. The door glass leans
+inwards to the gutter, with a broader centre post below that line.
+The rear quarter ends in a short upturn. The lower corners of the
+hatch fold forward onto the wings while the centre of the pressing
+rises to carry the spindle. The two-door photographs only inform the
+shared front end and windscreen.
+
 The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
 shows the three-door from both ends. The
 [early GT Apex in colour](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg)
@@ -2096,6 +2103,8 @@ The point of first contact with the 8.6 mm wide strip determines
 where the smear begins and where the water collects. Water arriving
 late in a frame has less time to flow along the rubber. The solver
 splits a frame at the top of the stroke and when the rubber parks.
+At reversal, an accumulation at the end of the blade that is too
+small to break free clings to the last section with its dirt intact.
 
 The [washer](washer.sq) is rally equipment on all six cars. Each bonnet
 carries two twin nozzles, aimed within reach of its own blades. The
@@ -2161,8 +2170,13 @@ cars use an estimated 4.8 mm laminated screen with an effective refractive
 index of 1.52. The exposure compensates for light lost straight ahead.
 
 Both views show the same three-dimensional arms and blades.
-The right-hand-drive Toyota mirrors the linkage. Most cars use blade
-lengths in 25 mm steps to clear the roof and pillars.
+The right-hand-drive Toyota mirrors the linkage. Its front blades
+measure 450 mm on the driver's side and 425 mm on the passenger side
+in the game. The pivots are 526 mm apart, with the driver's spindle
+18 mm higher up the glass. The elbows hold the rubber 49 mm off the
+radial line. These are estimates based on the head-on view on
+[Toyota catalogue pages 6–7](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6)
+and the [early GT Apex](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex.jpg).
 The E30 uses a pair of [nominal 510 mm blades](https://www.e30zone.net/e30wiki/index.php/Wipers),
 also listed as [20 inches](https://www.fcpeuro.com/BMW-parts/325i/Wiper-Blade/?year=1987).
 The 521 mm distance between pins, 60 mm offset from the line through
@@ -2176,8 +2190,8 @@ each spindle. Their tips sweep radii of about 417 and 422 mm. The
 the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
 A drop or leaf meets the offset rubber. Angular acceleration also drives
 water along the blade, including during the faster wash cycle.
-The other pairs park at about 6°, 8° on the Peugeot and 11.5° on
-the Escort. These are rally fitments. [rain.sq](rain.sq) supplies
+The Golf arms park at about 6°, the Peugeot pair at 8° and the
+Escort pair at 11.5°. These are rally fitments. [rain.sq](rain.sq) supplies
 the pivots and sweep both to the simulation and to the shaders.
 The browser test projects the contact edges of both strips onto
 each pane at 201 angles. It checks that every section stays at least
@@ -2198,8 +2212,9 @@ smears along circles centred on the spindle. Each point on the strip
 therefore has its own radius and angular offset. The Golf spindle
 is 82 mm to the left of centre. Its 400 mm blade runs between radii of 125 and 525 mm
 and parks about 46 degrees left of vertical. On the Trueno the spindle
-is 202 mm to the left of centre. A 450 mm blade sweeps between radii
-of 245 and 695 mm and parks to the right. Each motor, water release,
+sits on the painted hatch about 235 mm left of centre. Its arm parks
+towards the right. The elbow offsets the 450 mm blade by 88 mm, so
+its inner and outer tips follow arcs of roughly 295 and 737 mm. Each motor, water release,
 cleared area and shader follows the corresponding arc. The geometry
 test checks the rubber against each curved opening at 601 positions.
 The three saloons rely on gravity, airflow and acceleration alone. Turning the

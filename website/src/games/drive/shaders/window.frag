@@ -28,9 +28,9 @@ layout(location = 0) out vec4 light;
 // last passed over this point, on either half of the stroke.
 float wiped(vec2 pane, float slot) {
   vec2 p = pane-wiper_pin(spindles,slot);
-  // Match the pressed arms in rain.linkage. For the 601 the radius
-  // from the pivot is longer than the station along the strip.
-  float offset = badge.w == 6.0 ? 0.042 : badge.w == 23.0 ? 0.060 : 0.0;
+  // The perpendicular offset of each pressed arm makes its sweep
+  // radius longer than the station measured along the strip.
+  float offset = badge.w == 6.0 ? 0.042 : badge.w == 23.0 ? 0.060 : badge.w == 86.0 ? 0.049 : 0.0;
   float r = sqrt(max(0.0,dot(p,p)-offset*offset));
   vec2 ends = mix(blades.xy,blades.zw,slot);
   if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;
@@ -52,7 +52,7 @@ float rear_clear(vec2 pane, inout float rim) {
   float tip = rear_sweep.w;
   if (r <= arm.z-0.004 || r > tip + 0.016) return 0.0;
   float angle = atan(p.x,p.y) - atan(arm.w,r);
-  float crank = badge.w == 86.0 ? (angle-0.493)/0.938
+  float crank = badge.w == 86.0 ? (angle-0.6295)/0.8605
               : badge.w == 9.0 ? angle/(-0.806) : (angle-0.598)/0.888;
   if (abs(crank) > 1.0) return 0.0;
   float phase = rear_sweep.z;

@@ -741,7 +741,13 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "opposite seat" 0.001 420.0 reflected
   use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
   let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel #[] #[]
-  glass := rain.splash self 0.0 (road_spray 73.0 428.0 30.0 true)
+  // Centre the spray on a swept point, allowing for the offset
+  // between the spindle and the wiping edge.
+  let sweep = rain.linkage panel true
+  let (sn,cs) = sin_cos (-0.895)
+  let cx = sweep.x + 471.0*sn + sweep.offset*cs
+  let cy = sweep.y + 471.0*cs - sweep.offset*sn
+  glass := rain.splash self 0.0 (road_spray cx cy 30.0 true)
   let dirt = 0u32
   for d in glass.beads:
     if d.silt > 0.0:
@@ -763,7 +769,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.holds "return stroke clears its trace" cleared
   let left = 0u32
   for d in glass.beads:
-    if d.silt > 0.03 and abs (d.x - 73.0) < 90.0 and abs (d.y - 428.0) < 90.0:
+    if d.silt > 0.03 and abs (d.x - cx) < 90.0 and abs (d.y - cy) < 90.0:
       left := self + 1
   use test.holds "wipers clear impact site" (left * 10 < dirt)
   return ()
@@ -2988,21 +2994,24 @@ func check_wipers (): Unit ! { test.Test } =>
       use test.holds "water returns to the pane" (total >= 49.0 and total <= 52.01)
       // The centre of the far blade's arc is also swept by the
       // driver's blade on the way back. Follow the same deposit.
-      // The E30 elbow and the shorter Escort and 601 linkages
-      // leave this water on the glass at 480 ms. The two longer
-      // blades pick it up by 520 ms and the short pair by 600 ms.
-      let late = id == fleet.trabant or id == fleet.escort or id == fleet.bmw
+      // The offset Trueno arm begins crossing the released water
+      // between 440 and 480 ms. The E30, Escort and 601 have not
+      // reached it by then. The short 601 pair finishes at 600 ms.
+      let coupe = id == fleet.trueno
+      let late = id == fleet.trabant or id == fleet.escort or id == fleet.bmw or coupe
       let last = if id == fleet.trabant then 15 else if late then 13 else 12
       for j in 10..last+1:
-        if late and j == 13 and not right:
+        if late and j == (if coupe then 12 else 13) and not right:
           use test.holds "spill stays until the rubber arrives" (glass.beads.length > 0)
           for cell in glass.near:
             use test.eq "no premature pickup" 0.0 cell.water
-        if id == fleet.trabant and j == 15 and not right:
+        if not right and ((id == fleet.trabant and j == 15) or (coupe and j == 13)):
           let early = 0.0
           for cell in glass.near:
             early := self+cell.water
           use test.holds "the offset blade catches the spill progressively" (glass.beads.length > 0 and early > 0.0)
+          if coupe:
+            use test.holds "only the edge has crossed the driver blade" (early < total*0.2)
         let t = U32.to_f32 j*0.04
         glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[] #[]
       use test.holds "old ridge cleared" (glass.spill.way == 0.0)
@@ -3873,8 +3882,8 @@ func check_arrivals (): Unit ! { test.Test } =>
   slide.blade := rain.blade_at fleet.trueno slide.motor
   let (s,c) = sin_cos slide.blade
   let drop = bead 0.88
-  drop.x := rubber.x + range*s + 10.0*c
-  drop.y := rubber.y + range*c - 10.0*s
+  drop.x := rubber.x + range*s + (rubber.offset+10.0)*c
+  drop.y := rubber.y + range*c - (rubber.offset+10.0)*s
   drop.vx := -670.0*c
   drop.vy := 670.0*s
   slide.beads := self.push drop
@@ -3890,7 +3899,7 @@ func check_arrivals (): Unit ! { test.Test } =>
     glass.motor := top - 0.056
     glass.blade := rain.blade_at fleet.trueno glass.motor
     let splash = $rain.Splash {
-      jet: false, x: rubber.x + range*sx, y: rubber.y + range*cy,
+      jet: false, x: rubber.x + range*sx + rubber.offset*cy, y: rubber.y + range*cy - rubber.offset*sx,
       age: if late then 0.003 else 0.048, radius: 17.0, normal: 12.0, u: 1.0, v: 8.0, dirt: true,
     }
     glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash] #[]
@@ -3921,8 +3930,8 @@ func check_arrivals (): Unit ! { test.Test } =>
   let (ex,ey) = sin_cos (rain.blade_at fleet.trueno 0.422)
   let runner = bead 3.4
   runner.silt := 0.12
-  runner.x := rubber.x + (rubber.tip-7.0)*ex
-  runner.y := rubber.y + (rubber.tip-7.0)*ey
+  runner.x := rubber.x + (rubber.tip-7.0)*ex + rubber.offset*ey
+  runner.y := rubber.y + (rubber.tip-7.0)*ey - rubber.offset*ex
   runner.vx := 700.0*ex
   runner.vy := 700.0*ey
   let free = rain.slide (@copy runner) 0.05 calm
@@ -3932,7 +3941,8 @@ func check_arrivals (): Unit ! { test.Test } =>
   edge := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 0.466 sheet #[] #[]
   use test.eq "one visible smear" 1u32 edge.film.length
   for mark in edge.film:
-    use test.holds "smear starts inside blade" (mark.radius < rubber.tip and mark.radius > rubber.tip-7.1)
+    let station = sqrt (mark.radius*mark.radius - rubber.offset*rubber.offset)
+    use test.holds "smear starts inside blade" (station < rubber.tip and station > rubber.tip-7.1)
   // Incoming liquid must only flow during the time left in the frame.
   for part in #[0.0,0.41,1.0]:
     let bath = $wiper.Deposit { radius: wiper.centre rubber 9, part, water: 12.0, dirt: 0.6, streak: 0 }
@@ -4069,8 +4079,9 @@ func check_spray_fan (): Unit ! { test.Test } =>
   let rubber = rain.linkage sheet true
   // A strand 12 mm behind the rubber overtakes it and falls behind
   // again within a single 20 Hz frame. In blade coordinates the
-  // first contact solves (63*sqrt(t)-12)*cos(delta)-390*sin(delta)
-  // = -4.3, where delta is the change in angle over 50*t ms.
+  // first contact solves (49+63*sqrt(t)-12)*cos(delta)-390*sin(delta)
+  // = 49-4.3, where delta is the change in angle over 50*t ms.
+  // At t = 0.020051 the contact lies 390.142 mm along the strip.
   for steps in #[1u32,3u32,6u32,12u32]:
     let motor = 0.42
     let moving = rain.empty 330
@@ -4080,8 +4091,8 @@ func check_spray_fan (): Unit ! { test.Test } =>
     let (s,c) = sin_cos moving.blade
     let strand = bead 3.2
     strand.birth := 1.0
-    strand.x := rubber.x + 390.0*s-12.0*c
-    strand.y := rubber.y + 390.0*c+12.0*s
+    strand.x := rubber.x + 390.0*s + (rubber.offset-12.0)*c
+    strand.y := rubber.y + 390.0*c - (rubber.offset-12.0)*s
     strand.anchor_x := 63.0*c
     strand.anchor_y := 0.0-63.0*s
     strand.segment := -0.05
@@ -4092,8 +4103,8 @@ func check_spray_fan (): Unit ! { test.Test } =>
       moving := rain.step self (1.0+t) dt 0.0 calm 0.0 0.0 (motor+t) sheet #[] #[]
     use test.eq "intercept during expansion" 1u32 moving.film.length
     if moving.film.length == 1:
-      use test.near "pickup angle" 0.00004 (-0.76554784) moving.film[0].from
-      use test.near "pickup station" 0.025 390.0106 moving.film[0].radius
+      use test.near "pickup angle" 0.00004 (-0.85931605) moving.film[0].from
+      use test.near "pickup radius" 0.025 393.20686 moving.film[0].radius
   return ()
 
 io test_spray_fan (): test.Report => test.run check_spray_fan
@@ -4232,7 +4243,7 @@ func check_backlight (): Unit ! { test.Test } =>
     // At quarter periods the blade passes through the middle
     // of its arc in opposite directions.
     let arm = rain.rear_linkage id tip
-    let (sa,ca) = sin_cos (if id == fleet.trueno then 0.493 else if id == fleet.peugeot then 0.598 else 0.0)
+    let (sa,ca) = sin_cos (if id == fleet.trueno then 0.6295 else if id == fleet.peugeot then 0.598 else 0.0)
     for middle in #[0.39,1.17]:
       for hz in #[20.0,24.0,30.0,60.0,120.0,240.0]:
         let dt = 1.0 / hz
@@ -4241,7 +4252,7 @@ func check_backlight (): Unit ! { test.Test } =>
         // At 240 Hz the offset arm has moved 3.54 mm at 402 mm
         // radius when the late bead arrives, still on the 8.6 mm
         // strip. Farther along the blade it has already cleared.
-        let angle = (if id == fleet.trueno then 0.938 else if id == fleet.golf then 0.806 else 0.888) * sin (6.2831853 * (0.56*dt/1.56))
+        let angle = (if id == fleet.trueno then 0.8605 else if id == fleet.golf then 0.806 else 0.888) * sin (6.2831853 * (0.56*dt/1.56))
         for radius in #[402.0,585.0]:
           if radius > 402.0 and tip < radius: continue
           for late in #[false,true]:
@@ -4313,8 +4324,8 @@ func check_backlight (): Unit ! { test.Test } =>
         glass.near := wiper.catch self arm 304.0 9.0 0.27
         glass := rain.expose self (2.0+dt) dt 0.0 calm 0.0 0.0 (edge+0.57*dt) sheet #[] #[] 1.0
         use test.near "reversal instant" 0.00001 (2.0+0.43*dt) glass.spill.born
-        let away = if id == fleet.trueno then -0.445 else if id == fleet.golf then 0.806 else -0.290
-        let home = if id == fleet.trueno then 1.431 else if id == fleet.golf then -0.806 else 1.486
+        let away = if id == fleet.trueno then -0.231 else if id == fleet.golf then 0.806 else -0.290
+        let home = if id == fleet.trueno then 1.490 else if id == fleet.golf then -0.806 else 1.486
         use test.near "full stroke" 0.00001 (if edge < 1.0 then away else home) glass.spill.blade
         let stored = 0.0
         let clay = 0.0

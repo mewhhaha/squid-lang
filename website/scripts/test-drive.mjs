@@ -779,7 +779,7 @@ function checkRubber(rim, x, y, id, side) {
 }
 
 // Millimetres normal to the spindle line, positive to the right.
-const frontElbow = (id) => (id === 5 ? 42 : id === 1 ? 60 : 0);
+const frontElbow = (id) => (id === 5 ? 42 : id === 1 ? 60 : id === 0 ? 49 : 0);
 
 function checkFrontWipers(id, pins, centre, swing) {
   const rim = windscreenRims.get(id);
@@ -806,7 +806,7 @@ const rearEdges = Array.from({ length: 6 }, () => []);
 // Pivot and blade coordinates (mm), park and reversal (radians) in a rear
 // view. Use these measurements for mesh, motor and film readback.
 const hatchArms = new Map([
-  [0, { x: -202, y: 19, heel: 245, tip: 695, offset: 0, park: 1.431, away: -0.445 }],
+  [0, { x: -235, y: -6, heel: 282, tip: 732, offset: -88, park: 1.49, away: -0.231 }],
   [2, { x: -82, y: 14, heel: 125, tip: 525, offset: 0, park: -0.806, away: 0.806 }],
   [4, { x: -96, y: -8, heel: 200, tip: 650, offset: -126, park: 1.486, away: -0.29 }],
 ]);
@@ -989,6 +989,37 @@ function checkCornerSeals(points, indices, car) {
   for (const join of seams)
     assert(metal.has(join), "open window frame on car " + car + " at " + join);
   for (const mask of joins) assert.equal(mask, 3, "unconnected pillar return on car " + car);
+
+  // A connected seal can still poke through the paint. Look down at the
+  // posts from both ends of the car. Account for the reverse side of the
+  // seal since it also closes the cabin when seen from inside.
+  for (const sign of [-1, 1]) {
+    const faces = [],
+      probes = [];
+    const vertex = (i) => [points[i], points[i + 1] - sign * points[i + 2] * 0.4, points[i + 2]];
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8,
+        j = indices[k + 1] * 8,
+        l = indices[k + 2] * 8;
+      if (points[i + 1] < 0.94 || Math.abs(points[i]) < 0.41 || points[i + 2] * sign < -0.035)
+        continue;
+      if (((packed[i + 7] >>> 16) & 255) === 3) faces.push([3, vertex(i), vertex(j), vertex(l)]);
+      else if (lip(i) && lip(j) && lip(l)) {
+        const a = vertex(i),
+          b = vertex(j),
+          c = vertex(l);
+        faces.push([1, a, b, c], [1, c, b, a]);
+        probes.push([(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3]);
+      }
+    }
+    assert(probes.length > 0);
+    for (const [x, y] of probes)
+      assert.equal(
+        visibleFace(faces, sign, x, y),
+        3,
+        "exposed inner seal on car " + car + " at " + [x, y],
+      );
+  }
 }
 
 // The return on each 601 pillar and the outer rim of each screen
@@ -1454,7 +1485,17 @@ function checkHeader({ lip, lining, overhang }, glass, car) {
       if (Math.abs(toEdge) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
-        (car === 5 ? 0.037 : car === 3 ? 0.021 : car === 1 ? 0.015 : car === 2 ? 0.018 : 0) *
+        (car === 5
+          ? 0.037
+          : car === 3
+            ? 0.021
+            : car === 1
+              ? 0.015
+              : car === 2
+                ? 0.018
+                : car === 0
+                  ? 0.007
+                  : 0) *
         (1 - (x / glass[i + 8]) ** 2);
       const along = ((h - top) * y + toEdge * z) / length + arch;
       const normal = ((h - top) * Math.abs(z) - toEdge * Math.sign(z) * y) / length;
@@ -1898,8 +1939,45 @@ function checkSideGlass(car, points, indices) {
         "open screen " + car + " " + pair,
       );
   }
-  checkHatchWiper(car, points, screenRim(points.subarray(16), rim[1]));
-  windscreenRims.set(car, screenRim(points, rim[0]));
+  const front = screenRim(points, rim[0]);
+  const hatch = screenRim(points.subarray(16), rim[1]);
+  if (car === 0) {
+    // At the sill the GT Apex glass stops above the spindles. Across
+    // the roof the opening narrows towards the rear hinge line.
+    for (const [pane, length, foot, head] of [
+      [front, height, 0.065, 0.038],
+      [hatch, Math.hypot(points[25] - points[17], points[26] - points[18]), 0.079, 0.083],
+    ]) {
+      const along = pane.map((p) => p.y);
+      assert(Math.abs(Math.min(...along) - foot) < 0.003, "GT Apex lower seal");
+      assert(Math.abs(length - Math.max(...along) - head) < 0.003, "GT Apex header");
+    }
+    assert(points[8] > points[24] && points[8] < 0.59 && points[24] > 0.56);
+    // Compare the side-light extremities in the body frame, without
+    // depending on the order or number of triangles at each corner.
+    for (const side of [-1, 1]) {
+      let heel = Infinity,
+        nose = -Infinity,
+        upper = Infinity,
+        lower = 0;
+      for (const vertex of indices) {
+        const k = 8 * vertex;
+        if (normals[k + 7] >>> 24 || points[k] * side < 0.5) continue;
+        heel = Math.min(heel, points[k + 2]);
+        nose = Math.max(nose, points[k + 2]);
+        const x = side * points[k];
+        if (points[k + 1] > 1.24) upper = Math.min(upper, x);
+        if (points[k + 1] < 0.9) lower = Math.max(lower, x);
+      }
+      assert(
+        Math.abs(heel + 1.59) < 0.013 && Math.abs(nose - 0.65) < 0.013,
+        "liftback side lights",
+      );
+      assert(lower - upper > 0.14 && lower - upper < 0.17, "roof must narrow above the doors");
+    }
+  }
+  checkHatchWiper(car, points, hatch);
+  windscreenRims.set(car, front);
   innerSeals.set(car, rim[0]);
   windowFrames.delete(car);
 }
@@ -2704,7 +2782,8 @@ for (let batch = 0; batch < 64; batch++) {
               if (slot !== 128) {
                 const arm = (name - 272) * 2 + (slot === 255 ? 1 : 0);
                 if (points[j + 2] < 0.0001 && points[j + 1] > (name === 273 ? 0.036 : 0.076)) {
-                  const x = points[j],
+                  // Match the RHD reflection in solid.vert before sweeping the rubber.
+                  const x = name === 272 ? -points[j] : points[j],
                     y = points[j + 1];
                   frontEdges[arm].set([x, y].join(","), [x, y]);
                 }
@@ -3823,7 +3902,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             // linkage by the left spindle, then undo the elbow to
             // check both the radius and angle in blade coordinates.
             const spindleX = condition[FRONT_WIPERS];
-            const elbow = frontElbow(spindleX === -154 ? 5 : spindleX === -84 ? 1 : 0);
+            const elbow = frontElbow(
+              spindleX === -154 ? 5 : spindleX === -84 ? 1 : spindleX === -79 ? 0 : 2,
+            );
             const along = Math.sqrt(r * r - elbow * elbow);
             assert(
               along > condition[offset] * 1000 - 0.01 &&
@@ -4144,13 +4225,22 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const mount = FRONT_WIPERS + 6 * car;
     const [farX, farY, nearX, nearY, centre, swing] = condition.subarray(mount, mount + 6);
     const pins =
-      id === 5 ? [-154, 40, 288, 40] : id === 1 ? [-84, 32, 437, 35] : [-50, 22, 385, 38];
+      id === 5
+        ? [-154, 40, 288, 40]
+        : id === 1
+          ? [-84, 32, 437, 35]
+          : id === 0
+            ? [-79, 23, 447, 41]
+            : [-50, 22, 385, 38];
     assert(farX === pins[0] && farY === pins[1] && nearX === pins[2] && nearY === pins[3]);
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.462, -1.502, -1.462, -1.37, -1.43, -1.33][id]) < 0.00001);
-    assert(Math.abs(centre + swing - (id === 5 ? 0.378 : id === 1 ? 0.052 : 0.258)) < 0.00001);
+    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.462, -1.37, -1.43, -1.33][id]) < 0.00001);
+    assert(
+      Math.abs(centre + swing - (id === 5 ? 0.378 : id === 1 ? 0.052 : id === 0 ? 0.084 : 0.258)) <
+        0.00001,
+    );
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     const waist = [0.882, 0.893, 0.912, 0.932, 0.847, 0.905][id];
@@ -4180,6 +4270,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       if (id === 5) assert(Math.abs(length - 300) < 0.001);
+      if (id === 0) assert(Math.abs(length - (arm ? 450 : 425)) < 0.001);
       const top =
         base +
         (Math.hypot(tip, frontElbow(id) * 0.001) + (arm === 0 ? farY : nearY) * 0.001) * rise;
@@ -4188,8 +4279,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const armAt = REAR_WIPERS + 4 * car;
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
-    assert(Math.abs(sill - [0.942, 0.897, 0.959, 0.949, 0.848, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.783, 1.488, 1.925, 1.198, 1.715, 1.235][id]) < 0.0001);
+    assert(Math.abs(sill - [0.978, 0.897, 0.959, 0.949, 0.848, 0.906][id]) < 0.0001);
+    assert(Math.abs(back + [1.819, 1.488, 1.925, 1.198, 1.715, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     const arm = hatchArms.get(id);
     if (arm) {

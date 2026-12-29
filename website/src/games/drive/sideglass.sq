@@ -30,7 +30,7 @@ pub func cut (id: U32): Cut => case id of
   3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: $Setback 0.040, quarter: $Setback 0.094 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: $Setback 0.063, quarter: $Setback 0.109 }
   5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: $Radii (0.007,0.006,0.062,0.186), quarter: $Radii (0.070,0.049,0.127,0.062) }
-  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.089, thin: 0.083, door: $Setback 0.037, quarter: $Setback 0.046 }
+  _ => $Cut { foot: -0.548, head: -0.440, wide: 0.064, thin: 0.136, door: $Setback 0.048, quarter: $Setback 0.042 }
 
 // Two of the subdivisions are the Golf vent and the BMW kick-up.
 // Use the exact same positions on the turned metal and the frame.
@@ -194,7 +194,7 @@ func between (low: Vec3) -> (high: Vec3) -> (t: F32): Vec3 =>
 
 // The AE86 side windows sit below both the scuttle and the third
 // door. Keep their lower corners on the same line as the side skin.
-pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.030 + 0.027*t else 0.0
+pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.034 + 0.012*t else 0.0
 
 pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
   return point - vec 0.0 (drop id t) 0.0
@@ -267,12 +267,12 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail id true a b simple
   let trail = rail id false d e simple
   let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw then 0.020 else if id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else if id == fleet.trabant then 0.058 else 0.031) / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.043 else if id == fleet.bmw then 0.038 else if id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
-  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.075 else 0.055
+  let top = 1.0 - (if id == fleet.trabant then 0.043 else if id == fleet.bmw then 0.038 else if id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.039 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.075 else if id == fleet.trueno then 0.068 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.trabant then 0.091 else if id == fleet.escort then 0.106 else if id == fleet.bmw then 0.161 else 0.114)
-  let r = between base front top - z * (if id == fleet.trabant then 0.082 else if id == fleet.bmw then 0.111 else 0.088)
+  let q = between base front bottom - z * (if id == fleet.trabant then 0.091 else if id == fleet.escort then 0.106 else if id == fleet.bmw then 0.161 else if id == fleet.trueno then 0.128 else 0.114)
+  let r = between base front top - z * (if id == fleet.trabant then 0.082 else if id == fleet.bmw then 0.111 else if id == fleet.trueno then 0.095 else 0.088)
   let fore = low + z * post
   let upper = high + z * post
   if id == fleet.escort:
@@ -322,8 +322,8 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   if id == fleet.trueno:
     // The fixed glass has a short clipped corner at the end of
     // the sill. Give the return its own vertex on the pressed edge.
-    let heel = last + z * 0.118
-    let tip = between last high_back 0.119 - z * 0.031
+    let heel = last + z * 0.081
+    let tip = between last high_back 0.119 - z * 0.029
     out := light self trail #[foot, d, joint id false d e 1, e, head] #[rear, heel, tip, high_back, crown] c.quarter way paint false pane simple
   else if id == fleet.bmw:
     // Reverse the rake at the foot of the E30 quarter window.
