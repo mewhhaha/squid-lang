@@ -281,6 +281,27 @@ float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
   return imprint(cell,st,dx,dy).x;
 }
 
+// The AE86 hatch transfers use whole outlines, with a second
+// channel carrying coverage for the distant car. The two rows of
+// each pair have their own guard space up to the 4-texel mip.
+float hatch_print(vec2 st, int which) {
+  vec2 origin = which == 0 ? vec2(504,254) : which == 1 ? vec2(504,278) :
+                which == 2 ? vec2(648,256) : vec2(648,280);
+  vec2 span = which == 0 ? vec2(132,20) : which == 1 ? vec2(132,12) :
+              which == 2 ? vec2(132,26) : vec2(84.5,12);
+  vec2 p = (st-0.5)*vec2(span.x,-span.y);
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  float footprint = max(length(dx),length(dy));
+  float scale = min(1.0,4.0/max(footprint,0.001));
+  // Leave two texels beyond the cut edge for bilinear filtering.
+  vec2 uv = (origin+clamp(p,-span*0.5-2.0,span*0.5+2.0))/vec2(768,288);
+  vec2 ink = textureGrad(letters,uv,dx*scale/vec2(768,288),dy*scale/vec2(768,288)).rg;
+  float aa = clamp(0.073*footprint,0.008,0.19);
+  float cut = smoothstep(0.5-aa,0.5+aa,ink.r);
+  float fade = 1.0-smoothstep(span.y*0.56,span.y*1.35,footprint);
+  return mix(cut,ink.g,smoothstep(0.77,2.25,footprint))*fade;
+}
+
 // The other two channels of the lettering sheet carry the rally
 // printing. All four edges of each tile are multiples of 16 texels.
 // Take gradients before choosing a glyph, especially at the join
@@ -670,18 +691,18 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
     }
     if (panda && q.z < -1.84 && q.y >= 0.821) {
-      // The APEX transfer is wider and taller than the adjacent
-      // TWIN CAM 16. The lettering slopes with the rolled panel.
+      // Positions follow the crease above the lamps, with the
+      // smaller engine lettering aligned at the foot of APEX.
       bool left = q.x > 0.0;
-      bool apex = left && side > 0.487;
-      vec2 size = apex ? vec2(0.170,0.038) : left ? vec2(0.174,0.021) : vec2(0.181,0.040);
-      float x = apex ? 0.574-side : left ? 0.399-side : side-0.539;
-      float y = q.y - (left && !apex ? 0.864 : 0.868);
-      vec2 uv = vec2(0.5) + vec2(x - (apex ? 0.21*y : 0.0),y) / size;
-      if (all(lessThan(abs(uv - 0.5),vec2(0.5)))) {
-        if (left && !apex) uv.x = (5.0+uv.x*11.0)/16.0;
-        float ink = wordmark(uv,apex ? 13 : left ? 9 : 0);
+      bool apex = left && side > 0.486;
+      vec2 size = apex ? vec2(0.158,0.025) : left ? vec2(0.172,0.015) : vec2(0.163,0.033);
+      float x = apex ? 0.572-side : left ? 0.395-side : side-0.504;
+      float y = q.y - (left && !apex ? 0.868 : 0.873);
+      vec2 st = vec2(x,y)/size;
+      if (all(lessThan(abs(st),vec2(0.514,0.63)))) {
+        float ink = hatch_print(st+0.5,apex ? 0 : left ? 1 : 2);
         s.tint = mix(s.tint,vec3(0.014),ink);
+        s.rough = mix(s.rough,0.296,ink);
       }
     }
     if (french) {
@@ -723,7 +744,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     // Small black transfer on the painted rear section of the rail.
     vec2 uv = vec2(-sign(q.x)*(q.z+0.653),q.y-0.504+0.011*q.z) / vec2(0.118,0.023)+0.5;
     if (all(lessThan(abs(uv-0.5),vec2(0.5)))) {
-      s.tint = mix(s.tint,vec3(0.014),wordmark(uv,0));
+      s.tint = mix(s.tint,vec3(0.014),hatch_print(uv,2));
     }
   }
 #if defined(CAR) && !defined(OUTSIDE)
@@ -1433,6 +1454,10 @@ void main() {
     int row = int(extra*10.0+0.5);
     if (row == 2) {
       s.tint = mix(colour.rgb,vec3(0.008),hub_print(skin));
+    } else if (row == 1 && badge.w == 86.0) {
+      float ink = hatch_print((skin-0.5)*vec2(1.06,1.52)+0.5,3);
+      s.tint = mix(vec3(0.010),colour.rgb,ink);
+      s.stuff = 0.25;
     } else {
       bool side = row == 8 || row == 9;
       vec2 p = skin;

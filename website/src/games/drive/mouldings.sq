@@ -472,6 +472,12 @@ pub func tow (out: own Shape) -> (car: Chassis): Shape =>
       out := corner self (at + n * (inside * 0.002) + x * (side * 0.023)) normal side inside red
   return weave out start 15 5 false
 
+// The AE86 rear plate and its pair of recessed lamps share a raked
+// frame. The upright also locates the backing and rubber bump stops.
+pub func plate_rise (id: U32) -> (rear: Bool): Vec3 =>
+  if id == fleet.trueno and rear: return (vec 0.0 1.0 0.250).normalized
+  return up
+
 // Mount the rear lights and send their exact centres to the plate shader.
 // All the dies and the lamp offsets are in mm. The first two material
 // bytes store width over 300 and height. RGB holds the displacement from
@@ -485,7 +491,7 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
   let w = if japan then 330.0 else if east then 458.0 else if small then 462.0 else 520.0
   let h = if japan then 165.0 else if east then 112.0 else 110.0
   let (offset,slot) =
-    if japan then (vec 118.0 92.0 17.0,32.0)
+    if japan then (vec 109.0 92.0 7.0,30.0)
     else if east then (vec 101.0 102.0 15.0,41.0)
     else if small then (vec 164.0 74.0 14.0,36.0)
     else if id == fleet.bmw then (vec 81.0 63.0 9.0,42.0)
@@ -495,15 +501,27 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
   let reach = F32.to_u32 offset.z | (if below then 128 else 0)
   let lamps = (F32.to_u32 offset.x << 16) | (F32.to_u32 offset.y << 8) | reach
   let metal = stuff lamps ((w - 300.0) / 255.0) (h / 255.0) shape.plate (slot / 255.0)
+  let right = vec 1.0 0.0 0.0
+  let rise = plate_rise id (at.z < 0.0)
+  let into = right.cross rise
   if not near:
-    return shape.block out at (w * 0.0005) (h * 0.0005) depth metal
-  out := shape.rounded self at (w * 0.0005) (h * 0.0005) depth (if japan then 0.008 else 0.006) metal
+    return shape.box out at (right * (w * 0.0005)) (rise * (h * 0.0005)) (into * depth) metal
+  out := shape.oriented self at right rise (w * 0.0005) (h * 0.0005) depth (if japan then 0.008 else 0.006) 0.0 4 metal
   if at.z > 0.0:
     return out
   let bulb = stuff 0xffe6bc 0.13 0.0 shape.lamp 0.036
   let half = slot * 0.001
   for way in #[-1.0,1.0]:
-    let p = at + vec (way * offset.x * 0.001) (offset.y * (if below then -0.001 else 0.001)) (0.0 - depth - offset.z * 0.001)
+    let p = at + right * (way * offset.x * 0.001) + rise * (offset.y * (if below then -0.001 else 0.001)) - into * (depth + offset.z * 0.001)
+    if japan:
+      // Recess both lights under the black brow above the number.
+      out := shape.oriented self (p + rise * 0.006 + into * 0.002) right rise (half + 0.004) 0.004 0.007 0.003 0.0 4 rubber
+      // A black return hides the slot from a following car while
+      // leaving the underside open to the registration.
+      let shade = p + rise*0.0015 - into*0.006
+      out := shape.oriented self shade right rise (half + 0.004) 0.006 0.002 0.002 0.0 3 rubber
+      out := shape.oriented self p right rise half 0.0025 0.004 0.002 0.0 4 bulb
+      continue
     // The Escort carries both slots on the top of the bumper.
     if below:
       out := shape.rounded self (p - up * 0.004) (half + 0.006) 0.005 0.012 0.004 rubber

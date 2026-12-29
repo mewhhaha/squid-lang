@@ -1429,6 +1429,39 @@ function checkPeugeotLamps(points, indices) {
 }
 
 // Retain the local geometry until the actual garage hinge arrives.
+// Sample the assembled tail at the centre of each band. Check the
+// change from red to amber on either side of the narrow divider.
+function checkTruenoHatch(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const faces = [],
+    paint = [];
+  const at = (index) => points.subarray(8 * index, 8 * index + 3);
+  for (let k = 0; k < indices.length; k += 3) {
+    const j = indices[k] * 8;
+    if (points[j + 2] > -1.74 || points[j + 1] < 0.46) continue;
+    const type = packed[j + 7] >>> 16;
+    const face = [type, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])];
+    faces.push(face);
+    if ((type & 255) === 3) paint.push(face);
+  }
+  const brake = (255 << 8) | 11; // full stop filament in the tail lens
+  for (const sign of [-1, 1]) {
+    for (const x of [0.341, 0.474, 0.592, 0.654])
+      assert.equal(visibleFace(faces, -1, sign * x, 0.745), brake, "Trueno stop lens");
+    for (const x of [0.664, 0.703, 0.734])
+      assert.equal(visibleFace(faces, -1, sign * x, 0.745), 30, "Trueno indicator return");
+    assert.equal(visibleFace(faces, -1, sign * 0.474, 0.697), 11, "Trueno reversing insert");
+    if (distant) continue;
+    // The light strikes the plate, while its black lip hides the source.
+    for (const x of [0.087, 0.109, 0.131])
+      assert.equal(visibleFace(faces, -1, sign * x, 0.769) & 255, 39, "Trueno plate shield");
+  }
+  if (distant) return;
+  const depth = sampleFace(faces, -1, 0, 0.928)[1];
+  const seat = sampleFace(paint, -1, 0, 0.928)[1];
+  assert(depth - seat > 0.009 && depth - seat < 0.015, "Trueno lock height " + (depth - seat));
+}
+
 const lightWells = new Map();
 function checkTruenoNose(points, indices, distant) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
@@ -2313,7 +2346,10 @@ function checkPanelRims(points, indices, car, distant = false) {
   checkWings(points, indices, car);
   checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
-  if (car === 0) checkTruenoNose(points, indices, distant);
+  if (car === 0) {
+    checkTruenoNose(points, indices, distant);
+    checkTruenoHatch(points, indices, distant);
+  }
   const crown = car !== 5 ? checkRoofPressing(points, indices, car, distant) : null;
   if (car !== 3) {
     checkPillars(points, indices, car, true, distant);
@@ -3382,21 +3418,36 @@ function plateOverlap(points, offsets, sign, left, right, low, high, depth) {
   return poly.some((p) => p[2] > depth);
 }
 
+// Rotate the full shell into the Trueno’s rear plate frame, including
+// everything that could pierce it. This also keeps every lighting and
+// size check in the same coordinates as the die.
+function truenoPlateFrame(body) {
+  const panel = body.slice();
+  const c = 1 / Math.hypot(1, 0.25),
+    s = c * 0.25;
+  for (let j = 0; j < panel.length; j += 8) {
+    panel[j + 1] = body[j + 1] * c + body[j + 2] * s;
+    panel[j + 2] = body[j + 2] * c - body[j + 1] * s;
+  }
+  return panel;
+}
+
 // The rear lamps are line sources in plate coordinates. Decode their
 // positions as the material does, then locate the two physical lenses.
-function checkPlates(points, words, triangles, distant, id) {
+function checkPlates(body, words, triangles, distant, id) {
   const lamps = [],
     faces = [[], []];
-  for (let j = 0; j < points.length; j += 8) {
+  for (let j = 0; j < body.length; j += 8) {
     const kind = (words[j + 7] >>> 16) & 255;
     if (kind === 5) lamps.push(j);
-    if (kind === 12) faces[Number(points[j + 2] < 0)].push(j);
+    if (kind === 12) faces[Number(body[j + 2] < 0)].push(j);
   }
-  const limits = (list, axis) => {
-    const mm = list.map((j) => points[j + axis] * 1000);
-    return [Math.min(...mm), Math.max(...mm)];
-  };
   for (const [rear, face] of faces.entries()) {
+    const points = rear && id === 0 ? truenoPlateFrame(body) : body;
+    const limits = (list, axis) => {
+      const mm = list.map((j) => points[j + axis] * 1000);
+      return [Math.min(...mm), Math.max(...mm)];
+    };
     assert(face.length > 0);
     const spec = words[face[0] + 7];
     const [left, right] = limits(face, 0),
@@ -3592,6 +3643,7 @@ for (let batch = 0; batch < 64; batch++) {
         // Every plate die in use has an uninked margin. A stray texel
         // at the boundary can run the full height of a number plate.
         for (let die = 0; die < 32; die++) {
+          if (die >= 25 && die < 31) continue; // Two continuous strips, checked below.
           const start = i + 5 + (4 + (die >> 4)) * 48 * width + (die & 15) * 48;
           let press = 0;
           for (let y = 0; y < 48; y++) {
@@ -3603,6 +3655,25 @@ for (let batch = 0; batch < 64; batch++) {
           }
           if (die < 25 && die !== 3 && die !== 7) assert(press > 12000);
           if (die === 31) assert.equal(press, 0);
+        }
+        // Each transfer spans several cells. Filter across the internal
+        // boundaries and leave an unprinted border by the other labels.
+        for (const [left, top, across, high] of [
+          [432, 240, 144, 28],
+          [432, 268, 144, 20],
+          [576, 240, 144, 32],
+          [576, 272, 144, 16],
+        ]) {
+          let printed = 0;
+          for (let y = 0; y < high; y++) {
+            for (let x = 0; x < across; x++) {
+              const p = i + 5 + (top + y) * width + left + x;
+              const ink = (words[p] >>> 8) & 255;
+              if (Math.min(x, across - 1 - x, y, high - 1 - y) < 2) assert.equal(ink, 0);
+              printed += ink;
+            }
+          }
+          assert(printed > high * across * 40 && printed < high * across * 175, "hatch transfer");
         }
         // The blue and alpha channels contain ten race numerals,
         // the APEX RALLY title and the ridge. Each must have room
@@ -4285,7 +4356,7 @@ for (let batch = 0; batch < 64; batch++) {
             "axial reach of lamps " + car + " " + front + " " + rear,
           );
           const widths = [
-            [97, 65, 176, 47],
+            [97, 65, 181, 47],
             [67, 67, 146, 71],
             [89, 89, 134, 47],
             [90, 90, 46.5, 32],

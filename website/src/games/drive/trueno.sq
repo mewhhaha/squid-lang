@@ -425,14 +425,16 @@ pub func rear (out: own Shape) -> (end: F32) -> (simple: Bool): Shape =>
   let lower = origin+rake*0.001
   out := tray self (seat+z*0.015) 0.678 0.103 0.024 0.009 seal simple
   out := tray self (brow+z*0.002) 0.676 0.022 0.008 0.004 peak simple
-  let plate = vec 0.0 0.677 (end+0.030)
+  let plate = vec 0.0 0.677 (end+0.034)
+  let rise = mouldings.plate_rise fleet.trueno true
+  let into = x.cross rise
   if simple:
-    out := block self (plate+z*0.025) 0.296 0.101 0.018 trim
+    out := shape.box self (plate+into*0.025) (x*0.296) (rise*0.101) (into*0.018) trim
   else:
-    out := rounded self (plate+z*0.026) 0.296 0.101 0.019 0.019 trim
-    out := rounded self (plate+z*0.012) 0.275 0.098 0.006 0.015 seal
-    out := rounded self (plate+z*0.007) 0.171 0.087 0.004 0.006 graphite
-    out := tray self (brow-z*0.0004) 0.066 0.017 0.0015 0.002 toyota false
+    out := shape.oriented self (plate+into*0.026) x rise 0.296 0.101 0.019 0.019 0.0 4 trim
+    out := shape.oriented self (plate+into*0.012) x rise 0.275 0.098 0.006 0.015 0.0 4 seal
+    out := shape.oriented self (plate+into*0.007) x rise 0.171 0.087 0.004 0.006 0.0 4 graphite
+    out := tray self (brow-z*0.0004-rake*0.002) 0.073 0.017 0.0015 0.002 toyota false
   out := mouldings.number self fleet.trueno plate 0.003 (not simple)
   for way in #[-1.0,1.0]:
     let dx = x*way
@@ -440,26 +442,27 @@ pub func rear (out: own Shape) -> (end: F32) -> (simple: Bool): Shape =>
     out := wrap_lens self brow way 0.022 0.013 peak simple
     out := wrap_lens self amber_at way 0.022 0.015 amber simple
     out := wrap_lens self lower way 0.024 0.015 smoke simple
-    out := tray self (seat+dx*0.473) 0.176 0.046 0.010 0.004 red simple
-    out := tray self (amber_at+dx*0.663) 0.014 0.022 0.007 0.002 amber simple
-    out := tray self (lower+dx*0.663) 0.014 0.024 0.007 0.002 smoke simple
+    out := tray self (seat+dx*0.478) 0.181 0.046 0.010 0.004 red simple
+    out := tray self (amber_at+dx*0.668) 0.009 0.022 0.007 0.002 amber simple
+    out := tray self (lower+dx*0.668) 0.009 0.024 0.007 0.002 smoke simple
     let pane = vec (way*lamp.x) lamp.y lamp.z
     if not simple:
       let strip = origin-rake*0.038
       out := wrap_lens self strip way 0.014 0.013 ruby false
       out := tray self (strip+dx*0.487+z*0.002) 0.190 0.014 0.008 0.004 ruby false
       out := tray self (pane+z*0.001) 0.045 0.029 0.003 0.004 trim false
-      out := tray self (seat+dx*0.649-z*0.001) 0.0015 0.046 0.002 0.001 trim false
+      out := tray self (seat+dx*0.659-z*0.001) 0.0015 0.046 0.002 0.001 trim false
       out := tray self (brow+dx*0.267-z*0.0004) 0.002 0.022 0.002 0.001 seal false
       let buffer = plate+dx*0.218
-      out := rounded self (buffer+z*0.009) 0.042 0.054 0.012 0.012 seal
-      out := rounded self (buffer-z*0.008) 0.032 0.035 0.021 0.012 trim
+      out := shape.oriented self (buffer+into*0.009) x rise 0.041 0.055 0.012 0.012 0.0 4 seal
+      out := shape.oriented self (buffer-into*0.009) x rise 0.032 0.047 0.021 0.012 0.0 4 trim
     out := tray self pane 0.042 0.026 0.003 0.003 reverse simple
   if simple: return out
-  let lock = vec 0.0 0.899 (end+0.096)
-  let normal = vec 0.0 0.52 (-0.854)
+  // The key cylinder rises with the steep return beneath the spindle.
+  let lock = vec 0.0 0.922 (end+0.1115)
+  let normal = (vec 0.0 0.975 (-1.0)).normalized
   out := rod self (lock-normal*0.026) (lock+normal*0.004) 0.017 0.016 20 seal
   out := rod self (lock+normal*0.004) (lock+normal*0.008) 0.016 0.014 20 chrome
-  out := rod self (lock+normal*0.008) (lock+normal*0.0085) 0.014 0.0 20 graphite
+  out := rod self (lock+normal*0.008) (lock+normal*0.0085) 0.014 0.0 20 (stuff 0x9fa3aa 0.27 0.84 shape.plain 0.92)
   out := shape.box self (lock+normal*0.009) (x*0.002) ((x.cross normal)*0.007) (normal*(-0.001)) shade
   return out

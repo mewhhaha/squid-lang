@@ -1092,6 +1092,20 @@ The rear clusters lean forward with the liftback. The strip curves
 around the back of each wing. The panel radii, lens depths, wiper
 dimensions and angles are estimates from those views.
 
+The 330 × 165 mm Japanese plate gives a second scale for the
+[rear view](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg).
+The plate leans forward about 14° at the top. The backing, stops,
+light slots and shading use that same local frame. Both bulbs sit
+beneath the dark trim. The lock is higher up on the curved return.
+These angles and offsets are estimates from the photograph, checked
+against the three-door on [page 15](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=15).
+
+The [four marks](pictures.sq) on the tail are drawn as separate
+outlines. The rear quarter strip repeats the outlined TRUENO name.
+The light transfers on the red car are dark on the ivory body.
+The [shader](shaders/surface.frag) reads the outlines at close range
+and the fraction of each pixel covered by the ink at racing distance.
+
 Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
 event keeps the position of the lamps. They stay up on the stage.
