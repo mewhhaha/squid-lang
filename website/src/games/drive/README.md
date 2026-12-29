@@ -1099,6 +1099,19 @@ show how the low screen meets the door and the waist rises towards
 the rear. We estimated the pillar positions, glass outlines and seal
 widths from these views and the rear photographs above.
 
+The small mirrors sit just behind the division bars. The
+[1985 three-door](https://commons.wikimedia.org/wiki/File:1985_Volkswagen_Golf_GTi.jpg)
+shows the back of the driver's mirror. The 1983 and 1984 photos show
+the passenger case, the folding foot and the shallow ridge where the
+four faces meet. The 1986 and 1987 rear views show the recess. The
+roughly 158 × 110 mm housings, pivot locations and angles in
+[mirrors.sq](mirrors.sq) are estimates from those photos. The glass
+is set independently inside each case. Its outer end sits deeper in
+the recess so the driver can see traffic alongside the car from the
+left seat. The lower inner corners just clear the
+window scrapers. The casings remain attached to the doors as the driver
+moves, so at some screen widths they fall outside a forward view.
+
 [crew.sq](crew.sq) fits the exterior model's front cage legs to each
 windscreen. The tube centres sit 77 mm behind the plane of the posts
 measured along its normal. The lower bends on the 601 sit another
