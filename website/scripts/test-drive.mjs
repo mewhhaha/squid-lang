@@ -1047,7 +1047,7 @@ function checkPillars(points, indices, front) {
   // A vertex partway along an unsplit triangle can leak light.
   const onJamb = (i) => {
     const below = 1.347 - points[i + 1];
-    const z = front ? 0.458 + (0.323 / 0.442) * below : -0.82 - (0.21 / 0.441) * below;
+    const z = front ? 0.458 + (0.323 / 0.442) * below : -0.754 - (0.255 / 0.441) * below;
     return Math.abs(z - points[i + 2]) < 0.0001;
   };
   for (let i = 0; i < indices.length; i += 3) {
@@ -1096,13 +1096,17 @@ function checkChannels(points, indices, distant) {
       z = points[i + 2],
       finish = traits[i + 6];
     if (finish === 0xffcec6bf) {
+      assert(Math.abs(x) < 0.595, "601 gutter inside the rolled roof edge");
       if (Math.abs(x) < 0.02) front = Math.max(front, z);
       if (z < -0.9) {
         assert(Math.abs(x) > 0.54 && z > -0.95, "601 rail wraps under rear lip");
         ends.add(Math.sign(x));
       }
     } else if (finish === 0xffd7d4d1) {
-      assert(Math.abs(x) > 0.58 && z > 0.38 && z < 0.46, "601 sleeve position");
+      assert(
+        Math.abs(x) > 0.58 && Math.abs(x) < 0.595 && z > 0.38 && z < 0.46,
+        "601 sleeve position",
+      );
       sleeves.add(Math.sign(x));
     }
   }
@@ -1124,6 +1128,9 @@ function checkOutlets(points, indices) {
         y = points[offset + 1],
         z = points[offset + 2];
       if (x < 0.54 || y < 1.12 || z > -0.76) continue;
+      const height =
+        (x - 0.573 - 0.36 * (z + 0.883) + 0.418 * (y - 1.211)) / Math.hypot(1, 0.36, 0.418);
+      assert(Math.abs(height - 0.0029) < 0.0003, "601 slots follow the pillar plane");
       const key = Math.round((y - 1.215) / 0.01);
       const extent = rows.get(key) ?? [Infinity, -Infinity, Infinity, -Infinity];
       rows.set(key, [
@@ -1137,6 +1144,60 @@ function checkOutlets(points, indices) {
     for (const [low, high, start, end] of rows.values()) {
       assert(high - low < 0.005 && end - start > 0.05, "601 rear pillar slot");
     }
+  }
+}
+
+// The glass winds into the door on a plane that turns in towards the nose.
+function doorDepth(x, y, z) {
+  return (
+    (Math.abs(x) - 0.632 + 0.229 * (y - 0.964) + 0.038 * (z - 0.24)) / Math.hypot(1, 0.229, 0.038)
+  );
+}
+
+// The steel buttons clamp the two front hinges and the rear catch
+// to one flat pane. Measure height along its normal, on either side.
+function quarterDepth(x, y, z) {
+  return (
+    (Math.abs(x) - 0.6 - 0.019 * (z + 0.536) + 0.287 * (y - 1.142)) / Math.hypot(1, 0.019, 0.287)
+  );
+}
+
+function checkQuarterLights(points, indices) {
+  const { traits } = meshNormals(points);
+  const pins = [
+    [0.63, 1.056, -0.255],
+    [0.58, 1.23, -0.253],
+    [0.596, 1.136, -0.815],
+  ];
+  for (const sign of [-1, 1]) {
+    const radius = [0, 0, 0],
+      rise = [0, 0, 0];
+    let lever = 0;
+    for (const index of indices) {
+      const i = index * 8;
+      if (traits[i + 6] !== 0xff25201e) continue;
+      const x = points[i] * sign,
+        y = points[i + 1],
+        z = points[i + 2];
+      if (x < 0.53 || y < 1 || z > -0.22) continue;
+      const h = quarterDepth(x, y, z);
+      if (h < 0) {
+        assert(z < -0.8 && h < -0.02 && h > -0.055, "601 catch inside the glass");
+        lever = Math.max(lever, -h);
+        continue;
+      }
+      const k = z < -0.5 ? 2 : Number(y > 1.14);
+      const [a, b, c] = pins[k];
+      const r = Math.hypot(x - a, y - b, z - c);
+      assert(r < 0.012 && h > 0.001 && h < 0.007, "601 quarter light button");
+      radius[k] = Math.max(radius[k], r);
+      rise[k] = Math.max(rise[k], h);
+    }
+    assert(lever > 0.05, "601 folded lever");
+    assert(
+      radius.every((r) => r > 0.01) && rise.every((h) => h > 0.006),
+      "601 two hinges and latch",
+    );
   }
 }
 
@@ -1376,7 +1437,7 @@ const wingCentres = new Map([
   [2, [828, 988, 223]],
   [3, [801, 971, 618]],
   [4, [863, 919, 388]],
-  [5, [734, 1032, 603]],
+  [5, [695, 1029, 564]],
 ]);
 function checkWings(points, indices, car) {
   const centre = wingCentres.get(car);
@@ -1519,6 +1580,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkPillars(points, indices, false);
     if (!distant) {
       checkOutlets(points, indices);
+      checkQuarterLights(points, indices);
       checkSaloonBadges(points, indices);
     }
   }
@@ -1935,8 +1997,11 @@ function checkApertures(car, points, indices, raw) {
           z = points[8 * q + 2];
         assert(y >= 0.56 && y < 1.56 && z >= -2 && z < 1.2);
         if (car === 5 && z < -0.2) {
+          assert(Math.abs(quarterDepth(points[8 * q], y, z)) < 1e-5, "601 flat quarter glass");
           quarterBack = Math.min(quarterBack, z);
           quarterFront = Math.max(quarterFront, z);
+        } else if (car === 5) {
+          assert(Math.abs(doorDepth(points[8 * q], y, z)) < 1e-5, "601 flat winding glass");
         }
         sideY += (weight * y) / 3;
         sideZ += (weight * z) / 3;
@@ -2023,6 +2088,14 @@ function glassDepth(car, rear, x, h, points) {
 }
 
 function checkCage(car, tubes, glass) {
+  // Test both bends of each front leg. The whole straight tube must
+  // lie behind the door glass, even above and below the visible pane.
+  if (car === 5) {
+    for (const [x, y, z] of tubes) {
+      if (z > -0.15 && y > 0.85)
+        assert(doorDepth(x, y, z) < -0.007, "601 front hoop pierces door glass");
+    }
+  }
   for (const k of [0, 16]) {
     const y = glass[k + 1],
       z = glass[k + 2];

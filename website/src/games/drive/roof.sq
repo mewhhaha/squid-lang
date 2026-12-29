@@ -72,22 +72,28 @@ func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
     // then tightens towards both gutters. Form the rear lip as
     // part of the curve so there is no hollow in front of it.
     let rear = u < 0.0
-    let drop = lerp 0.28 (if rear then 1.09 else 1.02) (smoothstep 0.16 0.91 v)
+    let drop = lerp 0.15 (if rear then 1.34 else 1.17) (smoothstep 0.16 0.91 v)
     let top = lerp p.high (p.waist+0.004) (s*s*lerp drop 1.0 (s*s))
     let rim = lerp (p.high-fall) (p.waist+0.008) (lerp shoulder (s*s) 0.42)
     let high = rim + abs face.z * glazing.header p.brow x (half-0.032)
     let turn = smoothstep 0.89 1.0 (abs t)
     let reach = 0.0
     if rear and outer:
-      high := high + 0.015 - 0.012*t*t - 0.003*turn
-      reach := (0.023 - 0.017*turn) * smoothstep 0.63 0.98 (-u)
+      high := high + 0.012 - 0.010*t*t - 0.002*turn
+      reach := (0.019 - 0.013*turn) * smoothstep 0.63 0.98 (-u)
     let loss = max 0.0 (top-high)
-    let length = if rear then 0.167 else 0.19
+    let length = if rear then 0.201 else 0.242
     let fillet = max 0.0 (1.0 - (1.0-v)*p.span/length)
-    let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) 0.18
+    let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) (if rear then 0.17 else 0.16)
     let bow = glazing.overhang x half * smoothstep 0.0 1.0 (-u)
     let nose = glazing.advance x half * smoothstep 0.0 1.0 u
-    return vec x depth (z + p.centre - sign * face.y * lift - bow + nose - reach)
+    // A broad roll dies away at the lip over the rear glass. Narrow
+    // the return above the doors, leaving the seal in its seat.
+    let radius = smoothstep 0.72 1.0 (abs t)
+    let end_turn = smoothstep 0.82 1.0 (abs u)
+    let inset = lerp 0.016 (if rear then 0.007 else 0.010) end_turn
+    let rise = 0.0015 * smoothstep 0.80 1.0 (abs t) * smoothstep 0.64 1.0 (-u)
+    return vec (x - t*radius*inset) (depth-rise) (z + p.centre - sign * face.y * lift - bow + nose - reach)
   // Elsewhere a quadratic crown and a short cubic bend share the fall.
   let run = 1.44 * fall / max 0.01 (pitch - 1.04 * fall / p.span)
   let bend = max 0.0 (1.0 - (1.0 - v) * p.span / run)
@@ -173,26 +179,26 @@ func rail (p: Crown) -> (k: F32): (Vec3,Vec3) =>
   let way = if k > 2.5 then -1.0 else 1.0
   let t = if way > 0.0 then k else 5.0-k
   let foot = p.waist+0.001
-  let half = p.half+0.002
-  let front = p.centre+p.span+0.025
-  let bend = 0.018
+  let half = p.half-0.012
+  let front = p.centre+p.span+0.024
+  let bend = 0.041
   if t <= 1.0:
-    let z = lerp (p.centre-p.span-0.007) (front-bend) t
+    let z = lerp (p.centre-p.span+0.004) (front-bend) t
     let u = (z-p.centre)/p.span
     let tail = smoothstep 0.917 1.0 (-u)
-    let w = width p u + 0.002 - 0.012*tail
+    let w = width p u - 0.012 - 0.004*tail
     let x = lerp w half (smoothstep 0.9 1.0 t)
     let y = foot + 0.002*(1.0-u*u) - 0.002*tail + 0.006*smoothstep 0.91 1.0 t
-    return (vec (way*x) y z,(vec way 0.0 (-0.02-0.28*tail)).normalized)
+    return (vec (way*x) y z,(vec way 0.0 (-0.02-0.12*tail)).normalized)
   if t < 2.0:
     let (s,c) = sin_cos ((t-1.0)*1.57079633)
     let n = vec (way*c) (0.32*s) s
     return (vec (way*(half-bend+bend*c)) (foot+0.006+0.002*s) (front-bend+bend*s),n.normalized)
   let f = (2.5-k)*2.0
   let a = f*f
-  let z = front+0.022+0.009*a-0.031*a*a
+  let z = front+0.023+0.004*a-0.027*a*a
   let y = foot+0.039-0.031*a
-  let n = (vec (f*(0.206*a-0.030)) 0.32 1.0).normalized
+  let n = (vec (f*(0.19636*a-0.01455)) 0.32 1.0).normalized
   return (vec (f*(half-bend)) y z,n)
 
 // A folded strip covers the joint between roof and frame. A
@@ -232,7 +238,10 @@ func channels (out: own Shape) -> (p: Crown) -> (simple: Bool): Shape =>
       for j in 0u32..section.length:
         if simple and j != 2 and j != 5: continue
         let (x,y,nx,ny) = section[j]
-        let q = a + (n*x+rise*y)*layer
+        // The sleeve curls over the rolled rim, stopping short
+        // of the flange underneath the channel.
+        let reach = if cover then max (-0.008) x else x
+        let q = a + (n*reach+rise*y)*layer
         let normal = if simple then n+rise*ny*0.52 else n*nx+rise*ny
         out := corner self q normal k y (if cover then sleeve else metal)
     out := weave self first (length+1) (if simple then 2 else section.length) true

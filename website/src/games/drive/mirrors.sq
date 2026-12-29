@@ -33,7 +33,7 @@ func profile (id: U32): Head => case id of
 // use this same target on both left and right hand drive cars.
 pub func wing (id: U32): Vec3 =>
   if id == fleet.trueno: return vec 830.0 912.0 521.0
-  if id == fleet.trabant: return vec 734.0 1032.0 603.0
+  if id == fleet.trabant: return vec 695.0 1029.0 564.0
   if id == fleet.escort: return vec 801.0 971.0 618.0
   if id == fleet.golf: return vec 828.0 988.0 223.0
   if id == fleet.bmw: return vec 818.0 981.0 565.0

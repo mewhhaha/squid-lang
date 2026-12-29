@@ -142,7 +142,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   let x = vec way 0.0 0.0
   let z = vec 0.0 0.0 sign
   let outer = sideglass.lower id low (if sign > 0.0 then 0.0 else 1.0)
-  let (foot,edge) = sideglass.jamb outer high (sideglass.cut id) way (sign > 0.0)
+  let (foot,edge) = sideglass.jamb outer high id way (sign > 0.0)
   let head = if id == fleet.escort then sideglass.escort_rim way (sign > 0.0) 6 else edge
   if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let metal = enamel
@@ -376,12 +376,16 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
         out := shape.oriented self at right up half 0.027 0.013 0.018 0.0 4 trim
         out := shape.oriented self (at + x * 0.014) right up (half - 0.008) 0.023 0.003 0.014 0.0 4 badge
     if classic:
-      out := trabant.rail self car way base back end
+      out := trabant.rail self car way base back
     // The top weatherstrip sits behind the pressed window frame.
     // Keep its round section inside the jamb, where it meets the
     // headliner instead of breaking through the painted return.
     let inset = vertical * 0.022 + x * 0.017
-    if car.id == fleet.escort:
+    if classic:
+      // Stop at the rear jamb before the pillar rolls towards
+      // the backlight. Keep the end of the seal behind the paint.
+      out := beading self (front - inset) (end - inset + z*0.174) 0.017 0.017 8 seal
+    else if car.id == fleet.escort:
       // Follow the straight run between the two curves. Both
       // ends tuck inside the pillars, clear of the rolled roof.
       out := beading self (front - inset - z*0.095) (end - inset + z*0.264) 0.017 0.017 8 seal

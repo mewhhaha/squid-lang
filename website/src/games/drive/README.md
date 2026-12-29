@@ -705,8 +705,11 @@ The arm goes from the front edge of the door to the swivel in the
 pressed steel. Four planes meet at that swivel. The open cockpit keeps
 a short trim panel below it to anchor the clamp. Its height follows
 the [1986 road car](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG).
-The [side view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg)
-gives the arm's rearward reach. Clamp positions vary between cars.
+Both housing outlines in that view constrain the reach of the arms.
+The [parked saloon](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg)
+has its clips higher on the door. The glass centres on the rally car
+are about 695 mm from the centreline and 1029 mm above the road at rest.
+These are estimates from photographs.
 
 On the early AE86 a triangular plate follows the slope of the door
 glass. The rubber gaiter turns upright at the mirror. The case and
@@ -798,7 +801,22 @@ exposes about 669 mm of the later pane. That leaves an estimated 5–6 mm
 under the seal at each end. The
 [wind-up door glass](https://www.trabantwelt.de/Seitenscheibe-vorn-Kurbelfenster-Tuer-Trabant-601-1.1/27219)
 has tight lower corners and a much longer arc at the windscreen. The
-corner radii are estimates from the photographs.
+corner radii are estimates from the photographs. Each piece of side
+glass is flat. The winding glass turns in towards the A pillar. Its four
+corners were fitted to the side and both three-quarter photographs,
+the car in motion and a [second profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg).
+Together the two openings cover about 0.440 m² in side elevation.
+The front legs of the cage turn inwards to clear the moving glass.
+
+The game fits the optional pop-out rear windows seen on the road car.
+The [handbook, figure 29](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=24)
+lists these for the S de luxe. The [drilled pane](https://www.trabantwelt.de/Ausstellfenster-fuer-breite-B-Saeule-Trabant-601-1.1-Lim./22323)
+and the [complete pair](https://www.trabantwelt.de/Ausstellfenster-Paar-fuer-breite-B-Saeule-vollstaendig-Trabant-601-1.1-Lim./26668)
+show the three fixing points. Two [folded hinge brackets](https://www.trabantwelt.de/Ausstellfensterhalterung-vollstaendig-Trabant-601-1.1-Lim./22322)
+mount on the centre post. The [closed catch](https://www.trabantwelt.de/Ausstellfensterscharnier-vollstaendig-Trabant-601-1.1-Lim./25055)
+and its [extended linkage](https://www.trabantwelt.de/Ausstellfensterscharnier-einzeln-Trabant-601-1.1-Lim./28916)
+show where the handle pivots. [trabant_window.sq](trabant_window.sq)
+models the fittings with the glass closed for the wet stage.
 
 The black [Trabant script](https://www.trabantwelt.de/Schriftzug-Trabant-Trabant-601-Original-IFA/22329)
 and the [601 S badge](https://www.trabantwelt.de/Schriftzug-601-S-Trabant-Original-IFA/21384)
@@ -830,10 +848,13 @@ and the 1986 car in motion give six angles on the roof. The 1987
 lists a height of 1440 mm. The other dimensions here are
 estimates from those photographs. The top of the frame narrows from
 1142 mm at the windscreen to 1080 mm at the rear window. The rolled
-edge sits 32 mm farther out on each side and bows another 9 mm near
-the middle. The rear lip extends about 23 mm over the glass at the
-centre. The headliner follows both curved headers inside. Each rear
-pillar carries an 84 by 160 mm plate with two screws and eleven slots.
+roof is about 1175 mm wide at its widest point. The gutter turns
+through a 41 mm radius above each door. At the centre of the rear
+window the lip extends about 19 mm beyond the curve of the header.
+The headliner follows both curved headers inside. Each rear pillar
+carries a vent with two screws and eleven horizontal slots. The
+pressing and vent turn inwards together. The flat face of the vent
+measures about 84 by 160 mm in side projection.
 
 The [front three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
 shows where the aluminium strip above the windscreen turns into the

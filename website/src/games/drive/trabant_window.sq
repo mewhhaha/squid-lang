@@ -1,0 +1,121 @@
+// The wide-pillar 601 S could take a pair of pop-out quarter lights.
+// The holes sit in the pane. The hinges fold behind the rubber lip
+// and the articulated catches are shown closed for the wet stage.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, oriented, rod } from "./shape"
+
+const rubber = shape.stuff 0x141519 0.73 0.0 shape.plain 0.57
+const cap = shape.stuff 0x1e2025 0.49 0.03 shape.plain 0.78
+const steel = shape.stuff 0x202327 0.31 0.50 shape.plain 0.76
+const zinc = shape.stuff 0xb9bdbb 0.33 0.66 shape.plain 0.89
+
+// The winding pane is flat and toes in towards the A pillar.
+// Return the seal datum, 6 mm outside the face of the glass.
+pub func door (way: F32): #[Vec3] =>
+  let at = (func (y: F32) -> (z: F32): Vec3 =>
+    let x = 0.638 - 0.229*(y-0.964) - 0.038*(z-0.240)
+    return vec (x*way) y z)
+  return #[at 0.9585 0.673, at 0.959 (-0.143), at 1.3095 (-0.143), at 1.3085 0.431]
+
+// Fit a plane to the four corners of the rubber rebate. Both the
+// glass and the pads sit six millimetres in from this reference.
+pub func rebate (p: Vec3) -> (way: F32): Vec3 =>
+  let x = 0.606 + 0.019*(p.z+0.536) - 0.287*(p.y-1.142)
+  return vec (x*way) p.y p.z
+
+// Domed button on the outside, rubber spacer and a bright screw
+// through the tongue on the inside. The two parts clamp the glass.
+func pin (out: own Shape) -> (p: Vec3) -> (n: Vec3): Shape =>
+  let at = (func (h: F32): Vec3 => p + n*h)
+  out := rod self (at (-0.0058)) (at 0.0016) 0.0092 0.0105 14 rubber
+  out := rod self (at 0.0016) (at 0.0038) 0.0105 0.0099 14 cap
+  out := rod self (at 0.0038) (at 0.0056) 0.0099 0.0071 14 cap
+  out := rod self (at 0.0056) (at 0.0065) 0.0071 0.0 14 cap
+  out := rod self (at (-0.0093)) (at (-0.0063)) 0.0040 0.0048 10 zinc
+  return rod out (at (-0.0101)) (at (-0.0093)) 0.0 0.0040 10 zinc
+
+// Curved over-centre handle. The pivot pins lie across the folded
+// links, parallel to the short edge of the latch bracket.
+func lever (out: own Shape) -> (p: Vec3) -> (front: Vec3) -> (up: Vec3) -> (n: Vec3): Shape =>
+  let first = out.count
+  let sides = 12u32
+  for i in 0u32..13u32:
+    let t = (i.to_f32-6.0)/6.0
+    let tip = if i==0 or i==12 then 0.68 else 1.0
+    let q = p - front*(0.039 + 0.041*t) - n*(0.046 - 0.016*t*t + 0.004*t)
+    let along = (n*(0.032*t - 0.004) - front*0.041).normalized
+    let across = along.cross up
+    let end = if tip < 1.0 then 0.68*t else 0.0
+    for j in 0u32..sides+1:
+      let (s,c) = sin_cos (j.to_f32 * 0.52359878)
+      let normal = up*(0.55*c) + across*s + along*end
+      let ellipse = up*(0.012*c) + across*(0.0066*s)
+      out := shape.corner self (q + ellipse*tip) normal t s cap
+    if i==0 or i==12:
+      // Reuse the end rings. The caps turn under the handle.
+      let k = first + i*(sides+1)
+      for j in 1u32..sides-1:
+        out := if i==0 then shape.triangle self k (k+j+1) (k+j)
+          else shape.triangle self k (k+j) (k+j+1)
+  return shape.weave out first 13 (sides+1) false
+
+func latch (out: own Shape) -> (p: Vec3) -> (front: Vec3) -> (up: Vec3) -> (n: Vec3): Shape =>
+  let at = (func (run: F32) -> (depth: F32): Vec3 => p - front*run - n*depth)
+  out := oriented self (at 0.0 0.0065) front up 0.011 0.0105 0.0015 0.009 0.0 3 steel
+  out := oriented self (at 0.0 0.016) n up 0.010 0.009 0.006 0.005 0.0 3 rubber
+  out := oriented self (at 0.070 0.008) front up 0.022 0.012 0.006 0.0065 0.0 3 steel
+  out := oriented self (at 0.060 0.020) front up 0.012 0.008 0.009 0.005 0.0 3 steel
+  for (a,b) in #[(at 0.002 0.024, at 0.039 0.034), (at 0.039 0.034, at 0.065 0.026)]:
+    let arm = (b-a).normalized
+    out := oriented self ((a+b)*0.5) arm up ((b-a).length*0.5+0.006) 0.009 0.006 0.005 0.0 3 steel
+  out := lever self p front up n
+  for q in #[at 0.002 0.025, at 0.039 0.037, at 0.065 0.028]:
+    out := rod self (q-up*0.0096) (q+up*0.0096) 0.0019 0.0019 8 zinc
+    for v in #[-1.0,1.0]:
+      out := rod self (q+up*(v*0.0096)) (q+up*(v*0.0101)) 0.0019 0.0 8 zinc
+  return out
+
+// Turn the centre pillar lining into the two window channels.
+// The shallow flat beside the rear seal carries both hinge feet.
+func lining (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (front: Vec3) -> (n: Vec3): Shape =>
+  let trim = shape.stuff 0x897d6a 0.89 0.0 shape.cloth 0.85
+  let section = #[
+    (0.004,0.011,-1.0,0.0), (0.004,0.000,-1.0,-0.2),
+    (0.006,-0.003,-0.6,-0.8), (0.009,-0.004,-0.15,-1.0),
+    (0.024,-0.004,0.0,-1.0), (0.031,-0.006,-0.4,-1.0),
+    (0.040,-0.011,-0.25,-1.0), (0.051,-0.012,0.10,-1.0),
+    (0.062,-0.009,0.55,-0.8), (0.068,-0.002,0.9,-0.4),
+    (0.069,0.009,1.0,0.0),
+  ]
+  let first = out.count
+  for t in #[-0.09,0.01,0.97,1.06]:
+    let o = low*(1.0-t) + high*t
+    for (u,v,a,b) in section:
+      out := shape.corner self (o+front*u+n*v) (front*a+n*b) t u trim
+  return shape.weave out first 4 section.length (n.x < 0.0)
+
+pub func fittings (out: own Shape) -> (way: F32) -> (lower: Vec3) -> (heel: Vec3) -> (peak: Vec3) -> (upper: Vec3): Shape =>
+  let offset = vec (way*0.006) 0.0 0.0
+  let front = (lower-heel).normalized
+  let n = ((heel-lower).cross (upper-lower)).normalized*way
+  let up = ((n.cross front)*(0.0-way)).normalized
+  out := lining self (lower-offset) (upper-offset) front n
+  for t in #[0.247,0.758]:
+    let p = lower*(1.0-t) + upper*t - offset - front*0.020
+    out := pin self p n
+    // Blackened sheet steel, folded into the B pillar.
+    // A recessed shoe turns into the rubber at the edge of the glass.
+    let shoe = p + front*0.034 - n*0.0062
+    out := oriented self shoe front up 0.012 0.012 0.0040 0.003 0.0 3 rubber
+    let a = p + front*0.007 - n*0.006
+    let b = p + front*0.029 - n*0.014
+    out := oriented self a front up 0.016 0.009 0.0013 0.0078 0.0 3 steel
+    out := oriented self b front up 0.013 0.009 0.0015 0.003 0.0 2 steel
+    out := oriented self (p + front*0.037 - n*0.007) n up 0.009 0.008 0.002 0.0018 0.0 2 steel
+    let bend = (front-n).normalized
+    out := oriented self ((a+b)*0.5) bend up 0.0077 0.009 0.0013 0.001 0.0 2 steel
+  let p = heel*0.518 + peak*0.482 + front*0.027 - offset
+  out := pin self p n
+  return latch out p front up n

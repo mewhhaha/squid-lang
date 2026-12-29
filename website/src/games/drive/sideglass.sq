@@ -1,9 +1,10 @@
-// The side windows in metres. A door and a fixed quarter light have
+// The side windows in metres. A door and a rear quarter light have
 // different outlines. The early Golf has a separate front vent as well.
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
+import * as saloon_glass from "./trabant_window"
 import { Shape, Stuff, corner, triangle } from "./shape"
 
 const paint = shape.stuff 0xffffff 0.29 0.0 shape.paint 0.0
@@ -30,7 +31,7 @@ pub func cut (id: U32): Cut => case id of
     door: $Radii (0.007,0.020,0.007,0.069), quarter: $Radii (0.047,0.046,0.107,0.011) }
   3 => $Cut { foot: -0.232, head: -0.229, wide: 0.394, thin: 0.299, door: $Setback 0.035, quarter: $Setback 0.079 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: $Setback 0.063, quarter: $Setback 0.109 }
-  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: $Radii (0.007,0.006,0.062,0.186), quarter: $Radii (0.070,0.049,0.127,0.062) }
+  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.269, thin: 0.192, door: $Radii (0.006,0.006,0.065,0.255), quarter: $Radii (0.070,0.049,0.127,0.062) }
   _ => $Cut { foot: -0.548, head: -0.440, wide: 0.064, thin: 0.136, door: $Setback 0.048, quarter: $Setback 0.042 }
 
 // The second subdivision meets the reverse rake in the BMW glass.
@@ -234,12 +235,25 @@ pub func escort_rim (way: F32) -> (front: Bool) -> (i: U32): Vec3 =>
   let (x,y,z) = if front then nose else tail
   return vec (x*way) y z
 
+// The 601 saloon tapers quickly behind the quarter glass. Its
+// pressed pillar and the outlet share a common mounting plane.
+pub const taper: F32 = 0.36
+pub const lean: F32 = 0.418
+
+pub func pillar (y: F32) -> (z: F32): F32 =>
+  return 0.573 + taper*(z+0.883) - lean*(y-1.211)
+
 // Common edge of the opening and the pressed pillar. The pillar
 // continues below the sill on its outer face only.
-pub func jamb (low: Vec3) -> (high: Vec3) -> (c: Cut) -> (way: F32) -> (front: Bool): (Vec3, Vec3) =>
+pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: Bool): (Vec3, Vec3) =>
+  let c = cut id
   let offset = vec (way * 0.012) 0.0 0.0
   let a = if front then -0.042 else c.wide - 0.043
   let b = if front then -0.031 else c.thin - 0.027
+  if id == fleet.trabant and not front:
+    let at = (func (p: Vec3) -> (along: F32): Vec3 =>
+      return vec (way*pillar p.y along) p.y along)
+    return (at low (low.z+a), at high (high.z+b))
   return (low + offset + z * a, high + offset + z * b)
 
 // The early two-door E30 has one continuous bright reveal moulding.
@@ -292,24 +306,37 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   back := lower id self 1.0
   let x = vec way 0.0 0.0
   let bright = id == fleet.escort
-  let metal = if bright or id == fleet.trueno or id == fleet.trabant then paint else black
+  let metal = if bright or id == fleet.trueno then paint else black
   let lo = between base back ((base.z - c.foot) / (base.z - back.z))
   let hi = between front end ((front.z - c.head) / (front.z - end.z))
   let foot = lo + x * 0.019
   let head = if bright then escort_rim way true 7 else hi + x * 0.018
-  let (a,top_edge) = jamb base front c way true
-  let (d,rear_datum) = jamb back end c way false
+  let (a,top_edge) = jamb base front id way true
+  let (d,rear_datum) = jamb back end id way false
   let b = if bright then escort_rim way true 6 else top_edge
   let e = if bright then escort_rim way false 6 else rear_datum
   let lead = rail id true a b simple
   let trail = rail id false d e simple
-  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw then 0.020 else if id == fleet.golf then 0.009 else if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.009 else if id == fleet.trabant then 0.058 else 0.031) / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.043 else if id == fleet.bmw then 0.038 else if id == fleet.golf then 0.038 else if id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.039 else if id == fleet.escort then 0.078 else 0.051) / (hi.y - lo.y)
-  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.051 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.075 else if id == fleet.trueno then 0.068 else 0.074
+  if id == fleet.trabant:
+    out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple
+    // The short rear light uses the wide B pillar from 1984 onward.
+    // Its rubber grips both ends and starts above the door scraper.
+    let lower = 0.067 / (hi.y - lo.y)
+    let upper_edge = 1.0 - 0.035 / (hi.y - lo.y)
+    let upright = saloon_glass.rebate (between lo hi lower - z * 0.044) way
+    let arch = saloon_glass.rebate (between lo hi upper_edge - z * 0.048) way
+    let heel = saloon_glass.rebate (between back end lower + z * 0.250) way
+    let peak = saloon_glass.rebate (between back end upper_edge + z * 0.205) way
+    if not pane and not simple:
+      out := saloon_glass.fittings self way upright heel peak arch
+    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple
+  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw then 0.020 else if id == fleet.golf then 0.009 else if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.009 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.bmw then 0.038 else if id == fleet.golf then 0.038 else if id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.039 else if id == fleet.escort then 0.078 else 0.051) / (hi.y - lo.y)
+  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.051 else if id == fleet.bmw then 0.075 else if id == fleet.trueno then 0.068 else 0.074
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.trabant then 0.091 else if id == fleet.escort then 0.087 else if id == fleet.bmw then 0.161 else if id == fleet.trueno then 0.128 else 0.164)
-  let r = between base front top - z * (if id == fleet.trabant then 0.082 else if id == fleet.bmw then 0.111 else if id == fleet.trueno then 0.095 else if id == fleet.golf then 0.117 else 0.088)
+  let q = between base front bottom - z * (if id == fleet.escort then 0.087 else if id == fleet.bmw then 0.161 else if id == fleet.trueno then 0.128 else 0.164)
+  let r = between base front top - z * (if id == fleet.bmw then 0.111 else if id == fleet.trueno then 0.095 else if id == fleet.golf then 0.117 else 0.088)
   let fore = low + z * post
   let upper = high + z * post
   if id == fleet.escort:
@@ -347,16 +374,6 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     out := light self #[] #[pin,foot,head,seam] #[w-z*0.012,fore,upper,r-z*0.012] c.door way black false pane simple
   else:
     out := light self lead #[a, foot, head, b] #[q, fore, upper, r] c.door way metal bright pane simple
-  if id == fleet.trabant:
-    // The short rear light uses the wide B pillar from 1984 onward.
-    // Its rubber grips both ends and starts above the door scraper.
-    let lower = 0.067 / (hi.y - lo.y)
-    let upper_edge = 1.0 - 0.035 / (hi.y - lo.y)
-    let upright = between lo hi lower - z * 0.044
-    let arch = between lo hi upper_edge - z * 0.048
-    let heel = between back end lower + z * 0.250
-    let peak = between back end upper_edge + z * 0.205
-    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple
   let rear = low - z * post
   let crown = high - z * post
   // The three-door Golf's fixed light tucks into the rear pillar,
