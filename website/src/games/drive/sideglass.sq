@@ -26,7 +26,7 @@ pub type Cut is data = $Cut {
 
 pub func cut (id: U32): Cut => case id of
   1 => $Cut { foot: -0.347, head: -0.279, wide: 0.162, thin: 0.072, door: $Setback 0.066, quarter: $Setback 0.073 }
-  2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: $Setback 0.043, quarter: $Setback 0.075 }
+  2 => $Cut { foot: -0.472, head: -0.526, wide: 0.360, thin: 0.253, door: $Setback 0.041, quarter: $Setback 0.055 }
   3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: $Setback 0.040, quarter: $Setback 0.094 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: $Setback 0.063, quarter: $Setback 0.109 }
   5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: $Radii (0.007,0.006,0.062,0.186), quarter: $Radii (0.070,0.049,0.127,0.062) }
@@ -268,5 +268,5 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let hook = between last high_back 0.154 - z * 0.028
     out := light self trail #[foot, d, trail[1], e, head] #[rear, last + z * 0.104, hook, high_back, crown] c.quarter way paint true pane simple
   else:
-    out := light self trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.peugeot then paint else metal) bright pane simple
+    out := light self trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.peugeot or id == fleet.golf then paint else metal) bright pane simple
   return out

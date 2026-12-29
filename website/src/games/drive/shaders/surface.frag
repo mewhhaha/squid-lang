@@ -566,13 +566,15 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float roll = smoothstep(0.236,0.368,q.y);
       joint(edge,side,0.657+0.016*roll,0.0025);
     }
-    if (golf && q.z < -1.84) {
-      // The glass sits above a continuous dark vinyl surround.
-      float surround = smoothstep(0.879,0.894,q.y) * (1.0-smoothstep(0.736,0.745,side));
-      strip = max(strip,surround);
-      joint(edge,q.y,0.620,0.0035*step(side,0.755));
-      joint(edge,side,0.438 + 0.065*smoothstep(0.632,0.861,q.y),0.003*step(0.620,q.y));
-      joint(edge,side,0.502 + 0.161*smoothstep(0.843,0.916,q.y),0.003*step(0.853,q.y));
+    if (golf && q.z < -1.78) {
+      // The bottom edge of the hatch meets the base of each lamp.
+      // Its sides follow the inner gasket up to the black window mask.
+      float h = clamp((q.y-0.734)/0.200,0.0,1.0);
+      float sideCut = 0.469+h*(0.046+0.036*h);
+      joint(edge,q.y,0.727,0.0035*step(side,0.759));
+      joint(edge,side,sideCut,0.003*step(0.727,q.y)*step(q.y,0.937));
+      joint(edge,q.y,0.937,0.003*step(sideCut,side));
+      joint(edge,q.y,0.596,0.0025*step(side,0.754));
     }
     if (french && q.z < -1.60 && q.y > 0.684) {
       // The tailgate wraps inward to meet the inner edges of the lamps.
@@ -661,6 +663,18 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
     competition_panel(s,q,flank);
+    shut_line(s,edge);
+  } else if (golf && q.z < -1.417 && q.y >= 0.936) {
+    // The early hatch wears a dark film around the window. Leave a
+    // narrow painted edge where it opens between the two rear pillars.
+    float h = clamp((q.y-0.944)/0.389,0.0,1.0);
+    float band = mix(0.671,0.508,h);
+    float corner = box(vec2(side-band,q.y),vec2(-0.38,1.180),vec2(0.38,0.228),0.030);
+    float mask = 1.0-smoothstep(-0.002,0.002,corner);
+    s.tint = mix(s.tint,vec3(0.010,0.010,0.012),mask);
+    s.rough = mix(s.rough,0.34,mask);
+    vec2 edge = vec2(1.0,0.0);
+    joint(edge,side,0.728-0.138*h,0.003);
     shut_line(s,edge);
   } else if (panda && side > 0.72 && abs(q.z+0.653) < 0.064) {
     // Small black transfer on the painted rear section of the rail.
@@ -787,7 +801,7 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[98] = int[](
+  const int text[90] = int[](
     84,82,85,69,78,79,                                   //  0 TRUENO
     84,79,89,79,84,65,                                   //  1 TOYOTA
     84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
@@ -802,10 +816,9 @@ float wordmark(vec2 st, int which) {
     80,69,85,71,69,79,84,                                // 11 PEUGEOT
     70,32,79,32,82,32,68,                                // 12 F O R D
     65,80,69,88,                                         // 13 APEX
-    86,79,76,75,83,87,65,71,69,78,                       // 14 VOLKSWAGEN
-    71,79,76,70,32,71,84,73                              // 15 GOLF GTI
+    86,79,76,75,83,87,65,71,69,78                        // 14 VOLKSWAGEN
   );
-  const int offset[17] = int[](0,6,12,20,24,27,33,36,40,43,59,62,69,76,80,90,98);
+  const int offset[16] = int[](0,6,12,20,24,27,33,36,40,43,59,62,69,76,80,90);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -1352,7 +1365,7 @@ void main() {
     vec2 p = skin;
     if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
     int mark = row == 10 ? 11 : row == 8 ? 4 : min(row,8);
-    if (badge.w == 9.0 && local.z < -1.8) mark = row == 7 ? 14 : 15;
+    if (badge.w == 9.0 && local.z < -1.8) mark = 14;
     float label = wordmark(p,mark) * step(0.0,p.x) * step(p.x,1.0);
     float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
     s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);

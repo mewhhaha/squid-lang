@@ -997,8 +997,16 @@ rolls under the intake and the black spoiler widens to meet the arches.
 The two round lamps, slim bumpers, front quarter windows, steep hatch,
 rear wiper and sloping tail lamp edges in [golf.sq](golf.sq) follow
 [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
-We estimated the profiles by matching the wheels and body corners in
-both photographs. The number boards, cage and mud flaps belong to the game.
+We matched wheel centres and body corners in both photographs.
+Photo B sets the rear trim and single exhaust. The
+[1984 Golf CL](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_CL_1.3_Rear.jpg)
+shows how the lamp lenses wrap around the wings. We used the
+[1986 GTI](https://commons.wikimedia.org/wiki/File:1986_Volkswagen_Golf_GTi_1.8_Rear.jpg),
+[1987 GTI](https://commons.wikimedia.org/wiki/File:1987_Volkswagen_Golf_GTi_1.8_Rear.jpg)
+and Volkswagen Classic’s B2025NR00398 to check the shared hatch pressing,
+rear glass, black surround and roof spoiler. The hatch angle, radii,
+badge positions and wiper geometry are estimates from these views.
+The number boards, cage and mud flaps belong to the game.
 
 [crew.sq](crew.sq) fits the exterior model's front cage legs to each
 windscreen. The tube centres sit 77 mm behind the plane of the posts
@@ -2097,12 +2105,15 @@ clears a fan across the hatch every four seconds.
 
 The player's rear pane runs the same [water simulation](rain.sq) as
 the windscreen. A rear blade takes 1.56 seconds to sweep and return.
-Each pass collects water in 32 sections along the rubber. The Golf and
-205 sweep out to 493 mm. On the Trueno the spindle is 202 mm to the
-left of centre in a rear view. A 450 mm blade sweeps between radii
-245 and 695 mm and parks to the right. The motor, released water,
-cleared area and shader use the same asymmetric arc. The three
-saloons rely on gravity, airflow and acceleration alone. Turning the
+Each pass collects water in 32 sections along the rubber. The 205
+sweeps out to 493 mm. In a rear view the Golf spindle is 82 mm to the
+left of centre. Its 400 mm blade runs between radii of 125 and 525 mm
+and parks about 46 degrees left of vertical. On the Trueno the spindle
+is 202 mm to the left of centre. A 450 mm blade sweeps between radii
+of 245 and 695 mm and parks to the right. Each motor, water release,
+cleared area and shader follows the corresponding arc. The geometry
+test checks the rubber against each curved opening at 601 positions.
+The three saloons rely on gravity, airflow and acceleration alone. Turning the
 camera away leaves the drops in motion. In addition to direct impacts,
 the wake returns a small, estimated share of the tyre spray and clay
 to the lower glass, independently on each side.

@@ -133,6 +133,9 @@ pub func backlight (seed: U32) -> (reach: F32): Screen =>
 // rear view. Both the water solver and the mesh use these dimensions.
 pub func rear_linkage (id: U32) -> (reach: F32): Blade =>
   if id == fleet.trueno: return $wiper.Blade { x: -202.0, y: 19.0, heel: 245.0, tip: reach }
+  // The GTI spindle lies on the painted apron below the light. Its
+  // 400 mm blade parks diagonally towards the left in a rear view.
+  if id == fleet.golf: return $wiper.Blade { x: -82.0, y: 14.0, heel: 125.0, tip: reach }
   return $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip: reach }
 
 func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
@@ -150,7 +153,8 @@ pub func rear_clock (time: F32) -> (number: U32): F32 =>
 pub func rear_angle (id: U32) -> (motor: F32): F32 =>
   let phase = min 1.0 (wrap cycle motor / stroke)
   let crank = cos (6.2831853 * phase)
-  return if id == fleet.trueno then 0.493 + 0.938*crank else -1.39*crank
+  if id == fleet.trueno: return 0.493 + 0.938*crank
+  return (if id == fleet.golf then -0.806 else -1.39)*crank
 
 func position (id: U32) -> (rear: Bool) -> (motor: F32): F32 =>
   return if rear then rear_angle id motor else blade_at id motor

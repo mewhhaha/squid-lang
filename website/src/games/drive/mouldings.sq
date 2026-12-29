@@ -88,7 +88,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let height = case car.id of
     0 => if sign > 0.0 then 0.439 else 0.457
     1 => if sign > 0.0 then 0.460 else 0.481
-    2 => if sign > 0.0 then 0.456 else 0.467
+    2 => if sign > 0.0 then 0.456 else 0.506
     4 => if sign > 0.0 then 0.486 else 0.485
     5 => if sign > 0.0 then 0.383 else 0.373
     3 => 0.452
@@ -241,10 +241,10 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
       if simple: return out
       out := sweep self bar sign (-0.001) 0.003 0.043 0.021 0.009 black simple
       return sweep out bar sign (-0.002) 0.005 0.038 0.017 0.009 rubber simple
-    out := sweep self bar sign 0.0 0.0 0.066 0.090 0.017 rubber simple
+    out := sweep self bar sign 0.0 0.0 0.076 0.111 0.028 rubber simple
     if simple: return out
-    out := sweep self bar sign (-0.003) 0.003 0.050 0.021 0.010 black simple
-    return sweep out bar sign (-0.005) 0.005 0.045 0.017 0.010 rubber simple
+    out := sweep self bar sign (-0.003) 0.003 0.034 0.021 0.009 black simple
+    return sweep out bar sign (-0.004) 0.005 0.029 0.017 0.008 rubber simple
   if car.id == fleet.peugeot:
     if not simple and sign > 0.0:
       let chin = $Bar {

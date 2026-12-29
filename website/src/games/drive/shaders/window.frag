@@ -48,7 +48,7 @@ float rear_clear(vec2 pane, inout float rim) {
   float angle = atan(p.x,p.y);
   // Invert the signed travel of the crank, including the offset
   // centre and opposite park direction on the three-door AE86.
-  float crank = badge.w == 86.0 ? (angle-0.493)/0.938 : angle/(-1.39);
+  float crank = badge.w == 86.0 ? (angle-0.493)/0.938 : angle/(badge.w == 9.0 ? -0.806 : -1.39);
   if (abs(crank) > 1.0) return 0.0;
   float phase = rear_sweep.z;
   float outstroke = HATCH_STROKE * acos(crank)/(2.0*PI);

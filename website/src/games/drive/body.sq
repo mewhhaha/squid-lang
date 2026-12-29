@@ -150,6 +150,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   // A fastback leaves little flat deck after the lower seal.
   let fast = sign < 0.0 and rake > 2.2
   let toe = if fast then z * 0.032 - vertical * 0.036 else (z * rake - vertical) * 0.046
+  // The Golf's upright rear post ends behind a swept lamp corner.
+  // Stop the buried foot just inside the rolled wing.
+  if id == fleet.golf and sign < 0.0: toe := z*(-0.017) - vertical*0.046 - x*0.014
   let first = out.count
   for i in 0u32..9u32:
     if simple and i%2 == 1: continue
@@ -203,11 +206,11 @@ pub func rear_wiper (car: Chassis): Bool =>
 
 // Radial reach in millimetres. Use one measure for the mesh and the water.
 pub func rear_tip (car: Chassis): F32 =>
-  return if not (rear_wiper car) then 0.0 else if car.id == fleet.trueno then 695.0 else 493.0
+  return if not (rear_wiper car) then 0.0 else if car.id == fleet.trueno then 695.0 else if car.id == fleet.golf then 525.0 else 493.0
 
 pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
-  let low = vec (car.width * 0.5 - 0.084) p.tail p.hatch_z
+  let low = coach.backlight p (car.width * 0.5 - 0.084)
   let high = vec p.narrow (crown.datum car) p.roof_z
   return (low, high)
 
@@ -273,7 +276,8 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let b = (func (way: F32): Vec3 => vec (way * high.x) roof (profile car.id).screen_z)
   let (sill, lintel) = rear_glass car
   let c = (func (way: F32): Vec3 => vec (way * lintel.x) lintel.y lintel.z)
-  let d = (func (way: F32): Vec3 => vec (way * sill.x) sill.y sill.z)
+  let back_edge = profile car.id
+  let d = (func (way: F32): Vec3 => vec (way * sill.x) back_edge.tail back_edge.hatch_z)
   if glass and out.count == 0:
     for guide in #[low, high, sill, lintel]:
       out := glazing.guide self guide
@@ -331,8 +335,10 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       let upright = sill_end+x*0.011
       out := beading self ridge upright 0.009 0.008 10 seal
       out := beading self (ridge+x*0.006) (upright+x*0.006) 0.0032 0.0026 8 steel
-    else if not classic:
-      out := beading self base sill_end 0.019 0.021 10 seal
+    else if car.id == fleet.golf:
+      let foot = base + x*0.012 - z*0.045
+      let upright = sill_end + x*0.017 + z*0.432
+      out := beading self foot upright 0.008 0.007 10 seal
     out := mirrors.outside self car.id base way w false
   if car.id == fleet.peugeot:
     out := peugeot.spoiler self lintel
@@ -396,7 +402,7 @@ func rear_height (p: Profile) -> (id: U32): F32 =>
   let drop = case id of
     0 => 0.202
     1 => 0.233
-    2 => 0.244
+    2 => 0.160
     3 => 0.309
     4 => 0.214
     _ => 0.179
@@ -416,7 +422,7 @@ pub func reversing (car: Chassis): Vec3 =>
   return case car.id of
     0 => trueno.back_up end
     1 => vec 0.346 0.664 (end + 0.001)
-    2 => vec 0.521 0.794 (end - 0.001)
+    2 => golf.back_up end
     3 => vec 0.568 0.536 (end - 0.040)
     4 => vec 0.553 0.585 (end + 0.022)
     _ => vec (-0.425) 0.496 (end - 0.004)
@@ -424,7 +430,7 @@ pub func reversing (car: Chassis): Vec3 =>
 func lens_size (id: U32): (F32, F32) => case id of
   0 => (0.042,0.026)
   1 => (0.036,0.071)
-  2 => (0.042,0.052)
+  2 => (0.044,0.046)
   3 => (0.054,0.026)
   4 => (0.029,0.031)
   _ => (0.064,0.033)
@@ -471,10 +477,11 @@ func back_up (out: own Shape) -> (car: Chassis) -> (detail: Bool): Shape =>
 pub func pipes (car: Chassis): U32 => if car.id == fleet.bmw then 2 else 1
 
 pub func outlet (car: Chassis) -> (n: U32): Vec3 =>
+  if car.id == fleet.golf: return vec 0.470 0.279 (car.length * (-0.5) - 0.014)
   let pair = if car.id == fleet.bmw then (if n == 0 then -0.037 else 0.037) else 0.0
   let side = car.width * 0.5 - (if car.id == fleet.trabant then 0.342 else if car.id == fleet.bmw then 0.245 else 0.294)
-  let reach = if car.id == fleet.trabant then 0.018 else if car.id == fleet.bmw then 0.006 else if car.id == fleet.golf then 0.016 else if car.id == fleet.peugeot then 0.011 else 0.052
-  return vec (side + pair) (if car.id == fleet.trabant then 0.208 else if car.id == fleet.escort then 0.281 else if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else if car.id == fleet.golf then 0.223 else 0.237) (car.length * (-0.5) - reach)
+  let reach = if car.id == fleet.trabant then 0.018 else if car.id == fleet.bmw then 0.006 else if car.id == fleet.peugeot then 0.011 else 0.052
+  return vec (side + pair) (if car.id == fleet.trabant then 0.208 else if car.id == fleet.escort then 0.281 else if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else 0.237) (car.length * (-0.5) - reach)
 
 func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * (-0.5)
@@ -484,7 +491,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   else if car.id == fleet.escort:
     out := escort.rear self car y false
   else if car.id == fleet.golf:
-    out := golf.rear self (end + 0.020) y
+    out := golf.rear self end y
   else if car.id == fleet.peugeot:
     out := peugeot.rear self (end + 0.029) y
   else if car.id == fleet.trabant:
@@ -698,7 +705,7 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let tip = outlet car 0
   let wide = if car.id == fleet.bmw then 0.097 else 0.078
   let centre = if car.id == fleet.bmw then tip.x + 0.033 else tip.x - 0.059
-  let back = vec centre (if car.id == fleet.escort then 0.289 else if car.id == fleet.trueno then 0.301 else if car.id == fleet.bmw then 0.255 else if car.id == fleet.golf then 0.231 else if car.id == fleet.peugeot then 0.233 else 0.195) (0.164 - end)
+  let back = vec centre (if car.id == fleet.escort then 0.289 else if car.id == fleet.trueno then 0.301 else if car.id == fleet.bmw then 0.255 else if car.id == fleet.golf then 0.256 else if car.id == fleet.peugeot then 0.233 else 0.195) (0.164 - end)
   let length = min 0.324 (end + mid - axle - 0.41)
   if car.id != fleet.trabant:
     // The silencer sits in the underside of the raised boot and has
@@ -734,7 +741,9 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   out := cabin self car false
   let half = car.width * 0.5 - 0.088
   let shelf = p.tail - sideglass.drop car.id 1.0
-  out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
+  // Stop the parcel shelf inside the return on each Golf rear lamp.
+  let trim_back = if car.id == fleet.golf then 0.046 else 0.0
+  out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164 + trim_back)) (half-trim_back) 0.079 (0.203-trim_back) trim
   out := rear self car p
   out := front self car p
   out := washer.install self car
@@ -777,7 +786,7 @@ func outer_shell (car: Chassis): Shape =>
     let a = vec (way*corner.x) corner.y corner.z
     let b = vec (way*high.x) high.y (profile car.id).screen_z
     let c = vec (way*lintel.x) lintel.y lintel.z
-    let d = vec (way*sill.x) sill.y sill.z
+    let d = vec (way*sill.x) p.tail p.hatch_z
     out := pillar self a b way 1.0 car.id true
     out := pillar self d c way (-1.0) car.id true
     out := sideglass.side self car.id way a b c d false true
@@ -814,12 +823,11 @@ func outer_shell (car: Chassis): Shape =>
     return mouldings.number out car.id (vec 0.0 (height-0.021) (0.007-end)) 0.004 false
   if mk2:
     out := golf.distant self end up
-    out := block self (vec 0.0 (lintel.y+0.011) (lintel.z-0.043)) (lintel.x+0.013) 0.021 0.068 trim
+    out := block self (vec 0.0 (lintel.y+0.004) (lintel.z-0.034)) (lintel.x-0.049) 0.021 0.054 trim
     for way in #[-1.0,1.0]:
-      out := golf.cluster self (0.020-end) way height true
-    out := block self (vec 0.0 0.736 (0.039-end)) 0.297 0.084 0.018 trim
-    out := mouldings.number self car.id (vec 0.0 0.383 (end+0.036)) 0.004 false
-    return mouldings.number out car.id (vec 0.0 0.736 (0.012-end)) 0.004 false
+      out := golf.cluster self (0.0-end) way height true
+    out := golf.hatch self (0.0-end) true
+    return mouldings.number out car.id (vec 0.0 0.383 (end+0.036)) 0.004 false
   if hatch:
     return peugeot.distant out end (head_out car) up height lintel
   out := trueno.distant self car (head_out car) up

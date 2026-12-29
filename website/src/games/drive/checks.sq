@@ -4236,7 +4236,7 @@ func check_backlight (): Unit ! { test.Test } =>
         // At 240 Hz the offset arm has moved 3.54 mm at 402 mm
         // radius when the late bead arrives, still on the 8.6 mm
         // strip. Farther along the blade it has already cleared.
-        let angle = (if id == fleet.trueno then 0.938 else 1.39) * sin (6.2831853 * (0.56*dt/1.56))
+        let angle = (if id == fleet.trueno then 0.938 else if id == fleet.golf then 0.806 else 1.39) * sin (6.2831853 * (0.56*dt/1.56))
         for radius in #[402.0,585.0]:
           if radius > 402.0 and id != fleet.trueno: continue
           for late in #[false,true]:
@@ -4278,8 +4278,8 @@ func check_backlight (): Unit ! { test.Test } =>
         glass.near := wiper.catch self arm 304.0 9.0 0.27
         glass := rain.expose self (2.0+dt) dt 0.0 calm 0.0 0.0 (edge+0.57*dt) sheet #[] #[] 1.0
         use test.near "reversal instant" 0.00001 (2.0+0.43*dt) glass.spill.born
-        let away = if id == fleet.trueno then -0.445 else 1.39
-        let home = if id == fleet.trueno then 1.431 else -1.39
+        let away = if id == fleet.trueno then -0.445 else if id == fleet.golf then 0.806 else 1.39
+        let home = if id == fleet.trueno then 1.431 else 0.0-away
         use test.near "full stroke" 0.00001 (if edge < 1.0 then away else home) glass.spill.blade
         let stored = 0.0
         let clay = 0.0

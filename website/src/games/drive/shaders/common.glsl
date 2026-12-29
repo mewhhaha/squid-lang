@@ -105,6 +105,7 @@ vec2 wiper_pin(vec4 spindles,float slot) {
 const float HATCH_STROKE = 0.39;
 // Spindle xy and the distance from the pin to the heel of the rubber.
 vec3 hatch_linkage(float number) {
+  if (number == 9.0) return vec3(-0.082,0.014,0.125);
   return number == 86.0 ? vec3(-0.202,0.019,0.245) : vec3(0.052,0.038,0.079);
 }
 
