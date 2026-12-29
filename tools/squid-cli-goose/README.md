@@ -10,7 +10,11 @@ its generated C every time. It reuses the object when the preprocessed input,
 Clang executable and compilation command match. Native C sources and the AOT
 runner always rebuild. Remove `build/cli-O2.cache` (release) or
 `build/cli-O0.cache` (development) to force recompilation. Setting `CC` to
-a path or a command other than `clang` bypasses this cache.
+a path or a command other than `clang` bypasses this cache, as does a
+relative or empty entry in `PATH`. Unreadable records are misses and a
+cache write failure does not prevent linking. Clear both records after
+replacing Clang's shared libraries in place if the driver, compilation
+command and preprocessed input remain unchanged.
 
 `squid guide` prints a short tour. `squid guide --full` prints the whole
 language reference. `squid idioms` and its alias `squid guide --idioms`

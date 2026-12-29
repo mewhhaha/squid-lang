@@ -17,6 +17,11 @@ OUT = ROOT / "build"
 
 def cli_object(stage, opt):
     """Reuse only the generated translation unit, never the native code or link."""
+    # Preprocessing and compilation run inside stage. With relative (or
+    # empty) PATH entries, keep the original single invocation in the
+    # caller's directory, just like the native sources and runner.
+    if not all(map(os.path.isabs, os.get_exec_path())):
+        return stage / "cli.c"
     flags = [opt, "-Wno-parentheses-equality", "-pthread"]
     # Hash exactly what Clang will compile, including headers and predefined
     # macros. Relative names keep temporary paths out of the line markers.
@@ -33,8 +38,11 @@ def cli_object(stage, opt):
     # so an interrupted, damaged or stale build falls back to compilation.
     cache = OUT / f"cli{opt}.cache"
     obj = stage / "cli.o"
-    if cache.is_file():
-        record = cache.read_bytes()
+    try:
+        record = cache.read_bytes() if cache.is_file() else b""
+    except OSError:
+        record = b""
+    if record:
         data = record[key.digest_size:]
         check = key.copy()
         check.update(data)
@@ -43,11 +51,15 @@ def cli_object(stage, opt):
             return obj
 
     subprocess.run(command, cwd=stage, check=True)
-    data = obj.read_bytes()
-    key.update(data)
-    pending = stage / cache.name
-    pending.write_bytes(key.digest() + data)
-    pending.replace(cache)
+    try:
+        data = obj.read_bytes()
+        key.update(data)
+        pending = stage / cache.name
+        pending.write_bytes(key.digest() + data)
+        pending.replace(cache)
+    except OSError:
+        # The freshly compiled object is still usable for this build.
+        pass
     return obj
 
 

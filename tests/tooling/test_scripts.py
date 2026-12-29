@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
 from io import BytesIO, StringIO
@@ -29,9 +29,29 @@ RELEASE = ROOT / build_compiler.RELEASE_COMPILER
 
 
 class BuildTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "needs Linux PATH lookup")
+    def test_cli_relative_path_keeps_caller_compiler(self):
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.object(build_goose_cli, "OUT", Path(temp)):
+            stage = Path(temp) / "stage"
+            stage.mkdir()
+            source = stage / "cli.c"
+            source.touch()
+            for entry in ("localbin", ""):
+                with self.subTest(entry=entry):
+                    compiler = Path(entry) / "clang"
+                    compiler.parent.mkdir(exist_ok=True)
+                    compiler.write_text("#!/bin/sh\necho selected\n")
+                    compiler.chmod(0o755)
+                    with patch.dict(os.environ, PATH=entry + os.pathsep + os.environ["PATH"]):
+                        generated = build_goose_cli.cli_object(stage, "-O2")
+                        self.assertEqual(generated, source)
+                        self.assertEqual(subprocess.check_output(["clang", generated]), b"selected\n")
+
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
     def test_cli_object_reuse_and_invalidation(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(build_goose_cli, "OUT", Path(temp)):
+        path = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+        with tempfile.TemporaryDirectory() as temp, patch.object(build_goose_cli, "OUT", Path(temp)), \
+                patch.dict(os.environ, PATH=path):
             root = Path(temp)
 
             def build(directory, value, opt="-O2", expression="VALUE", *, hit=False):
@@ -56,6 +76,16 @@ class BuildTests(unittest.TestCase):
             cache = root / "cli-O2.cache"
             cache.write_bytes(cache.read_bytes()[:-1])
             self.assertEqual(build("damaged", 2, expression="VALUE + 1"), changed)
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=PermissionError):
+                # Cache reads and publishing are optional. Clang still writes the object.
+                stage = root / "denied"
+                stage.mkdir()
+                (stage / "cli.c").write_text("int f(void) { return 1; }\n")
+                obj = build_goose_cli.cli_object(stage, "-O2")
+            self.assertTrue(obj.is_file())
+            cache.unlink()
+            cache.mkdir()  # Neither readable as a file nor replaceable by one.
+            self.assertEqual(build("unavailable", 1), first)
 
     def test_generated_program_cache(self):
         spec = importlib.util.spec_from_file_location("compiler_build", ROOT / "compiler-goose/build.py")
