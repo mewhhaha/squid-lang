@@ -488,7 +488,7 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
     else if small then (vec 164.0 74.0 14.0,36.0)
     else if id == fleet.bmw then (vec 81.0 63.0 9.0,42.0)
     else if id == fleet.golf then (vec 145.0 68.0 11.0,44.0)
-    else (vec 161.0 145.0 17.0,48.0)
+    else (vec 161.0 129.0 10.0,48.0)
   let below = id == fleet.escort
   let reach = F32.to_u32 offset.z | (if below then 128 else 0)
   let lamps = (F32.to_u32 offset.x << 16) | (F32.to_u32 offset.y << 8) | reach

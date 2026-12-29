@@ -202,12 +202,17 @@ pub func distant (out: own Shape) -> (end: F32): Shape =>
     out := shape.quad self (at-dx-dy) (at+dx-dy) (at+dx+dy) (at-dx+dy) (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
   return out
 
+// Sit the rear castings on the local tangent of the boot face.
+// The small inset at their roots takes up the chord between stations.
+func mounting (x: F32) -> (y: F32): Vec3 =>
+  return vec x y (coach.escort_lid x y + 0.0007)
+
 // Cursive badge cast in one piece on the right of the boot.
 // Coordinates relative to the centre, about 140 by 40 mm overall.
 func script (out: own Shape): Shape =>
-  let position = vec (-0.490) 0.746 (-1.9077)
-  let right = vec (-1.0) 0.0 0.020
-  let down = vec 0.0 (-0.872) (-0.489)
+  let position = mounting (-0.493) 0.768
+  let right = (vec (-1.0) 0.0 0.03944).normalized
+  let down = (vec 0.0 (-1.0) (-0.080)).normalized
   let outline = #[
     (-190,-26),(-186,-36),(-178,-42),(-125,-63),(-67,-72),(-58,-69),(-53,-63),(-55,-50),
     (-61,-42),(-65,-42),(-69,-45),(-71,-50),(-69,-58),(-94,-60),(-139,-51),(-154,-45),
@@ -219,7 +224,7 @@ func script (out: own Shape): Shape =>
     (-69,52),(-45,41),(-40,27),(-32,18),(-7,7),(1,10),(6,16),(6,20),
     (0,24),(-5,22),(-7,14),(-12,18),(-23,35),(-27,48),(-24,51),(-11,52),
     (8,42),(12,25),(24,13),(38,7),(59,3),(80,3),(90,10),(92,17),
-    (91,23),(81,40),(83,40),(95,36),(104,30),(108,22),(107,8),(109,2),
+    (91,23),(81,40),(86,39),(95,36),(104,30),(108,22),(107,8),(109,2),
     (113,-2),(122,-4),(131,-3),(140,1),(147,7),(150,14),(150,21),(147,28),
     (129,50),(133,54),(140,55),(148,51),(161,40),(168,29),(192,9),(203,-2),
     (204,-4),(195,-5),(196,-10),(212,-13),(235,-37),(242,-39),(246,-36),(248,-31),
@@ -272,17 +277,17 @@ func script (out: own Shape): Shape =>
 // pair follows the local tangent across the 22 mm height of its face.
 // The two panels have opposite slopes and face opposite directions.
 func lettering (out: own Shape) -> (front: Bool): Shape =>
-  let inner = if front then vec 0.084 0.75372 1.9331 else vec 0.084 0.735 (-1.92058)
-  let outer = if front then vec 0.252 0.75146 1.93273 else vec 0.252 0.735 (-1.91894)
+  let inner = if front then vec 0.084 0.75372 1.9331 else mounting 0.084 0.756
+  let outer = if front then vec 0.252 0.75146 1.93273 else mounting 0.252 0.755
   let sign = if front then 1.0 else -1.0
   let centre = (func (way: F32) -> (p: Vec3): Vec3 => vec (way*sign*p.x) p.y p.z)
   let across = (func (way: F32) -> (p: Vec3): Vec3 =>
     let t = if p.x < 0.12 then -0.00696 else -0.01896
-    let r = if p.x < 0.12 then 0.0048 else 0.0144
+    let r = 0.080*p.x
     return (vec sign 0.0 (way * (if front then t else r))) * 0.001)
   let down = (func (p: Vec3): Vec3 =>
     let normal = if p.x < 0.12 then vec 0.0 (-0.77295) 0.63447 else vec 0.0 (-0.75354) 0.65741
-    return (if front then normal else vec 0.0 (-0.8976) (-0.4406)) * 0.001)
+    return (if front then normal else (vec 0.0 (-1.0) (-0.080)).normalized) * 0.001)
   let f = #[
     (-19,-11),(19,-11),(19,-6),(-11,-6),(-11,-2),(11,-2),(11,3),(-11,3),
     (-11,11),(-19,11)
@@ -364,6 +369,37 @@ pub func nose (out: own Shape) -> (car: Chassis) -> (end: F32) -> (height: F32):
   out := rounded self (at - z * 0.013) 0.266 0.061 0.013 0.011 seal
   return mouldings.number out fleet.escort at 0.004 true
 
+// The indicator end of the Mk I lamp follows the round wing. The
+// inboard corners, next to the number plate, have a much smaller radius.
+// Sweep the gasket and rolled chrome surround up to the edge of the glass.
+func lamp_rim (out: own Shape) -> (p: Vec3) -> (along: Vec3) -> (way: F32): Shape =>
+  let front = along.cross y
+  let first = out.count
+  let sections = #[
+    (0.144,0.049,-0.052,1.0,0.00),(0.144,0.049,-0.017,1.0,0.02),
+    (0.143,0.048,-0.012,0.93,0.36),(0.142,0.047,-0.011,0.30,1.0),
+    (0.142,0.047,-0.011,1.0,0.00),(0.142,0.047,-0.007,0.97,0.24),
+    (0.141,0.046,-0.005,0.82,0.58),(0.138,0.041,-0.001,0.53,0.85),
+    (0.136,0.037,0.000,0.02,1.0),(0.133,0.034,-0.001,-0.57,0.82),
+    (0.130,0.032,-0.004,-0.93,0.36)
+  ]
+  for row in 0..sections.length:
+    let (w,h,d,r,t) = sections[row]
+    for j in 0u32..33u32:
+      let k = j%32
+      let quarter = k/8
+      let side = if quarter == 0 or quarter == 3 then 1.0 else -1.0
+      let vertical = if quarter < 2 then 1.0 else -1.0
+      let radius = (if side*way < 0.0 then 0.019 else 0.004) + (w-0.130)*0.43
+      let (s,c) = sin_cos ((quarter.to_f32 + (k%8).to_f32 / 7.0) * 1.57079633)
+      let dx = side*(w-radius) + radius*c
+      let dy = vertical*(h-radius) + radius*s
+      let at = p + along*dx + y*dy + front*d
+      let normal = (along*c + y*s)*r + front*t
+      out := corner self at normal 0.0 0.0 (if row < 4 then seal else chrome)
+  out := weave self first 4 33 false
+  return weave out (first+132) 7 33 false
+
 pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bool): Shape =>
   let end = car.length * (-0.5) + coach.escort_back
   let p = vec 0.0 height (end + 0.005)
@@ -371,28 +407,27 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bo
   let ruby = stuff 0xb5160f 0.13 0.0 shape.tail 0.51
   let turn = stuff 0xff800a 0.11 0.0 shape.tail 0.35
   for way in #[-1.0,1.0]:
-    let middle = vec (way * 0.565) height (end + 0.023)
-    let along = (vec (-1.0) 0.0 (way * (-0.118))).normalized
-    let up = (y + z * 0.081).normalized
-    let n = (along.cross up).normalized
+    let middle = vec (way * 0.580) height (end - 0.019)
+    let along = (vec (-1.0) 0.0 (way * (-0.056))).normalized
+    let n = along.cross y
     let width = along * (0.0 - way)
     if simple:
-      let face = middle + n*0.040
-      out := shape.box self middle (along*0.146) (up*0.053) (n*0.024) chrome
-      out := mouldings.plate self (face+width*0.099) along up 0.035 0.041 0.005 turn
-      out := mouldings.plate self (face+width*0.004) along up 0.056 0.041 0.005 red
-      out := mouldings.plate self (face-width*0.095) along up 0.039 0.041 0.005 ruby
+      let face = middle + n*0.010
+      out := shape.box self (middle-n*0.021) (along*0.142) (y*0.046) (n*0.021) chrome
+      out := mouldings.plate self (face+width*0.0845) along y 0.0455 0.032 0.004 turn
+      out := mouldings.plate self (face-width*0.0075) along y 0.0465 0.032 0.004 red
+      out := mouldings.plate self (face-width*0.092) along y 0.038 0.032 0.004 ruby
       continue
-    out := oriented self (middle - n * 0.011) along up 0.148 0.055 0.024 0.012 0.0 5 seal
-    out := oriented self (middle + n * 0.013) along up 0.146 0.053 0.011 0.011 0.0 5 chrome
-    out := oriented self (middle + n * 0.023) along up 0.137 0.044 0.005 0.006 0.0 4 seal
-    let at = middle + n * 0.031
-    out := oriented self (at + width * 0.099) along up 0.035 0.041 0.009 0.005 0.0 4 turn
-    out := oriented self (at + width * 0.004) along up 0.056 0.041 0.009 0.005 0.0 4 red
-    out := oriented self (at - width * 0.095) along up 0.039 0.041 0.009 0.005 0.0 4 ruby
+    out := lamp_rim self middle along way
+    out := oriented self (middle - n*0.011) along y 0.135 0.035 0.009 0.006 0.0 5 seal
+    let at = middle + n * 0.003
+    out := oriented self (at + width * 0.0845) along y 0.0455 0.032 0.007 0.004 0.0 5 turn
+    out := oriented self (at - width * 0.0075) along y 0.0465 0.032 0.007 0.003 0.0 5 red
+    out := oriented self (at - width * 0.092) along y 0.038 0.032 0.007 0.004 0.0 5 ruby
     for side in #[-1.0,1.0]:
-      let bolt = at + along * (side * 0.060) + n * 0.008
-      out := rod self bolt (bolt + n * 0.004) 0.005 0.0 9 chrome
+      let bolt = middle + along*(side*0.085) - y*0.042
+      out := rod self (bolt-n*0.004) bolt 0.0035 0.0024 12 alloy
+      out := rod self bolt (bolt+n*0.001) 0.0024 0.0 12 chrome
     // Slots on the panel between the rear screen and the boot.
     for i in 0u32..9u32:
       let a = way * (0.383 + U32.to_f32 i * 0.017)
@@ -400,20 +435,21 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bo
       let right = (vec 1.0 (0.0 - normal.x / normal.y) 0.0).normalized
       let forward = normal.cross right
       out := oriented self (point + normal * 0.001) right forward 0.005 0.032 0.002 0.004 0.0 4 seal
-  let at = p + z * 0.020
+  let at = p + z * 0.013 - y * 0.016
   if simple: return mouldings.number out fleet.escort (at-z*0.021) 0.005 false
   out := rounded self at 0.266 0.056 0.018 0.009 seal
   out := mouldings.number self fleet.escort (at - z * 0.021) 0.005 true
-  let key = p + y * 0.129 + z * 0.034
-  out := rod self key (key - z * 0.021) 0.016 0.013 20 chrome
-  out := rod self (key - z * 0.021) (key - z * 0.022) 0.013 0.0 20 alloy
-  out := block self (key - z * 0.023) 0.002 0.007 0.001 black
+  let key = mounting 0.0 0.796 + z * 0.009
+  let axis = (y*0.080 - z).normalized
+  out := rod self key (key + axis * 0.025) 0.016 0.013 20 chrome
+  out := rod self (key + axis * 0.025) (key + axis * 0.026) 0.013 0.0 20 alloy
+  out := block self (key + axis * 0.027) 0.002 0.007 0.001 black
   out := lettering self false
   out := script self
   let badge = stuff 0xddd8d2 0.28 0.52 shape.badge 0.5
-  let mark = vec 0.501 0.746 (-1.908)
-  let along = (vec (-1.0) 0.0 (-0.014)).normalized
-  let up = (y + z*0.534).normalized
+  let mark = mounting 0.535 0.765
+  let along = (vec (-1.0) 0.0 (-0.0428)).normalized
+  let up = (y + z*0.080).normalized
   let n = along.cross up
   out := oriented self mark along up 0.064 0.017 0.005 0.003 0.0 3 chrome
   out := oriented self (mark + n * 0.005) along up 0.062 0.015 0.001 0.002 0.0 3 badge
@@ -444,22 +480,67 @@ pub func filler (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   out := rod self (place 0.006) (place 0.0062) 0.009 0.0 24 alloy
   return oriented out (place 0.0064) along up 0.0051 0.001 0.00055 0.0007 0.0 3 black
 
+// The chromed casting rises above a pressed cup in the door.
+// Follow it from the button towards the front foot. Each station
+// gives the offset from the cup, inside and outside half breadths,
+// lower and upper edges, all in millimetres. Both ends turn into
+// the door. Across the cup the grip itself is just 13 mm high.
+func grip (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
+  let profile = #[
+    (-109.0,739.0,748.0,-8.0,11.0),(-107.0,739.0,762.0,-14.0,16.0),
+    (-104.0,739.0,778.0,-18.0,20.0),(-100.0,739.0,787.0,-20.0,22.0),
+    (-94.0,739.0,792.0,-21.0,23.0),(-86.0,739.0,793.0,-21.0,23.0),
+    (-74.0,739.0,793.0,-20.0,22.5),(-66.0,740.0,793.0,-17.0,22.0),
+    (-60.0,745.0,793.0,-10.0,21.5),(-55.0,756.0,793.0,-1.0,21.0),
+    (-50.0,765.0,793.0,4.0,20.7),(-45.0,770.0,793.0,6.0,20.5),
+    (-37.0,773.0,793.0,7.0,20.0),(-22.0,774.0,793.0,7.0,20.0),
+    (-2.0,774.0,792.0,7.0,20.0),(15.0,773.0,790.0,6.6,20.0),
+    (26.0,770.0,787.0,5.0,19.5),(35.0,765.0,782.0,2.0,18.3),
+    (43.0,755.0,776.0,-4.0,16.0),(50.0,744.0,770.0,-10.5,13.0),
+    (56.0,743.0,764.0,-13.0,10.0),(60.0,742.0,759.0,-12.0,6.0),
+    (63.0,741.0,751.0,-8.0,1.0),
+  ]
+  let first = out.count
+  let rim = #[
+    (1.0,0.0),(0.964,0.58),(0.830,0.83),(0.58,0.964),(0.0,1.0),
+    (-0.58,0.964),(-0.83,0.83),(-0.964,0.58),(-1.0,0.0),
+    (-0.964,-0.58),(-0.83,-0.83),(-0.58,-0.964),(0.0,-1.0),
+    (0.58,-0.964),(0.83,-0.83),(0.964,-0.58),
+  ]
+  let place = (func (i: U32) -> (j: U32): Vec3 =>
+    let (a,b) = rim[j%16]
+    let (dz,lo,hi,base,top) = profile[min (profile.length-1) i]
+    return vec ((lo+hi+a*(hi-lo))*0.0005) (p.y+(base+top+b*(top-base))*0.0005) (p.z+dz*0.001))
+  for i in 0..profile.length:
+    for j in 0u32..17u32:
+      let v = place i j
+      let cross = place i (j+1) - place i (j+15)
+      let tangent = place (i+1) j - place (max 1 i-1) j
+      let n = (cross*1000.0).cross (tangent*1000.0)
+      out := corner self (vec (way*v.x) v.y v.z) (vec (way*n.x) n.y n.z) 0.0 0.0 chrome
+  return weave out first profile.length 17 (way < 0.0)
+
 pub func handle (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32): Shape =>
-  let n = x * way
   let right = z * (0.0 - way)
-  let bar = p + n * 0.0258
-  let aft = bar - z * 0.073
-  out := oriented self (p - y * 0.007) right y 0.078 0.025 0.004 0.020 0.0 5 seal
-  for sign in #[-1.0,1.0]:
-    let base = p + z * (sign * 0.072)
-    out := rod self (base - n * 0.006) (base + n * 0.024) 0.019 0.013 14 chrome
-  out := beading self aft (bar + z * 0.072) 0.014 0.010 14 chrome
-  out := rod self aft (aft + n * 0.022) 0.012 0.011 14 alloy
-  out := rod self (aft + n * 0.022) (aft + n * 0.025) 0.011 0.0 14 chrome
-  let lock = p - y * 0.073 - z * 0.019
-  out := rod self (lock - n * 0.011) (lock + n * 0.007) 0.014 0.012 18 chrome
-  out := rod self (lock + n * 0.007) (lock + n * 0.008) 0.012 0.0 18 alloy
-  out := block self (lock + n * 0.009) 0.001 0.007 0.0015 black
+  let n = x * way
+  out := grip self p way
+  // A separate push button stands proud of the casting. Its
+  // domed centre sets the widest point at 804 mm from centre.
+  let push = vec (way*0.793) (p.y+0.001) (p.z-0.083)
+  out := rod self (push-n*0.007) (push+n*0.0006) 0.016 0.015 24 chrome
+  out := rod self (push+n*0.0006) (push+n*0.0011) 0.015 0.0105 24 seal
+  out := rod self (push+n*0.0011) (push+n*0.008) 0.0105 0.0102 24 chrome
+  out := rod self (push+n*0.008) (push+n*0.010) 0.0102 0.008 24 chrome
+  out := rod self (push+n*0.010) (push+n*0.011) 0.008 0.0 24 chrome
+  // The key cylinder sits below and a little forward of the button.
+  let (lock,lock_axis) = coach.flank_point car way (p.y-0.067) (p.z-0.062)
+  let turn = lock_axis.cross right
+  out := rod self (lock-lock_axis*0.005) (lock+lock_axis*0.0015) 0.016 0.0155 28 seal
+  out := rod self (lock+lock_axis*0.0015) (lock+lock_axis*0.003) 0.0155 0.0147 28 chrome
+  out := rod self (lock+lock_axis*0.003) (lock+lock_axis*0.005) 0.0147 0.012 28 chrome
+  out := rod self (lock+lock_axis*0.005) (lock+lock_axis*0.0054) 0.012 0.009 28 alloy
+  out := rod self (lock+lock_axis*0.0054) (lock+lock_axis*0.0056) 0.009 0.0 28 chrome
+  out := oriented self (lock+lock_axis*0.0058) right turn 0.0012 0.0061 0.0004 0.001 0.0 3 black
   let (at,axis) = coach.flank_point car way 0.756 0.904
   let up = axis.cross right
   out := oriented self at right up 0.057 0.017 0.006 0.003 0.0 3 chrome

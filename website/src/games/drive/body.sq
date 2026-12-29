@@ -118,17 +118,14 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   return fittings out car p way false
 
 func fittings (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -> (simple: Bool): Shape =>
-  let end = car.length * 0.5
-  let door = (sideglass.cut car.id).foot + (if car.id == fleet.bmw then 0.102 else if car.id == fleet.trabant then 0.108 else 0.161)
-  let y = shoulder p end door - (if car.id == fleet.escort then 0.119 else if car.id == fleet.bmw then 0.086 else if car.id == fleet.trabant then 0.066 else 0.095)
+  let (door,y) = coach.latch car p
   let handle = vec (way * coach.across car y door) y door
   if car.id == fleet.escort and way < 0.0: out := escort.filler self car simple
   if simple:
     let cup = car.id == fleet.trueno or car.id == fleet.peugeot
-    let (z,h) = if cup then coach.latch car p else (door,y)
-    let (at,n) = coach.flank_point car way h z
+    let (at,n) = coach.flank_point car way y door
     let raised = if car.id == fleet.trabant then 0.040 else 0.024
-    let reach = if cup then 0.077 else 0.092
+    let reach = if cup then 0.077 else if car.id == fleet.escort then 0.082 else 0.092
     let metal = car.id == fleet.escort
     // The straight chord on the sparse door skin can sit up to
     // 17 mm inside the curved press. Extend the foot inwards only.
@@ -462,7 +459,7 @@ func tail_out (car: Chassis): F32 => case car.id of
   0 => 0.562
   1 => 0.532
   2 => 0.5945
-  3 => 0.565
+  3 => 0.573
   4 => 0.589
   _ => 0.653
 
@@ -493,7 +490,7 @@ func rear_height (p: Profile) -> (id: U32): F32 =>
     0 => 0.202
     1 => 0.233
     2 => 0.160
-    3 => 0.309
+    3 => 0.306
     4 => 0.214
     _ => 0.212
   return p.tail - drop
@@ -568,11 +565,12 @@ pub func pipes (car: Chassis): U32 => if car.id == fleet.bmw then 2 else 1
 
 pub func outlet (car: Chassis) -> (n: U32): Vec3 =>
   if car.id == fleet.trabant: return vec 0.710 0.236 (-1.481)
+  if car.id == fleet.escort: return vec 0.372 0.258 (-1.940)
   if car.id == fleet.golf: return vec 0.470 0.279 (car.length * (-0.5) - 0.014)
   let pair = if car.id == fleet.bmw then (if n == 0 then -0.037 else 0.037) else 0.0
   let side = fleet.panel_width car * 0.5 - (if car.id == fleet.bmw then 0.245 else 0.294)
-  let reach = if car.id == fleet.bmw then 0.006 else if car.id == fleet.peugeot then 0.011 else if car.id == fleet.escort then 0.010 else 0.052
-  return vec (side + pair) (if car.id == fleet.escort then 0.281 else if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else 0.237) (car.length * (-0.5) - reach)
+  let reach = if car.id == fleet.bmw then 0.006 else if car.id == fleet.peugeot then 0.011 else 0.052
+  return vec (side + pair) (if car.id == fleet.trueno then 0.287 else if car.id == fleet.bmw then 0.251 else 0.237) (car.length * (-0.5) - reach)
 
 func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * (-0.5)
@@ -826,8 +824,8 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     out := rod self (vec 0.0 0.17 (mid + 0.08 - axle)) (vec 0.0 0.17 (mid + axle)) 0.032 0.032 7 gun
   let tip = outlet car 0
   let wide = if car.id == fleet.bmw then 0.097 else 0.078
-  let centre = if car.id == fleet.bmw then tip.x + 0.033 else tip.x - 0.059
-  let back = vec centre (if car.id == fleet.escort then 0.289 else if car.id == fleet.trueno then 0.301 else if car.id == fleet.bmw then 0.255 else if car.id == fleet.golf then 0.256 else if car.id == fleet.peugeot then 0.233 else 0.195) (0.164 - end)
+  let centre = if car.id == fleet.bmw then tip.x + 0.033 else tip.x - (if car.id == fleet.escort then 0.029 else 0.059)
+  let back = vec centre (if car.id == fleet.escort then 0.268 else if car.id == fleet.trueno then 0.301 else if car.id == fleet.bmw then 0.255 else if car.id == fleet.golf then 0.256 else if car.id == fleet.peugeot then 0.233 else 0.195) (0.164 - end)
   let length = min 0.324 (end + mid - axle - 0.41)
   if car.id != fleet.trabant:
     // The silencer sits in the underside of the raised boot and has

@@ -1214,6 +1214,15 @@ rally pair. The two feet sit opposite one another. The passenger
 stalk places its glass 61 mm farther back and 13 mm higher to clear
 the vent frame when viewed from the left seat.
 
+Across those three photographs and the homologation views the push
+button sits just ahead of the back of the door. The handle bridges a
+shallow pressing, with a second, smaller cylinder for the key below.
+The model places the centre of the 102 by 94 mm recess 142 mm behind
+the body midpoint and 806 mm above the ground. Its depth of about
+16 mm and the clearance under the grip are estimates. Both ends of
+the casting enter the door skin. The tips of the buttons are 1,608 mm
+apart. The wing measurements still apply at the two axles.
+
 On the [1974 two-door car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_3.jpg)
 the smooth rear bumper carries a pair of white lamps. The model
 plaque is on the left. The script on the right, the spaced letters
@@ -1222,6 +1231,21 @@ under the lock and the four on the bonnet are separate castings.
 metal. Badge dimensions, lettering and offsets are estimates from the
 photos. The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
 also shows the boot vents and inset tail lamps.
+
+The 1974 rear view and the opposite view on page 2 show the short
+upright face of the boot. The model puts its upper turn above the
+lock. The pressing below the plate steps up under each tail lamp,
+then rolls under the bumper to about 300 mm above the road. The
+56 mm tailpipe exits 372 mm left of the centre line under this return.
+The game uses that same exit for exhaust pulses.
+
+The reflectors, stop lamps and indicators share a chrome surround
+on either side, with a tighter radius inboard. Their visible widths
+are about 76, 93 and 91 mm respectively in the model. The amber end
+of the lens takes up just over a third of its width. The two
+reversing lamps have their own brackets on the bumper. The section
+heights, flange depths, pipe position and trim sizes are estimates
+from the photos. The recovery strap and mudflaps are rally equipment.
 
 The 1984 **Golf II GTI** is the 112 PS, eight-valve Type 19E.
 [Volkswagen Classic](https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502)

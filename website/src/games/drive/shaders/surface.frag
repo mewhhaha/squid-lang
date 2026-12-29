@@ -496,6 +496,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
+        // The Mk I door runs aft of the quarter-light post below
+        // the sill. Its return leaves a narrow land behind the button.
+        if (escort) rear -= 0.034*(1.0-smoothstep(0.847,0.942,q.y));
         if (french) {
           float bottom = 1.0-smoothstep(0.319,0.489,q.y);
           rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
@@ -558,15 +561,15 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lid = box(vec2(q.x,q.z-0.153*q.x*q.x),vec2(0,-1.725),vec2(width,0.350),0.021);
       joint(edge,lid,0.0,0.0025*smoothstep(0.770,0.780,q.y)*(1.0-smoothstep(0.938,0.958,q.y)));
     }
-    if (escort && q.z < -1.478 && q.y > 0.635) {
+    if (escort && q.z < -1.478 && q.y > 0.705) {
       // The boot opens across the rear face, then up both wings
       // and back across the scuttle just behind the ventilation slots.
-      float lid = box(vec2(q.x,q.z),vec2(0,-1.784),vec2(0.584,0.280),0.041);
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.784),vec2(0.624,0.280),0.041);
       joint(edge,lid,0.0,0.0026);
-      joint(edge,q.y,0.705,0.003*step(q.z,-1.847)*step(side,0.583));
+      joint(edge,q.y,0.711,0.003*step(q.z,-1.847)*step(side,0.624));
       // The blue or charcoal stripe runs behind the separate cast letters.
       if (q.z < -1.858) {
-        float field = box(vec2(q.x,q.y),vec2(0,0.750-0.007*q.x*q.x),vec2(0.658,0.033),0.024);
+        float field = box(vec2(q.x,q.y),vec2(0,0.767-0.013*q.x*q.x),vec2(0.668,0.034),0.026);
         strip = max(1.0-smoothstep(-0.001,0.001,field),line(field,0.010,0.003));
       }
     }

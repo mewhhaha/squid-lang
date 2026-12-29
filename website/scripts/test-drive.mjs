@@ -1877,7 +1877,101 @@ function checkWingSpans(points, indices, car) {
     assert(Math.abs(span - limit) < 0.5, car + " maximum wing span " + span + " mm from centre");
 }
 
+// Trace the rear pressing and the cast badges independently. A correct
+// position in plan can still leave the letters floating off the lid.
+function checkEscortBoot(points, indices, distant) {
+  const { traits, checkFacing } = meshNormals(points);
+  const skin = [],
+    trim = [],
+    faces = new Map(),
+    lip = new Set(),
+    bore = new Set();
+  for (let k = 0; k < indices.length; k += 3) {
+    const i = indices[k] * 8;
+    const kind = (traits[i + 7] >>> 16) & 255;
+    const paint = traits[i + 6] & 0xffffff;
+    if (points[i + 2] > -1.7) continue;
+    const face = [paint];
+    for (let n = 0; n < 3; n++) {
+      const j = indices[k + n] * 8;
+      const p = points.subarray(j, j + 3);
+      face.push(p);
+      const [x, y, z] = p;
+      const radius = Math.hypot(x - 0.372, y - 0.258);
+      if (Math.abs(z + (distant ? 1.94 : 1.938)) < 1e-5 && Math.abs(radius - 0.028) < 1e-5)
+        lip.add(x + "," + y);
+      if (Math.abs(z + 1.94) < 1e-5 && Math.abs(radius - 0.025) < 1e-5) bore.add(x + "," + y);
+      if (kind === 39 && paint === 0xa9aead && y > 0.72 && z < -1.87) faces.set(j, p);
+    }
+    if (kind === 3) skin.push(face);
+    else if (points[i + 1] > 0.71 && points[i + 1] < 0.822 && points[i + 2] < -1.87) {
+      checkFacing(i, indices[k + 1] * 8, indices[k + 2] * 8);
+      trim.push(face);
+    }
+  }
+  const depth = (x, y) => sampleFace(skin, -1, x, y)[1];
+  assert(lip.size >= (distant ? 7 : 18), "RS2000 tailpipe");
+  assert.equal(depth(0.372, 0.29), -Infinity, "RS2000 blocked pipe");
+  assert(depth(0.372, 0.333) > 1.85, "RS2000 missing rear apron");
+  // The glass is split into a reflector, the stop/tail lens and
+  // a broad amber indicator. Look through the outer edges as well
+  // as the centres, so the new wing return cannot mask the glass.
+  for (const sign of [-1, 1]) {
+    const lamp = [];
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8;
+      if (points[i + 2] > -1.855 || points[i + 1] < 0.5 || sign * points[i] < 0.36) continue;
+      const face = [traits[i + 6] & 0xffffff];
+      for (let j = 0; j < 3; j++) {
+        const a = indices[k + j] * 8;
+        face.push(points.subarray(a, a + 3));
+      }
+      lamp.push(face);
+    }
+    for (const [x, colour] of [
+      [0.46, 0x0f16b5],
+      [0.516, 0x0f16b5],
+      [0.54, 0x1124ff],
+      [0.573, 0x1124ff],
+      [0.606, 0x1124ff],
+      [0.634, 0x0a80ff],
+      [0.698, 0x0a80ff],
+    ]) {
+      for (const y of [0.619, 0.643, 0.667]) {
+        const [part, z] = sampleFace(lamp, -1, x * sign, y);
+        assert.equal(part, colour, "RS2000 rear lamp " + [x * sign, y]);
+        assert(z > 1.968 && z < 1.989, "RS2000 lens face " + z);
+      }
+    }
+  }
+  if (distant) return;
+  assert(bore.size >= 18, "RS2000 open pipe");
+  assert(depth(0, 0.719) - depth(0, 0.692) > 0.012, "RS2000 boot lip");
+  assert(depth(0, 0.539) - depth(0, 0.568) > 0.012, "RS2000 number plate pressing");
+  const lettering = new Set();
+  for (const [x, y, z] of faces.values()) {
+    const relief = -z - depth(x, y);
+    assert(relief > 0.0024 && relief < 0.0036, "RS2000 badge relief " + [x, y, relief]);
+    lettering.add(x < -0.36 ? -3 : Math.sign(x) * (Math.abs(x) < 0.16 ? 1 : 2));
+  }
+  assert.deepEqual(
+    [...lettering].toSorted((a, b) => a - b),
+    [-3, -2, -1, 1, 2],
+    "RS2000 lid lettering",
+  );
+  for (const [x, y, paint, lo, hi] of [
+    [0, 0.797, 0x090606, 0.015, 0.022],
+    [0.535, 0.765, 0xd2d8dd, 0.004, 0.007],
+  ]) {
+    const [colour, d] = sampleFace(trim, -1, x, y);
+    const relief = d - depth(x, y);
+    assert.equal(colour, paint, "buried RS2000 lock or badge");
+    assert(relief > lo && relief < hi, "RS2000 lock or badge height " + relief);
+  }
+}
+
 function checkEscortPressings(points, indices, distant) {
+  checkEscortBoot(points, indices, distant);
   const { traits, checkFacing } = meshNormals(points);
   let handle = 0;
   for (const index of indices) {
@@ -1886,7 +1980,8 @@ function checkEscortPressings(points, indices, distant) {
       y = points[i + 1],
       z = points[i + 2];
     const kind = (traits[i + 7] >>> 16) & 255;
-    if (kind === 39 && Math.abs(z) < 0.18 && y > 0.775 && y < 0.85) handle = Math.max(handle, x);
+    if (kind === 39 && Math.abs(z + 0.16) < 0.11 && y > 0.775 && y < 0.85)
+      handle = Math.max(handle, x);
   }
   if (!distant) assert(Math.abs(handle * 2 - bodyWidths[3]) < 0.001);
   const nose = [],
@@ -1950,6 +2045,46 @@ function checkEscortPressings(points, indices, distant) {
         }
       }
     }
+  }
+  // Look perpendicular to each door. In both models the casting
+  // ends before the shut line. Up close its two feet have to cross
+  // the skin while a finger can get between the grip and the cup.
+  for (const sign of [-1, 1]) {
+    const metal = [],
+      skin = [];
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = 8 * indices[k];
+      const y = points[i + 1],
+        z = points[i + 2];
+      if (sign * points[i] < 0.696 || y < 0.61 || y > 0.924 || Math.abs(z + 0.142) > 0.24) continue;
+      const kind = (traits[i + 7] >>> 16) & 255;
+      if (kind !== 3 && kind !== 0 && kind !== 39) continue;
+      const face = [traits[i + 6] & 0xffffff];
+      for (let j = 0; j < 3; j++) face.push(wingView(at(indices[k + j])));
+      if (kind === 3) skin.push(face);
+      else metal.push(face);
+      if (!distant) checkFacing(i, indices[k + 1] * 8, indices[k + 2] * 8);
+    }
+    const depth = (z, y) => sampleFace(skin, sign, z, y)[1];
+    const outside = (z, y) => sampleFace(metal, sign, z, y)[1];
+    assert(outside(0.142, 0.818) > depth(0.142, 0.818) + 0.014, "RS2000 handle lost in the door");
+    assert.equal(outside(0.266, 0.81), -Infinity, "RS2000 handle crosses the shut line");
+    if (distant) continue;
+    const inside = (z, y) => -sampleFace(metal, -sign, z, y)[1];
+    const cup = depth(0.142, 0.806);
+    assert(Math.abs(depth(0.213, 0.806) - cup - 0.0158) < 0.001, "RS2000 finger recess");
+    for (const z of [0.12, 0.142, 0.17]) {
+      const gap = inside(z, 0.818) - depth(z, 0.818);
+      assert(gap > 0.028 && gap < 0.037, "RS2000 grip clearance " + gap);
+    }
+    for (const z of [0.091, 0.225]) {
+      const x = depth(z, 0.806);
+      assert(inside(z, 0.806) < x && x < outside(z, 0.806), "unseated RS2000 handle");
+    }
+    assert(Math.abs(outside(0.225, 0.807) - bodyWidths[3] / 2) < 0.0005, "RS2000 button");
+    const [barrel, x] = sampleFace(metal, sign, 0.204, 0.739);
+    assert.equal(barrel, 0x090606, "RS2000 key slot");
+    assert(x > depth(0.204, 0.739) + 0.004 && x < depth(0.204, 0.739) + 0.009, "RS2000 lock");
   }
   // The key cylinder sits above the depressed floor in the right wing.
   const [trim, key] = sampleFace(quarter, -1, 1.582, 0.804);
@@ -4051,7 +4186,7 @@ for (let batch = 0; batch < 64; batch++) {
             [2014, 2075],
             [2064, 2160],
             [1981, 1967],
-            [1972, 1975],
+            [1972, 1982],
             [1751, 1832],
             [1786, 1726],
           ];
@@ -4064,7 +4199,7 @@ for (let batch = 0; batch < 64; batch++) {
             [97, 65, 176, 47],
             [67, 67, 146, 71],
             [89, 89, 134, 47],
-            [90, 90, 56, 41],
+            [90, 90, 46.5, 32],
             [139, 71, 62, 49],
             [92, 92, 45, 48],
           ];
@@ -5471,8 +5606,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(Math.abs(tailOut - 0.562) < 0.0001);
       assert(Math.abs(backup - 0.474) < 0.0001);
     }
+    if (id === 3) assert(Math.abs(tailOut - 0.573) < 0.0001);
     if (id === 5) assert(Math.abs(tailOut - (braking > 0.14 ? 0.65436 : 0.655775)) < 0.0001);
-    const lampHeights = [0.74, 0.664, 0.785, 0.64, 0.634, braking > 0.14 ? 0.616663 : 0.695288];
+    const lampHeights = [0.74, 0.664, 0.785, 0.643, 0.634, braking > 0.14 ? 0.616663 : 0.695288];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
