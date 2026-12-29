@@ -885,6 +885,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   let last = out.corners.length
   out := crew.floor self car
   let finish = out.corners.length
+  out := mirrors.centre self car.id false
   return (crew.build out car, start, count, last, finish)
 
 // Secondary views keep the profile, lamps and open wheel arches.

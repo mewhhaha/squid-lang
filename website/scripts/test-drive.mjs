@@ -1608,6 +1608,67 @@ const wingCentres = new Map([
   [4, [863, 919, 388]],
   [5, [695, 1029, 564]],
 ]);
+// The glass above the dash is shared by the exterior and cockpit.
+// Project from the eye through the whole case. A face can be correctly
+// mounted but buried a fraction of a millimetre inside its plastic rim.
+const rearCentres = [
+  [0, 1176, 217],
+  [0, 1204, 365],
+  [0, 1245, 243],
+  [0, 1227, 365],
+  [0, 1196, 224],
+  [0, 1277, 468],
+];
+function checkCentreMirror(points, indices, car) {
+  const raw = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const lens = new Set(),
+    night = new Set(),
+    faces = [];
+  let pivot;
+  const eye = car === 0 ? -0.317 : 0.317;
+  const project = (j) => {
+    const z = points[j + 2] + 0.152;
+    return [(points[j] - eye) / z, (points[j + 1] - 1.116) / z, -1 / z];
+  };
+  for (let i = 0; i < indices.length; i += 3) {
+    const j = indices[i] * 8;
+    if (
+      points[j + 2] < 0 ||
+      points[j + 2] > 0.75 ||
+      points[j + 1] < 1.05 ||
+      Math.abs(points[j]) > 0.52
+    )
+      continue;
+    const paint = raw[j + 6];
+    const glass = paint === 0xffcfc9b9;
+    const tri = [j, indices[i + 1] * 8, indices[i + 2] * 8];
+    faces.push([glass ? 1 : 2, ...tri.map(project)]);
+    if (glass || paint === 0xff514941) {
+      for (const at of tri) {
+        (glass ? lens : night).add(at);
+        if (glass && points[at + 4] === 0.5 && points[at + 5] === 0.5) pivot = at;
+      }
+    }
+  }
+  assert.equal(lens.size, 29);
+  assert.equal(night.size, car === 5 ? 29 : 0);
+  assert.notEqual(pivot, undefined);
+  assert.deepEqual(
+    [0, 1, 2].map((n) => Math.round(points[pivot + n] * 1000)),
+    rearCentres[car],
+  );
+  const [u, v] = project(pivot);
+  for (const j of lens) {
+    const [x, y] = project(j);
+    assert.equal(raw[j + 3], raw[pivot + 3], "flat rear-view glass");
+    assert.equal(
+      visibleFace(faces, -1, 0.91 * x + 0.09 * u, 0.91 * y + 0.09 * v),
+      1,
+      "rear-view mirror obscured on car " + car,
+    );
+  }
+}
+
 function checkWings(points, indices, car) {
   const centre = wingCentres.get(car);
   assert(centre);
@@ -2240,6 +2301,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   checkBumperFaces(points, indices, car);
   checkWingSpans(points, indices, car);
   if (car === 3) checkEscortPressings(points, indices, distant);
+  if (!distant) checkCentreMirror(points, indices, car);
   checkWings(points, indices, car);
   checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
@@ -3752,6 +3814,9 @@ for (let batch = 0; batch < 64; batch++) {
               // Restore the offset from the panel in millimetres.
               const pivot = [points[j] + 249, points[j + 1] + 1107, points[j + 2] - 182];
               assert.deepEqual(pivot.map(Math.round), wingCentres.get(name - 571));
+            } else {
+              const pivot = [points[j] + 249, points[j + 1] + 1107, points[j + 2] - 182];
+              assert.deepEqual(pivot.map(Math.round), rearCentres[name - 571]);
             }
             glass.add(surface);
           }

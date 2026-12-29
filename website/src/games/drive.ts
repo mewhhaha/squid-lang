@@ -549,6 +549,7 @@ class Painter {
   #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
+  #rearCentres = new Float32Array(6 * 2);
   #limiter = 7600;
   #rpm = 0;
   #chassis = 0;
@@ -1027,6 +1028,17 @@ class Painter {
     const corners = body.subarray(2 + words);
     const indices = elements(points, corners, this.#sections.get(name));
     const tread = tyreRanges(name, points, corners);
+    if (name >= MIRRORS && name < MIRRORS + 6) {
+      // The centre fan on the plane mirror gives its mounting point in
+      // panel millimetres. Keep the placement data in the Squid mesh.
+      const floats = new Float32Array(points.buffer, points.byteOffset, points.length);
+      for (let i = 0; i < points.length; i += 8) {
+        if (((points[i + 7]! >>> 16) & 255) !== 15) continue;
+        if (floats[i + 4] !== 0.5 || floats[i + 5] !== 0.5) continue;
+        this.#rearCentres.set(floats.subarray(i + 1, i + 3), (name - MIRRORS) * 2);
+        break;
+      }
+    }
     if (name >= 284 && name < 290) this.#windows.set(name - 284, apertures(points, corners));
     if (name >= SHELL && name < SHELL + 6) {
       // The lighting and shadow passes use the closed shell (290–295).
@@ -2263,6 +2275,7 @@ class Painter {
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
+    gl.uniform2fv(at("rearCentre"), this.#rearCentres, this.#chassis * 2, 2);
     gl.uniform1f(at("handwheel"), this.#condition[0]!);
     gl.uniform4fv(at("grips"), this.#condition, GRIPS, 4);
     gl.uniform4fv(at("gaze"), this.#condition, GAZE, 4);

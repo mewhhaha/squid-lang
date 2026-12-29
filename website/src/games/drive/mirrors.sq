@@ -14,7 +14,6 @@ const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const black = stuff 0x17181b 0.47 0.06 shape.trim 0.65
 const chrome = stuff 0xb9bdbb 0.24 0.94 shape.trim 0.89
 const silver = stuff 0xc3d0d5 0.056 0.97 shape.trim 0.96
-const inside: U32 = 6
 
 type Head is data = $Head {
   w: F32, h: F32, round: F32, taper: F32, depth: F32, radius: F32,
@@ -25,8 +24,7 @@ func profile (id: U32): Head => case id of
   2 => $Head { w: 69.0, h: 45.0, round: 8.0, taper: 0.009, depth: 45.0, radius: 796.0 }
   3 => $Head { w: 50.8, h: 50.8, round: 50.8, taper: 0.0, depth: 31.0, radius: 864.0 }
   4 => $Head { w: 58.3, h: 41.2, round: 21.6, taper: -0.016, depth: 100.0, radius: 758.0 }
-  5 => $Head { w: 66.0, h: 46.0, round: 10.0, taper: 0.0, depth: 31.0, radius: 732.0 }
-  _ => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
+  _ => $Head { w: 66.0, h: 46.0, round: 10.0, taper: 0.0, depth: 31.0, radius: 732.0 }
 
 // Centre of the driver's mirror on the positive side of the car,
 // in chassis millimetres. The driving camera and the fitted glass
@@ -82,7 +80,6 @@ func shoulder (way: F32) -> (row: U32) -> (step: Vec3) -> (tangent: Vec3) -> (a:
   return (end*0.68+nose*0.32+front*1.1,front)
 
 func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: Vec3) -> (near: Bool) -> (simple: Bool): Shape =>
-  let centre = id == inside
   let pressed = id == fleet.trabant
   let plated = id == fleet.escort
   let golf = id == fleet.golf
@@ -106,7 +103,7 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let normal = if adjustable then ((eye-plate).normalized + aim.normalized).normalized else n
   let across = if adjustable then (right - normal*(normal.dot right)).normalized else right
-  let face = if near then stuff 0xc3d0d5 0.047 0.91 (if centre then 15 else 14) 0.0 else silver
+  let face = if near then stuff 0xc3d0d5 0.047 0.91 14 0.0 else silver
   let shell = if near then (if plated then stuff 0xd4d8d6 0.20 0.96 16 0.86 else stuff 0x242527 0.39 0.16 16 0.72) else if plated then chrome else black
   if (adjustable or lion) and not near:
     shell := stuff 0x1b1d1f 0.30 0.11 shape.trim 0.83
@@ -120,7 +117,7 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   let rings = if simple then 3u32 else layers
   let first = out.count
   let faces: #[Vec3] = #[]
-  let rim = if pressed then 5.5 else if plated then 4.5 else if golf then 10.0 else if centre then 8.0 else 11.0
+  let rim = if pressed then 5.5 else if plated then 4.5 else if golf then 10.0 else 11.0
   for ring in 0u32..bands + layers:
     let in_glass = ring < bands
     let row = max ring bands - bands
@@ -667,18 +664,104 @@ pub func outside (out: own Shape) -> (id: U32) -> (way: F32) -> (simple: Bool): 
   if id == fleet.bmw: return saloon_325 out way false simple
   return sochaux out way false simple
 
+// The flat mirror above the dash has a narrow moulded lip. Dimensions
+// are fitted to the upper screen and the case in the period photographs.
+// Give it a plane of its own. Averaging the normals of an extruded bevel
+// into the centre of the silver would make the horizon roll at the ends.
+type Centre is data = $Centre {
+  glass: Vec3, hanger: Vec3, w: F32, h: F32, depth: F32, curve: F32, rake: F32,
+}
+
+func pattern (id: U32): Centre => case id of
+  0 => $Centre { glass: vec 0.0 1176.0 217.0, hanger: vec 0.0 1294.0 141.0, w: 116.0, h: 33.0, depth: 26.0, curve: 12.0, rake: 0.05 }
+  1 => $Centre { glass: vec 0.0 1204.0 365.0, hanger: vec 0.0 1333.0 299.0, w: 123.0, h: 34.0, depth: 31.0, curve: 13.0, rake: 0.17 }
+  2 => $Centre { glass: vec 0.0 1245.0 243.0, hanger: vec 0.0 1288.0 333.8, w: 108.0, h: 33.0, depth: 28.0, curve: 8.5, rake: 0.04 }
+  3 => $Centre { glass: vec 0.0 1227.0 365.0, hanger: vec 0.0 1340.0 306.0, w: 112.0, h: 30.5, depth: 24.0, curve: 11.0, rake: 0.07 }
+  4 => $Centre { glass: vec 0.0 1196.0 224.0, hanger: vec 0.0 1242.0 270.2, w: 105.0, h: 33.0, depth: 24.0, curve: 10.0, rake: 0.04 }
+  _ => $Centre { glass: vec 0.0 1277.0 468.0, hanger: vec 0.0 1365.0 488.0, w: 119.0, h: 34.0, depth: 15.0, curve: 10.0, rake: 0.0 }
+
+func pane (out: own Shape) -> (p: Vec3) -> (right: Vec3) -> (rise: Vec3) -> (form: Centre) -> (scale: F32) -> (made: Stuff): Shape =>
+  let n = right.cross rise
+  let w = form.w - 5.2
+  let h = form.h - 5.2
+  let r = form.curve - 4.5
+  let first = out.count
+  out := corner self p n 0.5 0.5 made
+  for i in 0u32..28u32:
+    let quarter = i / 7
+    let (s,c) = sin_cos ((quarter.to_f32 + (i%7).to_f32 / 6.0) * 1.57079633)
+    let dx = (if quarter == 0 or quarter == 3 then w-r else r-w) + r*c
+    let dy = (if quarter < 2 then h-r else r-h) + r*s
+    let pt = p + (right*(dx*(1.0-form.rake*dy/form.w)) + rise*dy)*scale
+    out := corner self pt n (0.5 + 0.5*dx/w) (0.5 + 0.5*dy/h) made
+  for i in 0u32..28u32:
+    out := triangle self first (first+1+i) (first+1+(i+1)%28)
+  return out
+
+// In car space +x is left. The cockpit shader mirrors the entire panel
+// for the other driving position so use the positive eye on that path.
+pub func centre (out: own Shape) -> (id: U32) -> (near: Bool): Shape =>
+  let form = pattern id
+  let scale = if near then 1.0 else 0.001
+  let plain = if near then 16u32 else shape.plain
+  let origin = if near then vec (-249.0) (-1107.0) 182.0 else vec 0.0 0.0 0.0
+  let sign = if near then 1.0 else 0.0 - fleet.seat id
+  let place = (func (v: Vec3): Vec3 => (v+origin)*scale)
+  let eye = vec (sign*317.0) 1116.0 (-152.0)
+  let aim = vec 0.0 (-0.044) (-1.0)
+  let n = ((eye-form.glass).normalized + aim.normalized).normalized
+  let right = (up.cross n).normalized
+  let rise = n.cross right
+  let x = vec 1.0 0.0 0.0
+  let z = vec 0.0 0.0 1.0
+  let cap = stuff 0x232326 0.48 0.06 plain 0.65
+  let rubber = stuff 0x141619 0.63 0.03 plain 0.16
+  let optic = stuff 0xb9c9cf 0.049 0.97 (if near then 15 else shape.plain) 0.0
+  let p = form.glass
+  let d = form.depth
+  let pivot = p - n*(d*0.5)
+  let back = p - n*d
+  out := shape.oriented self (place pivot) right rise (form.w*scale) (form.h*scale) ((0.5*d-0.8)*scale) (form.curve*scale) form.rake 7 cap
+  out := shape.oriented self (place (p-n*2.7)) right rise ((form.w-1.6)*scale) ((form.h-1.6)*scale) (2.5*scale) ((form.curve-1.0)*scale) form.rake 6 rubber
+  out := pane self (place p) right rise form scale optic
+  let root = form.hanger
+  if id == fleet.trabant:
+    // The handbook specifies a half turn to bring the second, dark
+    // coating around. The swivel is above the case, clear of both faces.
+    let night = stuff 0x414951 0.083 0.89 plain 0.51
+    let collar = stuff 0x6a6e71 0.29 0.84 plain 0.33
+    out := pane self (place back) (right*(-1.0)) rise form scale night
+    let neck = pivot + rise*(form.h-3.0)
+    let bead = neck + up*14.5
+    out := shape.oriented self (place (root-up*2.8)) x z (26.0*scale) (16.0*scale) (5.0*scale) (8.0*scale) 0.0 5 cap
+    out := shape.beading self (place (root-up*5.0)) (place bead) (9.0*scale) (6.2*scale) 14 cap
+    out := shape.beading self (place neck) (place bead) (5.9*scale) (4.1*scale) 12 collar
+    return shape.beading out (place (bead-up*3.1)) (place (bead+up*2.1)) (8.1*scale) (8.0*scale) 16 rubber
+
+  let narrow = id == fleet.escort
+  let stem = if narrow then 6.0 else if id == fleet.bmw then 12.5 else 9.0
+  let ball = back - n*(stem*0.68) + rise*4.0
+  let bend = ball - z*3.0 + up*(form.h+(if id == fleet.trueno then -1.0 else 6.0))
+  if id == fleet.golf or id == fleet.peugeot:
+    // Bonded pad under the raked glass. The pitch changes with
+    // the screen so the entire foot can seat against it.
+    let normal = (vec 0.0 (if id == fleet.golf then 1.16 else 1.062) 1.0).normalized
+    let rail = normal.cross x
+    out := shape.oriented self (place (root-normal*4.15)) x rail (13.0*scale) (17.0*scale) (4.0*scale) (8.2*scale) 0.0 6 rubber
+    bend := root - normal*16.0
+    out := shape.beading self (place (root-normal*10.4)) (place bend) (12.0*scale) (11.4*scale) 16 cap
+  else:
+    out := shape.oriented self (place (root-up*2.0)) x z (35.0*scale) (20.0*scale) (5.3*scale) (10.4*scale) 0.0 6 rubber
+    out := shape.oriented self (place (root-up*8.1)) x z (32.0*scale) (17.0*scale) (5.0*scale) (9.5*scale) 0.0 5 cap
+    out := shape.beading self (place (root-up*7.7)) (place bend) ((stem+1.6)*scale) (stem*scale) 14 cap
+  out := shape.beading self (place bend) (place ball) (stem*scale) ((stem+0.7)*scale) 14 cap
+  out := shape.beading self (place (ball+n*stem)) (place (ball-n*3.2)) ((stem+3.1)*scale) ((stem+1.8)*scale) 16 rubber
+  // The trip lever is on the bottom edge of the prismatic glass.
+  let tab = pivot-rise*(form.h+3.0)
+  return shape.oriented out (place tab) right rise (12.0*scale) (5.8*scale) (7.5*scale) (3.4*scale) 0.0 5 cap
+
 pub func cabin (id: U32): Shape =>
-  let out = shape.blank ()
-  // Position of the driver's eye relative to the panel origin.
-  // The trim and mirrors are reflected as a unit for left-hand drive.
-  let eye = vec 68.0 9.0 30.0
-  let cap = stuff 0x1d1d1f 0.45 0.03 16 0.1
-  let pivot = vec (-183.0) 216.0 594.0
-  let root = pivot + vec (-12.0) 75.0 46.0
-  out := shape.beading self root (root + vec 0.0 113.0 42.0) 8.5 12.0 16 cap
-  out := shape.beading self root (pivot + vec 0.0 8.0 14.0) 10.5 13.0 16 cap
-  out := shape.rounded self (pivot + vec 0.0 (-39.5) 10.0) 13.0 6.0 9.0 5.0 cap
-  out := head self inside pivot eye (vec 0.0 (-0.044) (-1.0)) true false
+  let out = centre (shape.blank ()) id true
   if id == fleet.trueno: return apex out 1.0 true false
   if id == fleet.trabant: return saloon out 1.0 true false
   if id == fleet.escort: return round_mirror out 1.0 true false

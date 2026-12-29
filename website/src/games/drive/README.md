@@ -696,11 +696,24 @@ meets the foot of each windscreen, with 6 mm of overlap at the join.
 The road, windscreen and controls share a lens. It opens from about
 63 degrees vertically at rest to keep the driver's hands in view at speed.
 On tall screens it preserves horizontal coverage down to an aspect
-ratio of 0.36. The rear-view mirror stays near the upper edge. Its curved
-glass and the driver's door mirror sample one rear camera in body space,
-so a head turn changes the reflected rays without steering the camera.
-The two mirrors approximate close parallax. On the 601 the driver and
-exterior views share the [mirror and clip](https://www.trabantwelt.de/Aussenspiegel-Metall-schwarz-Trabant-601/20144)
+ratio of 0.36. The plane mirror at the top of the windscreen and the convex
+door mirror sample one rear camera in body space. A head turn changes the
+reflected rays while the camera keeps pointing aft. The two mirrors
+approximate close parallax.
+
+The [mirror assemblies](mirrors.sq) share their mounting points and glass
+normals across the cockpit and exterior views. The cockpit projects the
+whole upper bracket into the top of the display so it fits even on a phone.
+The lighting and rear-view rays use the physical positions. The case sizes
+and mounting heights are estimates from the front photographs linked in
+each car's notes. For example, the 601 mirror centre sits about 60 mm
+below the upper edge of the clear glass. The two E30 front views put it
+about 115 mm below that edge. The Golf and 205 have a bonded pad on the
+glass. The other four have a bracket at the roof. The 601 has a swivel
+and two faces for day and night, as described in the [handbook, p. 26](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=27).
+The game leaves it in the daytime position.
+
+On the 601 the driver and exterior views share the [door mirror and clip](https://www.trabantwelt.de/Aussenspiegel-Metall-schwarz-Trabant-601/20144)
 with [132 by 92 mm glass](https://www.trabantwelt.de/Aussenspiegel-Ersatzglas-Trabant-601-Spiegelglas/21257).
 The arm goes from the front edge of the door to the swivel in the
 pressed steel. Four planes meet at that swivel. The open cockpit keeps

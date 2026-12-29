@@ -5,6 +5,7 @@ layout(location = 3) in vec4 tint;
 layout(location = 4) in uvec4 trait;
 
 uniform vec2 viewport;
+uniform vec2 rearCentre;
 uniform float cabinFocal;
 uniform mat3 basis;
 #ifdef CABIN_DEPTH
@@ -130,12 +131,22 @@ void main() {
   sunshine = 0.5 + 0.5*q;
   #endif
   vec2 projected = p.xy * cabinFocal;
-  // Keep the high rear-view mirror up at the headlining and clear of
-  // the centre of a tall screen. The door mirrors follow the chassis.
-  if (!interior && !steering && trait.z >= 14u && place.y > 140.0) {
+  // Classify the complete assembly in panel coordinates. Both the
+  // roof clip and the lower lip must follow the same projection.
+  // The door mirror is on the other side of the panel origin.
+  if (!interior && !inPanel && !steering && trait.z >= 14u && place.x < 0.0) {
     float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
     float extra = max(0.0,viewport.y - 720.0*scale);
     float narrow = 1.0 - smoothstep(0.46,1.11,viewport.x/viewport.y);
+    // The true position above is used for the optical path and for
+    // lighting. On a single display keep the high mirror in the upper
+    // field of view, including the cars with a very short windscreen.
+    // Move the whole bracket rigidly in cabin space for projection.
+    // The short 601 swivel needs 18 mm more lift to keep its roof
+    // fixing above the picture even in the open cockpit view.
+    vec2 mount = vec2(columnShift ? 234.0 : 216.0,594.0);
+    vec3 travel = vec3(-66.0 * cluster.x, mount - rearCentre);
+    p += (toView * travel) * forward;
     projected = p.xy * min(cabinFocal,scale*590.0);
     projected.y += (0.5*extra + narrow*scale*70.0)*p.z;
   }
