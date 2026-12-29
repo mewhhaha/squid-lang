@@ -65,3 +65,261 @@ func memo_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_memo (): test.Report => test.run memo_checks
+
+func epoch_checks (): Unit ! { test.Test } =>
+  let cache: memo.EpochCache [U32] = memo.epoch_cache 2
+  use test.eq "first epoch" 1u32 (memo.epoch_current cache)
+  use test.eq "requested capacity" 2u32 (memo.epoch_size cache)
+  use test.eq "initial miss" $Nothing (memo.epoch_get 0 cache)
+  use test.holds_not "initially absent" (memo.epoch_contains 0 cache)
+  cache := memo.epoch_set 0 7 self
+  cache := memo.epoch_set 2 99 self
+  use test.holds "live stamp" (memo.epoch_contains 0 cache)
+  use test.eq "hit" ($Just 7u32) (memo.epoch_get 0 cache)
+  use test.eq "past end" $Nothing (memo.epoch_get 2 cache)
+  use test.holds_not "past end has no stamp" (memo.epoch_contains 2 cache)
+  cache := memo.epoch_reset self
+  use test.eq "second epoch" 2u32 (memo.epoch_current cache)
+  use test.holds_not "stale stamp" (memo.epoch_contains 0 cache)
+  use test.eq "stale miss" $Nothing (memo.epoch_get 0 cache)
+  cache := memo.epoch_set 1 8 self
+  cache := memo.epoch_reset self
+  use test.eq "third epoch" 3u32 (memo.epoch_current cache)
+  use test.holds_not "second epoch expired" (memo.epoch_contains 1 cache)
+  cache := memo.epoch_set 1 42 self
+  cache := memo.epoch_purge self
+  use test.eq "purge restarts" 1u32 (memo.epoch_current cache)
+  use test.eq "purge cannot revive epoch one" $Nothing (memo.epoch_get 0 cache)
+  use test.holds_not "purge removes live entries" (memo.epoch_contains 1 cache)
+
+  let normalized: memo.EpochCache [U32] = memo.epoch_cache_at 2 0
+  use test.eq "zero normalizes to one" 1u32 (memo.epoch_current normalized)
+  use test.holds_not "zero stamp never live" (memo.epoch_contains 0 normalized)
+  use test.eq "normalized cache is empty" $Nothing (memo.epoch_get 0 normalized)
+  let last = memo.epoch_set 0 7u32 (memo.epoch_cache_at 2 0xffff_fffeu32)
+  last := memo.epoch_reset self
+  use test.eq "last epoch" 0xffff_ffffu32 (memo.epoch_current last)
+  last := memo.epoch_set 1 9 self
+  use test.eq "last epoch hit" ($Just 9u32) (memo.epoch_get 1 last)
+  last := memo.epoch_reset self
+  use test.eq "wrapped epoch" 1u32 (memo.epoch_current last)
+  use test.eq "stale slot after wrap" $Nothing (memo.epoch_get 0 last)
+  use test.holds_not "last stamp expired" (memo.epoch_contains 1 last)
+  last := memo.epoch_set 1 11 self
+  use test.eq "reusable after wrap" ($Just 11u32) (memo.epoch_get 1 last)
+  let empty = memo.epoch_set 0 1u32 (memo.epoch_cache 0)
+  use test.eq "zero size" $Nothing (memo.epoch_get 0 empty)
+  use test.holds_not "zero size contains nothing" (memo.epoch_contains 0 empty)
+  return ()
+
+func epoch_frames (): Unit ! { test.Test } =>
+  let fib20 = memo.with_epoch_array 21 (func () => return use fib 20)
+  use test.eq "recursive epoch memo" 6765u64 fib20
+  let (first, original) = memo.with_epoch_array_in (memo.epoch_cache 2) edit_cache
+  use test.eq "epoch reads own their rows" #[12, 7] original
+  let (second, hit) = memo.with_epoch_array_in first (func () => return use memo.get 1)
+  use test.eq "next frame reuses row" ($Just #[7u32]) hit
+  let (third, miss) = memo.with_epoch_array_in
+    (memo.epoch_reset second)
+    (func () => return use memo.get 1)
+  use test.eq "reset between frames" $Nothing miss
+  use test.eq "same table size" 2u32 (memo.epoch_size third)
+  let filled = memo.epoch_set 1 #[4u32, 5] third
+  let $Just copy = memo.epoch_get 1 filled else: return use test.fail "refill" "missing row"
+  if not copy.is_empty:
+    copy[0] := 10
+  use test.eq "edited direct result" #[10, 5] copy
+  use test.eq "direct read keeps its row" ($Just #[4u32, 5]) (memo.epoch_get 1 filled)
+  let purged = memo.epoch_purge filled
+  use test.eq "purged row" $Nothing (memo.epoch_get 1 purged)
+  return ()
+
+io test_epoch (): test.Report => test.run epoch_checks
+io test_epoch_frames (): test.Report => test.run epoch_frames
+
+type Calls is effect = { next: Unit -> U32 }
+
+func counted (body: Unit -> r ! { Calls | e }): (U32, r) ! { | e } =>
+  let counter: Calls = handler run:
+    let n = 0u32
+    func next () =>
+      n := self + 1
+      return n
+    try:
+      use result <- run ()
+      return (n, result)
+  return use @handle counter body
+
+func row (): #[U32] ! { Calls } =>
+  use n <- Calls.next ()
+  return #[n, 7, 42]
+
+func read_twice (): (*#[U32], *#[U32]) ! { memo.Memo [U32, *#[U32]], Calls } =>
+  use a <- memo.memoize_frozen 1 row
+  use b <- memo.memoize_frozen 1 row
+  return (a, b)
+
+func check_pair ((a, b): (*#[U32], *#[U32])): Unit ! { test.Test } =>
+  let writable: #[U32] = @copy a
+  if not writable.is_empty:
+    writable[0] := 99
+  use test.eq "independent thaw" #[99, 7, 42] writable
+  use test.eq "original frozen value" #[1, 7, 42] a
+  use test.eq "cached frozen value" #[1, 7, 42] b
+  return ()
+
+func frozen_checks (): Unit ! { test.Test } =>
+  let (maps, pair) = counted (func () => return use memo.with_frozen_map read_twice)
+  use test.eq "one map computation" 1u32 maps
+  use check_pair pair
+  let (arrays, dense) = counted (func () => return use memo.with_frozen_array 2 read_twice)
+  use test.eq "one dense computation" 1u32 arrays
+  use check_pair dense
+  let (epochs, (rows, more)) = counted (func () => do:
+    use (table, first) <- memo.with_frozen_epoch_array_in (memo.epoch_cache 2) read_twice
+    use (_, second) <- memo.with_frozen_epoch_array_in table read_twice
+    return (first, second))
+  use test.eq "one computation across both frames" 1u32 epochs
+  use check_pair rows
+  use check_pair more
+  let (supplied, seeded) = counted
+    (func () => return use memo.with_frozen_map_in (map.with_capacity 8) read_twice)
+  use test.eq "one supplied map computation" 1u32 supplied
+  use check_pair seeded
+  let (fresh, values) = counted (func () => return use memo.with_frozen_epoch_array 2 read_twice)
+  use test.eq "one fresh epoch computation" 1u32 fresh
+  use check_pair values
+  return ()
+
+io test_frozen (): test.Report => test.run frozen_checks
+
+func keyed_row (key: U32): #[U32] ! { Calls } =>
+  use n <- Calls.next ()
+  return #[n, key, 42]
+
+func derive_rows (): (#[U32], #[U32], #[U32]) ! { Calls } =>
+  use (first, a) <- memo.derived_step 7 keyed_row (memo.derived_empty ())
+  if not a.is_empty:
+    a[0] := 99
+  use (second, b) <- memo.derived_step 7 keyed_row first
+  use (third, _) <- memo.derived_step 8 keyed_row second
+  use (_, c) <- memo.derived_step 8 keyed_row third
+  return (a, b, c)
+
+func revise_rows (): (#[U32], #[U32], #[U32]) ! { Calls } =>
+  use (first, a) <- memo.revision_step 0 row (memo.revision_empty ())
+  if not a.is_empty:
+    a[0] := 99
+  use (second, b) <- memo.revision_step 0 row first
+  use (third, _) <- memo.revision_step 0x1_0000_0000u64 row second
+  use (_, c) <- memo.revision_step 0x1_0000_0000u64 row third
+  return (a, b, c)
+
+func derivation_checks (): Unit ! { test.Test } =>
+  let (grid, _) = memo.derived_step
+    ($GridKey { r: 1, c: 2 })
+    (func k => k.r + k.c)
+    (memo.derived_empty ())
+  let (_, sum) = memo.derived_step ($GridKey { r: 1, c: 2 }) (always 99u32) grid
+  use test.eq "structural key equality" 3u32 sum
+  let (keys, (a, b, c)) = counted derive_rows
+  use test.eq "two distinct keys" 2u32 keys
+  use test.eq "independent derived result" #[99, 7, 42] a
+  use test.eq "same key skips compute" #[1, 7, 42] b
+  use test.eq "new key" #[2, 8, 42] c
+  let (revisions, (x, y, z)) = counted revise_rows
+  use test.eq "two distinct revisions" 2u32 revisions
+  use test.eq "independent revision result" #[99, 7, 42] x
+  use test.eq "same revision skips compute" #[1, 7, 42] y
+  use test.eq "high revision bits changed" #[2, 7, 42] z
+
+  let (frozen_keys, (first, hit, updated)) = counted (func () => do:
+    use (one, initial) <- memo.derived_step_frozen 7 keyed_row (memo.derived_empty ())
+    use (two, same) <- memo.derived_step_frozen 7 keyed_row one
+    use (_, changed) <- memo.derived_step_frozen 8 keyed_row two
+    return (initial, same, changed))
+  use test.eq "two frozen keys" 2u32 frozen_keys
+  use check_pair (first, hit)
+  use test.eq "new frozen key" #[2, 8, 42] updated
+  let (frozen_revisions, (original, repeated, next)) = counted (func () => do:
+    use (one, initial) <- memo.revision_step_frozen 0 row (memo.revision_empty ())
+    use (two, same) <- memo.revision_step_frozen 0 row one
+    use (_, changed) <- memo.revision_step_frozen 1 row two
+    return (initial, same, changed))
+  use test.eq "two frozen revisions" 2u32 frozen_revisions
+  use check_pair (original, repeated)
+  use test.eq "new frozen revision" #[2, 7, 42] next
+  return ()
+
+io test_derivations (): test.Report => test.run derivation_checks
+
+func singleton (key: U32): #[U32] => #[key]
+
+func rollback_checks (): Unit ! { test.Test } =>
+  let cache = memo.epoch_set 0 7u32 (memo.epoch_cache 2)
+  let (derived, _) = memo.derived_step 7 singleton (memo.derived_empty ())
+  let trial = fork cache, derived:
+    cache := memo.epoch_reset self
+    cache := memo.epoch_set 0 8 self
+    cache := memo.epoch_set 1 9 self
+    let (updated, _) = memo.derived_step 8 singleton derived
+    derived := updated
+    let $memo.DerivedCached { value } = derived else: return 0u32
+    let $Just cached = memo.epoch_get 0 cache else: return 0u32
+    return cached + value.at 0
+  use test.eq "speculative values" 16u32 trial
+  use test.eq "rollback epoch" 1u32 (memo.epoch_current cache)
+  use test.eq "rollback overwritten slot" ($Just 7u32) (memo.epoch_get 0 cache)
+  use test.holds_not "rollback inserted slot" (memo.epoch_contains 1 cache)
+  cache := memo.epoch_reset self
+  use test.eq "speculative stamp cannot reappear" $Nothing (memo.epoch_get 1 cache)
+  let $memo.DerivedCached {
+    key,
+    value
+  } = derived else: return use test.fail "lost derivation" "expected cached"
+  use test.eq "rollback key" 7u32 key
+  use test.eq "rollback value" #[7u32] value
+  return ()
+
+io test_rollback (): test.Report => test.run rollback_checks
+
+func shared_checks (): Unit ! { test.Test } =>
+  let existing = @freeze #[1u32, 7, 42]
+  let (keys, pair) = counted (func () => do:
+    let compute = func (_key: U32) => do:
+      use _ <- Calls.next ()
+      return existing
+    use (first, a) <- memo.derived_step_shared 7 compute (memo.derived_empty ())
+    use (_, b) <- memo.derived_step_shared 7 compute first
+    return (a, b))
+  use test.eq "shared key hits skip effects" 1u32 keys
+  use check_pair pair
+  let (revisions, rows) = counted (func () => do:
+    let compute = func () => do:
+      use _ <- Calls.next ()
+      return existing
+    use (first, a) <- memo.revision_step_shared 1 compute (memo.revision_empty ())
+    use (_, b) <- memo.revision_step_shared 1 compute first
+    return (a, b))
+  use test.eq "shared revision hits skip effects" 1u32 revisions
+  use check_pair rows
+  use test.eq "original handle still readable" #[1, 7, 42] existing
+  return ()
+
+io test_shared (): test.Report => test.run shared_checks
+
+func float_checks (): Unit ! { test.Test } =>
+  let negative = -0.0f32
+  let positive = 0.0f32
+  let (zero, _) = memo.derived_step negative F32.to_bits (memo.derived_empty ())
+  let (_, cached) = memo.derived_step positive F32.to_bits zero
+  use test.eq "Eq shares signed zeros" 0x8000_0000u32 cached
+  let (bits, _) = memo.derived_step (F32.to_bits negative) (always 1u32) (memo.derived_empty ())
+  let (_, changed) = memo.derived_step (F32.to_bits positive) (always 2u32) bits
+  use test.eq "bit keys distinguish signed zeros" 2u32 changed
+  let (nan, _) = memo.derived_step (F32.from_bits 0x7fc0_0000) (always 1u32) (memo.derived_empty ())
+  let (_, same) = memo.derived_step (F32.from_bits 0xffc0_0001) (always 2u32) nan
+  use test.eq "Eq shares distinct NaNs" 1u32 same
+  return ()
+
+io test_float_keys (): test.Report => test.run float_checks
