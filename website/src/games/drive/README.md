@@ -1026,8 +1026,18 @@ inclined lights, three grille bars, bright outline badge and yellow
 driving lamps from the cover. The rear glass ends above a ribbed insert
 and wraparound amber lights. Brochure scan 8 shows the twelve circular
 openings, four bolt recesses and flush centre on the 14-inch alloy.
-Proportions between identifiable landmarks are estimates. The rally
-plates and competition trim are fictional.
+
+Start at the rear view on [brochure page 5](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=5).
+The lower window corners turn up over the rounded shoulders. The rubber
+lip at the top follows the roof. Compare the washer jet and the bent
+rear arm from the [left](https://commons.wikimedia.org/wiki/File:1990_Peugeot_205_GTi_1.6_Rear.jpg)
+and [right](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_rear.jpg).
+Two [further views](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTi_1.6_%2843165829770%29.jpg)
+of [the hatch](https://commons.wikimedia.org/wiki/File:1989_Peugeot_205_GTI_1.9_%2816556791566%29.jpg)
+help locate the spindle. Those later cars supply the shared hatch
+geometry only. The lamps, side lettering and wheels follow the earlier
+1.6. Proportions between identifiable landmarks are estimates. The
+rally plates and competition trim are fictional.
 
 [mouldings.sq](mouldings.sq) records the positions and widths of the
 rear registration lights on the plate. On the Mk I Escort, two lights in
@@ -2105,9 +2115,13 @@ clears a fan across the hatch every four seconds.
 
 The player's rear pane runs the same [water simulation](rain.sq) as
 the windscreen. A rear blade takes 1.56 seconds to sweep and return.
-Each pass collects water in 32 sections along the rubber. The 205
-sweeps out to 493 mm. In a rear view the Golf spindle is 82 mm to the
-left of centre. Its 400 mm blade runs between radii of 125 and 525 mm
+Each pass collects water in 32 sections along the rubber. In a rear
+view the 205 spindle sits about 96 mm left of centre. Its elbow holds
+a 450 mm strip 126 mm off the pivot line. The parked blade points
+right, just above the lower seal. Water collects along the strip but
+smears along circles centred on the spindle. Each point on the strip
+therefore has its own radius and angular offset. The Golf spindle
+is 82 mm to the left of centre. Its 400 mm blade runs between radii of 125 and 525 mm
 and parks about 46 degrees left of vertical. On the Trueno the spindle
 is 202 mm to the left of centre. A 450 mm blade sweeps between radii
 of 245 and 695 mm and parks to the right. Each motor, water release,

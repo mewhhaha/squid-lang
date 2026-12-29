@@ -2,7 +2,10 @@
 // lengths, and keep both water volume and suspended dirt in every
 // length. The two extra cells collect the runoff at the heel and tip.
 // Distances here and in rain.sq are millimetres.
-pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32 }
+// The pivot is (x,y) on the pane. In the rotating frame the strip
+// runs from (offset,heel) to (offset,tip). For an offset arm these
+// stations along the strip differ from the radii of their paths.
+pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32, offset: F32 }
 pub type Pool is data = $Pool { water: F32, dirt: F32 }
 pub const sections: U32 = 32
 pub const dry: Pool = $Pool { water: 0.0, dirt: 0.0 }

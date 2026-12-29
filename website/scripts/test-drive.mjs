@@ -708,12 +708,12 @@ function checkFrontWipers(id, pins, centre, swing) {
   windscreenRims.delete(id);
 }
 const rearEdges = Array.from({ length: 6 }, () => []);
-// Pivot, blade radii (mm), park and reversal (radians) in a rear
+// Pivot and blade coordinates (mm), park and reversal (radians) in a rear
 // view. Use these measurements for mesh, motor and film readback.
 const hatchArms = new Map([
-  [0, { x: -202, y: 19, heel: 245, tip: 695, park: 1.431, away: -0.445 }],
-  [2, { x: -82, y: 14, heel: 125, tip: 525, park: -0.806, away: 0.806 }],
-  [4, { x: 52, y: 38, heel: 79, tip: 493, park: -1.39, away: 1.39 }],
+  [0, { x: -202, y: 19, heel: 245, tip: 695, offset: 0, park: 1.431, away: -0.445 }],
+  [2, { x: -82, y: 14, heel: 125, tip: 525, offset: 0, park: -0.806, away: 0.806 }],
+  [4, { x: -96, y: -8, heel: 200, tip: 650, offset: -126, park: 1.486, away: -0.29 }],
 ]);
 // Include the parked position, the full arc and the reversal.
 function checkHatchWiper(id, glass, rim) {
@@ -724,6 +724,8 @@ function checkHatchWiper(id, glass, rim) {
   const length = Math.hypot(sill - roof, rear - front);
   assert(base > top && roof > sill && front > rear);
   const arm = hatchArms.get(id);
+  for (const [x] of edge)
+    assert(Math.abs(x - arm.offset * 0.001) < 0.0008, "hatch linkage offset " + id);
   for (let step = 0; step <= 600; step++) {
     const angle = arm.park + ((arm.away - arm.park) * step) / 600;
     const sin = Math.sin(angle),
@@ -3848,15 +3850,19 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (rearFilm?.length) {
     // The thin film is tagged with the actual pivot, radius and
     // start/end angles, even after the motor has changed direction.
-    const { x: pivotX, y: pivotY, heel, tip, park, away } = hatchArms.get(choice);
+    const { x: pivotX, y: pivotY, heel, tip, offset, park, away } = hatchArms.get(choice);
     const lower = Math.min(park, away),
       upper = Math.max(park, away);
     for (let k = 0; k < rearFilm.length; k += 8) {
       assert.equal(rearFilm[k], pivotX);
       assert.equal(rearFilm[k + 1], pivotY);
-      assert(rearFilm[k + 2] >= heel && rearFilm[k + 2] <= tip);
+      // The film is drawn on a circular arc. Invert it back to the
+      // station and phase along the rubber, as the glass shader does.
+      const along = Math.sqrt(rearFilm[k + 2] ** 2 - offset ** 2);
+      assert(along >= heel - 0.0001 && along <= tip + 0.0001);
+      const shift = Math.atan2(offset, along);
       for (const angle of [rearFilm[k + 4], rearFilm[k + 5]]) {
-        assert(angle >= lower - 0.0001 && angle <= upper + 0.0001);
+        assert(angle - shift >= lower - 0.0001 && angle - shift <= upper + 0.0001);
       }
     }
   }
@@ -3946,7 +3952,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
     assert(Math.abs(sill - [0.942, 0.897, 0.959, 0.949, 0.848, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.783, 1.401, 1.925, 1.198, 1.617, 1.235][id]) < 0.0001);
+    assert(Math.abs(back + [1.783, 1.401, 1.925, 1.198, 1.715, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     const arm = hatchArms.get(id);
     if (arm) {
@@ -3957,7 +3963,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(
         Math.abs(heel - arm.heel * 0.001) < 0.00001 && Math.abs(tip - arm.tip * 0.001) < 0.00001,
       );
-      assert(sill + (arm.y * 0.001 + tip) * up < glassTop(id));
+      assert(sill + (arm.y * 0.001 + Math.hypot(tip, arm.offset * 0.001)) * up < glassTop(id));
       const [current, last, rearPhase, reach] = sweeps;
       assert(Math.abs(reach - tip) < 0.00001);
       assert(

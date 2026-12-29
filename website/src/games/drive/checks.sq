@@ -4227,7 +4227,7 @@ func check_backlight (): Unit ! { test.Test } =>
     // At quarter periods the blade passes through the middle
     // of its arc in opposite directions.
     let arm = rain.rear_linkage id tip
-    let (sa,ca) = sin_cos (if id == fleet.trueno then 0.493 else 0.0)
+    let (sa,ca) = sin_cos (if id == fleet.trueno then 0.493 else if id == fleet.peugeot then 0.598 else 0.0)
     for middle in #[0.39,1.17]:
       for hz in #[20.0,24.0,30.0,60.0,120.0,240.0]:
         let dt = 1.0 / hz
@@ -4236,21 +4236,23 @@ func check_backlight (): Unit ! { test.Test } =>
         // At 240 Hz the offset arm has moved 3.54 mm at 402 mm
         // radius when the late bead arrives, still on the 8.6 mm
         // strip. Farther along the blade it has already cleared.
-        let angle = (if id == fleet.trueno then 0.938 else if id == fleet.golf then 0.806 else 1.39) * sin (6.2831853 * (0.56*dt/1.56))
+        let angle = (if id == fleet.trueno then 0.938 else if id == fleet.golf then 0.806 else 0.888) * sin (6.2831853 * (0.56*dt/1.56))
         for radius in #[402.0,585.0]:
-          if radius > 402.0 and id != fleet.trueno: continue
+          if radius > 402.0 and tip < radius: continue
           for late in #[false,true]:
             let glass = rain.backlight 51 tip
             glass.last := 1.0
             glass.motor := from
             glass.blade := rain.rear_angle id from
             let d = bead 0.91
-            d.x := arm.x + radius*sa
-            d.y := arm.y + radius*ca
+            d.x := arm.x + radius*sa + arm.offset*ca
+            d.y := arm.y + radius*ca - arm.offset*sa
             d.birth := 1.0 + (if late then 0.96 else 0.03)*dt
             glass.beads := self.push d
             glass := rain.expose self (1.0+dt) dt 0.0 calm 0.0 0.0 to sheet #[] #[] 1.0
-            let hit = fitted and (not late or radius*sin angle < 4.3)
+            let delta = if (middle < 0.78) == (id == fleet.golf) then angle else 0.0-angle
+            let across = arm.offset*(cos delta-1.0)-radius*sin delta
+            let hit = fitted and (not late or abs across < 4.3)
             use test.eq "swept contact at time of arrival" (if hit then 0u32 else 1u32) glass.beads.length
             let pooled = 0.0
             for p in glass.near:
@@ -4263,6 +4265,34 @@ func check_backlight (): Unit ! { test.Test } =>
             if hit:
               use test.near "single deposit" 0.00002 (rain.volume 0.91*0.94) pooled
     if not fitted: continue
+    // The blade is offset from the spindle. Recover that distance
+    // at both ends of a muddy streak and along the moving ridge.
+    if id == fleet.peugeot:
+      let glass = rain.backlight 51 tip
+      glass.last := 1.0
+      glass.motor := 0.37
+      glass.blade := rain.rear_angle id glass.motor
+      let d = bead 0.91
+      d.silt := 0.43
+      d.x := arm.x + 402.0*sa + arm.offset*ca
+      d.y := arm.y + 402.0*ca - arm.offset*sa
+      glass.beads := self.push d
+      glass := rain.expose self 1.04 0.04 0.0 calm 0.0 0.0 0.41 sheet #[] #[] 1.0
+      let film = rain.streaks glass sheet
+      use test.eq "one muddy arc on the 205" 8u32 film.length
+      if film.length == 8 and glass.film.length == 1:
+        let smear = @copy glass.film[0]
+        use test.near "smear carries the dirt" 0.0001 0.43 film[7]
+        use test.near "entry on the offset blade" 0.05 arm.offset (film[2]*sin (film[4]-smear.from))
+        use test.near "exit on the offset blade" 0.05 arm.offset (film[2]*sin (film[5]-smear.to))
+      let ridge = rain.ridges glass sheet
+      let (s,c) = sin_cos glass.blade
+      use test.holds "rear blade carries a bead" (ridge.length > 0)
+      for i in 0..ridge.length:
+        if i%8 != 0 and i%8 != 2: continue
+        if i+1 < ridge.length:
+          let across = (ridge[i]-arm.x)*c - (ridge[i+1]-arm.y)*s
+          use test.near "water rides the strip" 0.0005 arm.offset across
     for number in #[86u32,9u32,21u32]:
       for time in #[0.0,0.16,1.1,2.7,3.8,31.2,999.5]:
         let clock = rain.rear_clock time number
@@ -4278,8 +4308,8 @@ func check_backlight (): Unit ! { test.Test } =>
         glass.near := wiper.catch self arm 304.0 9.0 0.27
         glass := rain.expose self (2.0+dt) dt 0.0 calm 0.0 0.0 (edge+0.57*dt) sheet #[] #[] 1.0
         use test.near "reversal instant" 0.00001 (2.0+0.43*dt) glass.spill.born
-        let away = if id == fleet.trueno then -0.445 else if id == fleet.golf then 0.806 else 1.39
-        let home = if id == fleet.trueno then 1.431 else 0.0-away
+        let away = if id == fleet.trueno then -0.445 else if id == fleet.golf then 0.806 else -0.290
+        let home = if id == fleet.trueno then 1.431 else if id == fleet.golf then -0.806 else 1.486
         use test.near "full stroke" 0.00001 (if edge < 1.0 then away else home) glass.spill.blade
         let stored = 0.0
         let clay = 0.0

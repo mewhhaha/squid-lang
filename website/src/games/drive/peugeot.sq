@@ -5,7 +5,7 @@ import { vec } from "./bits"
 import * as mouldings from "./mouldings"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
-import { Shape, beading, block, oriented, rod, rounded, stuff, tapered } from "./shape"
+import { Shape, beading, block, corner, oriented, rod, rounded, stuff, tapered } from "./shape"
 
 const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const trim = stuff 0x1d1e20 0.47 0.0 shape.plain 0.77
@@ -102,20 +102,62 @@ pub func nose (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32): S
   out := tapered self mark 0.264 0.082 0.025 0.019 (-0.16) trim
   return mouldings.number out fleet.peugeot (mark + z * 0.026) 0.004 true
 
-// Short black lip above the rear wiper and triangular end caps. Use
-// the same roof edge as the glass rather than a fixed world height.
-pub func spoiler (out: own Shape) -> (lintel: Vec3): Shape =>
-  let p = vec 0.0 (lintel.y + 0.018) (lintel.z - 0.061)
-  let across = lintel.x + 0.026
-  let axis = (z + y * 0.023).normalized
-  let slope = axis.cross x
-  out := oriented self p x slope across 0.018 0.076 0.016 0.0 5 trim
-  out := oriented self (p - z * 0.073 + y * 0.008) x slope across 0.014 0.008 0.009 0.0 4 seal
-  for way in #[-1.0,1.0]:
-    let edge = p + x * (way * (across - 0.031))
-    let lead = edge + z * 0.043
-    let tail = edge - z * 0.047 - y * 0.054
-    out := beading self lead tail 0.025 0.021 8 trim
+// The little washer jet is fixed to the painted area below the pane,
+// between the spindle and the first contact of the parked rubber.
+pub func jet (out: own Shape) -> (base: Vec3) -> (top: Vec3): Shape =>
+  let up = (vec 0.0 (top.y-base.y) (top.z-base.z)).normalized
+  let normal = up.cross x
+  let pin = vec (-0.061) base.y base.z + up*0.027
+  let head = pin + normal*0.017 + up*0.003
+  out := rod self (pin-normal*0.009) (pin+normal*0.009) 0.008 0.010 12 seal
+  out := rod self (pin+normal*0.009) head 0.010 0.006 12 trim
+  out := rod self head (head+normal*0.001) 0.006 0.0 12 trim
+  let nozzle = head+up*0.006-normal*0.002
+  return rod out nozzle (nozzle+up*0.002) 0.0018 0.0 8 black
+
+// The early GTI has a short moulded lip sitting on the top seal.
+// Its outer edges turn down to follow the two corners of the glass.
+pub func spoiler (out: own Shape) -> (lintel: Vec3) -> (simple: Bool): Shape =>
+  let first = out.count
+  let half = lintel.x - 0.063
+  let steps = if simple then 8u32 else 24u32
+  let cap = vec 0.0 0.0 0.0
+  for i in 0..steps+1:
+    let t = sin (3.14159265*(i.to_f32/steps.to_f32-0.5))
+    let tip = smoothstep 0.883 1.0 (abs t)
+    let square = t*t
+    let drop = 0.018*square + 0.010*tip
+    let p = vec (t*half) (lintel.y-0.007) lintel.z
+    let up = vec (t*(0.092+0.52*tip)) 1.0 0.0
+    let back = vec (t*(0.044+0.27*tip)) 0.0 (-1.0)
+    let v = (func (h: F32) -> (d: F32): Vec3 =>
+      let y = h - drop*(0.45+0.55*smoothstep 0.0 0.04 d)
+      return p + vec 0.0 y (0.006*square - d*(1.0-0.19*tip)))
+    out := corner self (v 0.010 (-0.003)) (up-back*0.68) 0.0 0.0 trim
+    if not simple:
+      out := corner self (v 0.019 0.008) (up-back*0.28) 0.0 0.0 trim
+    out := corner self (v 0.022 0.018) up 0.0 0.0 trim
+    if not simple:
+      out := corner self (v 0.018 0.041) (up+back*0.23) 0.0 0.0 trim
+      out := corner self (v 0.013 0.052) (up+back*0.51) 0.0 0.0 trim
+    out := corner self (v 0.007 0.056) (back+up*0.26) 0.0 0.0 trim
+    if not simple:
+      out := corner self (v 0.003 0.055) (back-up*0.77) 0.0 0.0 trim
+    out := corner self (v (-0.007) 0.047) (back*0.61-up) 0.0 0.0 trim
+    if not simple:
+      out := corner self (v (-0.018) 0.029) (back*0.38-up) 0.0 0.0 trim
+    out := corner self (v (-0.013) 0.006) (up*(-1.0)-back) 0.0 0.0 trim
+    out := corner self (v 0.010 (-0.003)) (up-back*0.68) 0.0 0.0 trim
+    cap := v 0.001 0.025
+  let width = if simple then 6u32 else 11u32
+  out := shape.weave self first (steps+1) width true
+  for side in #[false,true]:
+    let base = first + (if side then steps*width else 0)
+    let c = out.count
+    let sign = if side then 1.0 else -1.0
+    out := corner self (vec (sign*(half+0.003)) cap.y cap.z) (x*sign) 0.0 0.0 trim
+    for j in base..base+width-1:
+      out := if side then shape.triangle self c (j+1) j else shape.triangle self c j (j+1)
   return out
 
 func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (height: F32) -> (simple: Bool): Shape =>
@@ -211,6 +253,6 @@ pub func distant (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32)
     let fog = vec (way*0.394) 0.358 (rear+0.004)
     out := block self fog 0.082 0.040 0.008 (stuff 0x9e1009 0.19 0.2 shape.tail 0.54)
   out := block self (vec 0.0 0.358 (rear+0.025)) 0.277 0.076 0.025 trim
-  out := block self (vec 0.0 (lintel.y+0.018) (lintel.z-0.061)) (lintel.x+0.026) 0.021 0.072 trim
+  out := spoiler self lintel true
   out := mouldings.number self fleet.peugeot (vec 0.0 0.403 (end+0.015)) 0.004 false
   return mouldings.number out fleet.peugeot (vec 0.0 0.358 (rear-0.004)) 0.005 false

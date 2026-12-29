@@ -3,6 +3,7 @@
 // the sloping glass. The view and its aspect ratio never enter the
 // simulation. The rotor sweeps a whole arc between samples.
 import { Vec3 } from "std/vector"
+import * as math from "std/math"
 import * as wiper from "./wiper"
 import * as fleet from "./fleet"
 import { Blade } from "./wiper"
@@ -39,7 +40,7 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   // pane coordinates. The two 300 mm blades share a 442 mm pitch.
   if glass.id == fleet.trabant:
     let tip = if right then 430.0 else 425.0
-    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0 }
+    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 0.0 }
   let x = if right then 385.0 else -50.0
   let y = if right then 38.0 else 22.0
   // Use the short 300/325 mm pair on the small Mk I aperture. The
@@ -53,7 +54,7 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   let high = reach - y
   let limit = glass.base - 47.0 + x
   let tip = 5.0 * floor (min high limit / 5.0)
-  return $wiper.Blade { heel: tip - length, tip, x, y }
+  return $wiper.Blade { heel: tip - length, tip, x, y, offset: 0.0 }
 
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)
@@ -126,17 +127,18 @@ pub func backlight (seed: U32) -> (reach: F32): Screen =>
   let sheet = empty (seed + 84753)
   sheet.rear := true
   sheet.reach := reach
-  sheet.blade := -1.39
   return sheet
 
 // The three-door Trueno's offset arm parks towards the right in a
 // rear view. Both the water solver and the mesh use these dimensions.
 pub func rear_linkage (id: U32) -> (reach: F32): Blade =>
-  if id == fleet.trueno: return $wiper.Blade { x: -202.0, y: 19.0, heel: 245.0, tip: reach }
+  if id == fleet.trueno: return $wiper.Blade { x: -202.0, y: 19.0, heel: 245.0, tip: reach, offset: 0.0 }
   // The GTI spindle lies on the painted apron below the light. Its
   // 400 mm blade parks diagonally towards the left in a rear view.
-  if id == fleet.golf: return $wiper.Blade { x: -82.0, y: 14.0, heel: 125.0, tip: reach }
-  return $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip: reach }
+  if id == fleet.golf: return $wiper.Blade { x: -82.0, y: 14.0, heel: 125.0, tip: reach, offset: 0.0 }
+  // The elbow of the 205 holds the strip above the spindle when
+  // parked along the bottom of the glass, pointing to the right.
+  return $wiper.Blade { x: -96.0, y: -8.0, heel: 200.0, tip: reach, offset: -126.0 }
 
 func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
   if not glass.rear: return linkage surface right
@@ -146,6 +148,9 @@ func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
 // pauses for the rest of the four second cycle.
 const cycle: F32 = 4.0
 const stroke: F32 = 1.56
+const rear_rate: F32 = 6.2831853/stroke
+const trueno_arc: F32 = 0.938
+const peugeot_centre: F32 = 0.598
 
 pub func rear_clock (time: F32) -> (number: U32): F32 =>
   return cycle * wrap 1.0 (wrap 1000.0 time * 0.25 + number.to_f32 * 0.317)
@@ -153,8 +158,9 @@ pub func rear_clock (time: F32) -> (number: U32): F32 =>
 pub func rear_angle (id: U32) -> (motor: F32): F32 =>
   let phase = min 1.0 (wrap cycle motor / stroke)
   let crank = cos (6.2831853 * phase)
-  if id == fleet.trueno: return 0.493 + 0.938*crank
-  return (if id == fleet.golf then -0.806 else -1.39)*crank
+  if id == fleet.trueno: return 0.493 + trueno_arc*crank
+  if id == fleet.golf: return -0.806*crank
+  return peugeot_centre + 0.888*crank
 
 func position (id: U32) -> (rear: Bool) -> (motor: F32): F32 =>
   return if rear then rear_angle id motor else blade_at id motor
@@ -390,9 +396,9 @@ pub func splash (glass: own Screen) -> (time: F32) -> (hit: Splash): Screen =>
   return glass
 
 func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (c: F32) -> (arm: Blade): Bool =>
-  let radius = x * x + y * y
-  let before = x * old_c - y * old_s
-  let after = x * c - y * s
+  let radius = x*x + y*y - arm.offset*arm.offset
+  let before = x*old_c - y*old_s - arm.offset
+  let after = x*c - y*s - arm.offset
   return radius > arm.heel * arm.heel and radius < arm.tip * arm.tip and x * s + y * c > 0.0 and (before * after <= 0.0 or abs after < 4.3)
 
 // The same rotation clears pinned water, a fresh rim and a moving
@@ -445,28 +451,33 @@ func pickup (arm: Blade) -> (arc: Stroke) -> (start: F32) -> (stop: F32) -> (cur
   let radius = x*x+y*y
   let heel = max 0.0 (arm.heel-travel)
   let tip = arm.tip+travel
-  if radius < heel*heel or radius > tip*tip+18.49: return missed
-  let before = x*arc.b-y*arc.a
-  let after = x*arc.c-y*arc.s
+  // Expand both edges of the 8.6 mm strip in its rotating frame.
+  // Pythagoras gives the inner and outer radii of the swept band.
+  let inside = max 0.0 (abs arm.offset - 4.3 - travel)
+  let outside = abs arm.offset + 4.3 + travel
+  if radius < heel*heel + inside*inside or radius > tip*tip + outside*outside: return missed
+  let before = x*arc.b-y*arc.a-arm.offset
+  let after = x*arc.c-y*arc.s-arm.offset
   if before*after > 0.0 and min (abs before) (abs after) > 4.3+travel:
     return missed
   let (s,c) = direction arc start
-  let wide = x*c-y*s
+  let wide = x*c-y*s-arm.offset
   let along = x*s+y*c
   // Bound the derivatives of the rotating frame with respect to
   // distance. The nonlinear clock contributes a second derivative
   // of 2*p*curve in addition to the angular motion of the linkage.
-  let bound = if arc.rear then 1.39*6.2831853/stroke else 6.2831853/(period*0.91)
+  // The Trueno covers the widest rear arc.
+  let bound = if arc.rear then trueno_arc*rear_rate else 6.2831853/(period*0.91)
   let p = (stop-start)*arc.delta*bound
   let rate = p*(1.0+curve)
-  let bending = (rate*rate+2.0*p*curve)*(tip+travel)+2.0*rate*travel
+  let bending = (rate*rate+2.0*p*curve)*(tip+travel+abs arm.offset)+2.0*rate*travel
   let count = min 128u32 (1u32 + F32.to_u32 (sqrt (20.0*bending)))
   for i in 1..count+1:
     let t = U32.to_f32 i / U32.to_f32 count
     let (a,b) = direction arc (instant start stop curve t)
     let u = x+t*dx
     let v = y+t*dy
-    let across = u*b-v*a
+    let across = u*b-v*a-arm.offset
     let station = u*a+v*b
     let entry = clip arm wide along across station
     if entry >= 0.0:
@@ -632,10 +643,11 @@ func thinning (glass: Screen) -> (blade: F32) -> (dt: F32): #[Streak] =>
       out := self.push next
   return out
 
-func streak (d: Drop) -> (right: Bool) -> (arc: Stroke) -> (touch: Touch) -> (blade: F32) -> (previous: F32) -> (dt: F32): Streak =>
+func streak (d: Drop) -> (right: Bool) -> (arm: Blade) -> (arc: Stroke) -> (touch: Touch) -> (blade: F32) -> (previous: F32) -> (dt: F32): Streak =>
   // The head may already have travelled beyond the tip by the
   // time the frame is drawn. The smear stays on the pickup arc.
-  let radius = touch.radius
+  let station = touch.radius
+  let radius = if arm.offset == 0.0 then station else sqrt (station*station + arm.offset*arm.offset)
   let way = if blade > previous then 1.0 else -1.0
   let start = clamp (min previous blade) (max previous blade) (position arc.id arc.rear (arc.start+arc.delta*touch.part))
   let reach = min 0.62 ((9.0 + d.r * (13.0 + 26.0 * d.seed + d.silt * 16.0)) / radius)
@@ -653,9 +665,13 @@ pub func streaks (glass: Screen) -> (surface: Glass): #[F32] =>
     if arc * patch.radius > 1.4:
       let wet = 1.0 - smoothstep 0.0 patch.life patch.age
       let arm = rubber glass surface patch.right
+      // The smear shader follows circles about the spindle. Rotate
+      // both ends by the angle from the arm axis to this station.
+      let along = sqrt (max 0.0 (patch.radius*patch.radius - arm.offset*arm.offset))
+      let phase = if arm.offset == 0.0 then 0.0 else math.atan2_f32 arm.offset along
       out := self.extend #[
         arm.x, arm.y,
-        patch.radius, patch.width, patch.from, patch.to, wet, patch.silt,
+        patch.radius, patch.width, patch.from+phase, patch.to+phase, wet, patch.silt,
       ]
   return out
 
@@ -788,7 +804,7 @@ func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wipe
             let mass = combined water (max 0.68 (sqrt (water*0.68)))
             let shift = if small then 0.83*seed-0.42 else (U32.to_f32 j+seed)/U32.to_f32 count-0.5
             let at = radius + pitch*shift
-            let lip = spill.way * (if small then 0.7+seed else 2.2 + height*(0.66+1.8*chance k 9))
+            let lip = arm.offset + spill.way * (if small then 0.7+seed else 2.2 + height*(0.66+1.8*chance k 9))
             let x = arm.x + s*at + c*lip
             let y = arm.y + c*at - s*lip
             let snap = if small then 0.0 else spill.way * (22.0+116.0*chance k 15)
@@ -811,6 +827,11 @@ func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fr
   let omega = clamp (-6.0) 6.0 ((blade-previous) / max 0.00001 dt)
   let way = if blade > previous then 1.0 else -1.0
   let gravity = a*forces.x + b*forces.y
+  // At the elbow of the 205, angular acceleration also drives
+  // water along the strip. For the sinusoidal crank α = -ω²(θ-θ₀).
+  if arm.offset != 0.0 and blade != previous:
+    let alpha = rear_rate*rear_rate*(peugeot_centre - 0.5*(blade+previous))
+    gravity := self + 0.001*arm.offset*alpha
   let wind = a*forces.air_x + b*forces.air_y
   (line,let tints) := wiper.fill self arm deposits gravity wind omega dt
   for tint in tints:
@@ -834,12 +855,12 @@ func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fr
           let seed = chance (key+i*47+j) (if right then 5 else 6)
           let shift = (U32.to_f32 j + 0.12 + seed*0.76)/U32.to_f32 count - 0.5
           let radius = centre + wiper.pitch arm * shift
-          let lip = way * (4.8 + r*(0.6+seed))
+          let lip = arm.offset + way * (4.8 + r*(0.6+seed))
           let x = arm.x + s*radius + c*lip
           let y = arm.y + c*radius - s*lip
           if y > 0.0 and y < sheet.span and abs x < edge sheet y:
             let across = if turn then way*(43.0+seed*79.0) else radius*omega*0.33
-            let along = launch*(155.0+seed*146.0)
+            let along = launch*(155.0+seed*146.0) - (if turn then 0.0 else arm.offset*omega*0.33)
             fresh := self.push ($Drop {
               x, y, r, seed, silt: dirt,
               vx: across*c + along*s, vy: along*c - across*s, tx: 0.0, ty: 0.0,
@@ -936,10 +957,12 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   // Both arms have the same angle. Project their pivots onto the
   // two edges of the swept sector once, then reject beads that stay
   // to the same side of both edges without tracing either blade.
-  let previous_a = near_arm.x*old_c-near_arm.y*old_s
-  let previous_b = far_arm.x*old_c-far_arm.y*old_s
-  let next_a = near_arm.x*c-near_arm.y*s
-  let next_b = far_arm.x*c-far_arm.y*s
+  // Project each pivot onto the normal of its strip. The elbow
+  // shifts both rejection planes by the same signed distance.
+  let previous_a = near_arm.x*old_c-near_arm.y*old_s + near_arm.offset
+  let previous_b = far_arm.x*old_c-far_arm.y*old_s + far_arm.offset
+  let next_a = near_arm.x*c-near_arm.y*s + near_arm.offset
+  let next_b = far_arm.x*c-far_arm.y*s + far_arm.offset
   let area = (surface.base + surface.top) * surface.span / 1440000.0
   let rate = area * ((395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed)
   let recirculated = glass.intake.left + glass.intake.right
@@ -1076,7 +1099,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
       let dirt = d.r > 2.45 or d.silt > 0.07
       let smear = moving and dirt and glass.film.length < streak_limit
       if smear:
-        glass.film := self.push (streak d right arc touch blade glass.blade dt)
+        glass.film := self.push (streak d right (if right then near_arm else far_arm) arc touch blade glass.blade dt)
       // Account for the wetting film and the thicker traces behind
       // large or dirty drops before loading the leading edge.
       let amount = volume d.r * (if smear then 1.0-wiper.film else 0.94)
@@ -1202,8 +1225,8 @@ func residual (p: wiper.Pool) -> (arm: Blade) -> (i: U32) -> (key: U32) -> (age:
 func ridge (out: own #[F32]) -> (line: #[wiper.Pool]) -> (blade: Blade) -> (a: F32) -> (b: F32) -> (way: F32) -> (age: F32) -> (key: U32): #[F32] =>
   if blade.tip <= blade.heel: return out
   let pitch = wiper.pitch blade
-  let x = blade.x
-  let y = blade.y
+  let x = blade.x+b*blade.offset
+  let y = blade.y-a*blade.offset
   for i in 0..wiper.sections+1:
     let j = max 1u32 i
     let k = min wiper.sections (i+1)

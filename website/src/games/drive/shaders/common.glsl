@@ -103,10 +103,11 @@ vec2 wiper_pin(vec4 spindles,float slot) {
 
 // Rear blade in pane coordinates. The motor angles come from rain.sq.
 const float HATCH_STROKE = 0.39;
-// Spindle xy and the distance from the pin to the heel of the rubber.
-vec3 hatch_linkage(float number) {
-  if (number == 9.0) return vec3(-0.082,0.014,0.125);
-  return number == 86.0 ? vec3(-0.202,0.019,0.245) : vec3(0.052,0.038,0.079);
+// Pivot, first station along the strip and its perpendicular offset.
+vec4 hatch_linkage(float number) {
+  if (number == 86.0) return vec4(-0.202,0.019,0.245,0.0);
+  if (number == 9.0) return vec4(-0.082,0.014,0.125,0.0);
+  return vec4(-0.096,-0.008,0.200,-0.126);
 }
 
 float hash12(vec2 p) {

@@ -40,15 +40,16 @@ float wiped(vec2 pane, float slot) {
 }
 
 float rear_clear(vec2 pane, inout float rim) {
-  vec3 arm = hatch_linkage(badge.w);
+  vec4 arm = hatch_linkage(badge.w);
   vec2 p = pane-arm.xy;
-  float r = length(p);
+  // In the rotating frame the strip lies at x = arm.w. Recover its
+  // longitudinal station and subtract the angular offset of that point.
+  float r = sqrt(max(0.0,dot(p,p)-arm.w*arm.w));
   float tip = rear_sweep.w;
   if (r <= arm.z-0.004 || r > tip + 0.016) return 0.0;
-  float angle = atan(p.x,p.y);
-  // Invert the signed travel of the crank, including the offset
-  // centre and opposite park direction on the three-door AE86.
-  float crank = badge.w == 86.0 ? (angle-0.493)/0.938 : angle/(badge.w == 9.0 ? -0.806 : -1.39);
+  float angle = atan(p.x,p.y) - atan(arm.w,r);
+  float crank = badge.w == 86.0 ? (angle-0.493)/0.938
+              : badge.w == 9.0 ? angle/(-0.806) : (angle-0.598)/0.888;
   if (abs(crank) > 1.0) return 0.0;
   float phase = rear_sweep.z;
   float outstroke = HATCH_STROKE * acos(crank)/(2.0*PI);
