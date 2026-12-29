@@ -17,10 +17,13 @@ OUT = ROOT / "build"
 
 def cli_object(stage, opt):
     """Reuse only the generated translation unit, never the native code or link."""
-    # Preprocessing and compilation run inside stage. With relative (or
-    # empty) PATH entries, keep the original single invocation in the
-    # caller's directory, just like the native sources and runner.
-    if not all(map(os.path.isabs, os.get_exec_path())):
+    # Changing cwd to stage must not change which compiler or headers we
+    # find. Empty search path entries can also mean the caller's directory.
+    paths = os.get_exec_path()
+    for key in ("CPATH", "C_INCLUDE_PATH"):
+        if key in os.environ:
+            paths.extend(os.environ[key].split(os.pathsep))
+    if not all(map(os.path.isabs, paths)):
         return stage / "cli.c"
     flags = [opt, "-Wno-parentheses-equality", "-pthread"]
     # Hash exactly what Clang will compile, including headers and predefined

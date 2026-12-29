@@ -48,10 +48,36 @@ class BuildTests(unittest.TestCase):
                         self.assertEqual(subprocess.check_output(["clang", generated]), b"selected\n")
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
+    def test_cli_includes_resolve_from_caller(self):
+        path = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.object(build_goose_cli, "OUT", Path(temp)):
+            stage = Path(temp) / "stage"
+            stage.mkdir()
+            source = stage / "cli.c"
+            source.write_text("#include <marker.h>\nint main(void) { return MARKER; }\n")
+            for directory, value in ((Path(temp), 42), (stage, 11)):
+                (directory / "headers").mkdir()
+                for folder in (directory, directory / "headers"):
+                    (folder / "marker.h").write_text(f"#define MARKER {value}\n")
+
+            def compile_and_run(unit):
+                subprocess.run(["clang", "-O2", unit, "-pthread", "-o", "probe"], check=True)
+                return subprocess.run(["./probe"]).returncode
+
+            missing = str(stage / "missing")
+            with patch.dict(os.environ, PATH=path, CPATH=missing, C_INCLUDE_PATH=missing):
+                for key in ("CPATH", "C_INCLUDE_PATH"):
+                    for entry in ("headers", os.pathsep + missing):
+                        with self.subTest(key=key, entry=entry), patch.dict(os.environ, {key: entry}):
+                            self.assertEqual(compile_and_run(source), 42)
+                            generated = build_goose_cli.cli_object(stage, "-O2")
+                            self.assertEqual(compile_and_run(generated), 42)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
     def test_cli_object_reuse_and_invalidation(self):
         path = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
         with tempfile.TemporaryDirectory() as temp, patch.object(build_goose_cli, "OUT", Path(temp)), \
-                patch.dict(os.environ, PATH=path):
+                patch.dict(os.environ, PATH=path, CPATH=temp, C_INCLUDE_PATH=temp):
             root = Path(temp)
 
             def build(directory, value, opt="-O2", expression="VALUE", *, hit=False):
