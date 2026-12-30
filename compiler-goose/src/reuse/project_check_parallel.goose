@@ -33,10 +33,10 @@ fn discardParallel(self_:Engine&,resolution:i64,associated:i64) {
 }
 // The worker borrows producer/result headers for the joined invocation.
 fn borrowWorker(parent:const Engine&)->Engine {
- var worker=copy(parent);worker.diagnostics=DiagnosticBuffer{..};worker.result.body_elaborations=0;worker.result.imported_schemes=0;worker.result.normalization=squid_work_counters::Normalization{..};return worker;
+ var worker=copy(parent);worker.budget_issue=-1;worker.budget_modules=0;worker.budget_blocked=false;worker.budget_units=default<bool[:]>();worker.diagnostics=DiagnosticBuffer{..};worker.result.body_elaborations=0;worker.result.imported_schemes=0;worker.result.normalization=squid_work_counters::Normalization{..};return worker;
 }
-// Only worker diagnostics are owned here; result/catalog/editor views stay borrowed.
-fn discardWorker(worker:Engine&) {worker.deinitDiagnostics();worker=Engine{..};}
+// Only worker diagnostics and worker budget markers are owned here; result/catalog/editor views stay borrowed.
+fn discardWorker(worker:Engine&) {if worker.budget_units.len!=0 {budget_unit_runs.free_slice(worker.budget_units);worker.budget_units=default<bool[:]>();}worker.deinitDiagnostics();worker=Engine{..};}
 fn prepareParallelNames(parent:Engine&,units:const u32[:])->bool,Error {
  let started=squid_native::clock_ns();let trace=squid_phase_profile::currentTrace()!=null;var accepted=true;var failure=Error.none;
  for unit in units {var worker=borrowWorker(parent);worker.prepare_names=true;let error=worker.checkModule(unit);let rejected=worker.diagnostics.items.len!=0;discardWorker(worker);if error!=Error.none {failure=error;break;}if rejected {accepted=false;break;}}

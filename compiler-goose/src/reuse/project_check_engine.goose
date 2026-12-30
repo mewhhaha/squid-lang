@@ -22,6 +22,8 @@ enum Editor {none,query{value:EditorQuery}}
 
 struct DiagnosticBuffer {storage:Diagnostic[:]=default<Diagnostic[:]>(),items:Diagnostic[:]=default<Diagnostic[:]>()}
 struct Engine {
+ // The diagnostic that used up the shared budget, and the modules after it.
+ budget_issue:i64=-1,budget_modules:i64=0,budget_blocked:bool=false,budget_units:bool[:]=default<bool[:]>(),
  source:Project=Project{..},result:CheckedProject=CheckedProject{..},diagnostics:DiagnosticBuffer=DiagnosticBuffer{..},
  retained:const CheckedProject?=null,
  persistent_cache:u32=0,
@@ -40,6 +42,7 @@ reusable[] var source_module_runs:opt::Option<SourceModule>[>..]=[];
 reusable[] var compiled_catalog_runs:CompiledCatalog[>..]=[];
 reusable[] var source_declaration_runs:check::SourceDeclaration[>..]=[];
 reusable[] var typed_value_runs:ValueCatalog[>..]=[];
+reusable[] var budget_unit_runs:bool[>..]=[];
 reusable var serial_prelude_producers:PersistentProducer[>..]=[];
 reusable var serial_prelude_methods:check::PreludeMethods[>..]=[];
 fn push(self_:DiagnosticBuffer&,value:Diagnostic)->Error {let length=self_.items.len;let error=squid_support_pooled_buffer::ensure(self_,length+1,owned_Diagnostic);if error!=Error.none {return error;}let storage=owned_Diagnostic.realloc_slice(self_.storage,self_.storage.len);assert(opt::same_slice_identity(storage,self_.storage));storage[length]=canonicalOwnedDiagnostic(value);self_.items=storage[..length+1];return Error.none;}
@@ -63,7 +66,19 @@ fn deinit(self_:Engine&) {
  if self_.prelude_producer_slot!=0 {deinitPersistentProducer(serial_prelude_producers[self_.prelude_producer_slot-1]);serial_prelude_producers.free(self_.prelude_producer_slot-1);self_.prelude_producer_slot=0;}
  for vc in self_.typed_values {releaseOwned(vc.slots);}
  if self_.typed_values.len!=0 {typed_value_runs.free_slice(self_.typed_values);self_.typed_values=default<ValueCatalog[:]>();}
+ if self_.budget_units.len!=0 {budget_unit_runs.free_slice(self_.budget_units);self_.budget_units=default<bool[:]>();}
  self_.deinitPersistentProducers();self_.deinitDiagnostics();self_.deinitSourceModules();self_.result.deinit();self_=Engine{..};
+}
+fn markBudgetUnit(self_:Engine&,unit:u32) {
+ if unit==0 || unit>self_.source.units.len {return;}
+ if self_.budget_units.len==0 {
+  self_.budget_units=budget_unit_runs.alloc_slice(self_.source.units.len);
+  for &flag in self_.budget_units {flag=false;}
+ }
+ self_.budget_units[unit-1]=true;
+}
+fn isBudgetBlocked(self_:const Engine&,unit:u32)->bool {
+ return unit!=0 && unit<=self_.budget_units.len && self_.budget_units[unit-1];
 }
 fn initTypedValues(self_:Engine&,count:i64) {
  if count==0 || self_.typed_values.len!=0 {return;}

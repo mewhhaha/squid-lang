@@ -159,7 +159,7 @@ fn ownChecked_diagnostics(owner:CheckedOwner,values:const Diagnostic[:])->Diagno
  let state .= checkedOwnerState(owner);assert(state.diagnostics.len==0);if values.len==0 {return default<Diagnostic[:]>();}let result=checked_diagnostics.alloc_slice(values.len);
  for value,index in values {result[index]=Diagnostic{origin_unit:value.origin_unit,code:value.code,span:value.span,node:value.node,
   type_application:value.type_application,symbol:value.symbol,implicit_type_witness:value.implicit_type_witness,source_terminator:value.source_terminator,
-  numeric_literal:value.numeric_literal,contexts:value.contexts,context_len:value.context_len,..};}
+  numeric_literal:value.numeric_literal,contexts:value.contexts,context_len:value.context_len,shared_associated_budget:value.shared_associated_budget,..};}
  state.diagnostics=result;return result;
 }
 fn ownChecked_associated(owner:CheckedOwner,values:const Associated[:])->Associated[:] {let state .= checkedOwnerState(owner);assert(state.associated.len==0);if values.len==0 {return default<Associated[:]>();}let result=checked_associated.alloc_slice(values.len);result.move_from(values);state.associated=result;return result;}

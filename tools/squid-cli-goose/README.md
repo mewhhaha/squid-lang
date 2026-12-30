@@ -99,6 +99,11 @@ If `settings` is absent, Squid reads the same fields from
 Projects default to strict index proofs. Use `--require-index-proofs` to
 check a project that normally allows runtime bounds traps.
 
+`inferenceBudget` limits type inference in each module, and the work on
+associated types in the whole project together. When the shared part runs
+out, the compiler reports the module where that happened and how many later
+modules it left unchecked.
+
 `squid test --jobs 4` compiles up to four files concurrently. Successful
 test builds use a separate `squid-test` cache with the same input checks
 as `squid run`. Every selected test executes again. Rejections still go
