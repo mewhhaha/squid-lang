@@ -1,0 +1,48 @@
+import { Ord } from "std/ord"
+import * as bytes from "std/bytes"
+import * as ord from "std/ord"
+import * as string from "std/string"
+import * as v from "./src/internal/semver/version.sq"
+import { Version } from "./src/internal/semver/version.sq"
+import * as ranges from "./src/internal/semver/version_range.sq"
+
+func number (s: String): U32 =>
+  let $Just n = string.parse_u32 s else: @panic "component"
+  return n
+
+func ids (s: String): #[String] => if s.length == 0 then #[] else string.split "." s
+
+func decode (input: #[U8]): #[Version] =>
+  let versions: #[Version] = #[]
+  for line in bytes.split_byte_view '\n' input[..]:
+    let $Just text = String.from_bytes line.to_array else: @panic "UTF-8"
+    let [a, b, c, pre, build] = string.split "|" text else: @panic "fields"
+    versions := self.push ($v.Version {
+      major: number a, minor: number b, patch: number c, prerelease: ids pre, build: ids build
+    })
+  return versions
+
+io compare (input: #[U8]): #[I32] =>
+  let versions = decode input
+  let out: #[I32] = #[]
+  for a in versions:
+    for b in versions:
+      out := self.push (case Ord.cmp a b of
+        $ord.Less => -1
+        $ord.Equal => 0
+        $ord.Greater => 1)
+  return out
+
+io updates (input: #[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for a in decode input:
+    for b in #[a.next_major, a.next_minor, a.next_patch, a.earliest]:
+      out := (self.extend_view b.to_string.as_bytes).push '\n'
+  return out
+
+io upper (): #[U8] =>
+  let $Just range = ranges.parse "<=21.34.x-0" else: @panic "range"
+  let $Just at = v.parse "21.35.0-0" else: @panic "upper"
+  let $Just below = v.parse "21.34.55" else: @panic "below"
+  if range.contains at or not (range.contains below): @panic "sequential update"
+  return range.to_string.as_bytes.to_array

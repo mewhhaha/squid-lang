@@ -1,0 +1,44 @@
+import { Eq } from "std/equality"
+import * as kind from "./src/internal/scanner/kind.sq"
+import * as scanner from "./src/internal/scanner/scanner.sq"
+
+io scan (text: #[U8]): #[U32] =>
+  let options = $scanner.Options { skip_trivia: true, jsx: false, skip_asterisk: false, after_minus: false }
+  let out: #[U32] = #[]
+  let at: U32 = 0
+  let depth: U32 = 0
+  let templates: #[U32] = #[]
+  for ever:
+    let token = scanner.scan text[..] options at
+    if token.kind == $kind.CloseBraceToken and templates.length > 0 and templates[templates.length - 1] == depth:
+      token := scanner.scan_template_part text[..] token.start false
+      if token.kind == $kind.TemplateTail: (templates, _) := self.pop
+    else if token.kind == $kind.TemplateHead: templates := self.push depth
+    else if token.kind == $kind.OpenBraceToken: depth := self + 1
+    else if token.kind == $kind.CloseBraceToken: depth := self - 1
+    if not token.errors.is_empty: @panic "scanner error"
+    out := ((self.push token.kind.code).push token.start).push token.end
+    if token.kind == $kind.EndOfFile:
+      if token.end != text.length or not templates.is_empty: @panic "incomplete scan"
+      break
+    if token.end <= at: @panic "stalled"
+    at := token.end
+  return out
+
+func flag (yes: Bool): U32 => if yes then 1 else 0
+
+io facts (code: U32): #[U32] =>
+  let k = kind.from_code code
+  let out = #[k.code, flag k.is_reserved_word, flag k.is_contextual_keyword, flag k.is_modifier,
+    flag k.is_assignment, flag k.is_keyword, flag k.is_word, k.precedence, k.without_assignment.code]
+  for b in k.text.as_bytes:
+    out := self.push b.to_u32
+  return out
+
+io keyword (text: #[U8]): U32 => (kind.identifier_or_keyword text[..]).code
+
+io suggestions (): #[U8] =>
+  let out: #[U8] = #[]
+  for text in kind.suggestions ():
+    out := (self.extend_view text.as_bytes).push '\n'
+  return out

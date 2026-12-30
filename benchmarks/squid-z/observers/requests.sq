@@ -1,0 +1,49 @@
+import { Request } from "./src/internal/resolution/request.sq"
+import * as rq from "./src/internal/resolution/request.sq"
+import * as bytes from "std/bytes"
+
+func check (r: Request) -> (flags: U32) -> (kinds: U32) -> (op: U32): Bool =>
+  let renamed = op == 1
+  let configured = op == 2
+  let name = if renamed then b"b" else b"a"
+  let directory = if renamed then b"e" else b"d"
+  return bytes.equal_view r.name[..] name
+    and bytes.equal_view r.directory[..] directory
+    and r.conditions.length == 1 and bytes.equal_view r.conditions[0][..] b"c"
+    and r.kinds == (if op == 3 then kinds & rq.typed else kinds)
+    and r.depth == (if renamed then 0 else 4294967295)
+    and r.is_exact == (if configured then flags & 1 == 0 else flags & 1 != 0)
+    and r.is_from_config == (configured or flags & 2 != 0)
+    and r.uses_exports == (op != 3 and flags & 4 != 0)
+    and r.uses_imports == (flags & 8 != 0)
+    and r.allows_root == (flags & 16 != 0)
+    and r.is_config == (flags & 32 != 0)
+    and r.is_directory == (flags & 64 != 0)
+
+io requests (): U32 =>
+  let verified: U32 = 0
+  for flags in 0u32..128:
+    for kinds in 0u32..16:
+      let input = $rq.Request {
+        name: b"a".copy, directory: b"d".copy, conditions: #[b"c".copy], kinds,
+        is_exact: flags & 1 != 0, is_from_config: flags & 2 != 0, uses_exports: flags & 4 != 0,
+        uses_imports: flags & 8 != 0, allows_root: flags & 16 != 0, is_config: flags & 32 != 0,
+        is_directory: flags & 64 != 0, depth: 4294967295,
+      }
+      let a = input.renamed b"b" b"e"
+      let b = input.configured (not input.is_exact)
+      let c = input.without_exports
+      if not (check a flags kinds 1 and check b flags kinds 2 and check c flags kinds 3): @panic "result"
+      a.name[0] := 'x'
+      a.directory[0] := 'x'
+      a.conditions[0][0] := 'x'
+      b.name[0] := 'x'
+      b.directory[0] := 'x'
+      b.conditions[0][0] := 'x'
+      c.name[0] := 'x'
+      c.directory[0] := 'x'
+      c.conditions[0][0] := 'x'
+      if a.name[0] != 'x' or b.directory[0] != 'x' or c.conditions[0][0] != 'x': @panic "write"
+      if not (check input flags kinds 0): @panic "alias"
+      verified := self + 4
+  return verified
