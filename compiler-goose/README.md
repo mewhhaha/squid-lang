@@ -62,6 +62,23 @@ length last. Direct calls and methods qualify only when their bodies forward
 both operands unchanged. Nested owners and functions that can fork follow
 the ordinary literal path. See the [game replays](../benchmarks/array-extend/).
 
+A scalar U32 entry can sum one or two consecutive maps over `0u32..n`
+or count the matches of a filtered comprehension with `.length`. The
+checker already gives eager comprehensions a private empty owner and a
+loop. The typed Core view of its backedge distinguishes an unconditional
+push from a conditional push whose other arm keeps the owner. Index proofs
+and exact fills require the unconditional form.
+
+The direct backend recognizes a complete entry with one use per temporary,
+including explicit push loops and resolved push forwarders. It checks every
+element and predicate for total primitive dispatch, even if a count discards
+the element. Views, copies, callbacks, fork, early exits and reused results
+keep their original lowering. The scalar path checks the heap size class
+of the original builds, using the number of matches for a filter. Small
+or non-power-of-two budgets keep the stored path. `--report-alloc` lists
+the destination and checks by source offset. See the
+[collection benchmarks](../benchmarks/collection-fusion/).
+
 ## Scheduling scalar lets
 
 Core lowering can move an independent definition next to its first

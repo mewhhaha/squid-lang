@@ -14544,13 +14544,9 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
         if n.tag == core::Tag.if_stmt && n.c == 0 {
             // A filtered append can compute the predicate and payload from
             // indexed inputs. Nothing else may resize or observe the owner.
-            let merges = m.branchMerges(stmt);
-            if merges.len != 1 || merges[0].result != backedge || merges[0].else_binding != owner { return false; }
-            let child = unwrapSingleBody(m, n.b);
-            if child == 0 { return false; }
-            let leaf = m.node(child);
-            if leaf.tag != core::Tag.bind || leaf.c >= 2 || leaf.a != merges[0].then_binding { return false; }
-            let ok, value = matchPushOnSet(g, m, ty, leaf.b, same, count);
+            let step = m.collectionStep(stmt, owner, backedge);
+            if step.operation == 0 { return false; }
+            let ok, value = matchPushOnSet(g, m, ty, step.operation, same, count);
             if !ok { return false; }
             var resize_budget: i64 = 256;
             for pre in stmts[..stmts.len - 1] {
@@ -14579,15 +14575,239 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
 // An array that a loop fills gets at most this many bytes before the loop runs.
 let max_reserved_bytes: i64 = 1 << 24;
 
+// Plan at the consumer, while resolved methods, use counts and storage
+// summaries are available. No speculative mutation of Core or owner state.
+struct ScalarProducer {
+    site: u32 = 0,
+    owner: u32 = 0,
+    item: u32 = 0,
+    element: u32 = 0,
+    predicate: u32 = 0,
+    end: u32 = 0,
+}
+
+fn collectionDecision(g: Generator&, f: Fn&, site: u32, count: u32, destination: const u8[:], reason: const u8[:]) {
+    if !wasm::reportAllocEnabled() || g.s.parallel_readonly || site == 0 { return; }
+    var line: u8[>..] = [];
+    line.append("collection: unit="); appendU32Dec(line, f.unit);
+    line.append(" offset="); appendU32Dec(line, g.units[f.unit - 1].span(site).start);
+    line.append(" destination="); line.append(destination);
+    line.append(" temporaries="); appendU32Dec(line, count);
+    line.append(if count == 0 { " checks=resource-limit" } else { " checks=stored" });
+    line.append(" reason="); line.append(reason);
+    line.push('\n'); wasm::emitAllocReport(line[..]);
+}
+
+// Even a discarded element must be total. A resolved scalar operator can
+// dispatch to user code, so storage facts alone are insufficient.
+recursive fn totalCollectionExpr(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
+    if id == 0 || left <= 0 { return false; }
+    left--;
+    let n = m.node(id);
+    if n.ty != types::u32_type && n.ty != types::boolean { return false; }
+    if n.tag == core::Tag.constant { return true; }
+    if n.tag == core::Tag.reference { return isLocalOrParamRef(m, id); }
+    return core::isSafeNonTrappingOp(wirePrimitive(g, f, m, n)) &&
+        totalCollectionExpr(g, f, m, n.a, left) && (n.b == 0 || totalCollectionExpr(g, f, m, n.b, left));
+}
+
+fn totalCollectionValue(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let facts = storageFacts(g, f, m, id);
+    if facts.unknown || facts.may_trap || facts.may_allocate || facts.effectful || facts.callback ||
+        facts.reads || facts.writes || facts.grows || facts.indirect || facts.open_row { return false; }
+    var left: i64 = 128;
+    return totalCollectionExpr(g, f, m, id, left);
+}
+
+// Consume either a private do-block (comprehension) or the equivalent
+// adjacent empty binding and loop. Never infer a length from capacity.
+fn scalarProducer(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:], at: i64&,
+    block_id: u32, source: u32, p: ScalarProducer&) -> const u8[:] {
+    var producer_block = block_id;
+    if producer_block == 0 {
+        if at >= statements.len { return "missing-producer"; }
+        let bound = m.node(statements[at]);
+        if bound.tag != core::Tag.bind || bound.c != 0 { return "not-a-binding"; }
+        if m.node(bound.b).tag == core::Tag.block_ {
+            producer_block = bound.b;
+            p.owner = bound.a;
+            at++;
+        }
+    }
+    var seed: u32 = 0;
+    var loop_id: u32 = 0;
+    if producer_block != 0 {
+        let n = m.node(producer_block);
+        if n.tag != core::Tag.block_ || n.c != 2 || n.b != 3 { return "not-a-comprehension"; }
+        let children = m.children(producer_block);
+        seed = children[0];
+        loop_id = children[1];
+    } else {
+        if at + 1 >= statements.len { return "missing-loop"; }
+        seed = statements[at];
+        loop_id = statements[at + 1];
+        at += 2;
+    }
+    let initial = m.node(seed);
+    if initial.tag != core::Tag.bind || initial.c != 0 || m.node(initial.b).tag != core::Tag.array ||
+        m.children(initial.b).len != 0 || m.node(loop_id).tag != core::Tag.loop_ { return "not-an-empty-build"; }
+    p.site = initial.b;
+    let ty, ok = lowerInEnv(g, m, m.typeOf(initial.b), f.env);
+    if !ok || tagOf(g, ty) != wasmty::Tag.array || g.types.node(ty).a != wasmty::u32_ { return "layout"; }
+    let info = m.loopInfo(loop_id);
+    let carries = m.loopCarries(loop_id);
+    if info.can_exit || carries.len != 1 || carries[0].incoming != initial.a ||
+        info.pattern == 0 || m.pattern(info.pattern).tag != core::PatternTag.bind { return "loop-control"; }
+    let carry = carries[0];
+    if producer_block != 0 {
+        let ret = m.node(m.children(producer_block)[2]);
+        if ret.tag != core::Tag.return_ || ret.c != 0 || ret.b != producer_block ||
+            localRef(m, ret.a) != carry.outgoing { return "owner-escape"; }
+    } else { p.owner = carry.outgoing; }
+    if p.owner != 0 && (uses(g, f, p.owner) != 1 || bindingCaptured(g, f, p.owner)) { return "reused-or-captured"; }
+    if source == 0 {
+        if info.kind != core::LoopKind.range || m.typeOf(info.first) != types::u32_type ||
+            !isConstIntVal(m, info.first, 0) || m.typeOf(info.end) != types::u32_type ||
+            !selectLeaf(g, f, m, info.end) { return "range-source"; }
+        p.end = info.end;
+    } else if info.kind != core::LoopKind.array || localRef(m, info.first) != source { return "nonlocal-source"; }
+    let stmt = m.singleLoopStatement(info.body);
+    if stmt == 0 { return "loop-body"; }
+    let step = m.collectionStep(stmt, carry.iteration, carry.backedge);
+    if step.operation == 0 { return "owner-update"; }
+    var receivers: u32[64] = [0; 64];
+    receivers[0] = step.receiver;
+    let push, element = matchPushOnSet(g, m, ty, step.operation, receivers, 1);
+    if !push || element == 0 || m.typeOf(element) != types::u32_type { return "unresolved-push"; }
+    if !totalCollectionValue(g, f, m, element) { return "non-total-element"; }
+    if step.predicate != 0 && !totalCollectionValue(g, f, m, step.predicate) { return "non-total-predicate"; }
+    p.item = m.pattern(info.pattern).a;
+    p.predicate = step.predicate;
+    p.element = element;
+    return "";
+}
+
+fn collectionSum(g: Generator&, m: const Module&, tail: const u32[:], owner: u32) -> bool {
+    if tail.len != 3 || m.node(tail[1]).tag != core::Tag.loop_ { return false; }
+    let seed = m.node(tail[0]);
+    if seed.tag != core::Tag.bind || seed.c != 0 || m.typeOf(seed.b) != types::u32_type ||
+        !isConstIntVal(m, seed.b, 0) { return false; }
+    let loop_ = m.loopInfo(tail[1]);
+    let carries = m.loopCarries(tail[1]);
+    if loop_.kind != core::LoopKind.array || loop_.can_exit || localRef(m, loop_.first) != owner ||
+        loop_.pattern == 0 || m.pattern(loop_.pattern).tag != core::PatternTag.bind ||
+        carries.len != 1 || carries[0].incoming != seed.a { return false; }
+    let stmt = m.singleLoopStatement(loop_.body);
+    if stmt == 0 { return false; }
+    let update = m.node(stmt);
+    if update.tag != core::Tag.bind || update.c != 1 || update.a != carries[0].backedge ||
+        m.typeOf(update.b) != types::u32_type || streamOp(g, m, update.b) != core::Op.add { return false; }
+    let add = m.node(update.b);
+    if localRef(m, add.a) != carries[0].iteration || localRef(m, add.b) != m.pattern(loop_.pattern).a ||
+        localRef(m, m.node(tail[2]).a) != carries[0].outgoing { return false; }
+    return true;
+}
+
+// The original exact builds reserve power-of-two heap blocks. Both are
+// live while mapping. A filtered push grows by doubling, charging the old
+// and new blocks together. For a power-of-two heap its last fitting class
+// is therefore half the budget. Check actual matches, never the upper bound.
+recursive fn emitCollectionReduction(g: Generator&, f: Fn&, first: ScalarProducer, second: ScalarProducer,
+    count: bool, limit: u32) -> Val, Error {
+    let end, err = expr(g, f, first.end);
+    if err != Error.none { return neverVal(), err; }
+    let stop = w(g, end, 0);
+    if !count { lget(g, stop); i32Const(g, limit); op(g, OP_i32_gt_u); trap(g, f); }
+    let acc = local32(g, f);
+    let index = local32(g, f);
+    i32Const(g, 0); lset(g, acc);
+    i32Const(g, 0); lset(g, index);
+    lget(g, stop);
+    let nonempty = open(g, f, OP_if_);
+    let again = open(g, f, OP_loop);
+    bindPut(g, f, first.item, valOf1(g, wasmty::u32_, index));
+    let value, error = expr(g, f, if count { first.predicate } else { first.element });
+    if error != Error.none { return neverVal(), error; }
+    var term = w(g, value, 0);
+    if second.element != 0 {
+        bindPut(g, f, second.item, value);
+        let mapped, map_error = expr(g, f, second.element);
+        if map_error != Error.none { return neverVal(), map_error; }
+        term = w(g, mapped, 0);
+    }
+    lget(g, acc); lget(g, term);
+    op(g, OP_i32_add); lset(g, acc);
+    if count { lget(g, acc); i32Const(g, limit); op(g, OP_i32_gt_u); trap(g, f); }
+    advanceLoopIndex(g, index, 1, 1);
+    lget(g, index); lget(g, stop); op(g, OP_i32_lt_u); br(g, f, OP_br_if, again);
+    close(g, f);
+    close(g, f);
+    return valOf1(g, wasmty::u32_, acc), Error.none;
+}
+
+recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, root: u32) -> Val, bool, Error {
+    if !f.exported || f.allocates || mayFork(g, f) || m.loops.len == 0 ||
+        m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 || m.node(root).b != 1 ||
+        m.typeOf(root) != types::u32_type { return neverVal(), false, Error.none; }
+    let outer = m.node(m.children(root)[0]);
+    if outer.tag != core::Tag.return_ || outer.b != root || outer.c != 0 || m.node(outer.a).tag != core::Tag.block_ ||
+        m.node(outer.a).c != 0 { return neverVal(), false, Error.none; }
+    let stmts = m.children(outer.a);
+    if stmts.len == 0 || stmts.len > 7 { return neverVal(), false, Error.none; }
+    let ret = m.node(stmts[stmts.len - 1]);
+    if ret.tag != core::Tag.return_ || ret.b != root || ret.c != 0 { return neverVal(), false, Error.none; }
+    let result = m.node(ret.a);
+    var producer_block: u32 = 0;
+    if stmts.len == 1 && result.tag == core::Tag.project { producer_block = result.a; }
+    var first = ScalarProducer {};
+    var second = ScalarProducer {};
+    var at: i64 = 0;
+    var reason = scalarProducer(g, f, m, stmts, at, producer_block, 0, first);
+    if first.site == 0 { return neverVal(), false, Error.none; }
+    let count = first.predicate != 0;
+    if reason.len == 0 && count {
+        if at + 1 != stmts.len || result.tag != core::Tag.project ||
+            (producer_block == 0 && localRef(m, result.a) != first.owner) ||
+            !readsLength(g, m, result.a, m.projection(result.b).field, f.env) { reason = "not-length"; }
+    } else if reason.len == 0 {
+        if stmts.len > at + 3 { reason = scalarProducer(g, f, m, stmts, at, 0, first.owner, second); }
+        let owner = if second.site != 0 { second.owner } else { first.owner };
+        if reason.len == 0 && (second.predicate != 0 || !collectionSum(g, m, stmts[at..], owner)) { reason = "not-sum"; }
+    }
+    // Restrict the budget proof to a whole scalar entry. There must be no
+    // live input owners, speculative allocation or parallel partition.
+    let key = g.s.instances[f.instance_id].key;
+    if key.kind != emit::InstanceKind.named { return neverVal(), false, Error.none; }
+    let body .= m.body(key.id);
+    if !body { return neverVal(), false, Error.none; }
+    for param in m.bodyParameters(body) {
+        if param.ty != types::u32_type && reason.len == 0 { reason = "non-u32-parameter"; }
+    }
+    let layout = g.runtime_().layout;
+    let heap = layout.heap_end - layout.heap_base;
+    if reason.len == 0 && (heap < 32 * 1024 * 1024 || heap > rt::max_heap_block || (heap & (heap - 1)) != 0 ||
+        wasm::parallelStorage() || wasm::singleShotEnabled()) { reason = "resource-budget"; }
+    if reason.len != 0 {
+        collectionDecision(g, f, first.site, 1, "array", reason);
+        collectionDecision(g, f, second.site, 1, "array", reason);
+        return neverVal(), false, Error.none;
+    }
+    collectionDecision(g, f, first.site, 0, if count { "count" } else { "sum" }, "single-use");
+    collectionDecision(g, f, second.site, 0, "sum", "single-use");
+    let limit = if count || second.site != 0 { heap / 8 } else { heap / 4 };
+    let value, error = emitCollectionReduction(g, f, first, second, count, limit);
+    return value, true, error;
+}
+
 // The value of a body that only pushes to the carried array.
 fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, backedge: u32) -> u32 {
     let stmt = unwrapSingleBody(m, body);
     if stmt == 0 { return 0; }
-    let bind = m.node(stmt);
-    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a != backedge { return 0; }
+    let step = m.collectionStep(stmt, owner, backedge);
+    if step.operation == 0 || step.predicate != 0 { return 0; }
     var same: u32[64] = [0; 64];
     same[0] = owner;
-    let ok, value = matchPushOnSet(g, m, ty, bind.b, same, 1);
+    let ok, value = matchPushOnSet(g, m, ty, step.operation, same, 1);
     if !ok { return 0; }
     return value;
 }

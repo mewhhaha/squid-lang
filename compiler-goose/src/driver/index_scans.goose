@@ -139,12 +139,12 @@ fn appendCount(units: const Module[:], m: const Module&, id: u32, array_argument
     let loop_ = m.loopInfo(id);
     if loop_.can_exit || m.loopCarries(id).len != 1 { return 0; }
     let carry = m.loopCarries(id)[0];
-    let stmt = singleStatement(m, loop_.body);
+    let stmt = m.singleLoopStatement(loop_.body);
     if stmt == 0 { return 0; }
-    let bind = m.node(stmt);
+    let step = m.collectionStep(stmt, carry.iteration, carry.backedge);
     var budget: i64 = 64;
-    if bind.tag != core::Tag.bind || bind.a != carry.backedge ||
-        !simpleOperand(m, bind.b, budget) || !pushStep(units, m, carry, bind.b) { return 0; }
+    if step.operation == 0 || step.predicate != 0 || !simpleOperand(m, step.operation, budget) ||
+        !pushStep(units, m, carry, step.operation) { return 0; }
     if loop_.kind == core::LoopKind.array { return loop_.first; }
     if loop_.kind != core::LoopKind.range { return 0; }
     let start, known = sameConstU32(m, [], loop_.first);
