@@ -221,6 +221,7 @@ test "relocating self-extend reloads moved source base for arrays, views, nested
   let round = 0u32
   while round < 7u32:
     // Read `xs[0]` first so `checked_arrays` caches the pre-growth base before `&xs[..]`.
+    use test.eq "array len before extend" (4u32 << round) xs.length
     if xs.length > 0u32:
       let head = xs[0]
       use test.eq "head before extend" 1u32 head
@@ -241,6 +242,7 @@ test "relocating self-extend reloads moved source base for arrays, views, nested
   let r2 = 0u32
   while r2 < 6u32:
     let n = ys.length
+    use test.eq "slice len before extend" ((3u32 << r2) + 1u32) n
     if n > 1u32:
       let first = ys[1]
       use test.eq "slice first" 20u32 first
@@ -258,13 +260,16 @@ test "relocating self-extend reloads moved source base for arrays, views, nested
   let rows: #[#[U32]] = #[#[1u32, 2u32], #[3u32, 4u32]]
   let r3 = 0u32
   while r3 < 5u32:
+    use test.eq "nested len before extend" (2u32 << r3) rows.length
     if rows.length > 0u32:
-      let _first_len = rows[0].length
+      use test.eq "nested first row len" 2u32 rows[0].length
     rows := @storage.extend self &rows[..]
     r3 := self + 1u32
   use test.eq "nested len" 64u32 rows.length
-  if rows.length == 64u32 and rows[63].length == 2u32:
-    use test.eq "nested row 63[1]" 4u32 rows[63][1]
+  if rows.length == 64u32:
+    use test.eq "nested row 63 len" 2u32 rows[63].length
+    if rows[63].length == 2u32:
+      use test.eq "nested row 63[1]" 4u32 rows[63][1]
 
   // Flat-packed `%[U32]` relocating self-extend.
   let pf: %[U32] = %[7u32, 8u32, 9u32]

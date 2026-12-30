@@ -1164,7 +1164,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/fork_packed_and_self_extend.sq": {
-    "fmt": "f7354515ff5b64e6d50a9d433a04ef4957d841867dbe6aa08132d3842930eefd",
+    "fmt": "0e0ffe4c37cd439aedb334049b9422eebfca9371cd7b53a9a97858531a7657e2",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/fresh_names.sq": {
