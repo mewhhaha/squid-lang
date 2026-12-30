@@ -159,6 +159,21 @@ class ParallelWorkers(unittest.TestCase):
         reports = re.findall(r"par-row-fusion: unit=\d+ offset=(\d+) mode=(\S+) reason=(\S+)", proc.stderr)
         return src, wasm, [(int(off), mode, reason) for off, mode, reason in reports]
 
+    def _compile_with_dps_report(self, source, name, *extra):
+        src = self.work / f"{name}.sq"
+        wasm = self.work / f"{name}.wasm"
+        src.write_text(source)
+        proc = subprocess.run(
+            [COMPILER, "build-project", str(src), str(wasm),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--report-alloc", *extra],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('"success":true', proc.stdout, proc.stdout + proc.stderr)
+        reports = re.findall(r"par-dps: unit=\d+ offset=(\d+) mode=(\S+) reason=(\S+)", proc.stderr)
+        return src, wasm, [(int(off), mode, reason) for off, mode, reason in reports]
+
     def test_par_row_fusion_modes_and_oracles(self):
         source = """
 func table (g: U32): #[U32] =>
@@ -549,6 +564,321 @@ func make_row (g: U32): #[U32] =>
             self.addCleanup(prog.close)
             before = prog.chunks
             self.assertEqual(prog.call("many_caps_declined", 4), expected_caps)
+            self.assertGreater(prog.chunks, before)
+
+    def test_par_dps_fixed_rows(self):
+        source = """
+func fixed_table (g: U32) -> (w: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..w:
+    out := self.push (i * g + 1u32)
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31u32 + x
+  return sum
+
+io grid_keep (n: U32): U32 =>
+  let all = @par_spark #[fixed_table (y * 10u32 + x) 128u32 | y <- 0u32..n, x <- 0u32..7u32]
+  let acc = all.length
+  for one in all:
+    acc := self * 7u32 + total one
+  for one in all:
+    acc := self * 3u32 + (one.get 0 |> Maybe.unwrap_or 0u32)
+  return acc
+
+io inline_and_empty (n: U32): U32 =>
+  let w = if n == 1u32 then 0u32 else 32u32
+  let all = @par_spark #[#[i * g + 5u32 | i <- 0u32..w] | g <- 0u32..n]
+  let acc = all.length
+  for one in all:
+    acc := self * 11u32 + total one
+  return acc
+
+io collection_source (n: U32): U32 =>
+  let seeds = #[i * 3u32 + 1u32 | i <- 0u32..n]
+  let sv = &seeds[..]
+  let all = @par_spark #[fixed_table s 24u32 | s <- sv]
+  let acc = all.length
+  for one in all:
+    acc := self * 5u32 + total one
+  return acc
+
+io retain_and_mutate (n: U32): U32 =>
+  let old: #[#[U32]] = #[]
+  let acc = 0u32
+  for turn in 0u32..12u32:
+    let all = @par_spark #[fixed_table (g + turn) 40u32 | g <- 0u32..n]
+    let len_all = all.length
+    if len_all > 1u32:
+      let (rest, last_row) = all.pop
+      last_row := self.push (999u32 + turn)
+      if turn % 4u32 == 0u32:
+        let (rest2, kept_row) = rest.pop
+        old := self.push kept_row
+        all := rest2
+      else:
+        all := rest
+      acc := self * 13u32 + total last_row
+    for one in all:
+      acc := self * 7u32 + total one
+  for kept in old:
+    acc := self * 17u32 + total kept
+  return acc
+
+func first_row_small (n: U32): #[U32] =>
+  let scratch = #[i | i <- 0u32..4096u32]
+  let all = @par_spark #[fixed_table (g + 2u32) 16u32 | g <- 0u32..n]
+  let _ = scratch.length + all.length
+  if all.length == 0u32:
+    return #[]
+  let (_, popped) = all.pop
+  return popped
+
+io check_return_row (n: U32): U32 =>
+  let r_small = first_row_small n
+  let r_many = first_row_small (n + 24u32)
+  return total r_small * 19u32 + total r_many
+
+func bad_fixed (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..64u32:
+    out := self.push (100u32 / (g - 5u32) + i)
+  return out
+
+io dps_mid_trap (n: U32): U32 =>
+  let all = @par_spark #[bad_fixed g | g <- 0u32..n]
+  let acc = all.length
+  for one in all:
+    acc := self * 7u32 + total one
+  return acc
+"""
+        src, wasm, reports = self._compile_with_dps_report(source, "dps_fixed_rows")
+        self.assertEqual([m for _, m, _ in reports], ["direct-slab"] * 6, reports)
+        # All 6 sparks are DPS fixed-width => zero 4 GiB parallel-storage machinery (`runtime.par_begin` absent).
+        self.assertNotIn(b"runtime.par_begin", wasm.read_bytes())
+
+        # Byte-identical Wasm across 1 vs 2 frontend workers.
+        _, wasm_w2, _ = self._compile_with_dps_report(source, "dps_fixed_rows_w2", "--frontend-workers", "2")
+        self.assertEqual(wasm.read_bytes(), wasm_w2.read_bytes())
+
+        u32 = lambda v: v & 0xffffffff
+
+        def ref_total(xs):
+            s = 0
+            for x in xs:
+                s = u32(s * 31 + x)
+            return s
+
+        def ref_fixed(g, w):
+            return [u32(i * g + 1) for i in range(w)]
+
+        def ref_grid_keep(n):
+            rows = [ref_fixed(y * 10 + x, 128) for y in range(n) for x in range(7)]
+            acc = len(rows)
+            for r in rows:
+                acc = u32(acc * 7 + ref_total(r))
+            for r in rows:
+                acc = u32(acc * 3 + (r[0] if r else 0))
+            return acc
+
+        def ref_inline_empty(n):
+            w = 0 if n == 1 else 32
+            rows = [[u32(i * g + 5) for i in range(w)] for g in range(n)]
+            acc = len(rows)
+            for r in rows:
+                acc = u32(acc * 11 + ref_total(r))
+            return acc
+
+        def ref_coll(n):
+            rows = [ref_fixed(u32(i * 3 + 1), 24) for i in range(n)]
+            acc = len(rows)
+            for r in rows:
+                acc = u32(acc * 5 + ref_total(r))
+            return acc
+
+        def ref_retain(n):
+            old = []
+            acc = 0
+            for turn in range(12):
+                rows = [ref_fixed(g + turn, 40) for g in range(n)]
+                if len(rows) > 1:
+                    last_row = rows.pop() + [u32(999 + turn)]
+                    if turn % 4 == 0:
+                        old.append(rows.pop())
+                    acc = u32(acc * 13 + ref_total(last_row))
+                for r in rows:
+                    acc = u32(acc * 7 + ref_total(r))
+            for k in old:
+                acc = u32(acc * 17 + ref_total(k))
+            return acc
+
+        def ref_return_row(n):
+            r_small = ref_fixed(n - 1 + 2, 16) if n > 0 else []
+            r_many = ref_fixed(n + 24 - 1 + 2, 16)
+            return u32(ref_total(r_small) * 19 + ref_total(r_many))
+
+        def ref_bad_ok(n):
+            rows = [[u32((100 // u32(g - 5)) + i) for i in range(64)] for g in range(n)]
+            acc = len(rows)
+            for r in rows:
+                acc = u32(acc * 7 + ref_total(r))
+            return acc
+
+        client = ProjectClient(
+            executable=COMPILER, entry=src, std_root=ROOT / "std",
+            prelude=ROOT / "std/prelude.sq", parallel_dispatch=False,
+        )
+        self.addCleanup(client.close)
+        seq_build = client.build()
+        self.assertTrue(seq_build.success, seq_build.diagnostics)
+        seq_wasm = self.work / "dps_fixed_rows_seq.wasm"
+        seq_wasm.write_bytes(seq_build.wasm)
+
+        cases = [
+            ("grid_keep", 0, ref_grid_keep(0)),
+            ("grid_keep", 1, ref_grid_keep(1)),
+            ("grid_keep", 10, ref_grid_keep(10)),
+            ("inline_and_empty", 0, ref_inline_empty(0)),
+            ("inline_and_empty", 1, ref_inline_empty(1)),
+            ("inline_and_empty", 8, ref_inline_empty(8)),
+            ("collection_source", 0, ref_coll(0)),
+            ("collection_source", 9, ref_coll(9)),
+            ("retain_and_mutate", 6, ref_retain(6)),
+            ("check_return_row", 0, ref_return_row(0)),
+            ("check_return_row", 4, ref_return_row(4)),
+            ("dps_mid_trap", 5, ref_bad_ok(5)),
+        ]
+        for entry, arg, expected in cases:
+            with self.subTest(mode="in-place", entry=entry, arg=arg):
+                self.assertEqual(int(cli("run", wasm, entry, str(arg))), expected)
+            with self.subTest(mode="no-parallel-dispatch", entry=entry, arg=arg):
+                self.assertEqual(int(cli("run", seq_wasm, entry, str(arg))), expected)
+        cli("run", wasm, "dps_mid_trap", "10", status=3)
+        cli("run", seq_wasm, "dps_mid_trap", "10", status=3)
+
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            lib = wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", wasm, "-o", lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            for threads in (1, 4):
+                prog = Program(lib, threads)
+                self.addCleanup(prog.close)
+                for entry, arg, expected in cases:
+                    with self.subTest(mode=f"x64-{threads}T", entry=entry, arg=arg):
+                        before = prog.chunks
+                        self.assertEqual(prog.call(entry, arg), expected)
+                        if arg >= 2:
+                            self.assertGreater(prog.chunks, before)
+                # Mid-chunk trap publishes nothing, and retry succeeds cleanly.
+                self.assertIsNone(prog.call("dps_mid_trap", 40))
+                self.assertEqual(prog.call("dps_mid_trap", 5), ref_bad_ok(5))
+                self.assertIsNone(prog.call("dps_mid_trap", 40))
+                self.assertEqual(prog.call("grid_keep", 10), ref_grid_keep(10))
+
+        # Overflow, capacity-trap, and decline checks.
+        guard_source = """
+func dyn_width (g: U32) -> (w: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..w:
+    out := self.push (i + g)
+  return out
+
+func cap_zero (cap: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity cap
+  for i in 0u32..0u32:
+    out := self.push i
+  return out
+
+io dps_width_overflow (w: U32): U32 =>
+  let all = @par_spark #[dyn_width g w | g <- 0u32..2u32]
+  return all.length
+
+io dps_slab_overflow (n: U32): U32 =>
+  let all = @par_spark #[dyn_width g 1000u32 | g <- 0u32..n]
+  return all.length
+
+io dps_cap_trap (cap: U32): U32 =>
+  let all = @par_spark #[cap_zero cap | _ <- 0u32..2u32]
+  return all.length
+"""
+        _, guard_wasm, guard_reports = self._compile_with_dps_report(guard_source, "dps_guards")
+        self.assertEqual([m for _, m, _ in guard_reports], ["direct-slab", "direct-slab", "direct-slab"], guard_reports)
+        self.assertEqual(int(cli("run", guard_wasm, "dps_width_overflow", "4")), 2)
+        cli("run", guard_wasm, "dps_width_overflow", "1073741824", status=3)
+        cli("run", guard_wasm, "dps_slab_overflow", "500000", status=3)
+        self.assertEqual(int(cli("run", guard_wasm, "dps_cap_trap", "16")), 2)
+        cli("run", guard_wasm, "dps_cap_trap", "1073741824", status=3)
+
+        decline_source = """
+func var_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(g + 3u32):
+    out := self.push (i + g)
+  return out
+
+func filt_row (g: U32): #[U32] =>
+  return #[i + g | i <- 0u32..16u32, (i + g) % 2u32 == 0u32]
+
+io decline_var (n: U32): U32 =>
+  let all = @par_spark #[var_row g | g <- 0u32..n]
+  return all.length
+
+io decline_filt (n: U32): U32 =>
+  let all = @par_spark #[filt_row g | g <- 0u32..n]
+  return all.length
+"""
+        _, dec_wasm, dec_reports = self._compile_with_dps_report(decline_source, "dps_declines")
+        self.assertEqual(
+            [(m, r) for _, m, r in dec_reports],
+            [("declined", "varying-row-width"), ("declined", "filtered-row")],
+            dec_reports,
+        )
+        self.assertEqual(int(cli("run", dec_wasm, "decline_var", "4")), 4)
+        self.assertEqual(int(cli("run", dec_wasm, "decline_filt", "4")), 4)
+
+        # Stage-1 fused fixed-width spark (2-loop consumer) must NOT lose `par_storage`!
+        stage1_fixed_src = """
+func fixed_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..16u32:
+    out := self.push (i + g)
+  return out
+
+func two_pass (xs: #[U32]): U32 =>
+  let a = 0u32
+  for x in xs:
+    a := self + x
+  for x in xs:
+    a := self * 3u32 + x
+  return a
+
+io stage1_on_fixed (n: U32): U32 =>
+  let all = @par_spark #[fixed_row g | g <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self * 7u32 + two_pass one
+  return acc
+"""
+        _, s1_wasm, s1_reports = self._compile_with_report(stage1_fixed_src, "dps_stage1_fixed")
+        self.assertEqual([m for _, m, _ in s1_reports], ["worker-consumer"], s1_reports)
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            s1_lib = s1_wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", s1_wasm, "-o", s1_lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            prog = Program(s1_lib, 4)
+            self.addCleanup(prog.close)
+            before = prog.chunks
+            exp = 0
+            for g in range(6):
+                xs = [i + g for i in range(16)]
+                a = sum(xs) & 0xffffffff
+                for x in xs:
+                    a = (a * 3 + x) & 0xffffffff
+                exp = (exp * 7 + a) & 0xffffffff
+            self.assertEqual(prog.call("stage1_on_fixed", 6), exp)
             self.assertGreater(prog.chunks, before)
 
     @staticmethod
