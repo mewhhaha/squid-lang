@@ -2160,6 +2160,35 @@ function checkGolfGrille(points, indices, distant) {
       "GTI H4 seat",
     );
   }
+  if (distant) {
+    // At a distance each cup is two bands. The shallow return slopes
+    // back to the glass but its visible side still faces forward.
+    const nose = [];
+    const at = (i) => points.subarray(8 * i, 8 * i + 3);
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8;
+      if (points[i + 2] > 1.86 && points[i + 1] > 0.48)
+        nose.push([
+          packed[i + 6] & 0xffffff,
+          at(indices[k]),
+          at(indices[k + 1]),
+          at(indices[k + 2]),
+        ]);
+    }
+    for (const sign of [-1, 1]) {
+      for (let i = 0; i < 8; ++i) {
+        const a = (i * Math.PI) / 4;
+        const [rim, depth] = sampleFace(
+          nose,
+          1,
+          sign * (0.595 + 0.096 * Math.cos(a)),
+          0.631 + 0.096 * Math.sin(a),
+        );
+        assert.equal(rim, 0x292524, "GTI lamp rim in reflection");
+        assert(depth > 1.96 && depth < 1.962);
+      }
+    }
+  }
   for (const rim of cups) {
     assert(Math.abs(Math.min(...rim) - (distant ? 0.527 : 0.524)) < 0.0001, "GTI lower lamp lip");
     assert(Math.abs(Math.max(...rim) - (distant ? 0.735 : 0.732)) < 0.0001, "GTI upper lamp lip");
@@ -2735,21 +2764,47 @@ function checkEscortPressings(points, indices, distant) {
     // The recess follows the pinch around both lamps, including in
     // reflections. A flat rectangle misses the two outboard samples.
     for (const side of [-1, 1]) {
-      const [bright, z] = sampleFace(nose, 1, sign * 0.711, 0.616 + side * 0.031);
+      const [bright, z] = sampleFace(nose, 1, sign * 0.704, 0.633 + side * 0.031);
       assert.equal(bright, 0xe8eceb, "missing RS2000 grille return");
-      assert(z > 1.96 && z < 1.984, "RS2000 grille return depth " + z);
+      assert(z > 1.967 && z < 1.984, "RS2000 grille return depth " + z);
       for (const [x, dy] of [
         [0.671, 0.057],
         [0.681, 0.027],
-        [0.48, 0.094],
-        [0.022, 0.055],
+        [0.48, 0.078],
+        [0.022, 0.036],
       ]) {
-        const colour = visibleFace(nose, 1, sign * x, 0.616 + side * dy);
+        const colour = visibleFace(nose, 1, sign * x, 0.633 + side * dy);
         assert.equal(
           colour,
-          0x090606,
+          !distant && x > 0.45 ? 0x191514 : 0x090606,
           "exposed RS2000 wing behind grille at " + [sign * x, side * dy, distant],
         );
+      }
+    }
+    // The thin steel rim covers the edge of a seven-inch sealed beam.
+    // Probe the visible surface at eight angles, including under the
+    // shoulders where a misplaced lip can clip the edge of the glass.
+    const [bulb, pole] = sampleFace(nose, 1, sign * 0.562, 0.633);
+    assert.equal(bulb, 0xb8e6ff, "RS2000 headlamp centre");
+    assert(Math.abs(pole - 1.99) < 0.0001, "RS2000 headlamp projection");
+    for (let i = 0; i < 8; ++i) {
+      const t = (i * Math.PI) / 4;
+      const atRadius = (r) =>
+        visibleFace(nose, 1, sign * (0.562 + Math.cos(t) * r), 0.633 + Math.sin(t) * r);
+      assert.equal(atRadius(0.084), 0xb8e6ff, "RS2000 clear aperture");
+      if (!distant) assert.equal(atRadius(0.0875), 0x9fa3a2, "RS2000 retaining ring");
+      assert.equal(atRadius(0.09), 0x1e1b18, "RS2000 black lamp housing");
+    }
+    if (!distant) {
+      for (const dy of [-1.5, -0.5, 0.5, 1.5]) {
+        const [blade, depth] = sampleFace(nose, 1, sign * 0.406, 0.6355 + dy * 0.0175);
+        assert.equal(blade, 0x2a2524, "RS2000 grille blade");
+        assert(depth > 1.974 && depth < 1.978, "RS2000 rolled edge");
+      }
+      for (let rib = 0; rib <= 5; ++rib) {
+        const [upright, depth] = sampleFace(nose, 1, sign * rib * 0.075, 0.6355);
+        assert.equal(upright, 0x191614, "RS2000 grille upright");
+        assert(depth > 1.967 && depth < 1.969, "RS2000 upright behind blades");
       }
     }
     for (const x of [0.531, 0.605]) {
@@ -2769,6 +2824,47 @@ function checkEscortPressings(points, indices, distant) {
         }
       }
     }
+  }
+  if (!distant) {
+    // Look down and back at the leading return. The four raised letters
+    // must clear the paint right out to the corners, while their skirts
+    // still enter the metal. The bonnet curves across both axes here.
+    const facing = (index) => {
+      const [x, y, z] = at(index);
+      return [x, (y - z) * Math.SQRT1_2, (y + z) * Math.SQRT1_2];
+    };
+    const bonnet = [];
+    const letters = new Set();
+    let seat = 0;
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8;
+      if (points[i + 2] < 1.77) continue;
+      const colour = traits[i + 6] & 0xffffff;
+      const kind = (traits[i + 7] >>> 16) & 255;
+      if (kind === 3 && points[i + 1] > 0.66)
+        bonnet.push([kind, facing(indices[k]), facing(indices[k + 1]), facing(indices[k + 2])]);
+      if (kind === 39 && colour === 0xa9aead && points[i + 1] > 0.7 && Math.abs(points[i]) < 0.32)
+        for (let j = k; j < k + 3; ++j) letters.add(indices[j]);
+      if (colour === 0x9fa3a2) {
+        const radius = Math.hypot(Math.abs(points[i]) - 0.562, points[i + 1] - 0.633);
+        seat = Math.max(seat, radius);
+      }
+      if ([0x2a2524, 0x191514, 0x1e1b18, 0x9fa3a2].includes(colour))
+        checkFacing(i, indices[k + 1] * 8, indices[k + 2] * 8);
+    }
+    assert(Math.abs(seat * 2 - 0.1778) < 0.00001, "RS2000 seven-inch headlamp seat");
+    const groups = new Set();
+    for (const index of letters) {
+      const [x, y, z] = facing(index);
+      const [, panel] = sampleFace(bonnet, 1, x, y);
+      const relief = z - panel;
+      assert(
+        relief > 0.0024 && relief < 0.0053,
+        "RS2000 bonnet lettering relief " + [x, y, relief],
+      );
+      groups.add(Math.round((x + 0.255) / 0.17));
+    }
+    assert.deepEqual([...groups].toSorted(), [0, 1, 2, 3], "RS2000 bonnet lettering");
   }
   // Look perpendicular to each door. In both models the casting
   // ends before the shut line. Up close its two feet have to cross
@@ -5093,7 +5189,7 @@ for (let batch = 0; batch < 64; batch++) {
             [2014, 2075],
             [2064, 2160],
             [1981, 1967],
-            [1972, 1982],
+            [1990, 1982],
             [1751, 1757],
             [1786, 1726],
           ];
@@ -5106,7 +5202,7 @@ for (let batch = 0; batch < 64; batch++) {
             [97, 65, 181, 47],
             [67, 67, 146, 71],
             [89, 89, 134, 47],
-            [90, 90, 46.5, 32],
+            [86, 86, 46.5, 32],
             [139, 71, 48, 41],
             [92, 92, 45, 48],
           ];
@@ -6495,9 +6591,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     if (id === 0) assert(Math.abs(lampsOut - 0.533) < 1e-4);
     if (id === 1) assert(Math.abs(lampsOut - 0.582) < 1e-4);
     if (id === 2) assert(Math.abs(lampsOut - 0.595) < 1e-4);
+    if (id === 3) assert(Math.abs(lampsOut - 0.562) < 1e-4);
     if (id === 4) assert(Math.abs(lampsOut - 0.514) < 1e-4);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.688, 0.642, 0.631, 0.616, 0.629, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.688, 0.642, 0.631, 0.633, 0.629, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);

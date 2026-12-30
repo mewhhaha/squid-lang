@@ -4,7 +4,7 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
-import { lip, rim, bow } from "./escort_grille"
+import { lip, rim, bed, crown, span } from "./escort_grille"
 import * as mouldings from "./mouldings"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
@@ -31,7 +31,7 @@ pub func plate_seat (end: F32): Vec3 => vec 0.0 0.459 (end+0.001)
 func along (i: U32) -> (a: Vec3) -> (top: Bool) -> (length: F32): F32 =>
   if i <= 16: return abs a.x
   let shoulder = if top then 0.615 else 0.648
-  if i <= 20: return lerp 0.458 shoulder ((i-16).to_f32 / 4.0)
+  if i <= 20: return lerp 0.470 shoulder ((i-16).to_f32 / 4.0)
   if i == 33: return length
   let side = if top then 0.828 else 0.846
   return lerp shoulder side ((i-20).to_f32 / 12.0)
@@ -41,6 +41,14 @@ type Curve is data = $Curve { a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3, side:
 func section (s: Curve) -> (t: F32): Vec3 =>
   let h = 1.0 - t
   return s.a * (h*h*h) + (s.b*h + s.c*t) * (3.0*t*h) + s.d * (t*t*t)
+
+// The leading return carries the four raised letters just above the
+// centre slot. Blend into the high shoulders before reaching the lamps.
+func return_weight (a: Vec3): F32 =>
+  return if a.y > 0.0 then 1.0 - smoothstep 0.297 0.470 (abs a.x) else 0.0
+
+func seal_normal (a: Vec3) -> (n: Vec3): Vec3 =>
+  return z - y * 0.023 + n * (0.34 - 0.412 * return_weight a)
 
 // Form a continuous pressing between the chrome and the surrounding
 // panels. Project each cubic's end tangents into the two surfaces.
@@ -53,7 +61,7 @@ func wing (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign
   for i in 0u32..34u32:
     let (a,n) = lip i way sign
     let at = rim p a + n * 0.016 + z * 0.001
-    let front = (n * 0.34 + z - y * 0.076).normalized
+    let front = (seal_normal a n).normalized
     let run = along i a upper edge[edge.length-1].run
     while j+1 < edge.length:
       if j+2 >= edge.length or edge[j+1].run >= run: break
@@ -67,10 +75,13 @@ func wing (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign
     let d = target-at
     let b = at + (d-front*(d.dot front))*0.32
     let c = target - (d-side*(d.dot side))*0.32
+    let flat = return_weight a
+    b := b.lerp (vec b.x (at.y+0.063) (at.z+0.006)) flat
+    c := c.lerp (vec c.x (target.y-0.0275) (at.z+0.010)) flat
     series := self.push ($Curve { a: at, b, c, d: target, n: front, side, run })
 
   let first = out.count
-  let steps = #[0.0,0.11,0.26,0.45,0.65,0.82]
+  let steps = #[0.0,0.11,0.26,0.38,0.45,0.52,0.59,0.68,0.82,0.92]
   let flip = way*sign < 0.0
   for t in steps:
     let h = 1.0-t
@@ -106,6 +117,9 @@ func wing (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign
     else: j := self+1
   return out
 
+func opening (a: Vec3): F32 =>
+  return 0.006 - 0.0035 * smoothstep 0.423 0.462 (abs a.x)
+
 func surround (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape =>
   let flip = way * sign < 0.0
   out := wing self car p way sign
@@ -113,9 +127,9 @@ func surround (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (
   for i in 0u32..34u32:
     let (a,n) = lip i way sign
     let at = rim p a
-    let front = z - y * 0.076
+    let front = z - y * 0.023
     let u = U32.to_f32 i / 33.0
-    out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 seal
+    out := corner self (at + n * 0.016 + z * 0.001) (seal_normal a n) u 0.28 seal
     out := corner self (at + n * 0.014 + z * 0.001) (n * 0.14 + front) u 0.36 seal
     out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 seal
     out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 chrome
@@ -123,20 +137,32 @@ func surround (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32) -> (
     out := corner self (at + n * 0.004 + z * 0.006) (front - n * 0.36) u 0.56 chrome
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 chrome
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 seal
-    out := corner self (at - n * 0.003 + z * 0.001) (front - n) u 0.76 seal
-    out := corner self (bow (p + a) - n * 0.006 - z * 0.011) (front * 0.27 - n) u 1.0 seal
+    out := corner self (at - n * 0.0015 + z * 0.001) (front - n) u 0.76 seal
+    out := corner self (bed p a - n * opening a) (front * 0.27 - n) u 1.0 seal
   out := shape.bands self first 34 #[3,4,3] flip
 
-  // Fill the dark recess behind the louvres from a point at the
-  // shoulder. A fan centred on the car would cross the lower lip.
+  // Divide the floor at the middle of the bend. The radiator bed is
+  // a narrow strip and the cheek fans out from behind the sealed beam.
+  // Both share the vertical edge at the tips of the louvres.
   let start = out.count
-  out := corner self (bow (p + x * (way * 0.377)) - z * 0.011) z 0.0 0.0 black
-  out := corner self (p - z * 0.011) z 0.0 0.0 black
-  for i in 0u32..34u32:
+  let front = z - y * 0.023
+  let cheek = stuff 0x141519 0.45 0.08 shape.plain 0.72
+  for i in 0u32..12u32:
     let (a,n) = lip i way sign
-    out := corner self (bow (p + a) - n * 0.006 - z * 0.011) z 0.0 0.0 black
-    let k = start + i + 1
-    out := if flip then triangle self start k (k + 1) else triangle self start (k + 1) k
+    let at = a - n * opening a
+    out := corner self (bed p (x*at.x)) z 0.0 0.0 black
+    out := corner self (bed p a - n * opening a) z 0.0 0.0 black
+  out := weave self start 12 2 (not flip)
+  let centre = out.count
+  let (shoulder,normal) = lip 11 way sign
+  let joint = x * (shoulder.x - normal.x * opening shoulder)
+  out := corner self (bed p (x*(way*span))) front 0.0 0.0 cheek
+  out := corner self (bed p joint) front 0.0 0.0 cheek
+  for i in 11u32..34u32:
+    let (a,n) = lip i way sign
+    let k = out.count - 1
+    out := corner self (bed p a - n * opening a) front 0.0 0.0 cheek
+    out := if flip then triangle self centre k (k + 1) else triangle self centre (k + 1) k
   return out
 
 // Two chrome quarter bumpers with a rolled section. The straight
@@ -277,16 +303,16 @@ func script (out: own Shape): Shape =>
 // pair follows the local tangent across the 22 mm height of its face.
 // The two panels have opposite slopes and face opposite directions.
 func lettering (out: own Shape) -> (front: Bool): Shape =>
-  let inner = if front then vec 0.084 0.75372 1.9331 else mounting 0.084 0.756
-  let outer = if front then vec 0.252 0.75146 1.93273 else mounting 0.252 0.755
+  let inner = if front then vec 0.085 0.76035 1.97185 else mounting 0.084 0.756
+  let outer = if front then vec 0.255 0.75870 1.97060 else mounting 0.252 0.755
   let sign = if front then 1.0 else -1.0
   let centre = (func (way: F32) -> (p: Vec3): Vec3 => vec (way*sign*p.x) p.y p.z)
   let across = (func (way: F32) -> (p: Vec3): Vec3 =>
-    let t = if p.x < 0.12 then -0.00696 else -0.01896
+    let t = if p.x < 0.12 then -0.0087 else -0.03648
     let r = 0.080*p.x
     return (vec sign 0.0 (way * (if front then t else r))) * 0.001)
   let down = (func (p: Vec3): Vec3 =>
-    let normal = if p.x < 0.12 then vec 0.0 (-0.77295) 0.63447 else vec 0.0 (-0.75354) 0.65741
+    let normal = if p.x < 0.12 then vec 0.0 (-0.69434) 0.71964 else vec 0.0 (-0.63288) 0.77425
     return (if front then normal else (vec 0.0 (-1.0) (-0.080)).normalized) * 0.001)
   let f = #[
     (-19,-11),(19,-11),(19,-6),(-11,-6),(-11,-2),(11,-2),(11,3),(-11,3),
@@ -335,6 +361,28 @@ func lettering (out: own Shape) -> (front: Bool): Shape =>
     d #[12,8] d_faces lettering_face chrome undercut
   return out
 
+// A folded blade has a thin rolled edge. The highlight travels from
+// top to bottom around the roll as the viewpoint falls. Each end
+// turns back into the recess before the headlamp bucket.
+func blade (out: own Shape) -> (p: Vec3): Shape =>
+  let finish = stuff 0x24252a 0.32 0.18 shape.plain 0.83
+  let first = out.count
+  let span = #[
+    (-0.444,0.038,-7.0),(-0.441,0.009,-4.0),(-0.438,0.003,-1.0),(-0.433,0.0006,-0.21),(-0.426,0.0,0.0),
+    (0.426,0.0,0.0),(0.433,0.0006,0.21),(0.438,0.003,1.0),(0.441,0.009,4.0),(0.444,0.038,7.0),
+  ]
+  for (across,back,slope) in span:
+    let at = p + x * across - z * back
+    let front = (z + x * slope).normalized
+    let under = p + x * across - z * 0.041
+    out := corner self (under + y*0.0019) y 0.0 0.0 finish
+    for i in 0u32..5u32:
+      let (s,c) = sin_cos (i.to_f32 * 0.78539816)
+      let n = y*c + front*s
+      out := corner self (at + n*0.0019) n 0.0 0.0 finish
+    out := corner self (under - y*0.0019) (y*(-1.0)) 0.0 0.0 finish
+  return weave out first span.length 7 false
+
 pub func nose (out: own Shape) -> (car: Chassis) -> (end: F32) -> (height: F32): Shape =>
   out := lettering self true
   let p = vec 0.0 height (end + 0.011)
@@ -357,14 +405,14 @@ pub func nose (out: own Shape) -> (car: Chassis) -> (end: F32) -> (height: F32):
       out := rod self (at + n * 0.0014) (at + n * 0.0019) 0.0031 0.0 12 chrome
       let slot = (along * 0.677 + up * 0.736) * 0.0021
       out := rod self (at + n * 0.0019 - slot) (at + n * 0.0019 + slot) 0.00042 0.00042 5 seal
-  // Backset ribs are visible between the four horizontal blades.
-  for i in 0u32..17u32:
-    let at = p + x * ((U32.to_f32 i - 8.0) * 0.049) - z * 0.004
-    out := block self at 0.003 0.064 0.003 seal
+  // Eleven uprights behind four blades. The outside pair tuck
+  // under the shoulders where the aperture opens for the lamps.
+  for i in 0u32..11u32:
+    let at = p + x * ((U32.to_f32 i - 5.0) * 0.075) + y * crown - z * 0.003
+    out := block self at 0.0026 0.0445 0.014 seal
   for i in 0u32..4u32:
-    let at = p + y * ((U32.to_f32 i - 1.5) * 0.027)
-    out := block self at 0.460 0.004 0.006 seal
-    out := block self (at + z * 0.006 + y * 0.002) 0.459 0.001 0.001 alloy
+    let dy = (U32.to_f32 i - 1.5) * 0.0175
+    out := blade self (p + y * (dy+crown) + z * (0.017 + 0.023 * dy))
   let at = plate_seat end
   out := rounded self (at - z * 0.013) 0.266 0.061 0.013 0.011 seal
   return mouldings.number out fleet.escort at 0.004 true

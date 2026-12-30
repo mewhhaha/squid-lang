@@ -31,9 +31,7 @@ pub const drop: F32 = 0.124
 pub const radius: F32 = 0.089
 
 pub func cup (out: own Shape) -> (p: Vec3) -> (simple: Bool): Shape =>
-  if simple:
-    out := rod self (p-z*0.051) (p+z*0.024) 0.104 0.104 16 trim
-    return rod out (p+z*0.024) (p+z*0.022) 0.104 radius 16 trim
+  if simple: return shape.lamp_cup out (p+z*0.022) 0.073 0.104 radius trim
   let first = out.count
   for i in 0u32..49u32:
     let (a,b) = sin_cos (U32.to_f32 i * 0.13089969)

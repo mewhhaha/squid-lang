@@ -684,7 +684,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           // Unroll the leading face to carry the border down the return.
           float roll = 0.75 * max(0.0,0.782-q.y);
           vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x + roll);
-          float panel = box(pos,vec2(0.0,1.395),vec2(radius-0.034,0.597),0.067);
+          float panel = box(pos,vec2(0.0,1.411),vec2(radius-0.034,0.613),0.067);
           float insert = box(pos,vec2(0.0,1.345),vec2(radius-0.060,0.544),0.058);
           float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
@@ -1450,7 +1450,7 @@ void main() {
     // Half-widths and heights match the shaped and round units
     // on the car, including the small fog lamps on the 205.
     float unit = badge.w == 23.0 ? 0.067
-               : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
+               : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.086;
     float radius = circular ? unit : amber ? 0.069 : badge.w == 21.0 ? 0.131 : 0.097;
     float height = circular ? 1.0 : (amber ? 0.041 : badge.w == 21.0 ? 0.074 : 0.065)/radius;
     vec3 viewer = -incidence()*mat3(model);

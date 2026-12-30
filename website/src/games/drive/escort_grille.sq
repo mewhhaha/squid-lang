@@ -9,47 +9,85 @@ const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
 const chrome = stuff 0xebece8 0.16 0.94 shape.trim 0.98
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
-pub const drop: F32 = 0.140
+pub const drop: F32 = 0.123
+
+// The quoted 7 inches is the diameter of the complete sealed beam.
+// A narrow steel retaining ring covers the outer 2.9 mm of glass.
+// The black rolled lip leaves a visible gap to the bright surround.
+pub const span: F32 = 0.562
+pub const radius: F32 = 0.086
+const seat: F32 = 0.0889
+const enamel = stuff 0x181b1e 0.36 0.16 shape.plain 0.86
+const alloy = stuff 0xa2a39f 0.26 0.82 shape.plain 0.88
+
+pub func cup (out: own Shape) -> (p: Vec3) -> (simple: Bool): Shape =>
+  if simple: return shape.lamp_cup out p 0.058 0.093 radius enamel
+  let first = out.count
+  for i in 0u32..49u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 0.13089969)
+    let side = vec b a 0.0
+    let at = (func (r: F32) -> (depth: F32): Vec3 => p + side*r + z*depth)
+    out := corner self (at 0.093 (-0.058)) side 0.0 0.0 enamel
+    out := corner self (at 0.093 0.0005) side 0.0 0.0 enamel
+    out := corner self (at 0.0924 0.002) (side+z) 0.0 0.0 enamel
+    out := corner self (at 0.091 0.0026) z 0.0 0.0 enamel
+    out := corner self (at 0.0898 0.002) (z-side) 0.0 0.0 enamel
+    out := corner self (at seat (-0.001)) (z*0.13-side) 0.0 0.0 enamel
+    out := corner self (at seat (-0.001)) (side+z*0.24) 0.0 0.0 alloy
+    out := corner self (at 0.0882 0.0003) (side*0.51+z) 0.0 0.0 alloy
+    out := corner self (at radius 0.0) (z-side*0.28) 0.0 0.0 alloy
+  return shape.bands out first 49 #[6,3] true
+
+// The front edge of the pressed slot stands slightly higher in the
+// middle. Carry the same curve around the corner on each side so the
+// top and bottom halves meet at the outside of the lamp.
+pub const crown: F32 = 0.0025
+
+func offset (at: F32): F32 =>
+  return crown - 0.0045 * smoothstep 0.34 0.68 at
 
 // One quadrant, from the top of the middle slot, around the
 // shoulder of a headlight, to the point of maximum breadth.
 pub func lip (i: U32) -> (way: F32) -> (sign: F32): (Vec3,Vec3) =>
   if i <= 16:
-    let at = if i < 6 then U32.to_f32 i * 0.058 else 0.348 + U32.to_f32 (i - 6) * 0.011
-    let t = clamp 0.0 1.0 ((at - 0.348) / 0.110)
-    let top = 0.067 + 0.046 * (t * t * (3.0 - 2.0 * t))
-    let slope = 0.046 * (6.0 * t * (1.0 - t)) / 0.110
-    return (vec (way * at) (sign * top) 0.0, (vec (0.0 - way * slope) sign 0.0).normalized)
+    let at = if i < 6 then U32.to_f32 i * 0.063 else 0.378 + U32.to_f32 (i - 6) * 0.0092
+    let t = clamp 0.0 1.0 ((at - 0.378) / 0.092)
+    let top = 0.0445 + 0.0495 * (t * t * (3.0 - 2.0 * t))
+    let slope = 0.0495 * (6.0 * t * (1.0 - t)) / 0.092
+    return (vec (way * at) (sign * top + offset at) 0.0, (vec (0.0 - way * slope) sign 0.0).normalized)
   if i < 20:
-    let at = 0.458 + U32.to_f32 (i - 16) * 0.047
-    return (vec (way * at) (sign * 0.113) 0.0, y * sign)
+    let at = 0.470 + U32.to_f32 (i - 16) * 0.0465
+    return (vec (way * at) (sign * 0.094 + offset at) 0.0, y * sign)
   let a = U32.to_f32 (min 12 (i - 20)) * 0.130899694
   let (s,c) = sin_cos a
-  let h = if i == 33 then 0.0 else 0.054 + 0.059 * c
-  return (vec (way * (0.647 + 0.059 * s)) (sign * h) 0.0, vec (way * s) (sign * c) 0.0)
+  let h = if i == 33 then 0.0 else 0.052 + 0.042 * c
+  let at = 0.656 + 0.042 * s
+  return (vec (way * at) (sign * h + offset at) 0.0, vec (way * s) (sign * c) 0.0)
 
 // The front rim leans forward above the lights. Its inside edge
 // returns to a bowed recess, leaving room for the headlamp buckets.
 pub func rim (p: Vec3) -> (a: Vec3): Vec3 =>
   let wing = smoothstep 0.34 0.68 (abs a.x)
-  return p + a + z * (0.011 * wing + 0.076 * a.y)
+  return p + a + z * (0.022 - 0.007 * wing + 0.023 * a.y)
 
-pub func bow (point: Vec3): Vec3 =>
-  let t = point.x / 0.706
-  return point - z * (0.037 * t * t * t * t)
+// The dark lamp cheeks are nearly flush with the trim. Recess the
+// radiator only between them, to leave room for the four blades.
+pub func bed (p: Vec3) -> (a: Vec3): Vec3 =>
+  let cheek = smoothstep 0.358 0.464 (abs a.x)
+  return rim p a - z * (0.020 - 0.011 * cheek)
 
 // The shadow mesh uses a single face across each lamp. Keep it
 // behind the glass, bringing the outer edge back up to the rim.
 func far_rim (p: Vec3) -> (a: Vec3): Vec3 =>
-  let back = bow (p + a)
-  return back + (rim p a - back) * smoothstep 0.651 0.706 (abs a.x)
+  let back = bed p a
+  return back + (rim p a + z*0.004 - back) * smoothstep 0.656 0.698 (abs a.x)
 
 pub type End is data = $End { point: Vec3, normal: Vec3 }
 
 pub func close (out: own Shape) -> (edge: #[End]) -> (end: F32) -> (height: F32) -> (way: F32) -> (skin: Stuff): Shape =>
   // Keep the waist and the two raised lamp shoulders in the mirrors.
   // Three strips share the same six stations as the full surround.
-  let p = vec 0.0 height (end + 0.009)
+  let p = vec 0.0 height (end + 0.011)
   let stations = #[0u32,6u32,16u32,20u32,26u32,32u32]
   let first = out.count
   for i in stations:
@@ -57,7 +95,7 @@ pub func close (out: own Shape) -> (edge: #[End]) -> (end: F32) -> (height: F32)
     let (high,up) = lip i way 1.0
     let a = far_rim p low
     let b = far_rim p high
-    let front = z - y * 0.076
+    let front = z - y * 0.023
     out := corner self (a + down * 0.011) front 0.0 0.0 chrome
     out := corner self a front 0.0 0.0 chrome
     out := corner self a front 0.0 0.0 black

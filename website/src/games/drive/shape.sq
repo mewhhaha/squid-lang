@@ -146,6 +146,24 @@ pub func box (shape: own Shape) -> (middle: Vec3) -> (r: Vec3) -> (u: Vec3) -> (
 pub func block (shape: own Shape) -> (middle: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (made: Stuff): Shape =>
   return box shape middle (vec x 0.0 0.0) (vec 0.0 y 0.0) (vec 0.0 0.0 z) made
 
+// A recessed round lamp for the distant shells. The outside wall
+// faces out, but the ledge turns back towards the glass and faces
+// forward. Keep both bands on the same 16 angles as the glass.
+pub func lamp_cup (out: own Shape) -> (p: Vec3) -> (depth: F32) -> (outer: F32) -> (glass: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let front = vec 0.0 0.0 1.0
+  for i in 0u32..17u32:
+    let (a,b) = sin_cos (i.to_f32 * 0.39269908)
+    let side = vec b a 0.0
+    let at = p + side*outer
+    let lip = at + front*0.002
+    let n = front*(outer-glass) - side*0.002
+    out := corner self (at - front*depth) side 0.0 0.0 made
+    out := corner self lip side 0.0 0.0 made
+    out := corner self lip n 0.0 0.0 made
+    out := corner self (p + side*glass) n 0.0 0.0 made
+  return bands out first 17 #[2,2] true
+
 // A round bar from one place to another.
 pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) -> (thin: F32) -> (sides: U32) -> (made: Stuff): Shape =>
   let axis = (to - from).normalized

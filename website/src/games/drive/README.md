@@ -1319,11 +1319,23 @@ The wings steepen towards the ends while the crease runs almost level
 to the lamps. The boot floor turns up behind the rear wheel. For this
 live axle the clearance check bounds the tilt by the opposite hub's
 remaining travel. The [RS Owners Club](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)
-specifies seven-inch round headlamps with separate indicators. The
-[front three-quarter view](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg)
-shows the grille pinch, the short arm of the round mirror, the chrome
-quarter bumpers and how the vinyl follows the bonnet return. Scaling
-the amber faces against the lamps gives about 120 mm across each lens.
+specifies seven-inch round headlamps with separate indicators. Each
+177.8 mm sealed beam sits behind a narrow retaining ring, leaving
+172 mm of clear glass. The centres are 1,124 mm apart and 633 mm above
+the road at the reference ride height.
+
+The [white car](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg)
+and [green 1974 car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_2.jpg)
+show the opening from opposite sides. The bright surround is about
+103 mm deep vertically across the centre and 202 mm around the lamps.
+Four rolled blades at 17.5 mm pitch cross eleven uprights at 75 mm
+pitch. The metal behind the lamps sits forward of the radiator bed.
+The raised bonnet letters follow the rolled edge at 170 mm intervals.
+These placements, the visible aperture and the 120 mm indicator lenses
+are estimates scaled from the photographs.
+
+The white car also shows the short arm of the round mirror, the chrome
+quarter bumpers and how the vinyl follows the bonnet return.
 The front wings turn in just outside the lamp surrounds. The
 [pressing](escort.sq) joins the bonnet, sides and lower apron to the
 rubber seal around the [grille](escort_grille.sq). Its 132 edges
