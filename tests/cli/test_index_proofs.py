@@ -3405,3 +3405,23 @@ io run (k: U32): U32 =>
         self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
         self.assertEqual(cli("run", self.module, "run", "1"), "20")
         cli("run", self.module, "run", "5", status=3)
+
+    def test_exits_unsafe_edits_reject_strict_and_trap_at_runtime(self):
+        source = (ROOT / "benchmarks/index-proofs/exits.sq").read_text()
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "nested", "3"), "2")
+        self.assertEqual(cli("run", self.module, "nested", "4"), "2")
+        self.assertEqual(cli("run", self.module, "cursor", "3"), "#[0, 12, 2, 12, 0, 0]")
+        self.assertEqual(cli("run", self.module, "search", "#[1]"), "1")
+        for old, new, entry, arg in [
+            ("1u32\n        continue", "2u32\n        continue", "nested", "3"),
+            ("1u32\n        break", "2u32\n        break", "nested", "4"),
+            ("if r == 1: continue", "if r == 1:\n      used := self + 4\n      continue", "cursor", "3"),
+            ("lo := mid + 1", "lo := mid + 2", "search", "#[1]"),
+        ]:
+            with self.subTest(entry=entry, old=old):
+                self.assertEqual(source.count(old), 1)
+                unsafe = source.replace(old, new)
+                self.compile(unsafe, rejection="index_proof_required")
+                self.compile(unsafe, runtime=True)
+                cli("run", self.module, entry, arg, status=3)

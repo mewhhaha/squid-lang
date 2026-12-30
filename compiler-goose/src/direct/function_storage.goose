@@ -1554,6 +1554,26 @@ fn recordBeforeWrite(g: Generator&, f: Fn&, slot_local: u32, address: u32, offse
     callf(g, rt.undo_record);
     close(g, f);
 }
+fn recordBeforeWriteBytes(g: Generator&, f: Fn&, slot_local: u32, address: u32, bytes_local: u32) {
+    if !g.s.has_rt || !mayFork(g, f) { return; }
+    let rt = g.runtime_();
+    gget(g, rt.fork_depth);
+    i32Const(g, 0);
+    op(g, OP_i32_ne);
+    lget(g, slot_local);
+    gget(g, rt.fork_owner_mark);
+    op(g, OP_i32_lt_u);
+    lget(g, slot_local);
+    i32Const(g, rt.layout.persistent_split);
+    op(g, OP_i32_ge_u);
+    op(g, OP_i32_or);
+    op(g, OP_i32_and);
+    let opened = open(g, f, OP_if_);
+    lget(g, address);
+    lget(g, bytes_local);
+    callf(g, rt.undo_record);
+    close(g, f);
+}
 fn checkViewExtent(g: Generator&, f: Fn&, start: u32, length: u32, backing_length: u32, id: u32) {
     lget(g, start);
     lget(g, backing_length);
@@ -3548,6 +3568,10 @@ fn emitFixedExtend(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::R
         let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
         if mayFork(g, f) {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+            let copy_bytes = if items.len != 0 { count * step } else { rd.byte_len };
+            if copy_bytes != 0 {
+                recordBeforeWrite(g, f, w(g, dst, 0), dst_ptr, 0, copy_bytes);
+            }
         }
         if items.len != 0 {
             let error = storeLiteralValues(g, f, dst_ptr, step, items, id);
@@ -5595,6 +5619,9 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         let copy_bytes = emitScaledBytes(g, f, src_len, step);
         if mayFork(g, f) {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+            if step != 0 {
+                recordBeforeWriteBytes(g, f, w(g, dst, 0), dst_ptr, copy_bytes);
+            }
         }
         // A prelude wrapper resets the local loop depth when inlined.
         // Its caller may still be extending the array on every iteration.
