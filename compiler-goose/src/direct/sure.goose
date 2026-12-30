@@ -642,7 +642,7 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             isNamed(module, i, "runtime.compact_small_array") || isNamed(module, i, "runtime.undo_rewind") ||
             (i >= imports && module.functions[i - imports].traces));
         c.invalidates_all.push(is_rel || is_free_p || (i < imports && !isSafeImport(module, i)));
-        c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.create_empty"));
+        c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.open_filled") || isNamed(module, i, "runtime.create_empty"));
         if isNamed(module, i, "runtime.par_enter") { c.par_enter = i as! u32; }
         if is_rel { c.rt_release = i as! u32; }
         if isNamed(module, i, "runtime.check") { c.check = i as! u32; }

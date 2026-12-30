@@ -2159,6 +2159,22 @@ io run (n: U32): U32 =>
                         total = 22
                     self.assertEqual(cli("run", *flags, module, name, str(n)), str(total), (name, flags))
 
+    def test_rows_filled_to_their_capacity_have_no_slack(self):
+        # The next power of two for 2,049 words is nearly twice the size, and 700 such rows do not fit in 8 MiB.
+        module, wat = self.build("guest/rows_filled_to_their_capacity", "--no-cache", "--stack-mb", "16", "--heap-mb", "8")
+        self.assertIn("call $runtime.open_filled", named_body(wat, "kept"))
+        self.assertIn("call $runtime.open_filled", named_body(wat, "make_row"))
+        self.assertNotIn("call $runtime.open_heap", named_body(wat, "make_row"))
+        for excluded in ("grown", "replaced", "filtered", "tuple_wrap_grow", "maybe_wrap_grow", "push_pop_grow"):
+            self.assertNotIn("call $runtime.open_filled", named_body(wat, excluded), excluded)
+        self.assertEqual(cli("run", module, "kept", str(2049 << 16 | 700 << 4)), "68803546")
+        # 700 exact-filled or generated 1,025-word rows pushed once spill to 8 KiB heap blocks (5.6 MiB <= 8 MiB).
+        expected = cli("run", module, "grown", str(1025 << 16 | 700 << 4 | 1))
+        self.assertEqual(cli("run", module, "generated", str(1025 << 16 | 700 << 4 | 1)), expected)
+        self.assertEqual(cli("run", module, "caller_grown", str(1025 << 16 | 700 << 4 | 1)), expected)
+        for wrapped in ("tuple_wrap_grow", "maybe_wrap_grow", "push_pop_grow"):
+            self.assertEqual(cli("run", module, wrapped, str(1025 << 16 | 700 << 4 | 1)), expected, wrapped)
+
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)

@@ -415,6 +415,8 @@ struct Fn {
     inline_operation_frame: u32 = 0xffffffff,
     inline_operation_offset: u32 = 0,
     response_allocation: u32 = 0,
+    // While an empty array is made that the next statement fills to its capacity.
+    exact_fill: bool = false,
     // Scoped to an append loop. A proven reservation needs no limit
     // local. Open-ended streams refill through runtime.push instead.
     // The last loop that starts with an array that was just made, and is empty.
@@ -3459,7 +3461,11 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                         continue;
                     }
                 }
+                let outer_fill = f.exact_fill;
+                f.exact_fill = at + 1 < children.len && fillsCapacity(g, f, m, children[at], children[at + 1]) &&
+                    staysFilled(g, f, m, children[at + 2..], m.loopCarries(children[at + 1])[0].outgoing);
                 let value, error = stmt(g, f, children[at]);
+                f.exact_fill = outer_fill;
                 if error != Error.none { f.skip_fill_len = saved_skip; return value, error; }
                 last = value;
                 at += 1;

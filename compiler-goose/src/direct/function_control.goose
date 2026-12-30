@@ -5233,7 +5233,11 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             }
         }
         if elide_block && at + 1 == children.len { f.elide_f32_nan_node = children[at]; }
+        let outer_fill = f.exact_fill;
+        f.exact_fill = at + 1 < children.len && fillsCapacity(g, f, m, children[at], children[at + 1]) &&
+            staysFilled(g, f, m, children[at + 2..], m.loopCarries(children[at + 1])[0].outgoing);
         let value, error = stmt(g, f, children[at]);
+        f.exact_fill = outer_fill;
         f.elide_f32_nan_node = 0;
         if error != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return value, error; }
         last = value;
@@ -14554,6 +14558,164 @@ fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, back
     let ok, value = matchPushOnSet(g, m, ty, bind.b, same, 1);
     if !ok { return 0; }
     return value;
+}
+
+// The capacity of an empty array that a binding makes, with the intrinsic or a function that only calls it.
+fn initialCapacity(g: Generator&, m: const Module&, id: u32) -> u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.storage {
+        let children = m.children(id);
+        return if n.c == ops::opCode(ops::Op.with_capacity) && children.len == 1 { children[0] } else { 0 };
+    }
+    if n.tag != core::Tag.call { return 0; }
+    let call = m.call(id);
+    if call.arguments.len != 1 { return 0; }
+    let target = g.resolve(m, call.target);
+    if !g.hasUnit(target.unit) { return 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !forwardsStorageOp(tm, body, ops::Op.with_capacity, 1) { return 0; }
+    return call.arguments[0];
+}
+// Whether `filling` pushes once in each pass of `0..n` to the array that `made`
+// binds with a capacity of `n`, and does nothing else.
+fn fillsCapacity(g: Generator&, f: Fn&, m: const Module&, made: u32, filling: u32) -> bool {
+    let bound = m.node(made);
+    if bound.tag != core::Tag.bind || bound.c >= 2 || m.node(filling).tag != core::Tag.loop_ { return false; }
+    let info = m.loopInfo(filling);
+    if info.kind != core::LoopKind.range || info.can_exit { return false; }
+    let carries = m.loopCarries(filling);
+    if carries.len != 1 || carries[0].incoming != bound.a { return false; }
+    let first = m.node(info.first);
+    if first.tag != core::Tag.constant || first.a != 0 { return false; }
+    let capacity = initialCapacity(g, m, bound.b);
+    if capacity == 0 { return false; }
+    let same = localRef(m, capacity);
+    let size = m.node(capacity);
+    let end = m.node(info.end);
+    let equal = if same != 0 { localRef(m, info.end) == same } else {
+        size.tag == core::Tag.constant && end.tag == core::Tag.constant && size.a == end.a && size.ty == end.ty
+    };
+    if !equal { return false; }
+    let ty, error = g.types.lower(m, m.typeOf(bound.b), f.env);
+    if error != Error.none { return false; }
+    let pushed_val = onlyPush(g, m, info.body, ty, carries[0].iteration, carries[0].backedge);
+    if pushed_val == 0 { return false; }
+    var iter_set: u32[64] = [0; 64];
+    var iter_count: i64 = 0;
+    addBindingSet(iter_set, iter_count, carries[0].iteration);
+    addBindingSet(iter_set, iter_count, bound.a);
+    var pbud: i64 = 256;
+    return !usesAppendOwner(m, pushed_val, iter_set, iter_count, pbud);
+}
+
+// Whether `id` moves or wraps a binding from `same` into a compound or new
+// owner value rather than purely reading its elements or length.
+recursive fn wrapsOrMovesOwner(m: const Module&, id: u32, same: const u32[64]&, count: i64, budget: i64&) -> bool {
+    if id == 0 || budget <= 0 { return true; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        reference => { return inBindingSet(same, count, localRef(m, id)); },
+        array_op => {
+            let op = m.arrayOperation(id);
+            if op == collections::Op.length || op == collections::Op.get { return false; }
+            var b = budget;
+            return usesAppendOwner(m, id, same, count, b);
+        },
+        storage => {
+            let op, ok = ops::opFromCode(n.c);
+            if ok == err::Error.none && (op == ops::Op.length || op == ops::Op.read) { return false; }
+            var b = budget;
+            return usesAppendOwner(m, id, same, count, b);
+        },
+        project => {
+            let sp = m.fieldSpelling(m.projection(n.b).field);
+            if sp.present && sp.value == "length" && inBindingSet(same, count, localRef(m, n.a)) { return false; }
+            return wrapsOrMovesOwner(m, n.a, same, count, budget);
+        },
+        associated => {
+            if n.b == 0 && n.c != 0 {
+                let sp = m.fieldSpelling(n.c);
+                if sp.present && sp.value == "length" && inBindingSet(same, count, localRef(m, n.a)) { return false; }
+            }
+            return wrapsOrMovesOwner(m, n.a, same, count, budget) || wrapsOrMovesOwner(m, n.b, same, count, budget);
+        },
+        scalar, logical => {
+            return wrapsOrMovesOwner(m, n.a, same, count, budget) || wrapsOrMovesOwner(m, n.b, same, count, budget);
+        },
+        _ => {
+            var b = budget;
+            return usesAppendOwner(m, id, same, count, b);
+        },
+    }
+}
+
+// Whether nothing in `rest` can grow the array that `filled` names. It may be read, returned, or pushed to another array.
+// Another name could grow it out of sight, or a later array could take its place and leave its bytes on the stack.
+fn staysFilled(g: Generator&, f: Fn&, m: const Module&, rest: const u32[], filled: u32) -> bool {
+    var same: u32[64] = [0; 64];
+    var count: i64 = 0;
+    addBindingSet(same, count, filled);
+    var containers: u32[64] = [0; 64];
+    var ccount: i64 = 0;
+    var budget: i64 = 256;
+    for id in rest {
+        let uses_filled = usesAppendOwner(m, id, same, count, budget);
+        let uses_container = ccount != 0 && usesAppendOwner(m, id, containers, ccount, budget);
+        if !uses_filled && !uses_container { continue; }
+        let n = m.node(id);
+        if n.tag == core::Tag.return_ {
+            if uses_filled && localRef(m, n.a) == filled { continue; }
+            if uses_container && !uses_filled && inBindingSet(containers, ccount, localRef(m, n.a)) { continue; }
+            var left: i64 = 256;
+            if !noStorageResize(g, m, id, left) { return false; }
+            continue;
+        }
+        if n.tag == core::Tag.bind {
+            if localRef(m, n.b) != 0 { return false; }
+            let pushed = m.node(n.b);
+            let into = match pushed.tag {
+                storage, call => pushTarget(m, n.b),
+                apply => if m.node(pushed.a).tag == core::Tag.project { localRef(m, m.node(pushed.a).a) } else { 0 },
+                _ => 0,
+            };
+            if uses_filled && into != 0 && into != filled {
+                let ty, error = g.types.lower(m, m.binding(into).ty, f.env);
+                var other: u32[64] = [0; 64];
+                other[0] = into;
+                let pushes, value = matchPushOnSet(g, m, ty, n.b, other, 1);
+                if error == Error.none && pushes && localRef(m, value) == filled {
+                    if n.a != 0 { addBindingSet(containers, ccount, n.a); }
+                    continue;
+                }
+            }
+            if uses_container && !uses_filled && into != 0 && inBindingSet(containers, ccount, into) {
+                let ty, error = g.types.lower(m, m.binding(into).ty, f.env);
+                var other: u32[64] = [0; 64];
+                other[0] = into;
+                let pushes, _ = matchPushOnSet(g, m, ty, n.b, other, 1);
+                if error == Error.none && pushes {
+                    if n.a != 0 { addBindingSet(containers, ccount, n.a); }
+                    continue;
+                }
+            }
+            var wbud: i64 = 128;
+            if uses_filled && wrapsOrMovesOwner(m, n.b, same, count, wbud) { return false; }
+            if uses_container && wrapsOrMovesOwner(m, n.b, containers, ccount, wbud) { return false; }
+        } else {
+            var wbud: i64 = 128;
+            if uses_filled && wrapsOrMovesOwner(m, id, same, count, wbud) { return false; }
+            if uses_container && wrapsOrMovesOwner(m, id, containers, ccount, wbud) { return false; }
+        }
+        var left: i64 = 256;
+        if !noStorageResize(g, m, id, left) { return false; }
+    }
+    return true;
+}
+fn pushTarget(m: const Module&, id: u32) -> u32 {
+    let args = if m.node(id).tag == core::Tag.call { m.call(id).arguments } else { m.children(id) };
+    return if args.len == 2 { localRef(m, args[0]) } else { 0 };
 }
 
 // prepareCollect already evaluated the source, checked its length, and

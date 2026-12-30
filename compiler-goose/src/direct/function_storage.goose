@@ -6745,10 +6745,14 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 popCheckedArraysAt(f, large_stack);
                 op(g, OP_else_);
                 lget(g, bytes);
-                i32Const(g, 0);
-                callf(g, rt.open_heap);
-                op(g, OP_drop);
-                op(g, OP_drop);
+                if f.exact_fill {
+                    callf(g, rt.open_filled);
+                } else {
+                    i32Const(g, 0);
+                    callf(g, rt.open_heap);
+                    op(g, OP_drop);
+                    op(g, OP_drop);
+                }
                 lset(g, w(g, result, 1));
                 lset(g, w(g, result, 0));
                 close(g, f);

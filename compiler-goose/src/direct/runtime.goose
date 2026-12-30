@@ -241,6 +241,7 @@ struct Runtime {
     open_persistent: u32 = 0,
     open_heap: u32 = 0,
     open_array: u32 = 0,
+    open_filled: u32 = 0,
     create_empty: u32 = 0,
     detach_temp_slot: u32 = 0,
     take_array: u32 = 0,
@@ -1292,6 +1293,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     r.open_persistent = helper(module, 3, 2);
     r.open_heap = helper(module, 2, 4);
     r.open_array = helper(module, 2, 3);
+    r.open_filled = helper(module, 1, 2);
     r.create_empty = helper(module, 0, 2);
     r.detach_temp_slot = helper(module, 1, 0);
     r.take_array = helper(module, 3, 3);
@@ -1731,6 +1733,103 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, gen);
         get(h, base);
         finish(h, module, r.open_array);
+    }
+
+    // open_filled(bytes) -> (slot, gen): an empty array that is about to be filled, and that a heap block of the next
+    // power of two would fit badly. It takes its exact size of the stack when doing so genuinely saves physical memory:
+    // aligned size packs >= 2 rows per standard chunk or exceeds the power-of-two large-chunk ceiling, waste is at least
+    // both 1/8 of the row and 256 bytes, and at least half of the stack budget stays free.
+    if single_shot {
+        var h = H { parameters: 1, locals: 1, .. };
+        get(h, 0);
+        k(h, max_heap_block);
+        op(h, wasm::OP_i32_le_u);
+        open(h, wasm::OP_if_);
+        get(h, 0);
+        k(h, 0);
+        call(h, r.open_array);
+        op(h, wasm::OP_drop);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
+        get(h, 0);
+        k(h, 0);
+        call(h, r.open_heap);
+        op(h, wasm::OP_drop);
+        op(h, wasm::OP_drop);
+        finish(h, module, r.open_filled);
+    } else {
+        var h = H { parameters: 1, locals: 1, .. };
+        let class = temp(h);
+        let size = temp(h);
+        let aligned = temp(h);
+        let waste = temp(h);
+        var pow2_cap_limit: u32 = 16777216;
+        if stack_budget / 4 < pow2_cap_limit { pow2_cap_limit = stack_budget / 4; }
+        let half_stack: u32 = stack_budget / 2;
+        get(h, 0);
+        k(h, 15);
+        op(h, wasm::OP_i32_add);
+        k(h, 0xfffffff0);
+        op(h, wasm::OP_i32_and);
+        tee(h, aligned);
+        get(h, 0);
+        op(h, wasm::OP_i32_ge_u);
+        get(h, 0);
+        k(h, max_heap_block);
+        op(h, wasm::OP_i32_le_u);
+        op(h, wasm::OP_i32_and);
+        get(h, aligned);
+        k(h, half_stack);
+        op(h, wasm::OP_i32_le_u);
+        op(h, wasm::OP_i32_and);
+        // Only stack-place where physical chunk allocation actually avoids power-of-two rounding.
+        get(h, aligned);
+        k(h, std_cap / 2);
+        op(h, wasm::OP_i32_le_u);
+        get(h, aligned);
+        k(h, pow2_cap_limit);
+        op(h, wasm::OP_i32_gt_u);
+        op(h, wasm::OP_i32_or);
+        op(h, wasm::OP_i32_and);
+        open(h, wasm::OP_if_);
+        emitPow2Class(h, 0, class, size);
+        get(h, size);
+        get(h, aligned);
+        op(h, wasm::OP_i32_gt_u);
+        open(h, wasm::OP_if_);
+        get(h, size);
+        get(h, aligned);
+        op(h, wasm::OP_i32_sub);
+        tee(h, waste);
+        get(h, aligned);
+        k(h, 3);
+        op(h, wasm::OP_i32_shr_u);
+        op(h, wasm::OP_i32_gt_u);
+        get(h, waste);
+        k(h, 256);
+        op(h, wasm::OP_i32_ge_u);
+        op(h, wasm::OP_i32_and);
+        gget(h, r.stack_live_bytes);
+        k(h, half_stack);
+        get(h, aligned);
+        op(h, wasm::OP_i32_sub);
+        op(h, wasm::OP_i32_le_u);
+        op(h, wasm::OP_i32_and);
+        open(h, wasm::OP_if_);
+        get(h, 0);
+        k(h, 0);
+        call(h, r.open_array);
+        op(h, wasm::OP_drop);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
+        op(h, wasm::OP_end);
+        op(h, wasm::OP_end);
+        get(h, 0);
+        k(h, 0);
+        call(h, r.open_heap);
+        op(h, wasm::OP_drop);
+        op(h, wasm::OP_drop);
+        finish(h, module, r.open_filled);
     }
 
     // create_empty() -> (slot, gen): an array without elements, which gets its storage when it grows.
@@ -2534,9 +2633,21 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         } else {
             op(h, wasm::OP_drop);
         }
+        // Stack-backed exact-sized arrays use 1.5x growth when spilling to the
+        // power-of-two heap so a 2^k + 1 row lands in the next power-of-two class
+        // rather than skipping two classes (4x). Heap blocks keep 2x growth.
+        get(h, old_cap);
+        get(h, old_cap);
+        k(h, 1);
+        op(h, wasm::OP_i32_shr_u);
+        op(h, wasm::OP_i32_add);
         get(h, old_cap);
         k(h, 1);
         op(h, wasm::OP_i32_shl);
+        get(h, 5);
+        k(h, state_heap);
+        op(h, wasm::OP_i32_lt_u);
+        op(h, wasm::OP_select);
         tee(h, dbl);
         k(h, max_heap_block);
         get(h, dbl);
@@ -4125,6 +4236,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     wasm::setName(module, r.open_persistent, "runtime.open_persistent");
     wasm::setName(module, r.open_heap, "runtime.open_heap");
     wasm::setName(module, r.open_array, "runtime.open_array");
+    wasm::setName(module, r.open_filled, "runtime.open_filled");
     wasm::setName(module, r.create_empty, "runtime.create_empty");
     wasm::setName(module, r.detach_temp_slot, "runtime.detach_temp_slot");
     wasm::setName(module, r.take_array, "runtime.take_array");

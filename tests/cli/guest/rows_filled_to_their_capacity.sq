@@ -1,0 +1,145 @@
+// The loop after `with_capacity` fills the row exactly, so that the row can
+// have its exact size. The packed argument holds the width, the number of rows
+// and how many values each row gets later.
+func parts (packed: U32): (U32, U32, U32) => (packed >> 16, (packed >> 4) & 4095, packed & 15)
+
+func sum (rows: #[#[U32]]): U32 =>
+  let total = 0
+  for row in rows:
+    total := self * 31 + row.length
+    for x in row:
+      total := self * 31 + x
+  return total
+
+io grown (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y * 31)
+    for x in 0..more:
+      row := self.push x
+    rows := self.push row
+  return sum rows
+
+io generated (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = @array.generate w (func x => x + y * 31)
+    for x in 0..more:
+      row := self.push x
+    rows := self.push row
+  return sum rows
+
+// Only the last row stays, and each pass reads the one before.
+io replaced (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let last: #[U32] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y + (Maybe.unwrap_or 0 (last.get x)))
+    last := row
+  return sum #[last] + more
+
+// Not every pass pushes, or the array is read in between.
+io filtered (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      if x % 3 != 0:
+        row := self.push (x + y)
+    let other: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      other := self.push (x + other.length)
+    rows := self.push row
+    rows := self.push other
+  return sum rows + more
+
+// The row is done once the loop ends.
+io kept (packed: U32): U32 =>
+  let (w, h, _) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y * 31)
+    rows := self.push row
+  return sum rows
+
+@[noinline]
+func make_row (w: U32) -> (y: U32): #[U32] =>
+  let row: #[U32] = Array.with_capacity w
+  for x in 0..w:
+    row := self.push (x + y * 31)
+  return row
+
+// A returned exact-filled row that the caller later pushes to must spill into
+// the single next power-of-two heap class rather than jumping two classes (4x).
+io caller_grown (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row = make_row w y
+    for x in 0..more:
+      row := self.push x
+    rows := self.push row
+  return sum rows
+
+func bump_maybe (opt: own Maybe #[U32]) -> (more: U32): #[U32] =>
+  return case opt of
+    $Nothing => #[]
+    $Just r =>
+      for x in 0..more:
+        r := self.push x
+      return r
+
+func pop_and_grow (rows: own #[#[U32]]) -> (more: U32): #[#[U32]] =>
+  let (next, last) = rows.pop
+  for x in 0..more:
+    last := self.push x
+  return next.push last
+
+// Wrapping or popping a filled row out of sight must decline exact stack sizing.
+io tuple_wrap_grow (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y * 31)
+    let pair = (row, y)
+    let (r2, _) = pair
+    for x in 0..more:
+      r2 := self.push x
+    rows := self.push r2
+  return sum rows
+
+io maybe_wrap_grow (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y * 31)
+    let opt = $Just row
+    let r2 = bump_maybe opt more
+    rows := self.push r2
+  return sum rows
+
+io push_pop_grow (packed: U32): U32 =>
+  let (w, h, more) = parts packed
+  let rows: #[#[U32]] = #[]
+  for y in 0..h:
+    let row: #[U32] = Array.with_capacity w
+    for x in 0..w:
+      row := self.push (x + y * 31)
+    rows := self.push row
+    rows := pop_and_grow self more
+  return sum rows
+
+io packet (): #[U8] => #[0u8]
