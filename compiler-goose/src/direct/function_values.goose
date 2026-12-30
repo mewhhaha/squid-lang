@@ -2126,6 +2126,17 @@ fn popV128(g: Generator&, f: const Fn&, ty: Ty) -> Val {
     lset(g, vloc);
     return shadowV128(g, f, ty, vloc);
 }
+fn liveShadow(g: const Generator&, f: const Fn&, word: u32) -> bool {
+    if !isShadowWord(word) { return false; }
+    let at = shadowIndex(word);
+    return at >= f.shadows_base && at < g.s.v128_shadows.len && g.s.v128_shadows[at].depth <= f.depth;
+}
+
+fn sameVector(g: const Generator&, f: const Fn&, a: u32, b: u32, c: u32, d: u32) -> bool {
+    return liveShadow(g, f, a) && !g.s.v128_shadows[shadowIndex(a)].is_wide &&
+        (a >> 2) == (b >> 2) && (a >> 2) == (c >> 2) && (a >> 2) == (d >> 2);
+}
+
 fn ensureV128(g: Generator&, f: Fn&, value: Val) -> u32 {
     if value.len == 2 {
         let first = w(g, value, 0);
@@ -2159,26 +2170,17 @@ fn ensureV128(g: Generator&, f: Fn&, value: Val) -> u32 {
     let second = w(g, value, 1);
     let third = w(g, value, 2);
     let fourth = w(g, value, 3);
-    if isShadowWord(first) && (first & 3) == 0 &&
-        second == first + 1 && third == first + 2 && fourth == first + 3 {
-        let at = shadowIndex(first);
-        let shadow = g.s.v128_shadows[at];
-        assert(at >= f.shadows_base && shadow.depth <= f.depth);
-        return shadow.vloc;
-    }
-    // Record order can differ from stream order (e.g. w,x,y,z vs x,y,z,w).
-    // Permute the captured vector, never reinterpret a reordered tuple as a copy.
-    if isShadowWord(first) && (first >> 2) == (second >> 2) && (first >> 2) == (third >> 2) &&
-        (first >> 2) == (fourth >> 2) {
-        let shadow = g.s.v128_shadows[shadowIndex(first)];
-        if !shadow.is_wide {
-            let reg = local(g, f, VT_v128);
-            lget(g, shadow.vloc);
-            lget(g, shadow.vloc);
-            emitI32x4Shuffle(g, first & 3, second & 3, third & 3, fourth & 3);
-            lset(g, reg);
-            return reg;
+    if sameVector(g, f, first, second, third, fourth) {
+        let source = g.s.v128_shadows[shadowIndex(first)].vloc;
+        if (first & 3) == 0 && second == first + 1 && third == first + 2 && fourth == first + 3 {
+            return source;
         }
+        let reg = local(g, f, VT_v128);
+        lget(g, source);
+        lget(g, source);
+        emitI32x4Shuffle(g, first & 3, second & 3, third & 3, fourth & 3);
+        lset(g, reg);
+        return reg;
     }
     return packF32x4Cached(g, f, first, second, third, fourth, localType(g, f, first) == VT_f32);
 }

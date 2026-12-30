@@ -555,11 +555,109 @@ fn selectDelta(g: Generator&, f: Fn&, m: const Module&, id: u32, condition: Val)
     return true;
 }
 
-fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, bool, Error {
-    var cond_id: u32 = 0;
-    var then_id: u32 = 0;
-    var else_id: u32 = 0;
-    var is_stmt = false;
+fn singleReturn(m: const Module&, id: u32) -> u32 {
+    if id == 0 { return 0; }
+    var arm = id;
+    let n = m.node(id);
+    if n.tag == core::Tag.suite && n.b == 1 && n.c == 0 { arm = m.children(id)[0]; }
+    let ret = m.node(arm);
+    if ret.tag != core::Tag.return_ || ret.c != 0 || ret.a == 0 || m.branchMerges(arm).len != 0 { return 0; }
+    return arm;
+}
+
+// A function can wrap its statements in a synthetic return of the body
+// block. The two explicit returns still target the outer function block.
+fn guardedReturns(m: const Module&, id: u32, tail: u32 = 0) -> u32, u32, u32 {
+    var choice = id;
+    var fallback = tail;
+    for _ in 0..3 {
+        let n = m.node(choice);
+        if n.tag != core::Tag.block_ && n.tag != core::Tag.suite { break; }
+        if n.c != 0 || n.b == 0 || n.b > 2 { return 0, 0, 0; }
+        let body = m.children(choice);
+        choice = body[0];
+        if n.b == 2 { fallback = body[1]; break; }
+        let only = m.node(choice);
+        if only.tag == core::Tag.return_ {
+            if only.b != id || singleReturn(m, choice) == 0 { return 0, 0, 0; }
+            choice = only.a;
+        }
+    }
+    let branch = m.node(choice);
+    if branch.tag != core::Tag.if_stmt || m.branchMerges(choice).len != 0 { return 0, 0, 0; }
+    if fallback == 0 { fallback = branch.c; }
+    else if branch.c != 0 { return 0, 0, 0; }
+    let yes = singleReturn(m, branch.b);
+    let no = singleReturn(m, fallback);
+    if yes == 0 || no == 0 { return 0, 0, 0; }
+    let target = m.node(yes).b;
+    if target == 0 || target != m.node(no).b || (m.node(id).tag == core::Tag.block_ && target != id) {
+        return 0, 0, 0;
+    }
+    return branch.a, yes, no;
+}
+
+// Whole blocks yield the selected value directly. In a larger suite keep
+// one real return so the normal exit and cleanup rules still apply.
+fn tryReturnSelect(g: Generator&, f: Fn&, id: u32, tail: u32 = 0, elide_nan: bool = false) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    let cond, yes, no = guardedReturns(m, id, tail);
+    if cond == 0 { return neverVal(), false, Error.none; }
+    let target = m.node(yes).b;
+    let a = m.node(yes).a;
+    let b = m.node(no).a;
+    let ty, ok = lowerInEnv(g, m, m.typeOf(target), f.env);
+    if !ok || !isScalarTag(tagOf(g, ty)) { return neverVal(), false, Error.none; }
+    for arm in [a, b] {
+        let t, known = lowerInEnv(g, m, m.typeOf(arm), f.env);
+        if !known || !isScalarTag(tagOf(g, t)) || localKindForScalar(g, t) != localKindForScalar(g, ty) {
+            return neverVal(), false, Error.none;
+        }
+    }
+    var budget: i64 = 12;
+    if !isPureSelectExpr(g, f, m, cond, budget) { return neverVal(), false, Error.none; }
+    var value, done, err = tryIfSelectConvert(g, f, target, cond, a, b, elide_nan);
+    if !done || err != Error.none { return value, done, err; }
+    // Either arm can have a narrower integer domain than the result.
+    value.ty = ty;
+    if id == target { return value, true, Error.none; }
+    let result, exit_err = returnNode(g, f, no, value);
+    return result, true, exit_err;
+}
+
+fn selectLeaf(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    if id == 0 || !isCoreScalar(m, id) { return false; }
+    if m.node(id).tag == core::Tag.constant { return true; }
+    let b = localRef(m, id);
+    if b == 0 || handlerStateRoot(g, f, m, id) != 0 { return false; }
+    let _, cell = withCellType(g, f, b);
+    let v, known = bindGet(g, f, b);
+    return !cell && known && v.len == 1;
+}
+
+// Do not assume a Bool arriving from another function is normalized.
+// select copies the chosen bits, including signed zeros and raw NaNs.
+fn leafSelect(g: Generator&, f: Fn&, id: u32, cond: u32, yes: u32, no: u32) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    if !selectLeaf(g, f, m, cond) || !selectLeaf(g, f, m, yes) || !selectLeaf(g, f, m, no) {
+        return neverVal(), false, Error.none;
+    }
+    let ty, ok = lowerInEnv(g, m, m.typeOf(id), f.env);
+    let a, aok = lowerInEnv(g, m, m.typeOf(yes), f.env);
+    let b, bok = lowerInEnv(g, m, m.typeOf(no), f.env);
+    if !ok || !aok || !bok || !isScalarTag(tagOf(g, ty)) || a != ty || b != ty { return neverVal(), false, Error.none; }
+    for node in [yes, no, cond] {
+        let v, err = scalarOperand(g, f, node);
+        if err != Error.none { return neverVal(), true, err; }
+        pushScalarOperand(g, f, node, v);
+    }
+    op(g, OP_select);
+    let value, err = pop(g, f, ty, id);
+    return value, true, err;
+}
+
+fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, cond_id: u32, then_id: u32, else_id: u32, elide_nan: bool) -> Val, bool, Error {
+    let is_stmt = g.units[f.unit - 1].node(id).tag == core::Tag.if_stmt;
     var merge_count: i64 = 0;
     var m_then: u32[4] = [0; 4];
     var m_else: u32[4] = [0; 4];
@@ -567,11 +665,6 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -
     var eligible = false;
     {
         let m .= g.units[f.unit - 1];
-        let n = m.node(id);
-        cond_id = n.a;
-        then_id = n.b;
-        else_id = n.c;
-        is_stmt = n.tag == core::Tag.if_stmt;
         let merges = m.branchMerges(id);
         if is_stmt && merges.len >= 1 && merges.len <= 4 {
             var b_then: i64 = 24;
@@ -609,6 +702,8 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -
                 }
             }
         } else if !is_stmt && else_id != 0 && merges.len == 0 {
+            let selected, done, err = leafSelect(g, f, id, cond_id, then_id, else_id);
+            if done { return selected, true, err; }
             var b1: i64 = 12;
             var b2: i64 = 12;
             if isPureSelectExpr(g, f, m, then_id, b1) && isPureSelectExpr(g, f, m, else_id, b2) {
@@ -1326,14 +1421,18 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
     let sd_val, sd_done, sd_err = tryIfShortCircuitDiverge(g, f, id);
     if sd_err != Error.none { return sd_val, sd_err; }
     if sd_done { return sd_val, Error.none; }
-    let sel_val, converted, sel_err = tryIfSelectConvert(g, f, id, elide_nan);
+    let m .= g.units[f.unit - 1];
+    let n = m.node(id);
+    if n.tag == core::Tag.if_stmt && n.c != 0 {
+        let selected, done, err = tryReturnSelect(g, f, id);
+        if done { return selected, err; }
+    }
+    let sel_val, converted, sel_err = tryIfSelectConvert(g, f, id, n.a, n.b, n.c, elide_nan);
     if sel_err != Error.none { return sel_val, sel_err; }
     if converted { return sel_val, Error.none; }
     let bs_val, bs_done, bs_err = tryIfBranchlessStore(g, f, id);
     if bs_err != Error.none { return bs_val, bs_err; }
     if bs_done { return bs_val, Error.none; }
-    let m .= g.units[f.unit - 1];
-    let n = m.node(id);
     let result = g.newSlot();
     let merges = m.branchMerges(id);
     let merged = newSlots(g, merges.len);
@@ -4196,7 +4295,7 @@ fn matchDirectPushStmt(m: const Module&, stmt_id: u32) -> u32, u32, bool, bool {
     var storage_id = stmt_id;
     var is_bind = false;
     var bind_target: u32 = 0;
-    if n.tag == core::Tag.bind && n.c >= 2 {
+    if n.tag == core::Tag.bind && n.c != 0 && n.borrow == 0 {
         is_bind = true;
         bind_target = n.a;
         storage_id = n.b;
@@ -4208,8 +4307,8 @@ fn matchDirectPushStmt(m: const Module&, stmt_id: u32) -> u32, u32, bool, bool {
     let ch = m.children(storage_id);
     if ch.len != 2 { return 0, 0, false, false; }
     let dest_b = localRef(m, ch[0]);
-    if dest_b == 0 { return 0, 0, false, false; }
-    if is_bind && bind_target != dest_b { return 0, 0, false, false; }
+    if dest_b == 0 || sn.borrow != 0 || m.node(ch[0]).borrow == core::read_plain { return 0, 0, false, false; }
+    if is_bind && n.c >= 2 && bind_target != dest_b { return 0, 0, false, false; }
     return dest_b, ch[1], is_bind, true;
 }
 recursive fn isBatchPushSafeCallee(g: const Generator&, unit: u32, id: u32, budget: i64&) -> bool {
@@ -4333,18 +4432,376 @@ recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b
         _ => { return false; },
     }
 }
+// A store run may only move a bounds failure over total, read-only work.
+// In particular an unchecked owner length, an index or a user-defined
+// operator can trap. Prove primitive dispatch before accepting arithmetic.
+fn wirePrimitive(g: Generator&, f: const Fn&, m: const Module&, n: core::Node) -> Op {
+    if (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) || !isCoreScalar(m, n.a) { return core::Op.none; }
+    if n.tag == core::Tag.scalar && n.c == 0 { return n.op; }
+    let ty, known = lowerInEnv(g, m, m.typeOf(n.a), f.env);
+    if !known { return core::Op.none; }
+    let member = if n.tag == core::Tag.associated { n.c } else { 0 };
+    let machine, target, ok = resolveSparkScalarOp(g, m, n.op, member, true, ty);
+    if !ok { return core::Op.none; }
+    if target.unit != 0 { g.recordInlined(target.unit, target.binding); }
+    return machine;
+}
+
+fn wireCall(g: Generator&, m: const Module&, id: u32) -> bool {
+    let call = m.call(id);
+    let target = recordAliasChain(g, g.resolve(m, call.target));
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let prim, alias = primitiveAlias(tm, target.binding);
+    if alias {
+        let p = tm.primitive(prim);
+        return p.kind == core::PrimitiveKind.scalar && p.arity == call.arguments.len && core::isSafeNonTrappingOp(p.op);
+    }
+    // A scalar flag helper can use either an expression or an early return.
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported || call.arguments.len != 1 { return false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 1 { return false; }
+    var cond, yes, no = guardedReturns(tm, body.root);
+    if cond != 0 {
+        yes = tm.node(yes).a;
+        no = tm.node(no).a;
+    } else {
+        let branch = tm.node(scratchReturned(tm, body.root));
+        if branch.tag != core::Tag.if_value { return false; }
+        cond = branch.a;
+        yes = branch.b;
+        no = branch.c;
+    }
+    // Check the helper in its own module. wireSafe checks the actual
+    // argument against the destination in the caller's binding space.
+    if localRef(tm, cond) != params[0].binding || !isCoreScalar(tm, yes) || !isCoreScalar(tm, no) { return false; }
+    var budget: i64 = 24;
+    if !totalFillValue(g, tm, yes, budget) || !totalFillValue(g, tm, no, budget) { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+recursive fn wireSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32, dest: u32, left: i64&) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 { return false; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant => { return true; },
+        reference => {
+            if !isLocalOrParamRef(m, id) { return isCoreScalar(m, id) && totalFillValue(g, m, id, left); }
+            let b = localRef(m, id);
+            let _, cell = withCellType(g, f, b);
+            return b != dest && !cell && handlerStateRoot(g, f, m, id) == 0;
+        },
+        project => {
+            let root, _, _, field = wireField(g, f, m, id);
+            if root != 0 { return root != dest && isScalarTag(tagOf(g, field)); }
+            let b = fillLengthOwner(g, f, m, id);
+            if b == 0 || b == dest || !wireSafe(g, f, m, n.a, dest, left) { return false; }
+            let v, known = bindGet(g, f, b);
+            if !known || v.len < 2 { return false; }
+            let slot = w(g, v, 0);
+            let gen = w(g, v, 1);
+            return tagOf(g, v.ty) == wasmty::Tag.view || findCheckedArray(f, slot, gen) >= 0 ||
+                findWorkerR(g, f, slot, gen) >= 0 || findWorkerV(g, f, slot, gen) >= 0;
+        },
+        scalar, associated => {
+            return core::isSafeNonTrappingOp(wirePrimitive(g, f, m, n)) &&
+                wireSafe(g, f, m, n.a, dest, left) && wireSafe(g, f, m, n.b, dest, left);
+        },
+        product => {
+            if m.children(id).len != 4 { return false; }
+            for child in m.children(id) {
+                if !wireSafe(g, f, m, child, dest, left) { return false; }
+            }
+            return true;
+        },
+        call => {
+            if !wireCall(g, m, id) { return false; }
+            for arg in m.call(id).arguments {
+                if !wireSafe(g, f, m, arg, dest, left) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Return the incoming binding, index, RHS and number of words written.
+// Each := may introduce a new binding for the same unchanged handle.
+fn wireStore(g: Generator&, f: const Fn&, m: const Module&, sid: u32) -> u32, u32, u32, u32 {
+    let stmt = m.node(sid);
+    var id = stmt.b;
+    if stmt.tag == core::Tag.return_ && stmt.c == 0 { id = stmt.a; }
+    else if stmt.tag != core::Tag.bind || stmt.c == 0 { return 0, 0, 0, 0; }
+    if id == 0 || stmt.borrow != 0 || m.node(id).borrow != 0 { return 0, 0, 0, 0; }
+    var root: u32 = 0;
+    var index: u32 = 0;
+    var value: u32 = 0;
+    var width: u32 = 1;
+    if m.node(id).tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.simd_store {
+        let args = m.children(id);
+        if args.len != 3 { return 0, 0, 0, 0; }
+        root = args[0];
+        index = args[1];
+        value = args[2];
+        width = 4;
+    } else if m.node(id).tag == core::Tag.update {
+        let info = m.updateInfo(id);
+        let selectors = m.updateSelectors(id);
+        if selectors.len != 1 || selectors[0].kind != core::UpdateKind.index ||
+            (info.self_binding != 0 && uses(g, f, info.self_binding) != 0) { return 0, 0, 0, 0; }
+        root = info.root;
+        index = selectors[0].index;
+        value = info.value;
+    } else { return 0, 0, 0, 0; }
+    let b = localRef(m, root);
+    if b == 0 || m.node(root).borrow == core::read_plain || handlerStateRoot(g, f, m, root) != 0 { return 0, 0, 0, 0; }
+    let _, cell = withCellType(g, f, b);
+    if cell { return 0, 0, 0, 0; }
+    if stmt.c >= 2 {
+        let _, outer_cell = withCellType(g, f, stmt.c - 2);
+        if outer_cell || stmt.a != b { return 0, 0, 0, 0; }
+    }
+    return b, index, value, width;
+}
+
+fn wireOffset(g: Generator&, m: const Module&, id: u32) -> u32, bool {
+    if m.typeOf(id) != types::u32_type { return 0, false; }
+    if m.node(id).tag == core::Tag.constant {
+        reloc::unpatchableOperand(m.unit, id);
+        return m.node(id).a, true;
+    }
+    if m.node(id).tag != core::Tag.reference || isLocalOrParamRef(m, id) { return 0, false; }
+    let target = g.resolve(m, m.reference(id));
+    if !g.hasUnit(target.unit) { return 0, false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.runtime || body.is_function || body.root == 0 || tm.node(body.root).tag != core::Tag.constant { return 0, false; }
+    g.recordInlined(target.unit, target.binding);
+    reloc::unpatchableOperand(tm.unit, body.root);
+    return tm.node(body.root).a, true;
+}
+
+fn wireIndex(g: Generator&, f: const Fn&, m: const Module&, index: u32) -> u32, u32, bool {
+    var base = index;
+    var offset: u32 = 0;
+    for _ in 0..2 {
+        let n = m.node(base);
+        if n.op != core::Op.add || wirePrimitive(g, f, m, n) != core::Op.add { break; }
+        let k, literal = wireOffset(g, m, n.b);
+        if !literal || k > 4096 - offset { return 0, 0, false; }
+        offset += k;
+        base = n.a;
+    }
+    if isLocalOrParamRef(m, base) && handlerStateRoot(g, f, m, base) == 0 {
+        let pos, found = resolveBoundLocal(g, f, m, base);
+        return pos, offset, found;
+    }
+    let k, literal = wireOffset(g, m, base);
+    if !literal || k > 4096 - offset { return 0, 0, false; }
+    return 0xffffffff, offset + k, true;
+}
+
+fn wireCopySource(g: Generator&, f: Fn&, m: const Module&, id: u32, element: Ty) -> u32, u32, bool {
+    if m.node(id).tag != core::Tag.product { return 0, 0, false; }
+    var lanes: u32[4] = [0; 4];
+    let ptr, off, ty, ok = wireWindow(g, f, m.children(id), lanes);
+    return ptr, off, ok && ty == element && lanes[0] == 0 && lanes[1] == 1 && lanes[2] == 2 && lanes[3] == 3;
+}
+
+fn tryWireStores(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:]) -> Val, i64, Error {
+    // Test-mode bounds traps report an individual source location.
+    if wasm::testModeEnabled() { return unitVal(), 0, Error.none; }
+    let owner, _, _, _ = wireStore(g, f, m, statements[0]);
+    if owner == 0 || mayFork(g, f) { return unitVal(), 0, Error.none; }
+    let dest, found = bindGet(g, f, owner);
+    if !found || dest.len < 2 || tagOf(g, dest.ty) != wasmty::Tag.array || g.types.arrayFrozen(dest.ty) {
+        return unitVal(), 0, Error.none;
+    }
+    let element = g.types.node(dest.ty).a;
+    if !wireWord(element) { return unitVal(), 0, Error.none; }
+    let direct = findDirectArrayBySlot(f, w(g, dest, 0));
+    if direct >= 0 && f.direct_arrays[direct].scalar_packed { return unitVal(), 0, Error.none; }
+
+    var offsets: u32[80] = [0; 80];
+    var values: u32[80] = [0; 80];
+    var widths: u32[80] = [0; 80];
+    var op_ids: u32[80] = [0; 80];
+    var start: u32 = 0;
+    var lo: u32 = 4096;
+    var end: u32 = 0;
+    var count: i64 = 0;
+    var binding = owner;
+    var all_proven = true;
+    var any_simd = false;
+    var unproven_scalar: i64 = 0;
+    for sid in statements {
+        if count == values.len { break; }
+        let b, index, value, width = wireStore(g, f, m, sid);
+        if b != binding { break; }
+        let pos, offset, ok = wireIndex(g, f, m, index);
+        if !ok || offset > 4096 - width || (count != 0 && start != pos) { break; }
+        let stmt = m.node(sid);
+        let op_id = if stmt.tag == core::Tag.return_ && stmt.c == 0 { stmt.a } else { stmt.b };
+        let proven = isProvenAccess(f, op_id);
+        if !any_simd && width == 1 && count > 0 && (!all_proven || !proven) &&
+            offset != end && offset + width != lo { break; }
+        var budget: i64 = 64;
+        if !wireSafe(g, f, m, value, b, budget) { break; }
+        start = pos;
+        offsets[count] = offset;
+        values[count] = value;
+        widths[count] = width;
+        op_ids[count] = op_id;
+        if width == 4 { any_simd = true; }
+        if !proven {
+            all_proven = false;
+            if width == 1 { unproven_scalar += 1; }
+        }
+        lo = min(lo, offset);
+        end = max(end, offset + width);
+        count += 1;
+        if stmt.tag == core::Tag.return_ { break; }
+        binding = stmt.a;
+    }
+    if count < 2 { return unitVal(), 0, Error.none; }
+    if !all_proven && !any_simd && unproven_scalar <= 1 { return unitVal(), 0, Error.none; }
+    let base, length = ensureCheckedArray(g, f, dest);
+    var bounds_elided = all_proven;
+    if !bounds_elided && start == 0xffffffff {
+        if g.types.containerMinLen(dest.ty) >= end {
+            bounds_elided = true;
+        } else {
+            let clen, klen = constU32(f, length);
+            if klen && clen.value >= end {
+                useConstU32(clen);
+                bounds_elided = true;
+            }
+        }
+    }
+    var reported_dynamic = false;
+    for j in 0..count {
+        if widths[j] == 1 {
+            if bounds_elided || isProvenAccess(f, op_ids[j]) || reported_dynamic {
+                reportDecision(g, f, op_ids[j], "array-index", "proven", "validated-bound");
+            } else {
+                reportDecision(g, f, op_ids[j], "array-index", "dynamic", "wire-run");
+                reported_dynamic = true;
+            }
+        }
+    }
+    var ptr = base;
+    if start == 0xffffffff {
+        lo = 0;
+        if !bounds_elided {
+            lget(g, length);
+            i32Const(g, end);
+            op(g, OP_i32_lt_u);
+            trapBounds(g, f, statements[0]);
+        }
+    } else {
+        // Squid addition wraps. If *all* indices wrapped, the run may be
+        // valid. Check from the lowest actual index; partial wrap necessarily
+        // fails since a 4-byte array cannot reach the top of the U32 range.
+        var first = start;
+        if lo != 0 {
+            first = local32(g, f);
+            lget(g, start); i32Const(g, lo); op(g, OP_i32_add); lset(g, first);
+        }
+        if !bounds_elided {
+            emitSimdBoundsCheck(g, f, length, first, end - lo, statements[0]);
+        }
+        ptr = emitOffsetAddress(g, f, base, first, 4);
+    }
+    checkMutableForAddress(g, f, dest, true);
+    var i: i64 = 0;
+    while i < count {
+        let offset = (offsets[i] - lo) * 4;
+        var next = i + 1;
+        var src: u32 = 0;
+        var from: u32 = 0;
+        if widths[i] == 4 && next < count {
+            let box, off, ok = wireCopySource(g, f, m, values[i], element);
+            if ok {
+                src = box;
+                from = off;
+                while next < count && widths[next] == 4 && offsets[next] == offsets[next - 1] + 4 {
+                    let other, part, identity = wireCopySource(g, f, m, values[next], element);
+                    if !identity || other != src || part != from + ((next - i) as u32) * 16 { break; }
+                    next += 1;
+                }
+            }
+        }
+        if next > i + 1 {
+            // Inline box bytes and an owned scalar array are disjoint.
+            lget(g, ptr);
+            if offset != 0 { i32Const(g, offset); op(g, OP_i32_add); }
+            lget(g, src);
+            if from != 0 { i32Const(g, from); op(g, OP_i32_add); }
+            i32Const(g, ((next - i) as u32) * 16);
+            memoryCopyOp(g);
+        } else {
+            let v, err = expr(g, f, values[i]);
+            if err != Error.none { return neverVal(), count, err; }
+            if widths[i] == 4 {
+                let vector = ensureV128(g, f, v);
+                lget(g, ptr); lget(g, vector);
+                simdMemOp(g, SIMD_v128_store, 2, offset);
+            } else {
+                storePlainWords(g, f, ptr, offset, v);
+            }
+        }
+        f.checked_elems_len = 0;
+        for at in i..next {
+            let sid = statements[at];
+            if m.node(sid).tag == core::Tag.return_ {
+                let result, err = returnNode(g, f, sid, dest);
+                return result, count, err;
+            }
+            let _, err = finishBind(g, f, sid, dest);
+            if err != Error.none { return neverVal(), count, err; }
+        }
+        i = next;
+    }
+    return unitVal(), count, Error.none;
+}
+
+fn tryBatch(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
+    if at + 1 >= children.len || update_wb_depth != 0 { return unitVal(), 0, Error.none; }
+    let m .= g.units[f.unit - 1];
+    let n = m.node(children[at]);
+    if n.tag == core::Tag.if_stmt && n.c == 0 && at + 2 == children.len {
+        let value, done, err = tryReturnSelect(g, f, children[at], children[at + 1]);
+        if done { return value, 2, err; }
+        return unitVal(), 0, Error.none;
+    }
+    if n.tag == core::Tag.bind && n.c != 0 {
+        let rhs = m.node(n.b);
+        if rhs.tag == core::Tag.array_op || rhs.tag == core::Tag.update {
+            return tryWireStores(g, f, m, children[at..]);
+        }
+        if rhs.tag != core::Tag.storage { return unitVal(), 0, Error.none; }
+    } else if n.tag != core::Tag.storage { return unitVal(), 0, Error.none; }
+    return tryEmitBatchPush(g, f, children, at);
+}
+
 // Coalesce runs of 2..32 consecutive `@storage.push dest val_j` statements on
 // the same direct `#[T]` array binding into one capacity check + constant-offset
 // stores + one `entry_length` store.
 fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
-    let rt = g.runtime_();
-    if mayFork(g, f) || at + 1 >= children.len { return unitVal(), 0, Error.none; }
     let m .= g.units[f.unit - 1];
-    let dest_b, val0, bind0, ok0 = matchDirectPushStmt(m, children[at]);
+    let dest_b, _, bind0, ok0 = matchDirectPushStmt(m, children[at]);
     if !ok0 { return unitVal(), 0, Error.none; }
+    let rt = g.runtime_();
+    if mayFork(g, f) { return unitVal(), 0, Error.none; }
+    let _, cell = withCellType(g, f, dest_b);
+    if cell { return unitVal(), 0, Error.none; }
     if findDirectArray(f, dest_b) >= 0 { return unitVal(), 0, Error.none; }
     let dest, has_dest = bindGet(g, f, dest_b);
-    if !has_dest || tagOf(g, dest.ty) != wasmty::Tag.array {
+    if !has_dest || tagOf(g, dest.ty) != wasmty::Tag.array || g.types.arrayFrozen(dest.ty) {
         return unitVal(), 0, Error.none;
     }
     let element, eerr = elementOf(g, f, dest.ty, children[at]);
@@ -4364,12 +4821,21 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     if max_batch < 2 { return unitVal(), 0, Error.none; }
     var limit = children.len - at;
     if limit > max_batch { limit = max_batch; }
+    var current = dest_b;
     for k in 0..limit {
         let sid = children[at + k];
         let db, vn, is_b, ok = matchDirectPushStmt(m, sid);
-        if !ok || db != dest_b { break; }
+        if !ok || db != current { break; }
+        if is_b && m.node(sid).c >= 2 {
+            let _, outer_cell = withCellType(g, f, m.node(sid).c - 2);
+            if outer_cell { break; }
+        }
+        if is_b && m.node(sid).c == 1 && !wireWord(element) { break; }
         var eb: i64 = 24;
-        if !isBatchPushSafeExpr(g, f.unit, vn, dest_b, eb) { break; }
+        if wireWord(element) {
+            if !wireSafe(g, f, m, vn, db, eb) { break; }
+        } else if !isBatchPushSafeExpr(g, f.unit, vn, db, eb) { break; }
+        if is_b { current = m.node(sid).a; }
         val_nodes[count] = vn;
         stmt_ids[count] = sid;
         last_bind = is_b;
@@ -4401,14 +4867,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     ltee(g, len);
     i32Const(g, count as u32);
     op(g, OP_i32_add);
-    if step > 0 {
-        lset(g, next_len);
-    } else {
-        ltee(g, next_len);
-        lget(g, len);
-        op(g, OP_i32_lt_u);
-        trap(g, f);
-    }
+    lset(g, next_len);
     reserveArray(g, f, dest, entry, len, next_len, step);
     let base = local32(g, f);
     lget(g, entry);
@@ -4420,10 +4879,13 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
         if j < end { continue; }
         if j + 4 <= count && wireWord(element) && step == 4 {
             let first = w(g, vals[j], 0);
-            if isShadowWord(first) && (first & 3) == 0 && w(g, vals[j + 1], 0) == first + 1 &&
-                w(g, vals[j + 2], 0) == first + 2 && w(g, vals[j + 3], 0) == first + 3 {
+            let second = w(g, vals[j + 1], 0);
+            let third = w(g, vals[j + 2], 0);
+            let fourth = w(g, vals[j + 3], 0);
+            if sameVector(g, f, first, second, third, fourth) {
+                let vector = ensureV128(g, f, valOf4(g, element, first, second, third, fourth));
                 lget(g, ptr);
-                lget(g, g.s.v128_shadows[shadowIndex(first)].vloc);
+                lget(g, vector);
                 simdMemOp(g, SIMD_v128_store, 2, (j as u32) * step);
                 end = j + 4;
                 continue;
@@ -4436,6 +4898,11 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     lget(g, next_len);
     storeI32(g, rt::entry_length);
     invalidateCheckedOwner(g, f, dest);
+    for sid in stmt_ids[0..count] {
+        if m.node(sid).tag != core::Tag.bind { continue; }
+        let _, err = finishBind(g, f, sid, dest);
+        if err != Error.none { return neverVal(), count, err; }
+    }
     if last_bind { return unitVal(), count, Error.none; }
     return dest, count, Error.none;
 }
@@ -4664,6 +5131,8 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
     f.pending_flat_sum_node = 0;
     f.pending_dest_node = 0;
     let m .= g.units[f.unit - 1];
+    let selected, done, err = tryReturnSelect(g, f, id, 0, elide_nan);
+    if done { return selected, err; }
     let is_region = m.node(id).c == 1 && !wasm::singleShotEnabled();
     let is_do_block = m.node(id).c == 2;
     var reg_owner_mark: u32 = 0;
@@ -4733,11 +5202,9 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
         // Statements after one that always diverges are unreachable.
         if last.ty == wasmty::never { break; }
         if f.lead.body == id { leadStatement(g, f, m, id, at, result); }
-        if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
-        if id == f.scratch_body {
-            markScratchPair(g, f, children, at);
-        } else {
-            let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
+        if id == f.scratch_body { markScratchPair(g, f, children, at); }
+        if f.scratch_cut.target == 0 && at >= guarded_until {
+            let bval, bcount, berr = tryBatch(g, f, children, at);
             if berr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return bval, berr; }
             if bcount > 0 {
                 last = bval;
@@ -4745,6 +5212,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                 continue;
             }
         }
+        if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
         if at + 1 < children.len && (id != f.scratch_body || m.node(children[at + 1]).tag == core::Tag.loop_) {
             let fval, fused, ferr = tryFuseBinding(g, f, children[at], children[at + 1]);
             if ferr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return fval, ferr; }
@@ -5648,7 +6116,7 @@ fn preserveTupleVectors(g: Generator&, f: Fn&, value: Val, dst: Val) {
     if value.len < 3 || g.types.node(value.ty).tag != wasmty::Tag.tuple || isShadowVal(g, dst) { return; }
     for at in 0..(value.len as i64) {
         let word = w(g, value, at);
-        if !isShadowWord(word) || (word & 3) != 0 { continue; }
+        if !liveShadow(g, f, word) || (word & 3) != 0 { continue; }
         let shadow = g.s.v128_shadows[shadowIndex(word)];
         let width: u32 = if shadow.is_wide { 2 } else { 4 };
         if at + width > value.len || !isShadowVal(g, Val { value.ty, value.start + (at as u32), width }) { continue; }
@@ -5856,7 +6324,7 @@ fn restoreSlotOwners(g: Generator&, f: Fn&, slot: u32) {
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
-        if shadowLanes(g, value, 0) == value.len && value.len != 0 {
+        if shadowLanes(g, f, value, 0) == value.len && value.len != 0 {
             let made = freshShadowLike(g, f, value, 0);
             g.s.slots[slot] = emit::Slot { true, made, 0, Val {} };
         } else {
@@ -6178,7 +6646,7 @@ fn putCorePayloadType(g: Generator&, m: const Module&, core_ty: types::Id) {
     g.put(wasmty::coreTypeTagName(n.tag));
 }
 
-recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn returnNode(g: Generator&, f: Fn&, id: u32, stored: Val = Val {}) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     var at: i64 = -1;
@@ -6347,7 +6815,13 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if n.c == 0 && value_node != 0 && ((f.return_ignores_nan && inlined_exit) || (f.elide_nan_block != 0 && n.b == f.elide_nan_block)) {
         f.elide_f32_nan_node = value_node;
     }
-    let value, error = stmt(g, f, value_node);
+    var value = stored;
+    var error = Error.none;
+    if stored.len == 0 {
+        let evaluated, err = stmt(g, f, value_node);
+        value = evaluated;
+        error = err;
+    }
     f.elide_f32_nan_node = 0;
     if restored_env { f.env = saved_env; }
     if return_to_inplace_dest {

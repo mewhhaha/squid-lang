@@ -272,7 +272,7 @@ fn readFlat(g: Generator&, f: const Fn&, base: u32, offset: u32, ty: Ty, id: u32
         lset(g, pointer);
         return valOf1(g, ty, pointer), Error.none;
     }
-    return loadAt(g, f, base, offset, ty, id, 0, loadWordDemand(g, f, ty, id));
+    return loadSnapshot(g, f, base, offset, ty, id, 0, loadWordDemand(g, f, ty, id));
 }
 // `value` in a block of its own if it is a copiedBox.
 fn snapshotBox(g: Generator&, f: Fn&, value: Val, id: u32) -> Val, Error {
@@ -295,7 +295,7 @@ fn loadElement(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32
         if offset != 0 { return neverVal(), g.fail(g.units[f.unit - 1], id, "offset boxed element read"); }
         return valOf1(g, ty, memory_block), Error.none;
     }
-    let loaded, lerr = loadAt(g, f, address, offset, ty, id, mem_idx, loadWordDemand(g, f, ty, id));
+    let loaded, lerr = loadSnapshot(g, f, address, offset, ty, id, mem_idx, loadWordDemand(g, f, ty, id));
     if lerr == Error.none { recordDomainMask(g, f, loaded); }
     return loaded, lerr;
 }
@@ -412,11 +412,11 @@ fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
     return bytes, Error.none;
 }
 // How many words from `index` on are the lanes of one vector, or 0.
-fn shadowLanes(g: const Generator&, value: Val, index: i64) -> i64 {
+fn shadowLanes(g: const Generator&, f: const Fn&, value: Val, index: i64) -> i64 {
     for width in [4, 2] {
         if index + width > (value.len as i64) { continue; }
         let word = g.s.words[value.start + index];
-        if !isShadowWord(word) || g.s.v128_shadows[shadowIndex(word)].is_wide != (width == 2) { continue; }
+        if !liveShadow(g, f, word) || g.s.v128_shadows[shadowIndex(word)].is_wide != (width == 2) { continue; }
         if isShadowVal(g, Val { value.ty, value.start + (index as u32), width as u32 }) { return width; }
     }
     return 0;
@@ -432,7 +432,7 @@ fn storePlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, value
             at += wasm::wordBytes(kind);
             continue;
         }
-        let lanes = shadowLanes(g, value, index);
+        let lanes = shadowLanes(g, f, value, index);
         if lanes != 0 {
             // The lanes are still together in one vector.
             lget(g, address);

@@ -206,7 +206,8 @@ class StorageFusion(unittest.TestCase):
         self.assertRegex(body, r"i32\.ge_u\s+if\b[^\n]*\s+unreachable\b")
         self.assertEqual(cli("run", self.module, "ignore_row", "3"), "42")
         cli("run", self.module, "ignore_row", "4", status=3)
-        self.assertEqual(named_body(self.wat, "escaped").count("f32.load"), 16)
+        body = named_body(self.wat, "escaped")
+        self.assertEqual(body.count("f32.load") + 4 * body.count("v128.load"), 16)
         self.assertEqual(cli("run", self.module, "escape_row", "3"), "168")
 
     def test_bulk_append_100_byte_rows(self):

@@ -3440,14 +3440,14 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
                 if f.lead.body == id { leadStatement(g, f, m, id, at, NO_LEAD_BLOCK); }
-                if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
-                let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
+                let bval, bcount, berr = tryBatch(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
                 if bcount > 0 {
                     last = bval;
                     at += bcount;
                     continue;
                 }
+                if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
                 if at + 1 < children.len {
                     let fval, fused, ferr = tryFuseBinding(g, f, children[at], children[at + 1]);
                     if ferr != Error.none { f.skip_fill_len = saved_skip; return fval, ferr; }
@@ -3754,6 +3754,16 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if eval_err != Error.none { return evaluated, eval_err; }
         value = evaluated;
     }
+    return finishBind(g, f, id, value, has_grown, has_direct, had_noop, had_copied);
+}
+
+// Store batches already have the result handle. Keep the same binding,
+// direct-array and ownership bookkeeping as an individually emitted RHS.
+fn finishBind(g: Generator&, f: Fn&, id: u32, value: Val, has_grown: bool = false,
+    has_direct: bool = false, had_noop: bool = false, had_copied: bool = false) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let n = m.node(id);
+    let rhs_tag = m.node(n.b).tag;
     if update_wb_depth > 0 {
         let hit_wb, wb_err = tryWriteUpdateWb(g, f, n.a, value, id);
         if wb_err != Error.none { return neverVal(), wb_err; }
