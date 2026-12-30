@@ -699,9 +699,9 @@ fn confirm(self_:DeclarationBatch&,prelude:u32,tree:const squid_parse_ast::Tree&
     }
     return true;
 }
-fn encodePersistentInterface(tree:const squid_parse_ast::Tree&,checked:const Checked&,exports:const Export[:],packet:u8[>..<]&,ready:const u8[:]=default<const u8[:]>())->Error {
+fn encodePersistentInterface(tree:const squid_parse_ast::Tree&,checked:const Checked&,exports:const Export[:],packet:u8[>..<]&,ready:const u8[:]=default<const u8[:]>(),omitted:const u32[:]=default<const u32[:]>())->Error {
     var summaries:squid_reuse_dependency_snapshot::ProjectedSchemeSummary[>..]=[];
-    var frozen,error=squid_reuse_dependency_snapshot::freezePersistent(tree,checked,summaries,ready);
+    var frozen,error=squid_reuse_dependency_snapshot::freezePersistent(tree,checked,summaries,ready,omitted);
     if error!=Error.none {return error;}
     var writer=squid_project_packet::Writer{packet};
     squid_project_packet::putPersistentInterface(writer,frozen.value);

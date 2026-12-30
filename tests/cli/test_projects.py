@@ -154,6 +154,47 @@ func private_missing x => x
         self.assertEqual(summary_all["missing"], 14)
         self.assertTrue(any("private_missing" in line for line in diag_lines(recs_all)))
 
+    def test_edits_reach_only_importers_that_can_see_them(self):
+        producer = self.tmp / "producer.sq"
+        producer.write_text("pub func same (x: U32): U32 => x + 1\n\npub func spare (x: U32): U32 => x\n\n"
+                            "pub func inferred x => spare x\n\npub func apart (y: U32): U32 => y\n\npub type Box is data = $Box { value: U32 }\n\n"
+                            "pub func Box.read box => box.value\n")
+        names = 16
+        for index in range(names):
+            (self.tmp / f"leaf{index}.sq").write_text(
+                'import { same } from "./producer"\n\npub func wrap (x: U32): U32 => same x\n')
+        (self.tmp / "whole.sq").write_text(
+            'import * as producer from "./producer"\n\npub func whole (x: U32): U32 => producer.same x\n')
+        self.entry.write_text("".join(f'import * as leaf{i} from "./leaf{i}"\n' for i in range(names))
+                              + 'import { whole } from "./whole"\n\nio run (x: U32): U32 => whole x'
+                              + "".join(f" + leaf{i}.wrap x" for i in range(names)) + "\n")
+        source = producer.read_text()
+        everything = names + 3
+        edits = [
+            # Every interface stays as it was.
+            ("x + 1", "x + 2", 1), ("x + 1", "(x ^ 1) + 1", 1), ("x + 1", "spare x + 1", 1),
+            # `whole` can name `apart`, and the entry imports `whole`.
+            ("apart (y: U32): U32", "apart (y: I32): I32", 3),
+            # The type of another export follows, so the change is not one of `spare` alone.
+            ("spare (x: U32): U32 => x", "spare (x: I32): I32 => x", everything),
+            # An importer finds methods and types without naming them.
+            ("=> box.value", "=> box.value > 1", everything),
+            ("value: U32 }", "value: U32, more: U32 }", everything),
+        ]
+        for workers in (1, 4):
+            with self.session(frontend_workers=workers, semantic_workers=workers) as retained:
+                for before, after, checked in edits:
+                    with self.subTest(workers=workers, after=after):
+                        self.assertEqual(source.count(before), 1)
+                        self.assertTrue(retained.build().success)
+                        sources = {producer: source.replace(before, after)}
+                        edit = retained.build(sources=sources)
+                        with self.session(frontend_workers=1) as cold:
+                            fresh = cold.build(sources=sources)
+                        self.assertTrue(fresh.success, fresh.diagnostics)
+                        self.assertEqual((edit.success, edit.wasm), (True, fresh.wasm))
+                        self.assertEqual(edit.stats["freshModules"], checked)
+
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
