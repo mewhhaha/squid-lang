@@ -739,6 +739,11 @@ struct Fn {
     tag_peel_payload_off: u32 = 0,
     // Set while emitting a `par_spark` / `use_batch` parallel worker (no nested par dispatch).
     in_par_worker: bool = false,
+    // Intercepts a hoisted pure row consumer during the serial outer fold loop (#290).
+    par_fused_node: u32 = 0,
+    par_fused_unit: u32 = 0,
+    par_fused_depth: u32 = 0,
+    par_fused_val: Val = Val {},
 }
 
 fn recordSkipFillNode(f: Fn&, id: u32) {
@@ -3333,6 +3338,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     f.pending_flat_sum_node = 0;
     let dest_here = id != 0 && f.pending_dest_node == id;
     f.pending_dest_node = 0;
+    if id != 0 && f.par_fused_node == id && f.par_fused_unit == f.unit && f.inline_depth == f.par_fused_depth {
+        return f.par_fused_val, Error.none;
+    }
     if id == 0 { return unitVal(), Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -3449,6 +3457,13 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
                 if f.lead.body == id { leadStatement(g, f, m, id, at, NO_LEAD_BLOCK); }
+                let pfval, pfcount, pferr = tryFuseParSparkConsumer(g, f, children, at);
+                if pferr != Error.none { f.skip_fill_len = saved_skip; return pfval, pferr; }
+                if pfcount > 0 {
+                    last = pfval;
+                    at += pfcount;
+                    continue;
+                }
                 let bval, bcount, berr = tryBatch(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
                 if bcount > 0 {

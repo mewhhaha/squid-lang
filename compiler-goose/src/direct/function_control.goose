@@ -5242,6 +5242,13 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
         if f.lead.body == id { leadStatement(g, f, m, id, at, result); }
         if id == f.scratch_body { markScratchPair(g, f, children, at); }
         if f.scratch_cut.target == 0 && at >= guarded_until {
+            let pfval, pfcount, pferr = tryFuseParSparkConsumer(g, f, children, at);
+            if pferr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return pfval, pferr; }
+            if pfcount > 0 {
+                last = pfval;
+                at += pfcount;
+                continue;
+            }
             let bval, bcount, berr = tryBatch(g, f, children, at);
             if berr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return bval, berr; }
             if bcount > 0 {
@@ -32499,9 +32506,17 @@ fn mayCombineAllocate(g: Generator&, unit_id: u32, env: Env, id: u32) -> bool {
 fn needsParallelStorage(g: Generator&) -> bool {
     if g.s.rt_has_fork || g.s.rt_has_persistent || wasm::singleShotEnabled() || wasm::memory64Enabled() { return false; }
     for unit in g.units {
-        for spark in unit.sparks {
-            if spark.is_parallel && (mayWorkerAllocate(g, unit.unit, Env {}, spark.body) ||
-                (spark.init != 0 && mayCombineAllocate(g, unit.unit, Env {}, spark.combine))) { return true; }
+        if unit.sparks.len == 0 { continue; }
+        for node_idx in 1..unit.nodes.len {
+            let id = node_idx as u32;
+            if unit.node(id).tag != core::Tag.spark { continue; }
+            let spark = unit.sparkInfo(id);
+            if !spark.is_parallel { continue; }
+            let body_alloc = mayWorkerAllocate(g, unit.unit, Env {}, spark.body);
+            let comb_alloc = spark.init != 0 && mayCombineAllocate(g, unit.unit, Env {}, spark.combine);
+            if !body_alloc && !comb_alloc { continue; }
+            if spark.init == 0 && !comb_alloc && sparkStage2ZeroAllocInUnit(g, unit, id) { continue; }
+            return true;
         }
     }
     return false;
@@ -32775,7 +32790,7 @@ fn emitParWorkerExtraDims(
     if edims == 1 {
         let made = openWorkerItem(g, f, task);
         f.loop_depth += 2;
-        let val, verr = stmt(g, f, info.body);
+        let val, verr = emitParWorkerItem(g, f, m, task, info);
         f.loop_depth -= 2;
         f.bindings = saved_b1;
         if verr != Error.none { f.bindings = saved_b0; return verr; }
@@ -32799,7 +32814,7 @@ fn emitParWorkerExtraDims(
             if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
             let made = openWorkerItem(g, f, task);
             f.loop_depth += 2;
-            let val, verr = stmt(g, f, info.body);
+            let val, verr = emitParWorkerItem(g, f, m, task, info);
             f.loop_depth -= 2;
             f.bindings = saved_b2;
             if verr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return verr; }
@@ -32836,7 +32851,7 @@ fn emitParWorkerExtraDims(
         if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
         let made = openWorkerItem(g, f, task);
         f.loop_depth += 3;
-        let val, verr = stmt(g, f, info.body);
+        let val, verr = emitParWorkerItem(g, f, m, task, info);
         f.loop_depth -= 3;
         f.bindings = saved_b2;
         if verr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return verr; }
@@ -32901,7 +32916,7 @@ fn emitParWorkerMap1D(
         let vok, vidx, verr = tryEmitVectorSoaSparkChunk(g, f, task.node_id, task.out_ty, task.source_ty, start_loc, end_loc, range_start, src_base, out_base);
         if verr != Error.none { return verr; }
         if vok { vec_done = true; index = vidx; }
-    } else if isSparkLaneTag(tagOf(g, task.elem_ty)) && !src_is_soa {
+    } else if task.fused_consumer == 0 && isSparkLaneTag(tagOf(g, task.elem_ty)) && !src_is_soa {
         let vok, vidx, verr = tryEmitVectorSpark(g, f, task.node_id, task.out_ty, task.elem_ty, range_start, source_val, end_loc, out_base, start_loc);
         if verr != Error.none { return verr; }
         if vok { vec_done = true; index = vidx; }
@@ -32946,7 +32961,7 @@ fn emitParWorkerMap1D(
     if tested != Error.none { f.bindings = saved_bindings; return tested; }
     let made = openWorkerItem(g, f, task);
     f.loop_depth += 1;
-    let val, verr = stmt(g, f, info.body);
+    let val, verr = emitParWorkerItem(g, f, g.units[task.unit - 1], task, info);
     f.loop_depth -= 1;
     f.bindings = saved_bindings;
     if verr != Error.none { return verr; }
@@ -33355,7 +33370,1988 @@ recursive fn takeWorkerResults(g: Generator&, f: Fn&, divided: u32, base: u32, c
     return Error.none;
 }
 
-recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32, count: u32, source_val: Val) -> Val, bool, Error {
+// =========================================================================
+// #290: Parallel worker row producer-consumer fusion (Stage 1: hoist pure,
+// total single-use row consumer into workers; Stage 2: fuse single-loop
+// scalar row generator with single-loop ordered consumer so no intermediate
+// row is allocated). Preserves exact hash order and keeps the outer fold
+// serial, failing closed on callbacks, effects, traps, early exits, shared
+// state, or observable intermediate rows.
+// =========================================================================
+
+fn parRowFusionReport(g: Generator&, f: Fn&, site: u32, mode: const u8[:], reason: const u8[:]) {
+    if !wasm::reportAllocEnabled() || g.s.parallel_readonly || site == 0 { return; }
+    var line: u8[>..] = [];
+    line.append("par-row-fusion: unit="); appendU32Dec(line, f.unit);
+    line.append(" offset="); appendU32Dec(line, g.units[f.unit - 1].span(site).start);
+    line.append(" mode="); line.append(mode);
+    line.append(" reason="); line.append(reason);
+    line.push('\n');
+    wasm::emitAllocReport(line[..]);
+}
+
+fn isSafeConstDivisor(m: const Module&, id: u32, operand_ty: Ty, g: const Generator&) -> bool {
+    if id == 0 { return false; }
+    let n = m.node(id);
+    if n.tag != core::Tag.constant { return false; }
+    let tag = tagOf(g, operand_ty);
+    if tag == wasmty::Tag.u8_ || tag == wasmty::Tag.u16_ || tag == wasmty::Tag.u32_ {
+        return n.a != 0;
+    }
+    if tag == wasmty::Tag.i8_ {
+        let low = n.a & 0xff;
+        return low != 0 && low != 0xff;
+    }
+    if tag == wasmty::Tag.i16_ {
+        let low = n.a & 0xffff;
+        return low != 0 && low != 0xffff;
+    }
+    if tag == wasmty::Tag.i32_ {
+        return n.a != 0 && n.a != 0xffffffff;
+    }
+    if tag == wasmty::Tag.u64_ {
+        return n.a != 0 || n.b != 0;
+    }
+    if tag == wasmty::Tag.i64_ {
+        return (n.a != 0 || n.b != 0) && (n.a != 0xffffffff || n.b != 0xffffffff);
+    }
+    return false;
+}
+
+fn isSafeConsumerOp(g: const Generator&, m: const Module&, op_: core::Op, rhs: u32, lhs_ty: Ty) -> bool {
+    if core::isSafeNonTrappingOp(op_) { return true; }
+    let tag = tagOf(g, lhs_ty);
+    if op_ == core::Op.div && (tag == wasmty::Tag.f32_ || tag == wasmty::Tag.f64_) { return true; }
+    if (op_ == core::Op.div || op_ == core::Op.rem) && isSafeConstDivisor(m, rhs, lhs_ty, g) { return true; }
+    return false;
+}
+
+fn isSafeConsumerProjection(g: const Generator&, recv_ty: Ty, field_name: const u8[:]) -> bool {
+    let tag = tagOf(g, recv_ty);
+    if field_name == "length" || field_name == "is_empty" {
+        return tag == wasmty::Tag.array || tag == wasmty::Tag.packed || tag == wasmty::Tag.view || tag == wasmty::Tag.seq;
+    }
+    let is_float = tag == wasmty::Tag.f32_ || tag == wasmty::Tag.f64_;
+    if field_name == "to_f32" || field_name == "to_f64" { return isScalarTag(tag); }
+    if field_name == "to_u8" || field_name == "to_u16" || field_name == "to_u32" || field_name == "to_u64" ||
+        field_name == "to_i8" || field_name == "to_i16" || field_name == "to_i32" || field_name == "to_i64" {
+        return isScalarTag(tag) && !is_float;
+    }
+    return false;
+}
+
+// Check whether `id` contains any `return_` targeting a block outside `id`, any
+// named return (`n.c != 0`), or any `break_` targeting a loop outside `id`.
+recursive fn nodeHasEscapingExitInner(
+    m: const Module&,
+    id: u32,
+    blocks: u32[32]&,
+    blocks_len: i64&,
+    loops: u32[32]&,
+    loops_len: i64&,
+    left: i64&,
+) -> bool {
+    if id == 0 { return false; }
+    if left <= 0 || id >= m.nodes.len { return true; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, type_same, constructor_function, primitive_function, operation_value, contract_method => { return false; },
+        return_ => {
+            if n.c != 0 { return true; }
+            var found = false;
+            for bi in 0..blocks_len { if blocks[bi] == n.b { found = true; break; } }
+            if !found { return true; }
+            return nodeHasEscapingExitInner(m, n.a, blocks, blocks_len, loops, loops_len, left);
+        },
+        break_ => {
+            var found = false;
+            for li in 0..loops_len { if loops[li] == n.a { found = true; break; } }
+            if !found { return true; }
+            for child in m.breakValues(id) {
+                if nodeHasEscapingExitInner(m, child, blocks, blocks_len, loops, loops_len, left) { return true; }
+            }
+            return false;
+        },
+        block_ => {
+            if n.c == core::capture_block || n.c == core::ensure_block { return true; }
+            if blocks_len >= 32 { return true; }
+            blocks[blocks_len] = id;
+            blocks_len += 1;
+            var bad = false;
+            for child in m.children(id) {
+                if nodeHasEscapingExitInner(m, child, blocks, blocks_len, loops, loops_len, left) { bad = true; break; }
+            }
+            blocks_len -= 1;
+            return bad;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            if nodeHasEscapingExitInner(m, linfo.first, blocks, blocks_len, loops, loops_len, left) ||
+                nodeHasEscapingExitInner(m, linfo.end, blocks, blocks_len, loops, loops_len, left) { return true; }
+            if loops_len >= 32 { return true; }
+            loops[loops_len] = id;
+            loops_len += 1;
+            let bad = nodeHasEscapingExitInner(m, linfo.body, blocks, blocks_len, loops, loops_len, left);
+            loops_len -= 1;
+            return bad;
+        },
+        project, construct, trace => {
+            return nodeHasEscapingExitInner(m, if n.tag == core::Tag.construct { n.b } else { n.a }, blocks, blocks_len, loops, loops_len, left);
+        },
+        bind => { return nodeHasEscapingExitInner(m, n.b, blocks, blocks_len, loops, loops_len, left); },
+        pattern_bind => {
+            return nodeHasEscapingExitInner(m, n.b, blocks, blocks_len, loops, loops_len, left) ||
+                nodeHasEscapingExitInner(m, n.c, blocks, blocks_len, loops, loops_len, left);
+        },
+        scalar, logical, associated, apply => {
+            return nodeHasEscapingExitInner(m, n.a, blocks, blocks_len, loops, loops_len, left) ||
+                nodeHasEscapingExitInner(m, n.b, blocks, blocks_len, loops, loops_len, left);
+        },
+        if_value, if_stmt => {
+            return nodeHasEscapingExitInner(m, n.a, blocks, blocks_len, loops, loops_len, left) ||
+                nodeHasEscapingExitInner(m, n.b, blocks, blocks_len, loops, loops_len, left) ||
+                nodeHasEscapingExitInner(m, n.c, blocks, blocks_len, loops, loops_len, left);
+        },
+        suite, product, record, array, array_op, storage => {
+            for child in m.children(id) {
+                if nodeHasEscapingExitInner(m, child, blocks, blocks_len, loops, loops_len, left) { return true; }
+            }
+            return false;
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if nodeHasEscapingExitInner(m, arg, blocks, blocks_len, loops, loops_len, left) { return true; }
+            }
+            return false;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if nodeHasEscapingExitInner(m, inp, blocks, blocks_len, loops, loops_len, left) { return true; }
+            }
+            for arm in m.matchArms(id) {
+                if nodeHasEscapingExitInner(m, arm.guard_, blocks, blocks_len, loops, loops_len, left) ||
+                    nodeHasEscapingExitInner(m, arm.body, blocks, blocks_len, loops, loops_len, left) { return true; }
+            }
+            return false;
+        },
+        _ => { return true; },
+    }
+}
+
+fn nodeHasEscapingExit(m: const Module&, id: u32) -> bool {
+    var blocks: u32[32] = [0; 32];
+    var blocks_len: i64 = 0;
+    var loops: u32[32] = [0; 32];
+    var loops_len: i64 = 0;
+    var left: i64 = 512;
+    return nodeHasEscapingExitInner(m, id, blocks, blocks_len, loops, loops_len, left);
+}
+
+// Conservative pure + total + non-allocating + terminating verifier for row
+// consumers hoisted into `@par_spark` workers. Rejects any recursion, trap,
+// callback, effect, write, invariant check, named return, or heap allocation.
+recursive fn isPureTotalConsumer(g: Generator&, unit_id: u32, env: Env, id: u32, depth: i64, seen: WorkerSearch&) -> bool {
+    if id == 0 { return true; }
+    if depth > 64 || !g.hasUnit(unit_id) { return false; }
+    let m .= g.units[unit_id - 1];
+    if id >= m.nodes.len { return false; }
+    let n = m.node(id);
+    let below = depth + 1;
+    match n.tag {
+        constant => {
+            let lowered, ok = lowerInEnv(g, m, n.ty, env);
+            return ok && (isScalarTag(tagOf(g, lowered)) || tagOf(g, lowered) == wasmty::Tag.unit);
+        },
+        reference, type_same => { return true; },
+        break_ => {
+            for child in m.breakValues(id) {
+                if !isPureTotalConsumer(g, unit_id, env, child, below, seen) { return false; }
+            }
+            return true;
+        },
+        return_ => { return n.c == 0 && isPureTotalConsumer(g, unit_id, env, n.a, below, seen); },
+        logical => {
+            return isPureTotalConsumer(g, unit_id, env, n.a, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, n.b, below, seen);
+        },
+        scalar => {
+            if !isPureTotalConsumer(g, unit_id, env, n.a, below, seen) ||
+                !isPureTotalConsumer(g, unit_id, env, n.b, below, seen) { return false; }
+            let lhs, ok = lowerInEnv(g, m, m.typeOf(n.a), env);
+            if !ok { return false; }
+            return isSafeConsumerOp(g, m, n.op, n.b, lhs);
+        },
+        associated => {
+            if !isPureTotalConsumer(g, unit_id, env, n.a, below, seen) ||
+                !isPureTotalConsumer(g, unit_id, env, n.b, below, seen) { return false; }
+            let operand, ok = lowerInEnv(g, m, m.typeOf(n.a), env);
+            if !ok || !isScalarTag(tagOf(g, operand)) { return false; }
+            let resolved, target, known = resolveSparkScalarOp(g, m, n.op, n.c, true, operand);
+            if !known { return false; }
+            if resolved != core::Op.none {
+                return isSafeConsumerOp(g, m, resolved, n.b, operand);
+            }
+            if !g.hasUnit(target.unit) { return false; }
+            var callee = Env {};
+            let tm .= g.units[target.unit - 1];
+            bindCallee(g, m, env, n.a, tm, target.binding, 0, callee);
+            if n.b != 0 { bindCallee(g, m, env, n.b, tm, target.binding, 1, callee); }
+            return isPureTotalCall(g, target, callee, below, seen);
+        },
+        project => {
+            if !isPureTotalConsumer(g, unit_id, env, n.a, below, seen) { return false; }
+            if m.projectionVariants(n.b).len != 0 { return true; }
+            let recv, rok = lowerInEnv(g, m, m.typeOf(n.a), env);
+            if !rok { return false; }
+            let field = m.fieldSpelling(m.projection(n.b).field);
+            if field.present && isSafeConsumerProjection(g, recv, field.value) { return true; }
+            if !isWorkerLocal(g, m, env, n.ty) { return false; }
+            let identity, has_id = g.receiverIdentity(recv);
+            if !has_id { return false; }
+            let target, exists = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+            if !exists || !g.hasUnit(target.unit) { return false; }
+            var callee = Env {};
+            bindCallee(g, m, env, n.a, g.units[target.unit - 1], target.binding, 0, callee);
+            return isPureTotalCall(g, target, callee, below, seen);
+        },
+        bind => { return isPureTotalConsumer(g, unit_id, env, n.b, below, seen); },
+        pattern_bind => {
+            return isPureTotalConsumer(g, unit_id, env, n.b, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, n.c, below, seen);
+        },
+        construct => {
+            let cty, cok = lowerInEnv(g, m, n.ty, env);
+            return cok && invariantOwner(g, cty).unit == 0 && isWorkerLocal(g, m, env, n.ty) &&
+                isPureTotalConsumer(g, unit_id, env, n.b, below, seen);
+        },
+        product, record => {
+            if !isWorkerLocal(g, m, env, n.ty) { return false; }
+            for child in m.children(id) {
+                if !isPureTotalConsumer(g, unit_id, env, child, below, seen) { return false; }
+            }
+            return true;
+        },
+        block_, suite => {
+            if n.tag == core::Tag.block_ && (n.c == core::capture_block || n.c == core::ensure_block) { return false; }
+            for child in m.children(id) {
+                if !isPureTotalConsumer(g, unit_id, env, child, below, seen) { return false; }
+            }
+            return true;
+        },
+        if_value, if_stmt => {
+            return isPureTotalConsumer(g, unit_id, env, n.a, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, n.b, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, n.c, below, seen);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !isPureTotalConsumer(g, unit_id, env, inp, below, seen) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !isPureTotalConsumer(g, unit_id, env, arm.guard_, below, seen) { return false; }
+                if !isPureTotalConsumer(g, unit_id, env, arm.body, below, seen) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            if linfo.kind != core::LoopKind.range && linfo.kind != core::LoopKind.array { return false; }
+            return isPureTotalConsumer(g, unit_id, env, linfo.first, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, linfo.end, below, seen) &&
+                isPureTotalConsumer(g, unit_id, env, linfo.body, below, seen);
+        },
+        array_op => {
+            if m.arrayOperation(id) != collections::Op.length { return false; }
+            for child in m.children(id) {
+                if !isPureTotalConsumer(g, unit_id, env, child, below, seen) { return false; }
+            }
+            return true;
+        },
+        storage => {
+            let op_k, dec = ops::opFromCode(n.c);
+            if dec != err::Error.none || op_k != ops::Op.length { return false; }
+            for child in m.children(id) {
+                if !isPureTotalConsumer(g, unit_id, env, child, below, seen) { return false; }
+            }
+            return true;
+        },
+        call => {
+            if !isWorkerLocal(g, m, env, n.ty) { return false; }
+            let call = m.call(id);
+            for arg in call.arguments {
+                if !isPureTotalConsumer(g, unit_id, env, arg, below, seen) { return false; }
+            }
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) { return false; }
+            var callee = Env {};
+            let tm .= g.units[target.unit - 1];
+            for arg, index in call.arguments { bindCallee(g, m, env, arg, tm, target.binding, index, callee); }
+            return isPureTotalCall(g, target, callee, below, seen);
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn isPureTotalCall(g: Generator&, target: BindingRef, env: Env, depth: i64, seen: WorkerSearch&) -> bool {
+    if !g.hasUnit(target.unit) { return false; }
+    // Reject recursive calls to guarantee termination and bounded stack.
+    for at in 0..seen.len {
+        if seen.units[at] == target.unit && seen.bindings[at] == target.binding { return false; }
+    }
+    let m .= g.units[target.unit - 1];
+    let alias, is_primitive = primitiveAlias(m, target.binding);
+    if is_primitive { return false; }
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime || seen.len >= 16 { return false; }
+    seen.units[seen.len] = target.unit;
+    seen.bindings[seen.len] = target.binding;
+    seen.envs[seen.len] = env;
+    seen.len += 1;
+    let ok = isPureTotalConsumer(g, target.unit, env, body.root, depth, seen);
+    seen.len -= 1;
+    return ok;
+}
+
+fn checkPureTotalConsumer(g: Generator&, unit_id: u32, env: Env, id: u32) -> bool {
+    if id == 0 { return true; }
+    if !g.hasUnit(unit_id) { return false; }
+    if nodeHasEscapingExit(g.units[unit_id - 1], id) { return false; }
+    var seen = WorkerSearch {};
+    return isPureTotalConsumer(g, unit_id, env, id, 0, seen);
+}
+
+// Count exact references to `target_b` inside `id`. Returns -1 on budget exhaustion or unsupported tag.
+recursive fn countBindingRefsIn(m: const Module&, id: u32, target_b: u32, left: i64&) -> i64 {
+    if id == 0 { return 0; }
+    if left <= 0 || id >= m.nodes.len { return -1; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, panic, type_same, constructor_function, primitive_function, operation_value, contract_method => { return 0; },
+        reference => {
+            let r = m.reference(id);
+            return if r.unit == 0 && r.binding == target_b { 1 } else { 0 };
+        },
+        return_, project, construct, trace => {
+            let target = if n.tag == core::Tag.construct { n.b } else { n.a };
+            return countBindingRefsIn(m, target, target_b, left);
+        },
+        bind => { return countBindingRefsIn(m, n.b, target_b, left); },
+        pattern_bind => {
+            let c1 = countBindingRefsIn(m, n.b, target_b, left);
+            if c1 < 0 { return -1; }
+            let c2 = countBindingRefsIn(m, n.c, target_b, left);
+            return if c2 < 0 { -1 } else { c1 + c2 };
+        },
+        scalar, logical, associated, apply => {
+            let c1 = countBindingRefsIn(m, n.a, target_b, left);
+            if c1 < 0 { return -1; }
+            let c2 = countBindingRefsIn(m, n.b, target_b, left);
+            return if c2 < 0 { -1 } else { c1 + c2 };
+        },
+        if_value, if_stmt => {
+            let c1 = countBindingRefsIn(m, n.a, target_b, left);
+            if c1 < 0 { return -1; }
+            let c2 = countBindingRefsIn(m, n.b, target_b, left);
+            if c2 < 0 { return -1; }
+            let c3 = countBindingRefsIn(m, n.c, target_b, left);
+            return if c3 < 0 { -1 } else { c1 + c2 + c3 };
+        },
+        block_, suite, product, record, array, array_op, storage => {
+            var total: i64 = 0;
+            for child in m.children(id) {
+                let c = countBindingRefsIn(m, child, target_b, left);
+                if c < 0 { return -1; }
+                total += c;
+            }
+            return total;
+        },
+        break_ => {
+            var total: i64 = 0;
+            for child in m.breakValues(id) {
+                let c = countBindingRefsIn(m, child, target_b, left);
+                if c < 0 { return -1; }
+                total += c;
+            }
+            return total;
+        },
+        call => {
+            var total: i64 = 0;
+            for arg in m.call(id).arguments {
+                let c = countBindingRefsIn(m, arg, target_b, left);
+                if c < 0 { return -1; }
+                total += c;
+            }
+            return total;
+        },
+        match_ => {
+            var total: i64 = 0;
+            for inp in m.matchInputs(id) {
+                let c = countBindingRefsIn(m, inp, target_b, left);
+                if c < 0 { return -1; }
+                total += c;
+            }
+            for arm in m.matchArms(id) {
+                let c1 = countBindingRefsIn(m, arm.guard_, target_b, left);
+                if c1 < 0 { return -1; }
+                let c2 = countBindingRefsIn(m, arm.body, target_b, left);
+                if c2 < 0 { return -1; }
+                total += c1 + c2;
+            }
+            return total;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            let c1 = countBindingRefsIn(m, linfo.first, target_b, left);
+            if c1 < 0 { return -1; }
+            let c2 = countBindingRefsIn(m, linfo.end, target_b, left);
+            if c2 < 0 { return -1; }
+            let c3 = countBindingRefsIn(m, linfo.body, target_b, left);
+            return if c3 < 0 { -1 } else { c1 + c2 + c3 };
+        },
+        _ => { return -1; },
+    }
+}
+
+recursive fn nodeContainsReturn(m: const Module&, id: u32, left: i64&) -> bool {
+    if id == 0 { return false; }
+    if left <= 0 || id >= m.nodes.len { return true; }
+    left -= 1;
+    let n = m.node(id);
+    if n.tag == core::Tag.return_ { return true; }
+    match n.tag {
+        constant, reference, panic, type_same => { return false; },
+        project, construct => { return nodeContainsReturn(m, if n.tag == core::Tag.construct { n.b } else { n.a }, left); },
+        bind => { return nodeContainsReturn(m, n.b, left); },
+        pattern_bind => { return nodeContainsReturn(m, n.b, left) || nodeContainsReturn(m, n.c, left); },
+        scalar, logical, associated, apply => { return nodeContainsReturn(m, n.a, left) || nodeContainsReturn(m, n.b, left); },
+        if_value, if_stmt => { return nodeContainsReturn(m, n.a, left) || nodeContainsReturn(m, n.b, left) || nodeContainsReturn(m, n.c, left); },
+        block_, suite, product, record, array, array_op, storage => {
+            for child in m.children(id) { if nodeContainsReturn(m, child, left) { return true; } }
+            return false;
+        },
+        break_ => {
+            for child in m.breakValues(id) { if nodeContainsReturn(m, child, left) { return true; } }
+            return false;
+        },
+        call => {
+            for arg in m.call(id).arguments { if nodeContainsReturn(m, arg, left) { return true; } }
+            return false;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if nodeContainsReturn(m, inp, left) { return true; } }
+            for arm in m.matchArms(id) {
+                if nodeContainsReturn(m, arm.guard_, left) || nodeContainsReturn(m, arm.body, left) { return true; }
+            }
+            return false;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return nodeContainsReturn(m, linfo.first, left) || nodeContainsReturn(m, linfo.end, left) || nodeContainsReturn(m, linfo.body, left);
+        },
+        _ => { return true; },
+    }
+}
+
+recursive fn collectPatternBindings(m: const Module&, pat_id: u32, set: u32[64]&, len: i64&, left: i64&) -> bool {
+    if pat_id == 0 { return true; }
+    if left <= 0 { return false; }
+    left -= 1;
+    let p = m.pattern(pat_id);
+    match p.tag {
+        bind => {
+            if len >= 64 { return false; }
+            addBindingSet(set, len, p.a);
+            return true;
+        },
+        wildcard, constant, value => { return true; },
+        product, record_payload, collection => {
+            for child in m.patternChildren(pat_id) {
+                if !collectPatternBindings(m, child, set, len, left) { return false; }
+            }
+            return true;
+        },
+        constructor => { return collectPatternBindings(m, p.b, set, len, left); },
+        _ => { return false; },
+    }
+}
+
+recursive fn collectDefinedLocals(m: const Module&, id: u32, set: u32[64]&, len: i64&, left: i64&) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 || id >= m.nodes.len { return false; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, type_same => { return true; },
+        bind => {
+            if n.a != 0 {
+                if len >= 64 { return false; }
+                addBindingSet(set, len, n.a);
+            }
+            return collectDefinedLocals(m, n.b, set, len, left);
+        },
+        pattern_bind => {
+            if !collectPatternBindings(m, n.a, set, len, left) { return false; }
+            return collectDefinedLocals(m, n.b, set, len, left) && collectDefinedLocals(m, n.c, set, len, left);
+        },
+        block_, suite, product, record, array, array_op, storage => {
+            for child in m.children(id) { if !collectDefinedLocals(m, child, set, len, left) { return false; } }
+            return true;
+        },
+        scalar, logical, associated, apply => {
+            return collectDefinedLocals(m, n.a, set, len, left) && collectDefinedLocals(m, n.b, set, len, left);
+        },
+        return_, project, construct => {
+            return collectDefinedLocals(m, if n.tag == core::Tag.construct { n.b } else { n.a }, set, len, left);
+        },
+        if_value, if_stmt => {
+            return collectDefinedLocals(m, n.a, set, len, left) &&
+                collectDefinedLocals(m, n.b, set, len, left) &&
+                collectDefinedLocals(m, n.c, set, len, left);
+        },
+        call => {
+            for arg in m.call(id).arguments { if !collectDefinedLocals(m, arg, set, len, left) { return false; } }
+            return true;
+        },
+        break_ => {
+            for child in m.breakValues(id) { if !collectDefinedLocals(m, child, set, len, left) { return false; } }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if !collectDefinedLocals(m, inp, set, len, left) { return false; } }
+            for arm in m.matchArms(id) {
+                for row in m.armRows(arm) {
+                    for pat in m.rowPatterns(row) { if !collectPatternBindings(m, pat, set, len, left) { return false; } }
+                }
+                if !collectDefinedLocals(m, arm.guard_, set, len, left) || !collectDefinedLocals(m, arm.body, set, len, left) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            if !collectPatternBindings(m, linfo.pattern, set, len, left) { return false; }
+            for c in m.loopCarries(id) {
+                if len + 3 >= 64 { return false; }
+                addBindingSet(set, len, c.iteration);
+                addBindingSet(set, len, c.backedge);
+                addBindingSet(set, len, c.outgoing);
+            }
+            return collectDefinedLocals(m, linfo.first, set, len, left) &&
+                collectDefinedLocals(m, linfo.end, set, len, left) &&
+                collectDefinedLocals(m, linfo.body, set, len, left);
+        },
+        _ => { return false; },
+    }
+}
+
+// Verify every free local reference inside `id` is either `row_b`, an internal
+// binding defined inside `id`, a module-level constant, or a worker-safe live
+// outer capture from `f.bindings` (not in `forbidden`).
+recursive fn collectConsumerCaptures(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    row_b: u32,
+    internal: const u32[64]&,
+    internal_len: i64,
+    forbidden: const u32[64]&,
+    forbidden_len: i64,
+    caps: u32[16]&,
+    caps_len: i64&,
+    left: i64&,
+    allow_unbound_locals: bool = false,
+) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 || id >= m.nodes.len { return false; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, type_same => { return true; },
+        reference => {
+            let r = m.reference(id);
+            if r.unit != 0 { return true; }
+            let b = r.binding;
+            if b == row_b || inBindingSet(internal, internal_len, b) { return true; }
+            if inBindingSet(forbidden, forbidden_len, b) { return false; }
+            let val, found = bindGet(g, f, b);
+            if !found {
+                // Module-level constant or function reference is safe and immutable.
+                let bk = m.binding(b).kind;
+                if bk != iface::Kind.local && bk != iface::Kind.parameter { return true; }
+                if !allow_unbound_locals { return false; }
+                // Used only during pre-scan (`sparkStage2ZeroAllocInUnit`) before `f.bindings` is populated.
+                let lty, lok = lowerInEnv(g, m, m.binding(b).ty, Env {});
+                if !lok { return false; }
+                let holds, herr = g.contentsHoldMemory(lty);
+                if herr != Error.none { return false; }
+                if !(!holds || g.types.arrayFrozen(lty) || tagOf(g, lty) == wasmty::Tag.view) { return false; }
+                for ci in 0..caps_len { if caps[ci] == b { return true; } }
+                if caps_len >= 16 { return false; }
+                caps[caps_len] = b;
+                caps_len += 1;
+                return true;
+            }
+            let holds, herr = g.contentsHoldMemory(val.ty);
+            if herr != Error.none { return false; }
+            let ok_cap = !holds || g.types.arrayFrozen(val.ty) || tagOf(g, val.ty) == wasmty::Tag.view;
+            if !ok_cap { return false; }
+            for ci in 0..caps_len { if caps[ci] == b { return true; } }
+            if caps_len >= 16 { return false; }
+            caps[caps_len] = b;
+            caps_len += 1;
+            return true;
+        },
+        return_, project, construct => {
+            return collectConsumerCaptures(g, f, m, if n.tag == core::Tag.construct { n.b } else { n.a },
+                row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        bind => {
+            return collectConsumerCaptures(g, f, m, n.b, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        pattern_bind => {
+            return collectConsumerCaptures(g, f, m, n.b, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, n.c, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        scalar, logical, associated => {
+            return collectConsumerCaptures(g, f, m, n.a, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, n.b, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        if_value, if_stmt => {
+            return collectConsumerCaptures(g, f, m, n.a, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, n.b, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, n.c, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        block_, suite, product, record, array_op, storage => {
+            for child in m.children(id) {
+                if !collectConsumerCaptures(g, f, m, child, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) { return false; }
+            }
+            return true;
+        },
+        break_ => {
+            for child in m.breakValues(id) {
+                if !collectConsumerCaptures(g, f, m, child, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) { return false; }
+            }
+            return true;
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !collectConsumerCaptures(g, f, m, arg, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) { return false; }
+            }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !collectConsumerCaptures(g, f, m, inp, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !collectConsumerCaptures(g, f, m, arm.guard_, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) ||
+                    !collectConsumerCaptures(g, f, m, arm.body, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return collectConsumerCaptures(g, f, m, linfo.first, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, linfo.end, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, linfo.body, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, left, allow_unbound_locals);
+        },
+        _ => { return false; },
+    }
+}
+
+struct ParConsumerMatch {
+    node: u32 = 0,
+    init_stmt: u32 = 0,
+    ty: Ty = 0,
+    caps: u32[16] = [0; 16],
+    caps_len: i64 = 0,
+}
+
+recursive fn searchUnconditionalConsumer(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    row_b: u32,
+    total_refs: i64,
+    forbidden: const u32[64]&,
+    forbidden_len: i64,
+    out_match: ParConsumerMatch&,
+    depth: i64,
+    allow_unbound_locals: bool = false,
+) -> bool {
+    if id == 0 || depth > 32 { return false; }
+    let n = m.node(id);
+    // Never hoist a statement-only container (`suite`, `bind`, `return_`); descend into its value operand.
+    if n.tag != core::Tag.suite && n.tag != core::Tag.bind && n.tag != core::Tag.return_ &&
+        n.tag != core::Tag.if_stmt && n.tag != core::Tag.loop_ && n.tag != core::Tag.pattern_bind {
+        var rbud: i64 = 256;
+        let refs = countBindingRefsIn(m, id, row_b, rbud);
+        if refs == total_refs {
+            // Test if `id` itself is a valid worker-local, pure, total consumer independent of loop carries.
+            let cty, ok_ty = lowerInEnv(g, m, m.typeOf(id), f.env);
+            if ok_ty {
+                let holds, herr = g.contentsHoldMemory(cty);
+                let boxed, berr = g.types.boxed(cty);
+                if herr == Error.none && berr == Error.none && !holds && !boxed &&
+                    tagOf(g, cty) != wasmty::Tag.function && tagOf(g, cty) != wasmty::Tag.unit &&
+                    checkPureTotalConsumer(g, m.unit, f.env, id) {
+                    var internal: u32[64] = [0; 64];
+                    var internal_len: i64 = 0;
+                    var ibud: i64 = 256;
+                    var caps: u32[16] = [0; 16];
+                    var caps_len: i64 = 0;
+                    var cbud: i64 = 256;
+                    if collectDefinedLocals(m, id, internal, internal_len, ibud) &&
+                        collectConsumerCaptures(g, f, m, id, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, cbud, allow_unbound_locals) {
+                        out_match.node = id;
+                        out_match.init_stmt = 0;
+                        out_match.ty = cty;
+                        out_match.caps = caps;
+                        out_match.caps_len = caps_len;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    // Descend ONLY along unconditionally-evaluated operands (never into `if` arms, `match` arms, inner loops, or short-circuit RHS).
+    match n.tag {
+        suite, block_ => {
+            if n.tag == core::Tag.block_ && (n.c == core::capture_block || n.c == core::ensure_block) { return false; }
+            for child in m.children(id) {
+                var cbud: i64 = 256;
+                if countBindingRefsIn(m, child, row_b, cbud) == total_refs {
+                    return searchUnconditionalConsumer(g, f, m, child, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+                }
+            }
+            return false;
+        },
+        bind => {
+            return searchUnconditionalConsumer(g, f, m, n.b, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+        },
+        return_, project, construct => {
+            let sub = if n.tag == core::Tag.construct { n.b } else { n.a };
+            return searchUnconditionalConsumer(g, f, m, sub, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+        },
+        scalar, associated => {
+            var b1: i64 = 256;
+            if countBindingRefsIn(m, n.a, row_b, b1) == total_refs {
+                return searchUnconditionalConsumer(g, f, m, n.a, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+            }
+            var b2: i64 = 256;
+            if n.b != 0 && countBindingRefsIn(m, n.b, row_b, b2) == total_refs {
+                return searchUnconditionalConsumer(g, f, m, n.b, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+            }
+            return false;
+        },
+        logical => {
+            var b1: i64 = 256;
+            if countBindingRefsIn(m, n.a, row_b, b1) == total_refs {
+                return searchUnconditionalConsumer(g, f, m, n.a, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+            }
+            return false;
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                var abud: i64 = 256;
+                if countBindingRefsIn(m, arg, row_b, abud) == total_refs {
+                    return searchUnconditionalConsumer(g, f, m, arg, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+                }
+            }
+            return false;
+        },
+        product, record => {
+            for child in m.children(id) {
+                var cbud: i64 = 256;
+                if countBindingRefsIn(m, child, row_b, cbud) == total_refs {
+                    return searchUnconditionalConsumer(g, f, m, child, row_b, total_refs, forbidden, forbidden_len, out_match, depth + 1, allow_unbound_locals);
+                }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+
+fn matchParRowConsumerInLoop(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    row_b: u32,
+    intervening: const u32[:],
+    out_match: ParConsumerMatch&,
+    allow_unbound_locals: bool = false,
+) -> const u8[:] {
+    let linfo = m.loopInfo(loop_id);
+    if nodeHasEscapingExit(m, linfo.body) { return "early-exit-or-cancellation"; }
+    var rbud: i64 = 512;
+    let total_refs = countBindingRefsIn(m, linfo.body, row_b, rbud);
+    if total_refs <= 0 { return "row-unused-or-complex"; }
+
+    var forbidden: u32[64] = [0; 64];
+    var forbidden_len: i64 = 0;
+    for ib in intervening {
+        if forbidden_len >= 64 { return "too-many-carries"; }
+        addBindingSet(forbidden, forbidden_len, ib);
+    }
+    for c in m.loopCarries(loop_id) {
+        if forbidden_len + 3 >= 64 { return "too-many-carries"; }
+        addBindingSet(forbidden, forbidden_len, c.iteration);
+        addBindingSet(forbidden, forbidden_len, c.backedge);
+        addBindingSet(forbidden, forbidden_len, c.outgoing);
+    }
+    var dbud: i64 = 512;
+    if !collectDefinedLocals(m, linfo.body, forbidden, forbidden_len, dbud) { return "complex-loop-locals"; }
+
+    // Case A: inline `let h = init; for x in one: ...` directly inside the outer loop body.
+    let bn = m.node(linfo.body);
+    var case_a_ret_bud: i64 = 512;
+    if total_refs == 1 && (bn.tag == core::Tag.suite || bn.tag == core::Tag.block_) &&
+        !nodeContainsReturn(m, linfo.body, case_a_ret_bud) {
+        let stmts = m.children(linfo.body);
+        for si in 0..(stmts.len - 1) {
+            let s0 = m.node(stmts[si]);
+            let s1 = m.node(stmts[si + 1]);
+            if s0.tag != core::Tag.bind || s0.c != 0 || s1.tag != core::Tag.loop_ { continue; }
+            let inner = m.loopInfo(stmts[si + 1]);
+            let ic = m.loopCarries(stmts[si + 1]);
+            if inner.kind != core::LoopKind.array || inner.can_exit || localRef(m, inner.first) != row_b ||
+                ic.len != 1 || ic[0].incoming != s0.a || inner.pattern == 0 ||
+                m.pattern(inner.pattern).tag != core::PatternTag.bind { continue; }
+            // Ensure `s0.a` (the pre-loop initial binding) is not referenced after `stmts[si + 1]`.
+            var post_init_used = false;
+            for pi in (si + 2)..stmts.len {
+                var pbud: i64 = 256;
+                if countBindingRefsIn(m, stmts[pi], s0.a, pbud) != 0 { post_init_used = true; break; }
+            }
+            if post_init_used { continue; }
+            let cty, ok_ty = lowerInEnv(g, m, m.binding(ic[0].outgoing).ty, f.env);
+            if !ok_ty { continue; }
+            let holds, herr = g.contentsHoldMemory(cty);
+            let boxed, berr = g.types.boxed(cty);
+            if herr != Error.none || berr != Error.none || holds || boxed || tagOf(g, cty) == wasmty::Tag.function { continue; }
+            if !checkPureTotalConsumer(g, m.unit, f.env, s0.b) || !checkPureTotalConsumer(g, m.unit, f.env, stmts[si + 1]) { continue; }
+            var internal: u32[64] = [0; 64];
+            var internal_len: i64 = 0;
+            addBindingSet(internal, internal_len, s0.a);
+            var ibud: i64 = 256;
+            if !collectDefinedLocals(m, stmts[si + 1], internal, internal_len, ibud) { continue; }
+            var caps: u32[16] = [0; 16];
+            var caps_len: i64 = 0;
+            var cbud1: i64 = 256;
+            var cbud2: i64 = 256;
+            if collectConsumerCaptures(g, f, m, s0.b, row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, cbud1, allow_unbound_locals) &&
+                collectConsumerCaptures(g, f, m, stmts[si + 1], row_b, internal, internal_len, forbidden, forbidden_len, caps, caps_len, cbud2, allow_unbound_locals) {
+                out_match.init_stmt = stmts[si];
+                out_match.node = stmts[si + 1];
+                out_match.ty = cty;
+                out_match.caps = caps;
+                out_match.caps_len = caps_len;
+                return "";
+            }
+        }
+    }
+
+    // Case B: single unconditional pure total expression (e.g. `total one`, `sum_entry one`, `do: ...`).
+    if searchUnconditionalConsumer(g, f, m, linfo.body, row_b, total_refs, forbidden, forbidden_len, out_match, 0, allow_unbound_locals) {
+        return "";
+    }
+    return "consumer-not-pure-total-or-conditional";
+}
+
+// =========================================================================
+// Stage 2: Fuse single-loop scalar row generator with single-loop ordered
+// consumer inside the worker (zero intermediate array allocation).
+// =========================================================================
+
+struct LinearStmts {
+    parent: u32 = 0,
+    start: i64 = 0,
+    end: i64 = 0,
+    ret_expr: u32 = 0,
+    ok: bool = false,
+}
+
+fn unwrapLinearBody(m: const Module&, root: u32) -> LinearStmts {
+    if root == 0 || root >= m.nodes.len { return LinearStmts {}; }
+    var cur = root;
+    for _ in 0..4 {
+        let rn = m.node(cur);
+        if rn.tag == core::Tag.block_ && (rn.c == core::capture_block || rn.c == core::ensure_block) {
+            return LinearStmts {};
+        }
+        if (rn.tag == core::Tag.block_ || rn.tag == core::Tag.suite) && rn.b == 1 {
+            let ch = m.children(cur);
+            let first = m.node(ch[0]);
+            if first.tag == core::Tag.return_ && first.c == 0 && first.a != 0 &&
+                (m.node(first.a).tag == core::Tag.block_ || m.node(first.a).tag == core::Tag.suite) {
+                cur = first.a;
+                continue;
+            }
+            if first.tag == core::Tag.block_ || first.tag == core::Tag.suite {
+                cur = ch[0];
+                continue;
+            }
+        }
+        break;
+    }
+    let cn = m.node(cur);
+    if cn.tag == core::Tag.block_ && (cn.c == core::capture_block || cn.c == core::ensure_block) {
+        return LinearStmts {};
+    }
+    if cn.tag != core::Tag.block_ && cn.tag != core::Tag.suite { return LinearStmts {}; }
+    let stmts = m.children(cur);
+    if stmts.len < 2 { return LinearStmts {}; }
+    let last = m.node(stmts[stmts.len - 1]);
+    if last.tag == core::Tag.return_ && last.c == 0 {
+        return LinearStmts { parent: cur, start: 0, end: stmts.len - 1, ret_expr: last.a, ok: true };
+    }
+    return LinearStmts { parent: cur, start: 0, end: stmts.len - 1, ret_expr: stmts[stmts.len - 1], ok: true };
+}
+
+struct ParRowProducer {
+    unit: u32 = 0,
+    env: Env = Env {},
+    is_call: bool = false,
+    call_node: u32 = 0,
+    callee_binding: u32 = 0,
+    stmts_parent: u32 = 0,
+    setup_end: i64 = 0,
+    cap_expr: u32 = 0,
+    loop_id: u32 = 0,
+    body_parent: u32 = 0,
+    pre_end: i64 = 0,
+    iter_binding: u32 = 0,
+    start_expr: u32 = 0,
+    end_expr: u32 = 0,
+    predicate: u32 = 0,
+    elem_expr: u32 = 0,
+    elem_ty: Ty = 0,
+}
+
+struct ParRowConsumer {
+    unit: u32 = 0,
+    env: Env = Env {},
+    is_call: bool = false,
+    call_node: u32 = 0,
+    callee_binding: u32 = 0,
+    row_arg_index: i64 = -1,
+    inline_init_stmt: u32 = 0,
+    stmts_parent: u32 = 0,
+    setup_end: i64 = 0,
+    loop_id: u32 = 0,
+    iter_binding: u32 = 0,
+    return_expr: u32 = 0,
+    result_ty: Ty = 0,
+}
+
+fn matchParRowProducer(g: Generator&, m: const Module&, env: Env, prod_node: u32, out_p: ParRowProducer&) -> bool {
+    if prod_node == 0 || prod_node >= m.nodes.len { return false; }
+    let pn = m.node(prod_node);
+    var p_unit = m.unit;
+    var p_env = env;
+    var body_root = prod_node;
+    var is_call = false;
+    var callee_b: u32 = 0;
+
+    if pn.tag == core::Tag.call {
+        let call = m.call(prod_node);
+        for arg in call.arguments {
+            if !isWorkerLocal(g, m, env, m.typeOf(arg)) || mayWorkerAllocate(g, m.unit, env, arg) { return false; }
+        }
+        let target = g.resolve(m, call.target);
+        if !g.hasUnit(target.unit) { return false; }
+        let tm .= g.units[target.unit - 1];
+        let _, is_prim = primitiveAlias(tm, target.binding);
+        if is_prim { return false; }
+        let tbody .= tm.body(target.binding);
+        if !tbody || !tbody.is_function || tbody.runtime { return false; }
+        let params = tm.bodyParameters(tbody);
+        if params.len != call.arguments.len { return false; }
+        var cenv = Env {};
+        for arg, idx in call.arguments { bindCallee(g, m, env, arg, tm, target.binding, idx, cenv); }
+        p_unit = target.unit;
+        p_env = cenv;
+        body_root = tbody.root;
+        is_call = true;
+        callee_b = target.binding;
+    } else if pn.tag != core::Tag.block_ {
+        return false;
+    }
+
+    let pm .= g.units[p_unit - 1];
+    let lin = unwrapLinearBody(pm, body_root);
+    if !lin.ok || lin.end < 2 { return false; }
+    let stmts = pm.children(lin.parent);
+    let seed_idx = lin.end - 2;
+    let loop_idx = lin.end - 1;
+    let seed_n = pm.node(stmts[seed_idx]);
+    let loop_id = stmts[loop_idx];
+    if seed_n.tag != core::Tag.bind || seed_n.c != 0 || pm.node(loop_id).tag != core::Tag.loop_ { return false; }
+    let empty_arr = pm.node(seed_n.b).tag == core::Tag.array && pm.children(seed_n.b).len == 0;
+    let cap_expr = initialCapacity(g, pm, seed_n.b);
+    let cap_arr = cap_expr != 0;
+    if !empty_arr && !cap_arr { return false; }
+    let arr_ty, ok_arr = lowerInEnv(g, pm, pm.typeOf(seed_n.b), p_env);
+    if !ok_arr || tagOf(g, arr_ty) != wasmty::Tag.array { return false; }
+    let elem_ty = g.types.node(arr_ty).a;
+    if !isScalarTag(tagOf(g, elem_ty)) { return false; }
+
+    let linfo = pm.loopInfo(loop_id);
+    let carries = pm.loopCarries(loop_id);
+    if linfo.kind != core::LoopKind.range || linfo.can_exit || carries.len != 1 ||
+        carries[0].incoming != seed_n.a || linfo.pattern == 0 ||
+        pm.pattern(linfo.pattern).tag != core::PatternTag.bind { return false; }
+    if pm.typeOf(linfo.first) != types::u32_type || pm.typeOf(linfo.end) != types::u32_type { return false; }
+    if localRef(pm, lin.ret_expr) != carries[0].outgoing { return false; }
+
+    // Ensure leading setup statements and capacity/bounds are pure and non-allocating.
+    var ret_bud: i64 = 256;
+    for si in 0..seed_idx {
+        let sn = pm.node(stmts[si]);
+        if sn.tag != core::Tag.bind || sn.c != 0 { return false; }
+        if mayWorkerAllocate(g, p_unit, p_env, sn.b) || nodeContainsReturn(pm, sn.b, ret_bud) { return false; }
+    }
+    if cap_arr {
+        var b_cap: i64 = 256;
+        if countBindingRefsIn(pm, cap_expr, seed_n.a, b_cap) != 0 ||
+            mayWorkerAllocate(g, p_unit, p_env, cap_expr) || nodeContainsReturn(pm, cap_expr, ret_bud) { return false; }
+    }
+    var b_f: i64 = 256; var b_e: i64 = 256;
+    var r_f: i64 = 256; var r_e: i64 = 256;
+    if countBindingRefsIn(pm, linfo.first, seed_n.a, b_f) != 0 ||
+        countBindingRefsIn(pm, linfo.end, seed_n.a, b_e) != 0 ||
+        nodeContainsReturn(pm, linfo.first, r_f) || nodeContainsReturn(pm, linfo.end, r_e) ||
+        mayWorkerAllocate(g, p_unit, p_env, linfo.first) || mayWorkerAllocate(g, p_unit, p_env, linfo.end) { return false; }
+
+    // Match loop body: optional pure non-allocating pre-bindings + single collectionStep push.
+    var body_parent: u32 = 0;
+    var pre_end: i64 = 0;
+    var step_stmt = linfo.body;
+    let lbn = pm.node(linfo.body);
+    if lbn.tag == core::Tag.suite || lbn.tag == core::Tag.block_ {
+        let lch = pm.children(linfo.body);
+        if lch.len == 0 { return false; }
+        if lch.len > 1 {
+            body_parent = linfo.body;
+            pre_end = lch.len - 1;
+            step_stmt = lch[lch.len - 1];
+            for pi in 0..pre_end {
+                let psn = pm.node(lch[pi]);
+                if psn.tag != core::Tag.bind || psn.c != 0 { return false; }
+                var b1: i64 = 256; var b2: i64 = 256; var b3: i64 = 256;
+                if countBindingRefsIn(pm, psn.b, seed_n.a, b1) != 0 ||
+                    countBindingRefsIn(pm, psn.b, carries[0].iteration, b2) != 0 ||
+                    nodeContainsReturn(pm, psn.b, b3) ||
+                    mayWorkerAllocate(g, p_unit, p_env, psn.b) { return false; }
+            }
+        }
+    }
+    let leaf_step = pm.singleLoopStatement(step_stmt);
+    if leaf_step != 0 { step_stmt = leaf_step; }
+    var rb_step: i64 = 256;
+    if nodeContainsReturn(pm, step_stmt, rb_step) { return false; }
+    let step = pm.collectionStep(step_stmt, carries[0].iteration, carries[0].backedge);
+    if step.operation == 0 { return false; }
+    var recvs: u32[64] = [0; 64];
+    recvs[0] = step.receiver;
+    let is_push, elem_expr = matchPushOnSet(g, pm, arr_ty, step.operation, recvs, 1);
+    if !is_push || elem_expr == 0 { return false; }
+
+    var b_e1: i64 = 256; var b_e2: i64 = 256;
+    if countBindingRefsIn(pm, elem_expr, seed_n.a, b_e1) != 0 ||
+        countBindingRefsIn(pm, elem_expr, carries[0].iteration, b_e2) != 0 ||
+        mayWorkerAllocate(g, p_unit, p_env, elem_expr) { return false; }
+    if step.predicate != 0 {
+        var b_p1: i64 = 256; var b_p2: i64 = 256;
+        if countBindingRefsIn(pm, step.predicate, seed_n.a, b_p1) != 0 ||
+            countBindingRefsIn(pm, step.predicate, carries[0].iteration, b_p2) != 0 ||
+            mayWorkerAllocate(g, p_unit, p_env, step.predicate) { return false; }
+    }
+
+    out_p = ParRowProducer {
+        unit: p_unit,
+        env: p_env,
+        is_call: is_call,
+        call_node: prod_node,
+        callee_binding: callee_b,
+        stmts_parent: lin.parent,
+        setup_end: seed_idx,
+        cap_expr: cap_expr,
+        loop_id: loop_id,
+        body_parent: body_parent,
+        pre_end: pre_end,
+        iter_binding: pm.pattern(linfo.pattern).a,
+        start_expr: linfo.first,
+        end_expr: linfo.end,
+        predicate: step.predicate,
+        elem_expr: elem_expr,
+        elem_ty: elem_ty,
+    };
+    return true;
+}
+
+fn matchParRowConsumer(
+    g: Generator&,
+    m: const Module&,
+    env: Env,
+    cons_node: u32,
+    init_stmt: u32,
+    row_b: u32,
+    out_c: ParRowConsumer&,
+) -> bool {
+    if cons_node == 0 || cons_node >= m.nodes.len { return false; }
+    // Case 1: Inline `let h = init; for x in one: ...`
+    if init_stmt != 0 {
+        let sn = m.node(init_stmt);
+        let ln = m.node(cons_node);
+        if sn.tag != core::Tag.bind || sn.c != 0 || ln.tag != core::Tag.loop_ { return false; }
+        let linfo = m.loopInfo(cons_node);
+        let carries = m.loopCarries(cons_node);
+        if linfo.kind != core::LoopKind.array || linfo.can_exit || localRef(m, linfo.first) != row_b ||
+            carries.len != 1 || carries[0].incoming != sn.a ||
+            linfo.pattern == 0 || m.pattern(linfo.pattern).tag != core::PatternTag.bind { return false; }
+        var rb1: i64 = 256; var rb2: i64 = 256;
+        if countBindingRefsIn(m, linfo.body, row_b, rb1) != 0 || nodeContainsReturn(m, linfo.body, rb2) { return false; }
+        let rty, ok_r = lowerInEnv(g, m, m.binding(carries[0].outgoing).ty, env);
+        if !ok_r || !isWorkerLocal(g, m, env, m.binding(carries[0].outgoing).ty) { return false; }
+        out_c = ParRowConsumer {
+            unit: m.unit,
+            env: env,
+            is_call: false,
+            call_node: 0,
+            callee_binding: 0,
+            row_arg_index: -1,
+            inline_init_stmt: init_stmt,
+            stmts_parent: 0,
+            setup_end: 0,
+            loop_id: cons_node,
+            iter_binding: m.pattern(linfo.pattern).a,
+            return_expr: 0,
+            result_ty: rty,
+        };
+        return true;
+    }
+
+    let cn = m.node(cons_node);
+    var c_unit = m.unit;
+    var c_env = env;
+    var body_root = cons_node;
+    var is_call = false;
+    var callee_b: u32 = 0;
+    var row_arg_idx: i64 = -1;
+    var xs_binding = row_b;
+
+    if cn.tag == core::Tag.call {
+        let call = m.call(cons_node);
+        for arg, ai in call.arguments {
+            var abud: i64 = 256;
+            let refs = countBindingRefsIn(m, arg, row_b, abud);
+            if refs < 0 { return false; }
+            if refs > 0 {
+                if row_arg_idx >= 0 || localRef(m, arg) != row_b { return false; }
+                row_arg_idx = ai;
+            } else {
+                if !isWorkerLocal(g, m, env, m.typeOf(arg)) || !checkPureTotalConsumer(g, m.unit, env, arg) { return false; }
+            }
+        }
+        if row_arg_idx < 0 { return false; }
+        let target = g.resolve(m, call.target);
+        if !g.hasUnit(target.unit) { return false; }
+        let tm .= g.units[target.unit - 1];
+        let _, is_prim = primitiveAlias(tm, target.binding);
+        if is_prim { return false; }
+        let tbody .= tm.body(target.binding);
+        if !tbody || !tbody.is_function || tbody.runtime { return false; }
+        let params = tm.bodyParameters(tbody);
+        if params.len != call.arguments.len { return false; }
+        var cenv = Env {};
+        for arg, idx in call.arguments { bindCallee(g, m, env, arg, tm, target.binding, idx, cenv); }
+        c_unit = target.unit;
+        c_env = cenv;
+        body_root = tbody.root;
+        is_call = true;
+        callee_b = target.binding;
+        xs_binding = params[row_arg_idx].binding;
+    } else if cn.tag != core::Tag.block_ {
+        return false;
+    }
+
+    let cm .= g.units[c_unit - 1];
+    let lin = unwrapLinearBody(cm, body_root);
+    if !lin.ok || lin.end < 1 { return false; }
+    let stmts = cm.children(lin.parent);
+    let loop_idx = lin.end - 1;
+    let loop_id = stmts[loop_idx];
+    if cm.node(loop_id).tag != core::Tag.loop_ { return false; }
+    let linfo = cm.loopInfo(loop_id);
+    let carries = cm.loopCarries(loop_id);
+    if linfo.kind != core::LoopKind.array || linfo.can_exit || localRef(cm, linfo.first) != xs_binding ||
+        carries.len == 0 || carries.len > 4 || linfo.pattern == 0 ||
+        cm.pattern(linfo.pattern).tag != core::PatternTag.bind { return false; }
+
+    var ret_bud: i64 = 256;
+    for si in 0..loop_idx {
+        let sn = cm.node(stmts[si]);
+        if sn.tag != core::Tag.bind || sn.c != 0 { return false; }
+        var xb: i64 = 256;
+        if countBindingRefsIn(cm, sn.b, xs_binding, xb) != 0 || nodeContainsReturn(cm, sn.b, ret_bud) { return false; }
+    }
+    var b_lb: i64 = 256; var b_lr: i64 = 256; var b_ret: i64 = 256; var b_rr: i64 = 256;
+    if countBindingRefsIn(cm, linfo.body, xs_binding, b_lb) != 0 || nodeContainsReturn(cm, linfo.body, b_lr) ||
+        countBindingRefsIn(cm, lin.ret_expr, xs_binding, b_ret) != 0 || nodeContainsReturn(cm, lin.ret_expr, b_rr) {
+        return false;
+    }
+    for c in carries {
+        let cty, ok_c = lowerInEnv(g, cm, cm.binding(c.outgoing).ty, c_env);
+        if !ok_c || !isWorkerLocal(g, cm, c_env, cm.binding(c.outgoing).ty) { return false; }
+        let holds, herr = g.contentsHoldMemory(cty);
+        if herr != Error.none || holds { return false; }
+    }
+    let rty, ok_r = lowerInEnv(g, m, m.typeOf(cons_node), env);
+    if !ok_r { return false; }
+    out_c = ParRowConsumer {
+        unit: c_unit,
+        env: c_env,
+        is_call: is_call,
+        call_node: cons_node,
+        callee_binding: callee_b,
+        row_arg_index: row_arg_idx,
+        inline_init_stmt: 0,
+        stmts_parent: lin.parent,
+        setup_end: loop_idx,
+        loop_id: loop_id,
+        iter_binding: cm.pattern(linfo.pattern).a,
+        return_expr: lin.ret_expr,
+        result_ty: rty,
+    };
+    return true;
+}
+
+struct SavedParUnitCtx {
+    unit: u32 = 0,
+    env: Env = Env {},
+    bindings: intmap::Map = intmap::Map {},
+    inline_depth: u32 = 0,
+    f32_scope: u64 = 0,
+    f32_branch: u32 = 0,
+    finite_f32_len: i64 = 0,
+    checked_elems_len: i64 = 0,
+    packed_f32x4_len: i64 = 0,
+    return_ignores_nan: bool = false,
+    elide_nan_block: u32 = 0,
+    inlined_body_binding: u32 = 0,
+    inlined_body_root: u32 = 0,
+    field_value: bool = false,
+    direct_returns: bool = false,
+}
+
+fn saveParUnitCtx(g: Generator&, f: const Fn&) -> SavedParUnitCtx {
+    return SavedParUnitCtx {
+        unit: f.unit,
+        env: f.env,
+        bindings: intmap::clone(g.s.map_pool, f.bindings),
+        inline_depth: f.inline_depth,
+        f32_scope: f.f32_scope,
+        f32_branch: f.f32_branch,
+        finite_f32_len: f.finite_f32_len,
+        checked_elems_len: f.checked_elems_len,
+        packed_f32x4_len: f.packed_f32x4_len,
+        return_ignores_nan: f.return_ignores_nan,
+        elide_nan_block: f.elide_nan_block,
+        inlined_body_binding: f.inlined_body_binding,
+        inlined_body_root: f.inlined_body_root,
+        field_value: f.field_value,
+        direct_returns: f.direct_returns,
+    };
+}
+
+fn restoreParUnitCtx(f: Fn&, saved: SavedParUnitCtx) {
+    f.unit = saved.unit;
+    f.env = saved.env;
+    f.bindings = saved.bindings;
+    f.inline_depth = saved.inline_depth;
+    f.f32_scope = saved.f32_scope;
+    f.f32_branch = saved.f32_branch;
+    f.finite_f32_len = saved.finite_f32_len;
+    f.checked_elems_len = saved.checked_elems_len;
+    f.packed_f32x4_len = saved.packed_f32x4_len;
+    f.return_ignores_nan = saved.return_ignores_nan;
+    f.elide_nan_block = saved.elide_nan_block;
+    f.inlined_body_binding = saved.inlined_body_binding;
+    f.inlined_body_root = saved.inlined_body_root;
+    f.field_value = saved.field_value;
+    f.direct_returns = saved.direct_returns;
+}
+
+fn enterParUnitCtx(f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u32) {
+    f.unit = unit;
+    f.env = env;
+    f.bindings = bindings;
+    f.inline_depth = depth;
+    f.f32_scope = 0;
+    f.f32_branch = 0;
+    f.finite_f32_len = 0;
+    f.checked_elems_len = 0;
+    f.packed_f32x4_len = 0;
+    f.return_ignores_nan = false;
+    f.elide_nan_block = 0;
+    f.inlined_body_binding = 0;
+    f.inlined_body_root = 0;
+    f.field_value = false;
+    f.direct_returns = false;
+}
+
+// Emits a single fused generator+consumer loop directly inside a worker item
+// (zero intermediate row allocation, exact trap and hash order, resource-limit guard).
+fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const ParWorkerTask&, info: core::SparkInfo) -> Val, Error {
+    var prod = ParRowProducer {};
+    var cons = ParRowConsumer {};
+    if !matchParRowProducer(g, m, f.env, info.body, prod) ||
+        !matchParRowConsumer(g, m, f.env, task.fused_consumer, task.fused_init_stmt, task.fused_row_binding, cons) {
+        return neverVal(), Error.unsupported;
+    }
+
+    let caller_ctx = saveParUnitCtx(g, f);
+    let base_depth = caller_ctx.inline_depth + 1;
+
+    // 1. Evaluate producer call arguments in caller context and prepare producer bindings.
+    var prod_bindings = if prod.is_call { intmap::Map {} } else { intmap::clone(g.s.map_pool, f.bindings) };
+    if prod.is_call {
+        let call = m.call(prod.call_node);
+        let pm .= g.units[prod.unit - 1];
+        let pbody .= pm.body(prod.callee_binding);
+        assert(pbody);
+        let pparams = pm.bodyParameters(pbody);
+        for arg, ai in call.arguments {
+            let av, aerr = expr(g, f, arg);
+            if aerr != Error.none { restoreParUnitCtx(f, caller_ctx); return av, aerr; }
+            if av.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return av, Error.none; }
+            g.s.vals.push(av);
+            intmap::put(g.s.map_pool, prod_bindings, pparams[ai].binding, (g.s.vals.len - 1) as u32);
+        }
+    }
+
+    // 2. Evaluate consumer extra call arguments in caller context (before switching units).
+    var cons_bindings = if cons.is_call { intmap::Map {} } else { intmap::clone(g.s.map_pool, f.bindings) };
+    if cons.is_call {
+        let call = m.call(cons.call_node);
+        let cm .= g.units[cons.unit - 1];
+        let cbody .= cm.body(cons.callee_binding);
+        assert(cbody);
+        let cparams = cm.bodyParameters(cbody);
+        for arg, ai in call.arguments {
+            if ai == cons.row_arg_index { continue; }
+            let av, aerr = expr(g, f, arg);
+            if aerr != Error.none { restoreParUnitCtx(f, caller_ctx); return av, aerr; }
+            if av.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return av, Error.none; }
+            g.s.vals.push(av);
+            intmap::put(g.s.map_pool, cons_bindings, cparams[ai].binding, (g.s.vals.len - 1) as u32);
+        }
+    }
+
+    // 3. Emit producer leading setup statements + optional capacity check + range [start, end).
+    enterParUnitCtx(f, prod.unit, prod.env, prod_bindings, base_depth);
+    let pm .= g.units[prod.unit - 1];
+    let pstmts = pm.children(prod.stmts_parent);
+    for si in 0..prod.setup_end {
+        let sv, serr = stmt(g, f, pstmts[si]);
+        if serr != Error.none { restoreParUnitCtx(f, caller_ctx); return sv, serr; }
+        if sv.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return sv, Error.none; }
+    }
+    let elem_step, st_err = stride(g, f, prod.elem_ty, prod.loop_id);
+    if st_err != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), st_err; }
+    let layout = g.runtime_().layout;
+    let heap_bytes = layout.heap_end - layout.heap_base;
+    let max_by_heap = if elem_step > 0 { heap_bytes / elem_step } else { rt::max_elements };
+    let max_row_elems = min(rt::max_elements, max_by_heap);
+    if prod.cap_expr != 0 {
+        let cv, cerr = expr(g, f, prod.cap_expr);
+        if cerr != Error.none { restoreParUnitCtx(f, caller_ctx); return cv, cerr; }
+        if cv.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return cv, Error.none; }
+        let cap_loc, clerr = scalarLocal(g, f, cv, prod.loop_id);
+        if clerr != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), clerr; }
+        lget(g, cap_loc);
+        i32Const(g, max_row_elems);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+    }
+    let s_val, s_err = expr(g, f, prod.start_expr);
+    if s_err != Error.none { restoreParUnitCtx(f, caller_ctx); return s_val, s_err; }
+    let p_start, psl_err = scalarLocal(g, f, s_val, prod.loop_id);
+    if psl_err != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), psl_err; }
+    let e_val, e_err = expr(g, f, prod.end_expr);
+    if e_err != Error.none { restoreParUnitCtx(f, caller_ctx); return e_val, e_err; }
+    let p_end, pel_err = scalarLocal(g, f, e_val, prod.loop_id);
+    if pel_err != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), pel_err; }
+    prod_bindings = f.bindings;
+
+    let p_count = local32(g, f);
+    lget(g, p_end); lget(g, p_start); op(g, OP_i32_gt_u);
+    let cmp_if = open(g, f, OP_if_);
+    lget(g, p_end); lget(g, p_start); op(g, OP_i32_sub); lset(g, p_count);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, p_count);
+    close(g, f);
+
+    // Resource-limit equivalence guard: enforce the module heap-budget element ceiling
+    // (matching sequential `--no-parallel-dispatch` without artificially failing on worker-slice splits).
+    var pushed_cnt: u32 = 0;
+    if prod.predicate == 0 {
+        lget(g, p_count);
+        i32Const(g, max_row_elems);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+    } else {
+        pushed_cnt = constLocal(g, f, 0);
+    }
+
+    // 4. Emit consumer setup & carry initializers.
+    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    let cm .= g.units[cons.unit - 1];
+    if cons.inline_init_stmt != 0 {
+        let iv, ierr = stmt(g, f, cons.inline_init_stmt);
+        if ierr != Error.none { restoreParUnitCtx(f, caller_ctx); return iv, ierr; }
+    } else {
+        let cstmts = cm.children(cons.stmts_parent);
+        for si in 0..cons.setup_end {
+            let sv, serr = stmt(g, f, cstmts[si]);
+            if serr != Error.none { restoreParUnitCtx(f, caller_ctx); return sv, serr; }
+        }
+    }
+    let ccarries = cm.loopCarries(cons.loop_id);
+    var acc_vals: Val[4] = [Val {}; 4];
+    for c, ci in ccarries {
+        let inc_val, ok_inc = bindGet(g, f, c.incoming);
+        if !ok_inc { restoreParUnitCtx(f, caller_ctx); return neverVal(), Error.unsupported; }
+        let acc_v, aerr = fresh(g, f, inc_val.ty, cons.loop_id);
+        if aerr != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), aerr; }
+        let cperr = copy(g, f, inc_val, acc_v, cons.loop_id);
+        if cperr != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), cperr; }
+        acc_vals[ci] = acc_v;
+    }
+    cons_bindings = f.bindings;
+
+    // 5. Emit ONE fused scalar loop over `0..p_count`.
+    let p_idx = constLocal(g, f, 0);
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, p_idx); lget(g, p_count); op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+
+    let cur_i = local32(g, f);
+    lget(g, p_start); lget(g, p_idx); op(g, OP_i32_add); lset(g, cur_i);
+
+    // Producer iteration step
+    enterParUnitCtx(f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
+    bindPut(g, f, prod.iter_binding, valOf1(g, wasmty::u32_, cur_i));
+    if prod.body_parent != 0 {
+        let pch = pm.children(prod.body_parent);
+        for pi in 0..prod.pre_end {
+            let pv, perr = stmt(g, f, pch[pi]);
+            if perr != Error.none { restoreParUnitCtx(f, caller_ctx); return pv, perr; }
+        }
+    }
+    var pred_depth: i64 = 0;
+    if prod.predicate != 0 {
+        let pv, perr = expr(g, f, prod.predicate);
+        if perr != Error.none { restoreParUnitCtx(f, caller_ctx); return pv, perr; }
+        let pl, plerr = scalarLocal(g, f, pv, prod.loop_id);
+        if plerr != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), plerr; }
+        lget(g, pl);
+        pred_depth = open(g, f, OP_if_);
+        lget(g, pushed_cnt); i32Const(g, 1); op(g, OP_i32_add); ltee(g, pushed_cnt);
+        i32Const(g, max_row_elems); op(g, OP_i32_gt_u);
+        trap(g, f);
+    }
+    let elem_val, el_err = expr(g, f, prod.elem_expr);
+    if el_err != Error.none { restoreParUnitCtx(f, caller_ctx); return elem_val, el_err; }
+
+    // Consumer iteration step
+    enterParUnitCtx(f, cons.unit, cons.env, intmap::clone(g.s.map_pool, cons_bindings), base_depth);
+    bindPut(g, f, cons.iter_binding, elem_val);
+    for c, ci in ccarries {
+        bindPut(g, f, c.iteration, acc_vals[ci]);
+    }
+    let cbv, cberr = stmt(g, f, cm.loopInfo(cons.loop_id).body);
+    if cberr != Error.none { restoreParUnitCtx(f, caller_ctx); return cbv, cberr; }
+    for c, ci in ccarries {
+        let bv, ok_b = bindGet(g, f, c.backedge);
+        if !ok_b { restoreParUnitCtx(f, caller_ctx); return neverVal(), Error.unsupported; }
+        let uperr = copy(g, f, bv, acc_vals[ci], cons.loop_id);
+        if uperr != Error.none { restoreParUnitCtx(f, caller_ctx); return neverVal(), uperr; }
+    }
+    if prod.predicate != 0 {
+        let _ = pred_depth;
+        close(g, f);
+    }
+
+    lget(g, p_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, p_idx);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+
+    // 6. Consumer final return expression.
+    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    for c, ci in ccarries {
+        bindPut(g, f, c.outgoing, acc_vals[ci]);
+    }
+    var final_val = acc_vals[0];
+    if cons.return_expr != 0 {
+        let rv, rerr = expr(g, f, cons.return_expr);
+        if rerr != Error.none { restoreParUnitCtx(f, caller_ctx); return rv, rerr; }
+        final_val = rv;
+    }
+    restoreParUnitCtx(f, caller_ctx);
+    return final_val, Error.none;
+}
+
+// Emits one item inside a `@par_spark` worker (or sequential fused fallback).
+fn emitParWorkerItem(g: Generator&, f: Fn&, m: const Module&, task: const ParWorkerTask&, info: core::SparkInfo) -> Val, Error {
+    if task.fused_consumer == 0 {
+        return stmt(g, f, info.body);
+    }
+    if task.fused_stage2 {
+        return emitParWorkerFusedStage2(g, f, m, task, info);
+    }
+    // Stage 1: run producer in worker, immediately consume row into non-storage scalar.
+    let raw_val, rerr = stmt(g, f, info.body);
+    if rerr != Error.none || raw_val.ty == wasmty::never { return raw_val, rerr; }
+    let saved_b = intmap::clone(g.s.map_pool, f.bindings);
+    bindPut(g, f, task.fused_row_binding, raw_val);
+    var res = neverVal();
+    var cerr = Error.none;
+    if task.fused_init_stmt != 0 {
+        let iv, ierr = stmt(g, f, task.fused_init_stmt);
+        if ierr != Error.none { f.bindings = saved_b; return iv, ierr; }
+        let lv, lerr = stmt(g, f, task.fused_consumer);
+        if lerr != Error.none { f.bindings = saved_b; return lv, lerr; }
+        let out_b = m.loopCarries(task.fused_consumer)[0].outgoing;
+        let ov, ok = bindGet(g, f, out_b);
+        if !ok { f.bindings = saved_b; return neverVal(), Error.unsupported; }
+        res = ov;
+    } else {
+        let cv, e = stmt(g, f, task.fused_consumer);
+        res = cv;
+        cerr = e;
+    }
+    f.bindings = saved_b;
+    return res, cerr;
+}
+
+// Check if a parallel spark inside `unit` is unconditionally Stage-2 zero-alloc fused
+// (used by `needsParallelStorage` to avoid emitting 4 GiB parallel-storage machinery
+// for modules whose sparks all fuse without intermediate allocation).
+fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32) -> bool {
+    let info = unit.sparkInfo(spark_id);
+    if !info.is_parallel || info.init != 0 { return false; }
+    // Verify producer matches Stage 2 first (fast filter before scanning blocks).
+    var prod = ParRowProducer {};
+    if !matchParRowProducer(g, unit, Env {}, info.body, prod) { return false; }
+    for bnode_idx in 1..unit.nodes.len {
+        let bid = bnode_idx as u32;
+        let bn = unit.node(bid);
+        if bn.tag != core::Tag.block_ && bn.tag != core::Tag.suite { continue; }
+        if bn.tag == core::Tag.block_ && (bn.c == core::capture_block || bn.c == core::ensure_block) { continue; }
+        let ch = unit.children(bid);
+        for at in 0..ch.len {
+            let st = unit.node(ch[at]);
+            if st.tag != core::Tag.bind || st.c != 0 || st.b != spark_id { continue; }
+            let all_b = st.a;
+            // Verify single use of `all_b` in enclosing block and no capture.
+            var use_cnt: i64 = 0;
+            for j in (at + 1)..ch.len {
+                var rbud: i64 = 256;
+                let c = countBindingRefsIn(unit, ch[j], all_b, rbud);
+                if c < 0 { return false; }
+                use_cnt += c;
+            }
+            if use_cnt != 1 { return false; }
+            var loop_at: i64 = -1;
+            var j = at + 1;
+            let limit = min(ch.len, at + 7);
+            var intervening: u32[8] = [0; 8];
+            var intervening_len: i64 = 0;
+            while j < limit {
+                let sj = unit.node(ch[j]);
+                if sj.tag == core::Tag.loop_ {
+                    let li = unit.loopInfo(ch[j]);
+                    if li.kind == core::LoopKind.array && !li.can_exit && localRef(unit, li.first) == all_b &&
+                        li.pattern != 0 && unit.pattern(li.pattern).tag == core::PatternTag.bind {
+                        loop_at = j;
+                    }
+                    break;
+                }
+                if sj.tag != core::Tag.bind || sj.c != 0 { break; }
+                var rb: i64 = 256;
+                if countBindingRefsIn(unit, sj.b, all_b, rb) != 0 || !checkPureTotalConsumer(g, unit.unit, Env {}, sj.b) { break; }
+                if intervening_len < 8 { intervening[intervening_len] = sj.a; intervening_len += 1; }
+                j += 1;
+            }
+            if loop_at < 0 { return false; }
+            let row_b = unit.pattern(unit.loopInfo(ch[loop_at]).pattern).a;
+            var fake_f = newFn(g, unit.unit, 0);
+            var cmatch = ParConsumerMatch {};
+            let reason = matchParRowConsumerInLoop(g, fake_f, unit, ch[loop_at], row_b, intervening[..intervening_len], cmatch, true);
+            if reason.len != 0 { return false; }
+            if unit.sparkCaptures(spark_id).len + cmatch.caps_len > 32 { return false; }
+            var cons = ParRowConsumer {};
+            return matchParRowConsumer(g, unit, Env {}, cmatch.node, cmatch.init_stmt, row_b, cons);
+        }
+    }
+    return false;
+}
+
+// Sequential fused fallback for `--no-parallel-dispatch` (or declined parallel dispatch):
+// runs the exact same Stage 2 / Stage 1 fused item body into `hashes: #[cons_ty]`.
+fn emitFusedParSparkSequential(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    info: core::SparkInfo,
+    start_local: u32,
+    count: u32,
+    source_val: Val,
+    out_ty: Ty,
+    cons_ty: Ty,
+    cons_node: u32,
+    init_stmt: u32,
+    row_b: u32,
+    stage2: bool,
+) -> Val, u32, u32, Error {
+    let edims = m.sparkExtraDimCount(id);
+    let step, st_err = stride(g, f, cons_ty, id);
+    if st_err != Error.none { return neverVal(), 0, 0, st_err; }
+    var d_starts: u32[2] = [0; 2];
+    var d_counts: u32[2] = [0; 2];
+    var total_count = count;
+    if edims > 0 {
+        let tot64 = local(g, f, VT_i64);
+        lget(g, count); op(g, OP_i64_extend_i32_u); lset(g, tot64);
+        for dim in 0..edims {
+            let dsv, dserr = expr(g, f, m.sparkExtraDimStart(id, dim));
+            if dserr != Error.none { return dsv, 0, 0, dserr; }
+            let dsl, dslerr = scalarLocal(g, f, dsv, id);
+            if dslerr != Error.none { return neverVal(), 0, 0, dslerr; }
+            let dev, deerr = expr(g, f, m.sparkExtraDimEnd(id, dim));
+            if deerr != Error.none { return dev, 0, 0, deerr; }
+            let del, delerr = scalarLocal(g, f, dev, id);
+            if delerr != Error.none { return neverVal(), 0, 0, delerr; }
+            let dc = local32(g, f);
+            lget(g, del); lget(g, dsl); op(g, OP_i32_gt_u);
+            let cif = open(g, f, OP_if_);
+            lget(g, del); lget(g, dsl); op(g, OP_i32_sub); lset(g, dc);
+            popCheckedArraysAt(f, cif);
+            op(g, OP_else_);
+            i32Const(g, 0); lset(g, dc);
+            close(g, f);
+            d_starts[dim] = dsl;
+            d_counts[dim] = dc;
+            lget(g, tot64); lget(g, dc); op(g, OP_i64_extend_i32_u); op(g, OP_i64_mul);
+            ltee(g, tot64); i64Const(g, 0x7fffffff); op(g, OP_i64_gt_u);
+            trap(g, f);
+        }
+        total_count = local32(g, f);
+        lget(g, tot64); op(g, OP_i32_wrap_i64); lset(g, total_count);
+    }
+
+    let hashes_val, hashes_base, alloc_err = createUninit(g, f, out_ty, total_count, id);
+    if alloc_err != Error.none { return hashes_val, 0, 0, alloc_err; }
+    let seq_task = emit::ParWorkerTask {
+        unit: f.unit,
+        node_id: id,
+        env: f.env,
+        is_range: info.is_range,
+        out_ty: out_ty,
+        elem_ty: cons_ty,
+        has_storage: !stage2 && !wasm::singleShotEnabled(),
+        keeps: false,
+        extra_dim_count: edims as u32,
+        fused_consumer: cons_node,
+        fused_init_stmt: init_stmt,
+        fused_row_binding: row_b,
+        fused_stage2: stage2,
+    };
+
+    lget(g, total_count);
+    let non_empty = open(g, f, OP_if_);
+    let start_zero = constLocal(g, f, 0);
+    let empty_plan = PackedPlan { .. };
+    var empty_cols: u32[16] = [0; 16];
+    if edims > 0 {
+        let ed_err = emitParWorkerExtraDims(g, f, m, seq_task, info, start_zero, count, start_local, hashes_base, step,
+            edims, d_starts[..], d_counts[..], false, empty_plan, empty_cols[..]);
+        if ed_err != Error.none { return neverVal(), 0, 0, ed_err; }
+    } else {
+        let m1_err = emitParWorkerMap1D(g, f, seq_task, info, start_zero, count, start_local, hashes_base, step,
+            source_val, false, false, empty_plan, empty_cols[..], 0xffffffff, 0, 0, 0,
+            false, empty_plan, empty_cols[..]);
+        if m1_err != Error.none { return neverVal(), 0, 0, m1_err; }
+    }
+    popCheckedArraysAt(f, non_empty);
+    close(g, f);
+    return hashes_val, hashes_base, total_count, Error.none;
+}
+
+// Recognize `let all = @par_spark #[...]; <pure scalar binds>; for one in all: ...`
+// where `all` is single-use and non-escaping, the consumer is pure & total, and
+// row values hold storage. Hoists the consumer into workers (Stage 1) and fuses
+// single-loop generators directly into consumers (Stage 2) while keeping the
+// outer fold strictly serial in exact row order.
+recursive fn tryFuseParSparkConsumer(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
+    if at + 1 >= children.len || f.in_par_worker { return unitVal(), 0, Error.none; }
+    let m .= g.units[f.unit - 1];
+    let first_n = m.node(children[at]);
+    if first_n.tag != core::Tag.bind || first_n.c != 0 { return unitVal(), 0, Error.none; }
+    let spark_id = first_n.b;
+    if spark_id == 0 || m.node(spark_id).tag != core::Tag.spark { return unitVal(), 0, Error.none; }
+    let info = m.sparkInfo(spark_id);
+    if !info.is_parallel || info.init != 0 { return unitVal(), 0, Error.none; }
+    if mayFork(g, f) {
+        parRowFusionReport(g, f, spark_id, "declined", "may-fork");
+        return unitVal(), 0, Error.none;
+    }
+
+    // Only fuse when the spark produces storage-bearing rows (otherwise already plain scalars).
+    let orig_out_ty, ok_out = lowerInEnv(g, m, m.typeOf(spark_id), f.env);
+    if !ok_out || tagOf(g, orig_out_ty) != wasmty::Tag.array { return unitVal(), 0, Error.none; }
+    let orig_elem_ty = g.types.node(orig_out_ty).a;
+    let orig_holds, hold_err = g.contentsHoldMemory(orig_elem_ty);
+    if hold_err != Error.none || !orig_holds { return unitVal(), 0, Error.none; }
+
+    let all_b = first_n.a;
+    if uses(g, f, all_b) != 1 || bindingCaptured(g, f, all_b) {
+        parRowFusionReport(g, f, spark_id, "declined", "observable-or-multi-use");
+        return unitVal(), 0, Error.none;
+    }
+
+    // Scan intervening pure, total, non-allocating scalar bindings up to `for one in all:`.
+    var loop_at: i64 = -1;
+    var j = at + 1;
+    let limit = min(children.len, at + 7);
+    var intervening: u32[8] = [0; 8];
+    var intervening_len: i64 = 0;
+    while j < limit {
+        let sj = m.node(children[j]);
+        if sj.tag == core::Tag.loop_ {
+            let li = m.loopInfo(children[j]);
+            if li.kind == core::LoopKind.array && localRef(m, li.first) == all_b {
+                if li.can_exit {
+                    parRowFusionReport(g, f, spark_id, "declined", "early-exit-or-cancellation");
+                    return unitVal(), 0, Error.none;
+                }
+                if li.pattern == 0 || m.pattern(li.pattern).tag != core::PatternTag.bind {
+                    parRowFusionReport(g, f, spark_id, "declined", "non-bind-row-pattern");
+                    return unitVal(), 0, Error.none;
+                }
+                loop_at = j;
+            }
+            break;
+        }
+        if sj.tag != core::Tag.bind || sj.c != 0 {
+            parRowFusionReport(g, f, spark_id, "declined", "intervening-statement");
+            return unitVal(), 0, Error.none;
+        }
+        var rb: i64 = 256;
+        if countBindingRefsIn(m, sj.b, all_b, rb) != 0 {
+            parRowFusionReport(g, f, spark_id, "declined", "observable-intervening-use");
+            return unitVal(), 0, Error.none;
+        }
+        if !checkPureTotalConsumer(g, m.unit, f.env, sj.b) {
+            parRowFusionReport(g, f, spark_id, "declined", "impure-or-allocating-intervening-bind");
+            return unitVal(), 0, Error.none;
+        }
+        if intervening_len < 8 { intervening[intervening_len] = sj.a; intervening_len += 1; }
+        j += 1;
+    }
+    if loop_at < 0 {
+        parRowFusionReport(g, f, spark_id, "declined", "no-adjacent-consumer-loop");
+        return unitVal(), 0, Error.none;
+    }
+
+    let loop_id = children[loop_at];
+    let linfo = m.loopInfo(loop_id);
+    let row_b = m.pattern(linfo.pattern).a;
+    var cmatch = ParConsumerMatch {};
+    let creason = matchParRowConsumerInLoop(g, f, m, loop_id, row_b, intervening[..intervening_len], cmatch, false);
+    if creason.len != 0 {
+        parRowFusionReport(g, f, spark_id, "declined", creason);
+        return unitVal(), 0, Error.none;
+    }
+    if m.sparkCaptures(spark_id).len + cmatch.caps_len > 32 {
+        parRowFusionReport(g, f, spark_id, "declined", "capture-mask-limit");
+        return unitVal(), 0, Error.none;
+    }
+
+    // Check Stage 2 eligibility (zero intermediate row allocation inside workers).
+    var prod2 = ParRowProducer {};
+    var cons2 = ParRowConsumer {};
+    let stage2 = matchParRowProducer(g, m, f.env, info.body, prod2) &&
+        matchParRowConsumer(g, m, f.env, cmatch.node, cmatch.init_stmt, row_b, cons2);
+
+    let hashes_ty, hty_err = g.types.intern(wasmty::Tag.array, [cmatch.ty]);
+    if hty_err != Error.none { return neverVal(), 0, hty_err; }
+    let cons_step, cst_err = stride(g, f, cmatch.ty, loop_id);
+    if cst_err != Error.none { return neverVal(), 0, cst_err; }
+
+    parRowFusionReport(g, f, spark_id, if stage2 { "fused-generator" } else { "worker-consumer" }, "single-use-pure-total");
+
+    // 1. Evaluate spark range / source exactly once (identical order to `sparkNode`).
+    var start_local: u32 = 0;
+    var count: u32 = 0;
+    var source_val = neverVal();
+    if info.is_range {
+        let s_val, s_err = expr(g, f, info.source);
+        if s_err != Error.none { return s_val, 0, s_err; }
+        let s_loc, sl_err = scalarLocal(g, f, s_val, spark_id);
+        if sl_err != Error.none { return neverVal(), 0, sl_err; }
+        start_local = s_loc;
+        let e_val, e_err = expr(g, f, info.end);
+        if e_err != Error.none { return e_val, 0, e_err; }
+        let e_loc, el_err = scalarLocal(g, f, e_val, spark_id);
+        if el_err != Error.none { return neverVal(), 0, el_err; }
+        count = local32(g, f);
+        lget(g, e_loc); lget(g, start_local); op(g, OP_i32_gt_u);
+        let cmp_if = open(g, f, OP_if_);
+        lget(g, e_loc); lget(g, start_local); op(g, OP_i32_sub); lset(g, count);
+        popCheckedArraysAt(f, cmp_if);
+        op(g, OP_else_);
+        i32Const(g, 0); lset(g, count);
+        close(g, f);
+    } else {
+        let c_val, c_err = expr(g, f, info.source);
+        if c_err != Error.none { return c_val, 0, c_err; }
+        source_val = c_val;
+        let len_loc, len_err = lengthOf(g, f, source_val, spark_id);
+        if len_err != Error.none { return neverVal(), 0, len_err; }
+        count = len_loc;
+    }
+
+    // 2. Emit fused parallel spark (or sequential fused fallback if `!can_parallel`).
+    let par_val, handled, par_err = emitParallelSpark(
+        g, f, spark_id, start_local, count, source_val,
+        cmatch.node, cmatch.init_stmt, row_b, cmatch.ty, stage2,
+        cmatch.caps[..cmatch.caps_len],
+    );
+    if par_err != Error.none { return par_val, 0, par_err; }
+
+    var hashes_base: u32 = 0;
+    var hashes_len: u32 = 0;
+    if handled {
+        let hb, hl = ensureCheckedArray(g, f, par_val);
+        hashes_base = hb;
+        hashes_len = hl;
+    } else {
+        let _, sb, sl, serr = emitFusedParSparkSequential(
+            g, f, m, spark_id, info, start_local, count, source_val,
+            hashes_ty, cmatch.ty, cmatch.node, cmatch.init_stmt, row_b, stage2,
+        );
+        if serr != Error.none { return neverVal(), 0, serr; }
+        hashes_base = sb;
+        hashes_len = sl;
+    }
+
+    // 3. Emit intervening pure scalar bindings (`at + 1 .. loop_at`).
+    for k in (at + 1)..loop_at {
+        let iv, ierr = stmt(g, f, children[k]);
+        if ierr != Error.none { return iv, 0, ierr; }
+    }
+
+    // 4. Emit the exact serial outer fold loop over `hashes[0..hashes_len]`.
+    let carries = m.loopCarries(loop_id);
+    var carry_vals: Val[16] = [Val {}; 16];
+    if carries.len > 16 { return neverVal(), 0, Error.unsupported; }
+    for c, ci in carries {
+        let inc_v, ok_inc = bindGet(g, f, c.incoming);
+        if !ok_inc { return neverVal(), 0, Error.unsupported; }
+        let cv, cerr = fresh(g, f, inc_v.ty, loop_id);
+        if cerr != Error.none { return neverVal(), 0, cerr; }
+        let cperr = copy(g, f, inc_v, cv, loop_id);
+        if cperr != Error.none { return neverVal(), 0, cperr; }
+        carry_vals[ci] = cv;
+    }
+
+    let idx = constLocal(g, f, 0);
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    f.checked_elems_len = 0;
+    lget(g, idx); lget(g, hashes_len); op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+
+    let h_addr = emitOffsetAddress(g, f, hashes_base, idx, cons_step);
+    let h_val, herr = loadElement(g, f, h_addr, 0, cmatch.ty, loop_id, 0);
+    if herr != Error.none { return neverVal(), 0, herr; }
+
+    let saved_loop_b = intmap::clone(g.s.map_pool, f.bindings);
+    for c, ci in carries {
+        bindPut(g, f, c.iteration, carry_vals[ci]);
+    }
+
+    if cmatch.init_stmt != 0 {
+        // Inline `let h = init; for x in one: ...` was replaced by precomputed `h_val`.
+        let inner_out_b = m.loopCarries(cmatch.node)[0].outgoing;
+        let lstmts = m.children(linfo.body);
+        f.loop_depth += 1;
+        for s_node in lstmts {
+            if s_node == cmatch.init_stmt { continue; }
+            if s_node == cmatch.node {
+                bindPut(g, f, inner_out_b, h_val);
+                continue;
+            }
+            let bv, berr = stmt(g, f, s_node);
+            if berr != Error.none { f.loop_depth -= 1; f.bindings = saved_loop_b; return bv, 0, berr; }
+            if bv.ty == wasmty::never { break; }
+        }
+        f.loop_depth -= 1;
+    } else {
+        let saved_fn = f.par_fused_node;
+        let saved_fu = f.par_fused_unit;
+        let saved_fd = f.par_fused_depth;
+        let saved_fv = f.par_fused_val;
+        f.par_fused_node = cmatch.node;
+        f.par_fused_unit = f.unit;
+        f.par_fused_depth = f.inline_depth;
+        f.par_fused_val = h_val;
+        f.loop_depth += 1;
+        let bv, berr = stmt(g, f, linfo.body);
+        f.loop_depth -= 1;
+        f.par_fused_node = saved_fn;
+        f.par_fused_unit = saved_fu;
+        f.par_fused_depth = saved_fd;
+        f.par_fused_val = saved_fv;
+        if berr != Error.none { f.bindings = saved_loop_b; return bv, 0, berr; }
+    }
+
+    for c, ci in carries {
+        let back_v, ok_b = bindGet(g, f, c.backedge);
+        if !ok_b { f.bindings = saved_loop_b; return neverVal(), 0, Error.unsupported; }
+        let uperr = copy(g, f, back_v, carry_vals[ci], loop_id);
+        if uperr != Error.none { f.bindings = saved_loop_b; return neverVal(), 0, uperr; }
+    }
+    f.bindings = saved_loop_b;
+
+    lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+
+    for c, ci in carries {
+        bindPut(g, f, c.outgoing, carry_vals[ci]);
+    }
+    return unitVal(), loop_at - at + 1, Error.none;
+}
+
+recursive fn emitParallelSpark(
+    g: Generator&, f: Fn&, id: u32, start_local: u32, count: u32, source_val: Val,
+    fused_consumer: u32 = 0, fused_init_stmt: u32 = 0, fused_row_binding: u32 = 0,
+    fused_cons_ty: Ty = 0, fused_stage2: bool = false,
+    extra_caps: const u32[:] = default<const u32[:]>(),
+) -> Val, bool, Error {
     let info = g.units[f.unit - 1].sparkInfo(id);
     let edims = g.units[f.unit - 1].sparkExtraDimCount(id);
     let is_reduce = info.init != 0;
@@ -33370,6 +35366,11 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         if init_val.ty == wasmty::never { return init_val, true, Error.none; }
         elem_ty = init_val.ty;
         out_ty = elem_ty;
+    } else if fused_consumer != 0 {
+        elem_ty = fused_cons_ty;
+        let fused_arr_ty, faerr = g.types.intern(wasmty::Tag.array, [elem_ty]);
+        if faerr != Error.none { return neverVal(), true, faerr; }
+        out_ty = fused_arr_ty;
     } else {
         let strict_out, strict_err = g.types.lower(g.units[f.unit - 1], g.units[f.unit - 1].typeOf(id), f.env);
         if strict_err == Error.none {
@@ -33403,8 +35404,10 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         if sp.mode == PACKED_SPLIT_SUM || sp.mode == PACKED_BITPACKED { packed_split_sum = true; }
     }
 
-    let has_storage = elem_holds || mayWorkerAllocate(g, f.unit, f.env, info.body) ||
-        (is_reduce && mayCombineAllocate(g, f.unit, f.env, info.combine));
+    let has_storage = if fused_stage2 { false } else {
+        elem_holds || mayWorkerAllocate(g, f.unit, f.env, info.body) ||
+        (is_reduce && mayCombineAllocate(g, f.unit, f.env, info.combine))
+    };
     let can_parallel = !packed_split_sum &&
         g.s.par_dispatch_import != 0xffffffff &&
         (!has_storage || g.s.par_storage) &&
@@ -33580,6 +35583,26 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         if cberr != Error.none { return neverVal(), true, cberr; }
         desc_bytes += parAlignUp8(cbytes);
     }
+    for cap_b in extra_caps {
+        var dup = false;
+        for ei in cap_bindings_start..g.s.par_cap_bindings.len {
+            if g.s.par_cap_bindings[ei] == cap_b { dup = true; break; }
+        }
+        if dup { continue; }
+        let cap_val, found = bindGet(g, f, cap_b);
+        if !found { continue; }
+        let ci = g.s.par_cap_bindings.len - cap_bindings_start;
+        g.s.par_cap_bindings.push(cap_b);
+        g.s.tys.push(cap_val.ty);
+        if ci < 32 {
+            let vm = viewMemKind(g, f, cap_val);
+            if vm == 1 { host_ro_cap_mask |= (1 << (ci as u32)); }
+            else if vm == 0 && tagOf(g, cap_val.ty) == wasmty::Tag.view { guest_view_cap_mask |= (1 << (ci as u32)); }
+        }
+        let cbytes, cberr = tyPlainWordBytes(g, cap_val.ty);
+        if cberr != Error.none { return neverVal(), true, cberr; }
+        desc_bytes += parAlignUp8(cbytes);
+    }
     let cap_bindings_len = g.s.par_cap_bindings.len - cap_bindings_start;
     let saved_cap_tys = Tys { start: cap_tys_start as u32, len: cap_bindings_len as u32 };
     desc_bytes += (edims as u32) * 8;
@@ -33614,6 +35637,10 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         captures: saved_cap_tys,
         cap_bindings_start: cap_bindings_start,
         cap_bindings_len: cap_bindings_len,
+        fused_consumer: fused_consumer,
+        fused_init_stmt: fused_init_stmt,
+        fused_row_binding: fused_row_binding,
+        fused_stage2: fused_stage2,
     });
 
     // Only dispatch when total_count > 0 (for empty outputs, return empty collection or init_val).
