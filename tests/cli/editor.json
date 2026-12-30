@@ -2156,8 +2156,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/template_string_execution.sq": {
-    "fmt": "c0a1ffb730720f9d3f2f5f933371e17cc435ddd1b1713a8ea0908cf8a7e3fe45",
-    "lint": "6574bdf88661e1e924d86d73adfb49360c85c5d47ddf735ef16ef40aa936dd7b"
+    "fmt": "dab3d807ac2fbc614ef192b7b9b3ba6b1a2e137d99477dfdaefab82b756f06e3",
+    "lint": "acd5dc282a1de2efd736ba010a6e6071c08fc76853af3d74491754dff4972ca0"
   },
   "tests/lang/batch_d/temporary_arrays.sq": {
     "fmt": "3ac4bb666273da2dc3c10b3c1515eabfd1cb2100e20f79c6d15cd4bd69d7a896",

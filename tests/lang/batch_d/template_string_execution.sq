@@ -140,7 +140,9 @@ test "template patterns across String, StringView, Text, &[U32], &[U8], #[U8]":
   use test.eq "wildcard capture" ($Just "val") (match_wildcard "ignored:val")
 
   // StringView zero-copy capture + interpolation
-  use test.eq "StringView template roundtrip" ($Just "host->localhost") (match_string_view "host=localhost")
+  use test.eq "StringView template roundtrip"
+    ($Just "host->localhost")
+    (match_string_view "host=localhost")
 
   // if let / else let / else
   let t_add: Text = "add:3,4"
@@ -204,7 +206,8 @@ test "template interpolation produces String, Text, and #[U8] across types":
   use test.eq "zero-interp Text" exp_lit_t lit_t
 
   // Infix `$` with space before string literal remains unaffected
-  use test.eq_string "infix dollar preserved" "ok:!" (apply_dollar (func s => s.concat "!") "ignored")
+  use test.eq_string "infix dollar preserved" "ok:!"
+    (apply_dollar (func s => s.concat "!") "ignored")
 
 // One set of three operations serves every number of captures. This provider
 // matches in a slice of packed words and captures the position pair.
@@ -260,9 +263,18 @@ test "a provider needs no operation for a number of captures":
   let $Just (a, b, c, d) = words_4 words else:
     @panic "expected four captures"
   use test.eq "four" #[(1u32, 2u32), (3u32, 5u32), (6u32, 6u32), (7u32, 8u32)] #[a, b, c, d]
-  use test.holds "five" (case words_5 words of
+  use test.holds "five miss" (case words_5 words of
     $Nothing => true
     _ => false)
+  let five_words = $Words #[9, 1, 0, 2, 2, 0, 4, 0, 5, 0, 6, 9]
+  let $Just (f0, f1, f3, f4) = words_5 five_words else:
+    @panic "expected five captures"
+  use test.eq "five match" #[
+    (1u32, 2u32),
+    (3u32, 5u32),
+    (8u32, 9u32),
+    (10u32, 11u32)
+  ] #[f0, f1, f3, f4]
 
 func string_shape_3 (value: String): Maybe (String, String, String) => case value of
   $"<{a}|{b}|{c}>" => $Just (a, b, c)
@@ -331,11 +343,20 @@ test "captures across the counts for String":
     $Nothing => true
     _ => false)
 
-func sv_shape_3 (value: string.StringView): Maybe (string.StringView, string.StringView, string.StringView) => case value of
+func sv_shape_3 (value: string.StringView): Maybe (
+  string.StringView,
+  string.StringView,
+  string.StringView
+) => case value of
   $"<{a}|{b}|{c}>" => $Just (a, b, c)
   _ => $Nothing
 
-func sv_shape_4 (value: string.StringView): Maybe (string.StringView, string.StringView, string.StringView, string.StringView) => case value of
+func sv_shape_4 (value: string.StringView): Maybe (
+  string.StringView,
+  string.StringView,
+  string.StringView,
+  string.StringView
+) => case value of
   $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
   _ => $Nothing
 
