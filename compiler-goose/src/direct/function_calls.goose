@@ -7715,7 +7715,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         if pmode == 1 || pmode == 2 || pmode == 3 {
                             let av = g.s.vals[direct.start + at];
                             let da_i = findDirectArrayBySlot(f, w(g, av, 0));
-                            if tagOf(g, av.ty) != wasmty::Tag.array || (da_i >= 0 && (pmode == 3 || f.direct_arrays[da_i].scalar_packed)) {
+                            if tagOf(g, av.ty) != wasmty::Tag.array || (da_i >= 0 && (pmode == 3 || isDirectNonAos(f.direct_arrays[da_i]))) {
                                 ext_ok = false;
                                 break;
                             }
@@ -8977,7 +8977,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let da_p = findDirectArrayBySlot(f, w(g, aval, 0));
             if da_p >= 0 {
                 let da = f.direct_arrays[da_p];
-                recordDirectArray(f, param_bindings[at], da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+                recordDirectArray(f, param_bindings[at], da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr, da.soa_idx);
             }
         }
         if (unique_arg_mask & ((1 as u32) << (at as u32))) != 0 {
@@ -9849,7 +9849,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 }
                 if tagOf(g, container.ty) == wasmty::Tag.array {
                     let da_idx = findDirectArrayBySlot(f, w(g, container, 0));
-                    if da_idx >= 0 && !f.direct_arrays[da_idx].scalar_packed {
+                    if da_idx >= 0 && !isDirectNonAos(f.direct_arrays[da_idx]) {
                         let da = f.direct_arrays[da_idx];
                         let value, error = emitDirectArraySimdStore(g, f, da, container, operation, index, lane_count,
                             g.s.vals[forwarded.start + 2], id);
