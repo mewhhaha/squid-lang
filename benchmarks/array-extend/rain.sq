@@ -1,0 +1,22 @@
+// Feed the real windscreen packer a full pane and a changing visibility cutoff.
+import * as rain from "drive/rain"
+
+func start (seed: U32): rain.Screen =>
+  let screen = rain.empty seed
+  for i in 0u32..2304u32:
+    let x = U32.to_f32 (i % 96)
+    let y = U32.to_f32 (i / 96)
+    screen.beads := self.push ($rain.Drop {
+      x, y, r: 0.125 + x * 0.01, vx: 0.0, vy: 0.0, tx: x - y, ty: y - x,
+      anchor_x: x, anchor_y: y, segment: 0.0, silt: 0.0,
+      birth: y * 0.001, life: 0.6, seed: x * 0.01,
+    })
+  return screen
+
+func step (screen: own rain.Screen) -> (input: #[F32]): (rain.Screen, #[F32]) =>
+  let glass = $rain.Glass { id: 1, base: 700.0, top: 600.0, span: 550.0, rise: 1.0, run: 0.0 }
+  screen.last := input.at 0
+  let words = rain.visible_patches screen glass (input.at 1)
+  return (screen, words)
+
+#process const game: Process [U32, #[F32], #[F32]] = { init: start, step: step }

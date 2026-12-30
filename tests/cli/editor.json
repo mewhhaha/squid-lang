@@ -288,7 +288,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/runtime.sq": {
-    "fmt": "dfaadbca34871ad883cdf536e39a2a97afb2d622450ae1c16afe5d208de48ee5",
+    "fmt": "65ce4a057771a5f5d49c275937cd6c0f5aec1ec7e922732fa406fb4ff1800cde",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/set.sq": {
@@ -356,7 +356,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/collection_spreads.sq": {
-    "fmt": "f49bf65ffc46b2c7931b8cb4c1f75d3d368dc1768257fc3f2c1d2ca18c078812",
+    "fmt": "3c66dbaaebad4f28aadfd1921b4fab0af410acec51fbc5c7e0b2f07686b8e6b7",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/collection_staging.sq": {

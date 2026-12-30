@@ -1,0 +1,8 @@
+// rejects: aliased_update
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let views = #[(&xs[..])]
+  let both = #[...views, ...views]
+  xs[0] := 9
+  if both.length > 0 and both[0].length > 0: return both[0][0]
+  return 0

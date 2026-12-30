@@ -2213,39 +2213,66 @@ fn collection_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,end: Id,b
  if expansion!=0 {return push_loop(p,tokens,native_pattern,value,native_body,label,expansion,explicit_flag,start);}
  return add(p,tokens,a_for_stmt,native_pattern,value,extra(p,tokens,[end,native_body,explicit_flag,expansion,label]),start);
 }
+// A spread contributes one segment to a fresh collection. Capture operands
+// first so evaluation order is independent of the destination's layout.
+fn spread_collection(p: Parser&, tokens: const Token[:], values: Id[:], spreads: const Id[:], start: u32, kind: u32) -> Id {
+ var statements=ScratchIdBuffer {};
+ for value,i in values {
+  let name=collection_name(p,tokens,start);
+  statements.push(add(p,tokens,a_iterator_bind,name,value,0,start));
+  values[i]=add(p,tokens,a_name,name,0,0,start);
+ }
+ let acc=collection_name(p,tokens,start);
+ let first=spreads[0] as i64;
+ let prefix=collection_literal(p,tokens,values[..first],start,kind);
+ statements.push(collection_binding(p,tokens,acc,prefix,start));
+ var segment: i64=0;
+ for i in first..values.len {
+  let ref_val=values[i];
+  let target=add(p,tokens,a_name,acc,0,0,start);
+  let receiver=add(p,tokens,a_name,acc,0,0,start);
+  let spread=segment<spreads.len && spreads[segment]==i;
+  if spread { segment++; }
+  let op_name=if spread { "@storage.extend" } else { "@storage.push" };
+  let step=collection_intrinsic(p,tokens,op_name,[receiver,ref_val],start);
+  statements.push(add(p,tokens,a_rebind_stmt,target,step,0,start));
+ }
+ let final=add(p,tokens,a_name,acc,0,0,start);
+ statements.push(add(p,tokens,a_return_stmt,final,0,0,start));
+ let result=list_node(p,tokens,a_block,statements.items,start);
+ statements.deinit();
+ return result;
+}
+
 recursive fn collection(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,collection_kind: u32=0) -> Id {
- expect(p,tokens,t_l_bracket); var values=ScratchIdBuffer {};  var spread: i64=-1;
- while p.failure==Error.none&&!at(p,tokens,t_r_bracket) {
-  if eat(p,tokens,t_ellipsis) { if spread>=0 { let __cleanup_result_56_0: Id = fail(p,tokens,c_unexpected_token); values.deinit(); return __cleanup_result_56_0; } spread=values.len; }
+ expect(p,tokens,t_l_bracket);
+ var values=ScratchIdBuffer {};
+ var spreads=ScratchIdBuffer {};
+ while p.failure==Error.none && !at(p,tokens,t_r_bracket) {
+  if eat(p,tokens,t_ellipsis) { spreads.push(values.len as Id); }
   values.push(collection_element(p,source,tokens));
-  if eat(p,tokens,t_pipe) { if spread>=0 { let __cleanup_result_57_0: Id = fail(p,tokens,c_unexpected_token); values.deinit(); return __cleanup_result_57_0; } if values.len==1&&collection_separator(p,tokens,t_left_arrow)>=0 { let __cleanup_result_58_0: Id = comprehension(p,source,tokens,values.items[0],start,collection_kind); values.deinit(); return __cleanup_result_58_0; } spread=values.len; values.push(expression(p,source,tokens)); break; }
+  if eat(p,tokens,t_pipe) {
+   if spreads.len!=0 { fail(p,tokens,c_unexpected_token); break; }
+   if values.len==1 && collection_separator(p,tokens,t_left_arrow)>=0 {
+    let result=comprehension(p,source,tokens,values.items[0],start,collection_kind);
+    spreads.deinit(); values.deinit();
+    return result;
+   }
+   spreads.push(values.len as Id);
+   values.push(expression(p,source,tokens));
+   break;
+  }
   if !eat(p,tokens,t_comma) { break; }
  }
- expect(p,tokens,t_r_bracket); if p.failure!=Error.none { let __cleanup_result_59_0: Id = 0; values.deinit(); return __cleanup_result_59_0; }
- if spread<0 { let __cleanup_result_60_0: Id = collection_literal(p,tokens,values.items,start,collection_kind); values.deinit(); return __cleanup_result_60_0; }
- var statements=ScratchIdBuffer {};  var refs=ScratchIdBuffer {};
- for value in values.items { let name=collection_name(p,tokens,start); statements.push(add(p,tokens,a_iterator_bind,name,value,0,start)); refs.push(add(p,tokens,a_name,name,0,0,start)); }
- if collection_kind==2 || collection_kind==3 {
-  let acc=collection_name(p,tokens,start);
-  let empty=collection_literal(p,tokens,[],start,collection_kind);
-  statements.push(collection_binding(p,tokens,acc,empty,start));
-  for ref_val, idx in refs.items {
-   let target=add(p,tokens,a_name,acc,0,0,start);
-   let receiver=add(p,tokens,a_name,acc,0,0,start);
-   var step: Id=0;
-   if idx==spread { step=collection_intrinsic(p,tokens,"@storage.extend",[receiver,ref_val],start); }
-   else { step=collection_intrinsic(p,tokens,"@storage.push",[receiver,ref_val],start); }
-   statements.push(add(p,tokens,a_rebind_stmt,target,step,0,start));
-  }
-  let final=add(p,tokens,a_name,acc,0,0,start);
-  statements.push(add(p,tokens,a_return_stmt,final,0,0,start));
-  let __cleanup_result_packed_spread_0: Id = list_node(p,tokens,a_block,statements.items,start); refs.deinit(); statements.deinit(); values.deinit(); return __cleanup_result_packed_spread_0;
+ expect(p,tokens,t_r_bracket);
+ var result: Id=0;
+ if p.failure==Error.none {
+  if spreads.len==0 { result=collection_literal(p,tokens,values.items,start,collection_kind); }
+  else { result=spread_collection(p,tokens,values.items,spreads.items,start,collection_kind); }
  }
- var result=refs.items[spread]; var index=spread;
- while index!=0 { index--; result=collection_intrinsic(p,tokens,"@array.prepend",[result,refs.items[index]],start); }
- for value in refs.items[spread+1..] { result=collection_intrinsic(p,tokens,"@array.append",[result,value],start); }
- if values.len==1 { result=collection_intrinsic(p,tokens,"@array.identity",[result],start); } statements.push(add(p,tokens,a_return_stmt,result,0,0,start)); let __cleanup_result_61_0: Id = list_node(p,tokens,a_block,statements.items,start); refs.deinit(); statements.deinit(); values.deinit(); return __cleanup_result_61_0;
- refs.deinit(); statements.deinit(); values.deinit(); }
+ spreads.deinit(); values.deinit();
+ return result;
+}
 // CallablePath = (LowerName ".")? (UpperName ".")* LowerName
 fn callable_path(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if p.failure!=Error.none { return 0; }

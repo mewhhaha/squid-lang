@@ -1,0 +1,44 @@
+// The three entry points below must reuse the output in the loop.
+io method (n: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity (n * 4)
+  for i in 0..n:
+    out := self.extend #[i, n, i + 1, 2 * i]
+  return out
+
+io named (n: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity (n * 4)
+  for i in 0..n:
+    out := Array.extend self #[i, n, i + 1, 2 * i]
+  return out
+
+io intrinsic (n: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity (n * 4)
+  for i in 0..n:
+    out := @storage.extend self #[i, n, i + 1, 2 * i]
+  return out
+
+io observe (n: U32): #[U32] =>
+  let xs = #[n, 2u32]
+  xs := self.extend #[self.length, self.at 0, self.length]
+  return xs
+
+io stop (n: U32): U32 =>
+  let ys = Array.extend #[n] #[(do:
+    if n == 0: return[stop] 7
+    return 5u32
+  ), 12u32 / n]
+  return ys.at 2
+
+func tagged (xs: own #[U32]) -> (ys: #[U32]): #[U32] =>
+  xs := @storage.extend self ys
+  return xs.push 7
+
+io custom (n: U32): #[U32] =>
+  let xs = #[n]
+  xs := tagged self #[xs.at 0, xs.length, xs.at 0]
+  return xs
+
+io segments (n: U32): #[U32] =>
+  let tag = #run #[1u32, ...#[2u32], ...#[3u32]]
+  let xs = #[0u32, n, n + 1, 0]
+  return #[...tag, ...(&xs[1..3]), ...%[n], ...~[n + 2], 99u32]

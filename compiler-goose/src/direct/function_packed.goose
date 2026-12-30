@@ -1771,22 +1771,53 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     loadI32(g, rt::entry_base);
     lset(g, dst_base);
     let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
-    var src_ptr: u32 = 0;
-    if tagOf(g, src.ty) == wasmty::Tag.view {
-        let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
-        if cv >= 0 { src_ptr = f.checked_views[cv].base; }
-        else { src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step); }
-    } else {
-        src_ptr = baseOf(g, f, src);
-    }
     let copy_bytes = emitScaledBytes(g, f, src_len, step);
     if mayFork(g, f) {
         recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+        if step != 0 {
+            recordBeforeWriteBytes(g, f, w(g, dst, 0), dst_ptr, copy_bytes);
+        }
     }
-    lget(g, dst_ptr);
-    lget(g, src_ptr);
-    lget(g, copy_bytes);
-    memoryCopyOp(g);
+    let source_da = findDirectArrayBySlot(f, w(g, src, 0));
+    let svm = if source_da >= 0 { 0 } else { viewMemKind(g, f, src) };
+    if svm == 1 {
+        let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+        lget(g, dst_ptr);
+        lget(g, ro_ptr);
+        lget(g, copy_bytes);
+        memoryCopyMemOp(g, 0, 1);
+    } else if svm == 2 {
+        lget(g, w(g, src, 0));
+        i32Const(g, host_ro_view_slot);
+        op(g, OP_i32_eq);
+        let branch = open(g, f, OP_if_);
+        let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+        lget(g, dst_ptr);
+        lget(g, ro_ptr);
+        lget(g, copy_bytes);
+        memoryCopyMemOp(g, 0, 1);
+        popCheckedArraysAt(f, branch);
+        op(g, OP_else_);
+        let g_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+        lget(g, dst_ptr);
+        lget(g, g_ptr);
+        lget(g, copy_bytes);
+        memoryCopyMemOp(g, 0, 0);
+        close(g, f);
+    } else {
+        var src_ptr: u32 = 0;
+        if tagOf(g, src.ty) == wasmty::Tag.view {
+            let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
+            if cv >= 0 { src_ptr = f.checked_views[cv].base; }
+            else { src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step); }
+        } else {
+            src_ptr = baseOf(g, f, src);
+        }
+        lget(g, dst_ptr);
+        lget(g, src_ptr);
+        lget(g, copy_bytes);
+        memoryCopyOp(g);
+    }
     lget(g, dst_entry);
     lget(g, next_len);
     storeI32(g, rt::entry_length);
@@ -1862,6 +1893,9 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             let copy_bytes = emitScaledBytes(g, f, ss_len, step);
             if mayFork(g, f) {
                 recordBeforeWrite(g, f, ds_slot, ds_entry, rt::entry_length, 4);
+                if step != 0 {
+                    recordBeforeWriteBytes(g, f, ds_slot, dst_ptr, copy_bytes);
+                }
             }
             lget(g, dst_ptr);
             lget(g, ss_base);

@@ -49,12 +49,7 @@ pub func provider (host: #[U32] -> #[U32] ! {Foreign}) =>
 
 // Build a request packet `[magic, version, opcode, ...header, ...payload]`.
 pub func pack_request (op: U32) -> (header: #[U32]) -> (payload: #[U32]): #[U32] =>
-  let out: #[U32] = #[magic, version, op]
-  for word in header:
-    out := @storage.push self word
-  for word in payload:
-    out := @storage.push self word
-  return out
+  return #[magic, version, op, ...header, ...payload]
 
 // Copy a slice `words[start..words.length]` into a fresh `#[U32]`.
 pub func tail_words (words: #[U32]) -> (start: U32): #[U32] =>

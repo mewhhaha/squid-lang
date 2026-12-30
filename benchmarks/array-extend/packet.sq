@@ -1,0 +1,11 @@
+// Alternate between std/process call and send, with the same endpoint header.
+import * as runtime from "std/runtime"
+
+func start (seed: U32): #[U32] =>
+  return @array.generate 16384u32 (func i => i * 73 + seed)
+
+func step (payload: own #[U32]) -> (input: #[U32]): (#[U32], #[U32]) =>
+  let request = runtime.pack_request (input.at 0) #[input.at 1, 1] payload
+  return (payload, request)
+
+#process const game: Process [U32, #[U32], #[U32]] = { init: start, step: step }

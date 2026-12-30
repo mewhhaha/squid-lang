@@ -942,11 +942,11 @@ Primary     = Integer | Float | String | "true" | "false" | Parens | "." Name
             | "$" CtorPath
             | "(" OwnedArg ")"
             | "{" Field,* "}"
-            | "#[" Expression,* "]"
+            | "#[" CollectionItem,* "]"
             | "#[" Expression "|" Qualifier,+ "]"
-            | "%[" Expression,* "]"
+            | "%[" CollectionItem,* "]"
             | "%[" Expression "|" Qualifier,+ "]"
-            | "~[" Expression,* "]"
+            | "~[" CollectionItem,* "]"
             | "~[" Expression "|" Qualifier,+ "]"
             | StreamExpr
             | SparkExpr
@@ -954,6 +954,7 @@ Primary     = Integer | Float | String | "true" | "false" | Parens | "." Name
 SparkExpr   = "spark" "#[" CollectionExpr "|" Pattern "<-" (Range | Expression) "]"
 StreamExpr  = (LowerName "." "stream")? "[" Expression "|" Generator ("," Qualifier)* "]"
 Field       = LowerName (":" Expression)?
+CollectionItem = "..."? Expression
 Qualifier   = Generator | "let" Pattern "=" Expression
             | Expression
 Generator   = Pattern "<-" (Range | Expression)
@@ -976,9 +977,18 @@ Range       = Expression ".." Expression
   Writes to an element or its fields preserve the outer array's count.
   Other uses retain the dynamic array type. Explicit dynamic annotations,
   whole-array rebindings and loop carries do not inherit this evidence.
-- Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
-  (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
-  sequences, ranges (`0..n`), and any iterable.
+- A collection literal may mix elements with any number of spreads, as in
+  `#[tag, ...header, ...payload, checksum]`. An element contributes one value.
+  A spread contributes the visible elements of an array, borrowed view,
+  packed array or sequence in traversal order. The outer delimiter chooses
+  the result layout. All contributions must agree on the element type.
+- Evaluate the operands once each, left to right. The result is a fresh
+  collection. A spread does not consume its source. Repeated segments can
+  be updated independently, including their owned rows. Borrowed elements
+  remain subject to the usual lifetime rules.
+- Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) accept
+  ranges (`0..n`) and other iterables. A comprehension has one result
+  expression and cannot mix in spread items. Rest patterns are unchanged.
 - A standalone `[a]` in a type position denotes a push stream of items
   of type `a`. Brackets after a type constructor still delimit arguments,
   as in `Result [a, b]`. The stream carries a fresh accumulator type and

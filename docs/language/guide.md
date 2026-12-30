@@ -1685,16 +1685,21 @@ indices use `U32`. Indexing binds more tightly than application:
 `f values[index]` passes the element to `f`. Separate an array argument with a
 space (`f #[1]`), or write `f(#[1])`.
 
-Spreads append or prepend elements into a fresh array while preserving written
-evaluation order:
+Use `...` to insert a whole collection wherever you would write an element.
+A packet with a fixed prefix, a borrowed header and a payload takes one line.
 
 ```squid
-func prepend (value: U32) -> (values: #[U32]): #[U32] => return #[value, ...values]
-func append (value: U32) -> (values: #[U32]): #[U32] => return #[...values, value]
+func packet (op: U32) -> (header: &[U32]) -> (payload: #[U32]): #[U32] =>
+  return #[1u32, op, ...header, ...payload]
+
 func surrounded (values: #[U32]): #[U32] => return #[0, ...values, 99]
 ```
 
-One spread is allowed, with any number of prefix and suffix elements.
+You can spread any number of arrays, views, packed arrays or sequences into
+`#[...]`, `%[...]` or `~[...]`. Squid evaluates each operand once, left to right.
+The result owns its storage. For example, `#[...xs, ...xs]` copies the contents
+twice and leaves `xs` available. To grow an existing array in a loop, use
+`out := self.extend #[x, y]` so it can reuse its capacity.
 
 Comprehensions construct owned arrays with `#[...]`:
 
