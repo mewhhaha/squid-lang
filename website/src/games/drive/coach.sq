@@ -782,10 +782,20 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
   if car.id == fleet.golf and z < 0.0:
     return 0.011*(1.0-t*t)
   let run = if z > 0.0 then z - p.sill_z else p.hatch_z - z
-  // Let the Mk I bonnet settle under the extended centre of
-  // the lower reveal before it rises over the engine.
   let depth = if car.id == fleet.escort then (if z > 0.0 then 0.278 else 0.138) else 0.31
-  return raised car d z t * (0.17 + 0.83 * smoothstep 0.04 depth run)
+  let dome = raised car d z t * (0.17 + 0.83 * smoothstep 0.04 depth run)
+  if car.id == fleet.escort and z > 0.0:
+    // The intake slopes down from the rubber into the rear edge
+    // of the bonnet. Both slot ends follow the bowed lower rail.
+    // Carry the fall over the lid before it meets the high wings.
+    let top = shoulder p (car.length*0.5) z
+    let x = t * 0.665
+    let at = z + 0.30*x*x
+    let scuttle = 0.964 - 0.085*x*x - 0.023*smoothstep 0.865 0.994 at
+    let lid = scuttle - 0.028*max 0.0 (z-0.994)
+    let weight = smoothstep 0.770 0.859 at * (1.0 - smoothstep 1.196 1.406 z)
+    return lerp dome (lid-top) (weight*(1.0 - smoothstep 0.591 0.998 t))
+  return dome
 
 // At the back of the 601 the tips of the wings project past the
 // valance. Start the rake behind the tyre and keep a flatter centre
@@ -2177,6 +2187,164 @@ func finger_cup (out: own Shape) -> (first: U32) -> (car: Chassis) -> (way: F32)
     out := if left then triangle self hub j (j+1) else triangle self hub (j+1) j
   return out
 
+// The Mk I scuttle has a centre opening and 25 pitches on either
+// side. Keep the two spray origins aligned with the jet grommets.
+const pitch: F32 = 0.01524
+pub const escort_jet: F32 = 16.0*pitch
+pub const escort_jet_z: F32 = 0.946
+
+func slot_rail (x: F32): F32 => 0.893 - 0.30*x*x
+
+func slot_ends (x: F32): (F32,F32) =>
+  let distance = abs (abs x - escort_jet)
+  let washer = 1.0 - smoothstep 0.007 0.028 distance
+  let fixing = 1.0 - smoothstep 0.006 0.014 (abs (distance-8.0*pitch))
+  let spindle = 1.0 - smoothstep 0.018 0.044 (abs (x+0.049))
+  let rear = slot_rail x
+  return (rear+0.017*(spindle+fixing), rear+0.072-0.018*washer)
+
+// Four recessed fixings, sixteen pitches apart. Seat the domed
+// heads in the solid lands at the screen end of those slots.
+func scuttle_screw (out: own Shape) -> (car: Chassis) -> (x: F32): Shape =>
+  let (p,n) = bonnet car (slot_rail x+0.0076) x
+  let zinc = stuff 0xa9aba8 0.28 0.87 shape.plain 0.86
+  let seat = p+n*0.0007
+  let lip = p+n*0.0015
+  let cap = p+n*0.0025
+  out := shape.rod self (p-n*0.002) seat 0.006 0.0058 12 seal
+  out := shape.rod self seat lip 0.0058 0.0044 12 zinc
+  out := shape.rod self lip cap 0.0044 0.0031 12 zinc
+  out := shape.rod self cap (cap+n*0.0002) 0.0031 0.0 12 zinc
+  let z = (vec 1.0 0.0 0.0).cross n
+  let x_axis = n.cross z
+  let u = (z+x_axis).normalized
+  let v = n.cross u
+  let a = cap+n*0.00028
+  for (r,s) in #[(u,v),(v,u*(-1.0))]:
+    let l = r*0.0023
+    let h = s*0.00055
+    out := shape.quad self (a-l-h) (a+l-h) (a+l+h) (a-l+h) seal
+  return out
+
+// Lay out each bay around its slot. The first and last points
+// along a side are common to the adjacent bay, including through
+// the transitions at the washer jets.
+func air_slot (out: own Shape) -> (car: Chassis) -> (way: F32) -> (bay: U32): Shape =>
+  let start = out.count
+  let x = way * bay.to_f32 * pitch
+  let (lo,hi) = slot_ends x
+  let (l0,h0) = slot_ends (x-way*pitch)
+  let (l1,h1) = slot_ends (x+way*pitch)
+  let a = min lo l0 - 0.004
+  let b = min lo l1 - 0.004
+  let c = max hi h1 + 0.004
+  let d = max hi h0 + 0.004
+  // Sixteen stations round the opening, with four per half circle.
+  // The collinear sections on the long sides keep the specular
+  // highlight following the compound curvature of the panel.
+  let rows = if bay == 0 then 9u32 else 17u32
+  for i in 0..rows:
+    let j = if bay == 0 then i+2 else i%16
+    let k = j%4
+    let s = 0.25 * k.to_f32
+    let (u,w) = if j < 4 then (k,a+(b-a)*s)
+      else if j < 8 then (4u32,b+(c-b)*s)
+      else if j < 12 then (4-k,c+(d-c)*s)
+      else (0u32,d+(a-d)*s)
+    let side = way * ((bay*4+u).to_f32-2.0) * (pitch*0.25)
+    let (p,m) = bonnet car w side
+    out := corner self p m 0.0 0.0 skin
+    let (sn,cs) = if k == 2 then (1.0,0.0) else sin_cos (s*3.14159265)
+    let (dx,dz,t) = if j < 4 then (0.0-cs,0.0-sn,0.0)
+      else if j < 8 then (1.0,0.0,s)
+      else if j < 12 then (cs,sn,1.0)
+      else (-1.0,0.0,1.0-s)
+    let z = lo + 0.0046 + t * (hi-lo-0.0092)
+    let (q,n) = bonnet car (z+dz*0.0046) (x+way*dx*0.0046)
+    let radial = vec (way*dx) 0.0 dz
+    let across = (radial-n*(n.dot radial)).normalized
+    let rim = q - across*0.0014 - n*0.0004
+    out := corner self (q+across*0.0017) n 0.0 0.0 skin
+    out := corner self (q+across*0.0008+n*0.0012) (n+across*0.88) 0.0 0.0 skin
+    out := corner self (q-across*0.0005+n*0.0015) (n-across*0.21) 0.0 0.0 skin
+    out := corner self rim (n*0.28-across) 0.0 0.0 skin
+    out := corner self rim (n*0.28-across) 0.0 0.0 dark
+    out := corner self (rim-n*0.011) (across*(-1.0)) 0.0 0.0 dark
+  return shape.bands out start rows #[5,2] (way < 0.0)
+
+// Join a fine row of pressings to the existing, coarser sheet. Keep
+// both old and new vertices along the boundary to avoid T junctions.
+func lace (out: own Shape) -> (inside: #[U32]) -> (outside: #[U32]) -> (flip: Bool): Shape =>
+  let i = 0u32
+  let j = 0u32
+  while i+1 < inside.length or j+1 < outside.length:
+    if i >= inside.length or j >= outside.length: return out
+    let a = inside[i]
+    let b = outside[j]
+    let next = j+1 == outside.length
+    if i+1 < inside.length and j+1 < outside.length:
+      next := (i*2+1)*(outside.length-1) <= (j*2+1)*(inside.length-1)
+    if next: i := self+1
+    else: j := self+1
+    if i >= inside.length or j >= outside.length: return out
+    let c = if next then inside[i] else outside[j]
+    out := if flip then triangle self a b c else triangle self a c b
+  return out
+
+func intake (out: own Shape) -> (car: Chassis) -> (start: U32) -> (rows: U32) -> (way: F32): Shape =>
+  // Replace only the five inner panels between z = 808 and 994 mm.
+  let right = way > 0.0
+  let front = start+(rows-6)*width
+  out := weave self start (rows-5) width right
+  out := shape.strip self front 4 (width-5) width right
+  out := weave self (front+3*width) 3 width right
+
+  let floor = out.count
+  let up = vec 0.0 1.0 0.0
+  for j in 0u32..4u32:
+    for k in 0u32..6u32:
+      let p = position out (front+(j+1)*width-6+k)
+      out := corner self (p-up*0.008) up 0.0 0.0 dark
+  out := weave self floor 4 6 right
+
+  let aft: #[U32] = #[]
+  let fore: #[U32] = #[]
+  let end = out.count
+  for j in 0u32..26u32:
+    end := out.count
+    out := air_slot self car way j
+    let steps = if j == 0 then 2u32 else 4u32
+    for i in 0..steps:
+      aft := self.push (end+i*7)
+      fore := self.push (end+(4+steps*2-i)*7)
+  aft := self.push (end+4*7)
+  fore := self.push (end+8*7)
+  let side: #[U32] = #[]
+  for back in #[true,false]:
+    let border: #[U32] = #[]
+    let z = if back then 0.820 else 0.982
+    let target: #[U32] = #[]
+    for i in 0u32..103u32:
+      let (q,n) = bonnet car z (way*i.to_f32*(pitch*0.25))
+      border := self.push out.count
+      if back and i == 102: side := self.push out.count
+      out := corner self q n 0.0 0.0 skin
+    let row = if back then front+4*width else front+width
+    for i in 0u32..6u32:
+      target := self.push (row-1-i)
+    out := if back then lace self aft border (not right) else lace self fore border right
+    out := lace self border target (back != right)
+  for i in 4u32..9u32:
+    side := self.push (end+i*7)
+  side := self.push (out.count-1)
+  let wing: #[U32] = #[]
+  for i in 0u32..4u32:
+    wing := self.push (front+(4-i)*width-6)
+  out := lace self side wing (not right)
+  for offset in #[8.0,24.0]:
+    out := scuttle_screw self car (offset*pitch*way)
+  return out
+
 pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let d = die car.id
   let first = out.count
@@ -2213,6 +2381,8 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
       if sign * z <= limit: break
     if wells:
       out := recess.hood self sheet rows width way skin
+    else if car.id == fleet.escort and sign > 0.0:
+      out := intake self car first_top rows way
     else:
       out := weave self first_top rows width (way * sign > 0.0)
     out := end_panel self car p d way sign

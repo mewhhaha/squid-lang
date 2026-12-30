@@ -58,6 +58,9 @@ pub func run (p: own Pump) -> (pull: Bool) -> (motor: F32) -> (dt: F32) -> (spee
 // Mount the jet on the panel including its fore and aft slope.
 func stem (car: Chassis) -> (driver: Bool): (Vec3,Vec3) =>
   if car.id == fleet.trabant: return coach.bonnet car 0.972 0.0
+  if car.id == fleet.escort:
+    let x = fleet.seat car.id * (if driver then 0.0-coach.escort_jet else coach.escort_jet)
+    return coach.bonnet car coach.escort_jet_z x
   // The GTI pair is close to the short slotted scuttle grille.
   if car.id == fleet.peugeot:
     return coach.bonnet car 0.796 (if driver then 0.148 else -0.148)

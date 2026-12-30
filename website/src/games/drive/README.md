@@ -1334,6 +1334,21 @@ The raised bonnet letters follow the rolled edge at 170 mm intervals.
 These placements, the visible aperture and the 120 mm indicator lenses
 are estimates scaled from the photographs.
 
+The bonnet gap runs from 675 mm off centre at the scuttle to 551 mm
+at the lamps. It is separate from the vinyl stripe. The two photos
+above and a [closer view of a Mk I 1100](https://commons.wikimedia.org/wiki/File:1975_Ford_Escort_1100_%2812169484736%29.jpg)
+show four fixings at sixteen-slot intervals, with one more slot at
+each end. The 51 openings have a 15.24 mm pitch, with 762 mm between
+the outer centres. The full [pressing](coach.sq) has rolled edges,
+open throats and a recessed floor. The distant car keeps the slope.
+These dimensions are estimates from the pictures.
+
+[Motomobil's washer layout](https://www.motomobil.com/kataloge/escort_12/english/escort_12_006.htm)
+shows two feed lines at the front of the grille. On this rally car the
+two twin jets are sixteen pitches either side of centre. Each stream
+starts at the tip of its brass outlet. The break in the slot pattern
+follows the wiper spindle on the left-hand-drive shell.
+
 The white car also shows the short arm of the round mirror, the chrome
 quarter bumpers and how the vinyl follows the bonnet return.
 The front wings turn in just outside the lamp surrounds. The

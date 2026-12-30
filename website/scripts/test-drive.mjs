@@ -2723,7 +2723,67 @@ function checkEscortBoot(points, indices, distant) {
   }
 }
 
+// Look down through the assembled scuttle at the crown of the panel.
+// A dark strip on a flat sheet would fail both height comparisons.
+function checkEscortIntake(points, indices) {
+  const { traits, checkFacing } = meshNormals(points);
+  const at = (i) => [points[i], -points[i + 2], points[i + 1]];
+  const faces = [];
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = indices[k] * 8;
+    if (
+      Math.abs(points[a]) > 0.43 ||
+      points[a + 1] < 0.89 ||
+      points[a + 2] < 0.79 ||
+      points[a + 2] > 1.04
+    )
+      continue;
+    const b = indices[k + 1] * 8;
+    const c = indices[k + 2] * 8;
+    const colour = traits[a + 6] & 0xffffff;
+    if (((traits[a + 7] >>> 16) & 255) === 3 || colour === 0x060505 || colour === 0xa8aba9)
+      checkFacing(a, b, c);
+    faces.push([colour, at(a), at(b), at(c)]);
+  }
+  const webs = faces.filter(([colour]) => colour === 0xffffff);
+  for (let i = 0; i < 51; i++) {
+    const x = (i - 25) * 0.01524;
+    const z = 0.92 - 0.3 * x * x;
+    const offset = Math.abs(i - 25);
+    if (offset === 8 || offset === 24) {
+      // Recessed cross with a visible rim, every sixteenth pitch.
+      const atScrew = z - 0.0194;
+      assert.equal(visibleFace(faces, 1, x, -atScrew), 0x0d0a09, "RS2000 intake screw slot");
+      assert.equal(
+        visibleFace(faces, 1, x + 0.003, -atScrew),
+        0xa8aba9,
+        "RS2000 intake screw head",
+      );
+    }
+    if (offset === 16) assert.equal(visibleFace(faces, 1, x, -0.946), 0x292322, "RS2000 twin jet");
+    // A convex lid can hide the entire grille even when the apertures
+    // are clear from above. Check the fall on the webs between slots.
+    if (i < 50) {
+      const web = x + 0.00762;
+      const [, rear] = sampleFace(webs, 1, web, 0.3 * web * web - 0.898);
+      const [, front] = sampleFace(webs, 1, web, 0.3 * web * web - 0.96);
+      assert(rear - front > 0.012 && rear - front < 0.016, "RS2000 scuttle slope " + i);
+    }
+    const [shade, floor] = sampleFace(faces, 1, x, -z);
+    assert.equal(shade, 0x060505, "RS2000 intake floor " + i);
+    for (const sign of [-1, 1]) {
+      const [paint, lip] = sampleFace(faces, 1, x + sign * 0.0048, -z);
+      const [body, sheet] = sampleFace(faces, 1, x + sign * 0.0075, -z);
+      assert.equal(paint, 0xffffff, "RS2000 rolled vent edge");
+      assert.equal(body, 0xffffff, "RS2000 sheet between openings");
+      assert(lip - floor > 0.0085 && lip - floor < 0.011, "RS2000 intake depth " + i);
+      assert(lip - sheet > 0.001 && lip - sheet < 0.0018, "RS2000 raised lip " + i);
+    }
+  }
+}
+
 function checkEscortPressings(points, indices, distant) {
+  if (!distant) checkEscortIntake(points, indices);
   checkEscortBoot(points, indices, distant);
   const { traits, checkFacing } = meshNormals(points);
   let handle = 0;

@@ -672,15 +672,21 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,q.y,0.596,0.0025*step(side,0.754));
     }
     if (french && q.z < -1.414 && q.y > 0.71) peugeot_joint(edge,q);
-    if (m.y > 0.40 || (escort && q.z > 1.863 && q.y > 0.709 && side < 0.433)) {
+    if (m.y > 0.40 || (escort && q.z > 1.863 && q.y > 0.709 && side < 0.600)) {
       if (panda) {
         float seam = 0.687 - 0.010 * smoothstep(0.97,1.839,q.z);
         joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.839));
         joint(edge,q.z,2.024-0.017*q.x*q.x,0.0025*step(side,0.386));
       } else if (escort) {
-        float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.874,q.z));
-        joint(edge,side,radius,0.0028*step(0.752,q.z)*step(q.z,1.881));
-        if (q.z > 0.896) {
+        // The wing joint sweeps inwards to finish just above the lamp.
+        // The vinyl border is separate, inset from the edge of the lid.
+        float seam = 0.551+0.124*(1.0-smoothstep(1.123,1.885,q.z));
+        float plenum = 0.988-0.245*side*side;
+        joint(edge,side,seam,0.0028*step(plenum,q.z)*step(q.z,1.981));
+        joint(edge,q.z,plenum,0.0024*step(side,seam)*step(0.833,q.y));
+        joint(edge,side,0.413,0.0014*step(0.807,q.z)*step(q.z,plenum));
+        if (q.z > plenum+0.002) {
+          float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.874,q.z));
           // Unroll the leading face to carry the border down the return.
           float roll = 0.75 * max(0.0,0.782-q.y);
           vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x + roll);

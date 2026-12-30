@@ -4199,6 +4199,16 @@ func check_washer (): Unit ! { test.Test } =>
           let z = at chords (i+2)
           let bore = if starts == 0 then 0.0011 else -0.0011
           use test.holds "one central twin jet" (abs (x-bore) < 0.00001 and y > 0.981 and y < 1.004 and z > 0.95 and z < 0.98)
+        if id == fleet.escort:
+          // Each nozzle sits sixteen pitches off centre. The grommet
+          // leans with the scuttle, and its two brass outlets point aft.
+          let x = if starts < 2 then 0.24384 else -0.24384
+          let (base,n) = coach.bonnet car 0.946 x
+          let lateral = if starts%2 == 0 then -0.0023 else 0.0023
+          let port = base + n*0.009 + vec lateral 0.00088 (-0.00765)
+          let origin = vec (at chords i) (at chords (i+1)) (at chords (i+2))
+          let gap = origin-port
+          use test.holds "RS2000 washer stays in its socket" (gap.dot gap < 1.0e-10)
         starts := self + 1
       if at chords (i+7) == 1.0:
         let dy = at chords (i+5)-a.y
