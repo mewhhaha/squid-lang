@@ -4285,11 +4285,11 @@ var comptime_field_var_len:i64=0;
 let comptime_meta_tag_base:u32=0x40000000;
 let handle_site_tag_base:u32=0x80000000;
 let handle_composite_let_tag:u32=0x80000001;
-let lazy_float_let_tag:u32=0x80000002;
 let handle_materialized_tag:u32=0x80000002;
 let pipe_binary_tag:u32=0x80000003;
 let pipe_flipped_binary_tag:u32=0x80000004;
 let type_value_comparison_tag:u32=0x80000005;
+let lazy_float_let_tag:u32=0x80000006;
 let ctor_tag_cmp_base:u32=0x90000000;
 let ctor_tag_cmp_mask:u32=0xf0000000;
 let binary_dispatch_tag_base:u32=0xc0000000;
@@ -9872,56 +9872,74 @@ fn unknownNameDiagnosticFresh(self_:Engine&,id:u32,symbol:u32)->u32,Error {
 fn isSafeLazyPrimitiveType(self_:const Engine&,ty:u32)->bool {
  if ty==0 {return false;}
  let h=self_.types.head(ty,0);
- return types::isNumericId(h) || h==types::boolean || storage::isIntDomain(self_.types,h);
+ return types::isNumericId(h) || h==types::boolean;
 }
-recursive fn isSafePureLazyLet(self_:const Engine&,id:u32,depth:i64)->bool {
+fn bindingInLazyRange(self_:const Engine&,binding:u32,start:i64,end:i64)->bool {
+ for i in start..end {
+  if self_.lazy_pending_bindings[i]==binding {return true;}
+ }
+ return false;
+}
+recursive fn isSafePureLazyLet(self_:const Engine&,id:u32,pending_start:i64,pending_end:i64,pending_reads:const u32[:],depth:i64)->bool {
  if id==0 || depth>=64 {return false;}
+ if (id as i64)<self_.expr_coercions.len && self_.expr_coercions[id]!=0 {return false;}
  let n=self_.tree.node(id);
  match n.tag {
   ast::tag_integer,ast::tag_float,ast::tag_string,ast::tag_boolean,ast::tag_unit,ast::tag_constructor_ref=>{return true;},
-  ast::tag_name=>{return self_.resolved[id]!=0;},
-  ast::tag_group,ast::tag_type_witness=>{return self_.isSafePureLazyLet(n.a,depth+1);},
+  ast::tag_name=>{
+   let b=self_.resolved[id];
+   if b==0 || ast::lazyHasDot(self_.pool,n.a) || bindingInLazyRange(self_,b,pending_start,pending_end) {return false;}
+   if ast::lazySymIn(n.a,pending_reads) && !self_.isSafeLazyPrimitiveType(self_.expr_types[id]) {return false;}
+   return true;
+  },
+  ast::tag_group,ast::tag_type_witness=>{return self_.isSafePureLazyLet(n.a,pending_start,pending_end,pending_reads,depth+1);},
   ast::tag_product=>{
    for child in self_.tree.children(id) {
-    if !self_.isSafePureLazyLet(child,depth+1) {return false;}
+    if !self_.isSafePureLazyLet(child,pending_start,pending_end,pending_reads,depth+1) {return false;}
    }
    return true;
   },
   ast::tag_record=>{
    if n.a!=0 {return false;}
    for child in self_.tree.children(id) {
-    if !self_.isSafePureLazyLet(child,depth+1) {return false;}
+    if !self_.isSafePureLazyLet(child,pending_start,pending_end,pending_reads,depth+1) {return false;}
    }
    return true;
   },
   ast::tag_field=>{
-   if n.b==0 {return self_.resolved[id]!=0;}
-   return self_.isSafePureLazyLet(n.b,depth+1);
+   if n.b==0 {
+    let b=self_.resolved[id];
+    if b==0 || bindingInLazyRange(self_,b,pending_start,pending_end) {return false;}
+    if ast::lazySymIn(n.a,pending_reads) && !self_.isSafeLazyPrimitiveType(self_.expr_types[id]) {return false;}
+    return true;
+   }
+   return self_.isSafePureLazyLet(n.b,pending_start,pending_end,pending_reads,depth+1);
   },
   ast::tag_if_expr=>{
-   return self_.isSafePureLazyLet(n.a,depth+1) &&
-    self_.isSafePureLazyLet(n.b,depth+1) &&
-    self_.isSafePureLazyLet(n.c,depth+1);
+   return self_.isSafePureLazyLet(n.a,pending_start,pending_end,pending_reads,depth+1) &&
+    self_.isSafePureLazyLet(n.b,pending_start,pending_end,pending_reads,depth+1) &&
+    self_.isSafePureLazyLet(n.c,pending_start,pending_end,pending_reads,depth+1);
   },
   ast::tag_unary=>{
    let op=self_.pool.get(n.a);
    if op!="-" && op!="not" && op!="~" {return false;}
-   return self_.isSafeLazyPrimitiveType(self_.expr_types[n.b]) && self_.isSafePureLazyLet(n.b,depth+1);
+   if self_.resolved[id]!=0 || self_.projections[id]!=0xffffffff {return false;}
+   return self_.isSafeLazyPrimitiveType(self_.expr_types[n.b]) && self_.isSafePureLazyLet(n.b,pending_start,pending_end,pending_reads,depth+1);
   },
   ast::tag_binary=>{
    let op=self_.pool.get(n.a);
    if op=="and" || op=="or" {
-    return self_.isSafePureLazyLet(n.b,depth+1) && self_.isSafePureLazyLet(n.c,depth+1);
+    return self_.isSafePureLazyLet(n.b,pending_start,pending_end,pending_reads,depth+1) && self_.isSafePureLazyLet(n.c,pending_start,pending_end,pending_reads,depth+1);
    }
    if op!="+" && op!="-" && op!="*" && op!="&" && op!="|" && op!="^" &&
       op!="<<" && op!=">>" && op!="==" && op!="!=" && op!="<" && op!="<=" && op!=">" && op!=">=" {
     return false;
    }
-   if self_.projections[id]<binary_dispatch_tag_base {return false;}
+   if self_.projections[id]==0xffffffff || self_.projections[id]<binary_dispatch_tag_base {return false;}
    return self_.isSafeLazyPrimitiveType(self_.expr_types[n.b]) &&
     self_.isSafeLazyPrimitiveType(self_.expr_types[n.c]) &&
-    self_.isSafePureLazyLet(n.b,depth+1) &&
-    self_.isSafePureLazyLet(n.c,depth+1);
+    self_.isSafePureLazyLet(n.b,pending_start,pending_end,pending_reads,depth+1) &&
+    self_.isSafePureLazyLet(n.c,pending_start,pending_end,pending_reads,depth+1);
   },
   _=>{return false;},
  }
@@ -14957,7 +14975,7 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
     ast::lazySymPush(cnode.a,pending_names,pending_names_len,names_overflow);
     if names_overflow {reads_overflow=true;}
    }
-   ast::lazyCollectExprSyms(self_.tree,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
+   ast::lazyCollectExprSyms(self_.tree,self_.pool,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
    if !result.exits {result.returns=result.returns || flow.returns;result.breaks=result.breaks || flow.breaks;}
    result.exits=result.exits || flow.exits;
    continue;
@@ -14981,15 +14999,17 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
     self_.lazy_pending_bindings[self_.lazy_pending_len]=self_.env[at].binding;
     self_.lazy_pending_len+=1;
    }
+   if !result.exits {result.returns=result.returns || flow.returns;result.breaks=result.breaks || flow.breaks;}
+   result.exits=result.exits || flow.exits;
    continue;
   }
   if pending_uses>0 {
-   if tag==ast::tag_let_stmt && !ast::lazyLetBlocksBatch(self_.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow) {
+   if tag==ast::tag_let_stmt && !ast::lazyLetBlocksBatch(self_.tree,self_.pool,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow) {
     let prev_lazy_len=self_.lazy_pending_len;
     self_.lazy_pending_len=saved_lazy_len;
     let flow,err=self_.statement(child);
     if err!=Error.none {self_.flow_narrowing_len=saved_narrow;return Flow{..},err;}
-    let safe=self_.projections[child]==0 && self_.isSafePureLazyLet(self_.tree.binding(child).value,0);
+    let safe=self_.projections[child]==0xffffffff && self_.isSafePureLazyLet(self_.tree.binding(child).value,saved_lazy_len,prev_lazy_len,pending_reads[..pending_reads_len],0);
     if safe {
      self_.projections[child]=lazy_float_let_tag;
      self_.lazy_pending_len=prev_lazy_len;

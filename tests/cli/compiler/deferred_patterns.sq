@@ -29,3 +29,9 @@ io plain_names (n: U32): U32 =>
   let (x, y) = first
   let (u, v) = second
   return x + y + u + v
+
+io plain_with_pure_let (n: U32): U32 =>
+  use (x, y) <~ steps n
+  let offset = n + 10
+  use (u, v) <~ steps offset
+  return x + y + u + v

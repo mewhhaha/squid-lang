@@ -1758,9 +1758,6 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
  var pending_len:i64=0;
  var pending_names:u32[64]=[0;64];
  var pending_names_len:i64=0;
- var pending_reads:u32[64]=[0;64];
- var pending_reads_len:i64=0;
- var reads_overflow=false;
  var names_overflow=false;
  var unpacks:u32[64]=[0;64];
  var unpacks_len:i64=0;
@@ -1771,22 +1768,19 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
    if pending_len>=64 || names_overflow {
     let aerr=self_.flushLazyUseBatch(pending_ast[..pending_len],unpacks[..unpacks_len],children,depth);
     if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
-    pending_len=0;unpacks_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;names_overflow=false;
+    pending_len=0;unpacks_len=0;pending_names_len=0;names_overflow=false;
    }
    pending_ast[pending_len]=child;
    pending_len+=1;
    if cnode.a!=0 {
     ast::lazySymPush(cnode.a,pending_names,pending_names_len,names_overflow);
-    if names_overflow {reads_overflow=true;}
    }
-   ast::lazyCollectExprSyms(self_.source.tree,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
    continue;
   }
   if idx!=0 && ast::lazyUnpacks(self_.source.tree,syntax_children[idx-1],child) {
    unpacks[unpacks_len]=child;
    unpacks_len+=1;
    ast::lazyPatternNames(self_.source.tree,cnode.a,pending_names,pending_names_len,names_overflow);
-   if names_overflow {reads_overflow=true;}
    continue;
   }
   if pending_len>0 {
@@ -1799,7 +1793,7 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
    if must_flush {
     let aerr=self_.flushLazyUseBatch(pending_ast[..pending_len],unpacks[..unpacks_len],children,depth);
     if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
-    pending_len=0;unpacks_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;names_overflow=false;
+    pending_len=0;unpacks_len=0;pending_names_len=0;names_overflow=false;
    }
   }
   let value,error=self_.statement(child,depth+1);

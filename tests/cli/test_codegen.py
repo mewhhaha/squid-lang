@@ -2151,7 +2151,7 @@ io run (n: U32): U32 =>
     def test_deferred_patterns_keep_their_batch(self):
         module, wat = self.build("compiler/deferred_patterns", "--no-cache")
         dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
-        for name in ("tried", "tried_names", "plain", "plain_names"):
+        for name in ("tried", "tried_names", "plain", "plain_names", "plain_with_pure_let"):
             self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), 1, name)
             for flags in ((), ("--aot",)):
                 for n, total in ((0, 0), (1, 26), (2, 30), (7, 50)):

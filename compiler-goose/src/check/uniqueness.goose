@@ -8814,11 +8814,11 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     self_.index_guards.resize(guards);
     if !is_batch {
         giveBackLoans(self_, mark, LoanEnd.block_end);
-        self_.statement_mark = outer_mark;
-        self_.statement_loops = outer_loops;
-        self_.statement_roots = outer_roots;
-        self_.statement_tentative = outer_tentative;
     }
+    self_.statement_mark = outer_mark;
+    self_.statement_loops = outer_loops;
+    self_.statement_roots = outer_roots;
+    self_.statement_tentative = outer_tentative;
     return exits;
 }
 recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, brief: bool) -> Value {

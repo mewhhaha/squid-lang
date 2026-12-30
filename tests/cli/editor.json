@@ -1248,8 +1248,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/lazy_use_pattern_execution.sq": {
-    "fmt": "d984782335da05678164bb747bbd3f406b21d5cced21c01acd00fa7f0d53b002",
-    "lint": "af6afca9d2590b61b5336b2280d45651c187caefb0758bf9657adb141ca33d14"
+    "fmt": "f00b0317c8d8cf74f734f378c54bb4211395956d21097a2a2f5fe1934a1f274c",
+    "lint": "d21bbc6f84123729030f5cd4f81f2e71d741f8632bf3b05540501a79c3904984"
   },
   "tests/lang/batch_d/lines_u32_case_pack_and_sep_tokens.sq": {
     "fmt": "c69dcc90cc85d6b5c5351e05938c5e648e77364edceaf986018f76faa45d305c",

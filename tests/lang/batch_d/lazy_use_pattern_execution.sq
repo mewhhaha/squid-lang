@@ -11,7 +11,7 @@ func pair (n: U32): Maybe (U32, U32) => if n == 0 then $Nothing else $Just (n, n
 
 func both (n: U32): Maybe U32 => do try:
   use (x, y) <~ pair n
-  use (u, v) <~ pair (n + 10)
+  use (u, v) <~ pair (@u32.add n 10)
   return $Just (x + y + u + v)
 
 func plain (n: U32): U32 =>
@@ -60,11 +60,17 @@ func only (n: U32): U32 =>
   return result
 
 func many (n: U32): U32 =>
-  use (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31) <~ (n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
-  use (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31) <~ (n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
+  use (a0, a1, a2, a3, a4, a5, a6, a7) <~ (n, n, n, n, n, n, n, n)
+  use (b0, b1, b2, b3, b4, b5, b6, b7) <~ (n, n, n, n, n, n, n, n)
+  use (c0, c1, c2, c3, c4, c5, c6, c7) <~ (n, n, n, n, n, n, n, n)
+  use (d0, d1, d2, d3, d4, d5, d6, d7) <~ (n, n, n, n, n, n, n, n)
+  use (e0, e1, e2, e3, e4, e5, e6, e7) <~ (n, n, n, n, n, n, n, n)
+  use (f0, f1, f2, f3, f4, f5, f6, f7) <~ (n, n, n, n, n, n, n, n)
+  use (g0, g1, g2, g3, g4, g5, g6, g7) <~ (n, n, n, n, n, n, n, n)
+  use (h0, h1, h2, h3, h4, h5, h6, h7) <~ (n, n, n, n, n, n, n, n)
   // The batch above is full, so this item starts another and may read it.
-  use (c, d) <~ (a31 + b31, a0)
-  return c + d + b0
+  use (x, y) <~ (a7 + h7, a0)
+  return x + y + h0
 
 func nested_deferred (n: U32): U32 =>
   use (x, y) <~ (do:
@@ -78,7 +84,7 @@ func nested_deferred (n: U32): U32 =>
 func adapter_trapping_let (n: U32) -> (d: U32): Maybe U32 => do try:
   use (x, y) <~ pair n
   let q = 100u32 / d
-  use (u, v) <~ pair (n + 10)
+  use (u, v) <~ pair (@u32.add n 10)
   return $Just (x + y + q + u + v)
 
 @[test.suite]
@@ -96,6 +102,27 @@ test "patterns match ordinary bindings":
   use test.eq "many 3" 12u32 (many 3)
   use test.eq "nested deferred 4" (5u32 + 7 + 7 + 8) (nested_deferred 4)
 
+type PairRec is data = $PairRec { x: U32, y: U32 }
+
+func adapter_shadowed_plus (n: U32) -> (d: U32): Maybe U32 => do try:
+  let (+) = func (a: U32) -> (b: U32): U32 => @u32.div a b
+  use (x, y) <~ pair n
+  let q = 10u32 + d
+  use (u, v) <~ pair (@u32.add n 10)
+  return $Just (@u32.add (@u32.add (@u32.add x y) (@u32.add u v)) q)
+
+func dotted_field_flush (n: U32): U32 =>
+  use (p, q) <~ ($PairRec { x: n, y: n + 1 }, n + 2)
+  let k = p.x
+  use r <~ k + 1
+  return r + q
+
+func pure_let_between (n: U32): U32 =>
+  use (x, y) <~ (n, n + 1)
+  let k = n + 10
+  use (u, v) <~ (k, k + 1)
+  return x + y + u + v
+
 @[test.suite]
 test "the earliest failure wins and traps do not hoist":
   let no_u32: Maybe U32 = $Nothing
@@ -105,3 +132,7 @@ test "the earliest failure wins and traps do not hoist":
   use test.eq "earliest 1 2" ($Ok 6u32) (earliest 1 2)
   use test.eq "adapter exit skips div by zero" no_u32 (adapter_trapping_let 0 0)
   use test.eq "adapter success runs div" ($Just (26u32 + 20)) (adapter_trapping_let 1 5)
+  use test.eq "shadowed plus does not hoist trap" no_u32 (adapter_shadowed_plus 0 0)
+  use test.eq "shadowed plus runs on success" ($Just 28u32) (adapter_shadowed_plus 1 5)
+  use test.eq "dotted field flushes cleanly" 13u32 (dotted_field_flush 5)
+  use test.eq "pure let stays in deferred batch" 42u32 (pure_let_between 5)
