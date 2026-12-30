@@ -3169,20 +3169,16 @@ recursive fn closeCovariantNode(self_: Store&, root: Id, generalized: const u32[
         },
         product, record => {
             let protected_siblings,prepared=covariantSiblingRows(self_,value,protected,depth);if prepared!=Error.none {return 0,prepared;}
-            var children:Id[:]=default<Id[:]>();var fields:Field[:]=default<Field[:]>();
-            if value.tag==Tag.record {fields=substitution_fields.alloc_slice(value.b);}else {children=substitution_ids.alloc_slice(value.b);}
-            recursive fn rewriteChildren()->Id,Error {
-
-var changed=false;
-            for i in value.b {
-                var field = Field { 0, self_.extra.items[value.a + i] , ..}; if value.tag == Tag.record { field = recordField(self_, value, i); }
-                let child, error = closeCovariantDepth(self_, field.ty, generalized, protected_siblings, decisions, record_decisions, memo, depth + 1); if error != Error.none { return 0, error; }
-                changed = changed || child != field.ty; if value.tag == Tag.record { fields[i]=Field{field.name,child}; } else { children[i]=child; }
-            }
-            if !changed { return root, Error.none; } if value.tag == Tag.record { return record(self_, fields); } return product(self_, children);
-
-            }
-            let result,error=rewriteChildren();if fields.len!=0 {substitution_fields.free_slice(fields);}if children.len!=0 {substitution_ids.free_slice(children);}if protected_siblings.len!=0 {substitution_ids.free_slice(protected_siblings);}return result,error;
+            var children: Id[:] = default<Id[:]>();
+            var fields: Field[:] = default<Field[:]>();
+            if value.tag == Tag.record { fields = substitution_fields.alloc_slice(value.b); }
+            else { children = substitution_ids.alloc_slice(value.b); }
+            let result, error = closeCovariantChildren(self_, root, value, generalized, protected_siblings, decisions,
+                record_decisions, memo, depth, children, fields);
+            if fields.len != 0 { substitution_fields.free_slice(fields); }
+            if children.len != 0 { substitution_ids.free_slice(children); }
+            if protected_siblings.len != 0 { substitution_ids.free_slice(protected_siblings); }
+            return result, error;
         },
         usage => {
             let child, error = closeCovariantDepth(self_, value.a, generalized, protected, decisions, record_decisions, memo, depth + 1); if error != Error.none { return 0, error; }
@@ -3194,6 +3190,27 @@ var changed=false;
         },
         _ => { return root, Error.none; },
     }
+}
+// Use direct calls for both covariant walks. Capturing the child rewrite in
+// a local function retains one native closure per product or record until exit.
+// The caller owns the scratch slices and frees them even on a failed rewrite.
+recursive fn closeCovariantChildren(self_: Store&, root: Id, value: Node,
+    generalized: const u32[:], protected_siblings: const u32[:], decisions: u32[>..]&, record_decisions: bool,
+    memo: CovariantMemo&, depth: i64, children: Id[:], fields: Field[:]) -> Id, Error {
+    var changed = false;
+    for i in value.b {
+        var field = Field { 0, self_.extra.items[value.a + i], .. };
+        if value.tag == Tag.record { field = recordField(self_, value, i); }
+        let child, error = closeCovariantDepth(self_, field.ty, generalized, protected_siblings,
+            decisions, record_decisions, memo, depth + 1);
+        if error != Error.none { return 0, error; }
+        changed = changed || child != field.ty;
+        if value.tag == Tag.record { fields[i] = Field { field.name, child }; }
+        else { children[i] = child; }
+    }
+    if !changed { return root, Error.none; }
+    if value.tag == Tag.record { return record(self_, fields); }
+    return product(self_, children);
 }
 // The recursive closing frame retains a fixed snapshot of protected row IDs.
 fn covariantSiblingRows(self_:Store&,value:Node,protected:const u32[:],depth:i64)->Id[:],Error {
@@ -3298,19 +3315,14 @@ recursive fn openCovariantNode(self_: Store&, root: Id, memo: dictionary<Covaria
             if result == value.b && effect_row == value.c { return root, Error.none; } return functionWithEffects(self_, value.a, result, effect_row);
         },
         product, record => {
-            var children:Id[:]=default<Id[:]>();var fields:Field[:]=default<Field[:]>();
-            if value.tag==Tag.record {fields=substitution_fields.alloc_slice(value.b);}else {children=substitution_ids.alloc_slice(value.b);}
-            recursive fn rewriteChildren()->Id,Error {
-
-            var changed=false;
-            for i in value.b { var field = Field { 0, self_.extra.items[value.a + i] , ..}; if value.tag == Tag.record { field = recordField(self_, value, i); }
-                let child, error = openCovariantDepth(self_, field.ty, memo, depth + 1); if error != Error.none { return 0, error; }
-                changed = changed || child != field.ty; if value.tag == Tag.record { fields[i]=Field{field.name,child}; } else { children[i]=child; }
-            }
-            if !changed { return root, Error.none; } if value.tag == Tag.record { return record(self_, fields); } return product(self_, children);
-
-            }
-            let result,error=rewriteChildren();if fields.len!=0 {substitution_fields.free_slice(fields);}if children.len!=0 {substitution_ids.free_slice(children);}return result,error;
+            var children: Id[:] = default<Id[:]>();
+            var fields: Field[:] = default<Field[:]>();
+            if value.tag == Tag.record { fields = substitution_fields.alloc_slice(value.b); }
+            else { children = substitution_ids.alloc_slice(value.b); }
+            let result, error = openCovariantChildren(self_, root, value, memo, depth, children, fields);
+            if fields.len != 0 { substitution_fields.free_slice(fields); }
+            if children.len != 0 { substitution_ids.free_slice(children); }
+            return result, error;
         },
         usage => {
             if value.b == ast::usagekind_cleanup || value.b == ast::usagekind_concurrent { return root, Error.none; }
@@ -3323,6 +3335,22 @@ recursive fn openCovariantNode(self_: Store&, root: Id, memo: dictionary<Covaria
         },
         _ => { return root, Error.none; },
     }
+}
+recursive fn openCovariantChildren(self_: Store&, root: Id, value: Node,
+    memo: dictionary<CovariantInput, Id>&, depth: i64, children: Id[:], fields: Field[:]) -> Id, Error {
+    var changed = false;
+    for i in value.b {
+        var field = Field { 0, self_.extra.items[value.a + i], .. };
+        if value.tag == Tag.record { field = recordField(self_, value, i); }
+        let child, error = openCovariantDepth(self_, field.ty, memo, depth + 1);
+        if error != Error.none { return 0, error; }
+        changed = changed || child != field.ty;
+        if value.tag == Tag.record { fields[i] = Field { field.name, child }; }
+        else { children[i] = child; }
+    }
+    if !changed { return root, Error.none; }
+    if value.tag == Tag.record { return record(self_, fields); }
+    return product(self_, children);
 }
 
 fn squid_structural::equal(left: types::Tag, right: types::Tag) -> bool { return left == right; }

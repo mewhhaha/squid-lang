@@ -250,12 +250,19 @@ status 1. Run the normal project build to check bodies and imported types.
 
 Run the same sequence against two release compilers with `--compiler PATH`.
 The default workload adds and removes a callee to force fresh emission.
-Drive can change a float literal or replace an arithmetic operator.
+`--nested-types` rechecks 160 calls returning nested records and tuples
+with callbacks. This exercises opening and closing inferred effects.
+`--json-asset` reorders two meshes in a catalog with 4,096 metadata records.
+The metadata stresses the asset reader while keeping generated code small.
+Drive can change a float literal, replace an operator or add a helper.
 
 ```sh
 python3 scripts/integration/measure_project_memory.py --cycles 100
+python3 scripts/integration/measure_project_memory.py --nested-types --cycles 10
+python3 scripts/integration/measure_project_memory.py --json-asset --cycles 10
 python3 scripts/integration/measure_project_memory.py --drive literal --frontend-workers 4
 python3 scripts/integration/measure_project_memory.py --drive operator --frontend-workers 4
+python3 scripts/integration/measure_project_memory.py --drive helper --frontend-workers 4
 ```
 
 Each cycle builds unchanged, edits and undoes the edit. The driver checks

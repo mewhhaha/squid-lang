@@ -80,11 +80,11 @@ fn copyDefinition<C>(self_: C&,definition: Definition) -> Definition,Error {
 }
 fn init(options: Options) -> Session,Error {
     if options.imports.len > 4096 || options.roots.len > 4096 - options.imports.len {return Session {..},Error.asset_limit;}var self_ = Session {..};
-    fn copy() -> Error {
-        if options.imports.len != 0 {self_.owned_definitions = definition_runs.alloc_slice(options.imports.len);}for definition,index in options.imports {if !validPath(definition.module) || !validPath(definition.path) || !squid_backend_native_asset_readers::ends(definition.module,".sq") {return Error.invalid_native_assets;}if definition.kind == Kind.reference {if !definition.ty.present || !definition.export_name.present || !definition.mediaType.present || !identifier(definition.ty.value,true) || !identifier(definition.export_name.value,false) || !validMediaType(definition.mediaType.value) {return Error.invalid_native_assets;}}else if definition.ty.present || definition.export_name.present || definition.mediaType.present {return Error.invalid_native_assets;}let owned,error = self_.copyDefinition(definition);if error != Error.none {return error;}self_.owned_definitions[index] = owned;}
-        if options.roots.len != 0 {self_.owned_roots = root_runs.alloc_slice(options.roots.len);}for root,index in options.roots {if !validPath(root) {return Error.invalid_native_assets;}let owned,error = self_.own(root);if error != Error.none {return error;}self_.owned_roots[index] = owned;}self_.options = Options {imports: self_.owned_definitions,roots: self_.owned_roots};return Error.none;
-    }
-    let error = copy();if error != Error.none {self_.deinit();}return self_,error;
+    let error = copyOptions(self_, options);if error != Error.none {self_.deinit();}return self_,error;
+}
+fn copyOptions(self_: Session&, options: Options) -> Error {
+    if options.imports.len != 0 {self_.owned_definitions = definition_runs.alloc_slice(options.imports.len);}for definition,index in options.imports {if !validPath(definition.module) || !validPath(definition.path) || !squid_backend_native_asset_readers::ends(definition.module,".sq") {return Error.invalid_native_assets;}if definition.kind == Kind.reference {if !definition.ty.present || !definition.export_name.present || !definition.mediaType.present || !identifier(definition.ty.value,true) || !identifier(definition.export_name.value,false) || !validMediaType(definition.mediaType.value) {return Error.invalid_native_assets;}}else if definition.ty.present || definition.export_name.present || definition.mediaType.present {return Error.invalid_native_assets;}let owned,error = self_.copyDefinition(definition);if error != Error.none {return error;}self_.owned_definitions[index] = owned;}
+    if options.roots.len != 0 {self_.owned_roots = root_runs.alloc_slice(options.roots.len);}for root,index in options.roots {if !validPath(root) {return Error.invalid_native_assets;}let owned,error = self_.own(root);if error != Error.none {return error;}self_.owned_roots[index] = owned;}self_.options = Options {imports: self_.owned_definitions,roots: self_.owned_roots};return Error.none;
 }
 fn deinit(self_: Session&) {let last .=self_.last;if last {last.deinit();self_.last .= null;}self_.options = Options {..};if self_.owned_definitions.len != 0 {definition_runs.free_slice(self_.owned_definitions);}if self_.owned_roots.len != 0 {root_runs.free_slice(self_.owned_roots);}self_.owned_definitions = default<Definition[:]>();self_.owned_roots = default<const u8[:][:]>();self_.texts.freeTexts();}
 fn commit(self_: Session&,candidate: Candidate&) {assert(candidate.owner_id != 0 && !candidate.issue.present);let last .=self_.last;if last {last.deinit();}self_.last .= candidate;}
@@ -125,12 +125,16 @@ fn discover(candidate: Candidate&,path_cache: squid_reuse_source_overlays::PathC
     }
     let asset_path,error = candidate.join(root,"assets");if error != Error.none {return error;}var terminated: u8[>..] = [];terminated.append(asset_path);terminated.push(0);let directory = squid_native::directory_open(terminated[0]);if directory < 0 {return Error.io;}
     if directory > 0 {
-        fn enumerate() -> Error {var name: u8[>..<] = [];name.resize(256,0);loop {let count = squid_native::directory_next(directory,name[0],name.len as u64);if count < 0 {return Error.io;}if count == 0 {return Error.none;}if count > name.len {name.resize(count,0);continue;}let entry = name[..count];if !squid_backend_native_asset_readers::ends(entry,".wgsl") {continue;}let path,error = candidate.join(asset_path,entry);if error != Error.none {return error;}let canonical,canonical_error = candidate.canonical(path_cache,path);if canonical_error != Error.none {return canonical_error;}let overridden .= overrides.files().get(canonical);if overridden && !overridden.present {continue;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != Error.none {return appended;}}}
-        let discovered = enumerate();squid_native::directory_close(directory);if discovered != Error.none {return discovered;}
+        let discovered = discoverShaders(candidate, path_cache, asset_path, overrides, definitions, directory);squid_native::directory_close(directory);if discovered != Error.none {return discovered;}
     }
     let canonical_assets,canonical_error = candidate.canonical(path_cache,asset_path);if canonical_error != Error.none {return canonical_error;}
     for entry in overrides.files().slots {if entry.tag == 0 || !entry.val.present || !squid_backend_native_asset_readers::ends(entry.key,".wgsl") {continue;}let parent = squid_support_path::dirnameEnd(entry.key);if !parent.present || entry.key[..parent.value] != canonical_assets {continue;}let path,error = candidate.join(asset_path,basename(entry.key));if error != Error.none {return error;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != Error.none {return appended;}}
     return Error.none;
+}
+fn discoverShaders(candidate: Candidate&, path_cache: squid_reuse_source_overlays::PathCache&,
+                   asset_path: const u8[:], overrides: const squid_reuse_source_overlays::Set&,
+                   definitions: DiscoveredDefinitions&, directory: i64) -> Error {
+    var name: u8[>..<] = [];name.resize(256,0);loop {let count = squid_native::directory_next(directory,name[0],name.len as u64);if count < 0 {return Error.io;}if count == 0 {return Error.none;}if count > name.len {name.resize(count,0);continue;}let entry = name[..count];if !squid_backend_native_asset_readers::ends(entry,".wgsl") {continue;}let path,error = candidate.join(asset_path,entry);if error != Error.none {return error;}let canonical,canonical_error = candidate.canonical(path_cache,path);if canonical_error != Error.none {return canonical_error;}let overridden .= overrides.files().get(canonical);if overridden && !overridden.present {continue;}let appended = appendDiscovered(candidate,definitions,path,Kind.wgsl);if appended != Error.none {return appended;}}
 }
 // Canonical OS open/read error names are part of the asset diagnostic.
 fn ioName(errno: i32,reading: bool) -> const u8[:] {
@@ -140,52 +144,52 @@ fn inputFailure(candidate: Candidate&,filename: const u8[:],errno: i32,reading: 
 fn readInput(candidate: Candidate&,filename: const u8[:],path: const u8[:]) -> const u8[:],bool,Error {
     var terminated: u8[>..] = [];terminated.append(path);terminated.push(0);var fd: i32 = -1;
     loop {fd = squid_native::open_read(terminated[0]);if fd >= 0 {break;}let errno = squid_native::last_errno();if errno == 4 {continue;}let error = inputFailure(candidate,filename,errno,false);return default<const u8[:]>(),false,error;}
-    fn capture() -> const u8[:],bool,Error {
-        let size = squid_native::file_size(fd);
-        if size > maximum_file {candidate.fail(filename,"asset_limit","Asset input exceeds 16 MiB");return default<const u8[:]>(),false,Error.none;}
-        if size > 0 {
-            let buf = text_bytes.alloc_slice(size);
-            var got: i64 = 0;
-            var ok = true;
-            while got < size {
-                let count = squid_native::read(fd,buf[got],(size - got) as u64);
-                if count < 0 {
-                    let errno = squid_native::last_errno();
-                    if errno == 4 || errno == 110 {continue;}
-                    text_bytes.free_slice(buf);
-                    let error = inputFailure(candidate,filename,errno,true);
-                    return default<const u8[:]>(),false,error;
-                }
-                if count == 0 {ok = false; break;}
-                got += count;
-            }
-            if ok {
-                let text: const u8[:] = buf;
-                let push_err = buffers::push(candidate.texts,text,text_runs);
-                if push_err != Error.none {text_bytes.free_slice(buf);return default<const u8[:]>(),false,push_err;}
-                return buf,true,Error.none;
-            }
-            if got == 0 {
+    let bytes_out,present,error = readOpenedInput(candidate, filename, fd);squid_native::close(fd);return bytes_out,present,error;
+}
+fn readOpenedInput(candidate: Candidate&, filename: const u8[:], fd: i32) -> const u8[:],bool,Error {
+    let size = squid_native::file_size(fd);
+    if size > maximum_file {candidate.fail(filename,"asset_limit","Asset input exceeds 16 MiB");return default<const u8[:]>(),false,Error.none;}
+    if size > 0 {
+        let buf = text_bytes.alloc_slice(size);
+        var got: i64 = 0;
+        var ok = true;
+        while got < size {
+            let count = squid_native::read(fd,buf[got],(size - got) as u64);
+            if count < 0 {
+                let errno = squid_native::last_errno();
+                if errno == 4 || errno == 110 {continue;}
                 text_bytes.free_slice(buf);
-                return default<const u8[:]>(),true,Error.none;
+                let error = inputFailure(candidate,filename,errno,true);
+                return default<const u8[:]>(),false,error;
             }
-            let owned,error = candidate.own(buf[..got]);
+            if count == 0 {ok = false; break;}
+            got += count;
+        }
+        if ok {
+            let text: const u8[:] = buf;
+            let push_err = buffers::push(candidate.texts,text,text_runs);
+            if push_err != Error.none {text_bytes.free_slice(buf);return default<const u8[:]>(),false,push_err;}
+            return buf,true,Error.none;
+        }
+        if got == 0 {
             text_bytes.free_slice(buf);
-            return owned,error == Error.none,error;
+            return default<const u8[:]>(),true,Error.none;
         }
-        var bytes: u8[>..<] = [];
-        var chunk: u8[65536];
-        loop {
-            let amount = min(65536,maximum_file + 1 - bytes.len);
-            let count = squid_native::read(fd,chunk[0],amount as u64);
-            if count < 0 {let errno = squid_native::last_errno();if errno == 4 || errno == 110 {continue;}let error = inputFailure(candidate,filename,errno,true);return default<const u8[:]>(),false,error;}
-            if count == 0 {break;}
-            bytes.append(chunk[..count]);
-            if bytes.len > maximum_file {candidate.fail(filename,"asset_limit","Asset input exceeds 16 MiB");return default<const u8[:]>(),false,Error.none;}
-        }
-        let owned,error = candidate.own(bytes);return owned,error == Error.none,error;
+        let owned,error = candidate.own(buf[..got]);
+        text_bytes.free_slice(buf);
+        return owned,error == Error.none,error;
     }
-    let bytes_out,present,error = capture();squid_native::close(fd);return bytes_out,present,error;
+    var bytes: u8[>..<] = [];
+    var chunk: u8[65536];
+    loop {
+        let amount = min(65536,maximum_file + 1 - bytes.len);
+        let count = squid_native::read(fd,chunk[0],amount as u64);
+        if count < 0 {let errno = squid_native::last_errno();if errno == 4 || errno == 110 {continue;}let error = inputFailure(candidate,filename,errno,true);return default<const u8[:]>(),false,error;}
+        if count == 0 {break;}
+        bytes.append(chunk[..count]);
+        if bytes.len > maximum_file {candidate.fail(filename,"asset_limit","Asset input exceeds 16 MiB");return default<const u8[:]>(),false,Error.none;}
+    }
+    let owned,error = candidate.own(bytes);return owned,error == Error.none,error;
 }
 // Only the project which owns this candidate can supply files. The read set is
 // discarded with a rejected build. Repeated reads see the same bytes.
@@ -383,234 +387,236 @@ fn runAssetLane(shared: u64, items: const AssetItem[:], jobs: const u32[:]) -> b
 }
 fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sources: const Source[:]) -> Candidate?,Error {
     if candidates.len >= 4294967295 {return null,Error.out_of_memory;}let candidate_index=candidates.alloc_index(Candidate {owner_id: squid_native::fresh_owner_id(),..});let candidate:Candidate& =candidates[candidate_index];candidate.allocation_index=candidate_index;let overlay,overlay_error = squid_reuse_source_overlays::init(asset_sources,squid_reuse_project::Options {..});if overlay_error != Error.none {candidate.deinit();return null,overlay_error;}var overrides = overlay;var order = DefinitionOrder {..};var discovered = DiscoveredDefinitions {..};var path_cache = squid_reuse_source_overlays::PathCache {..};
-    fn capture() -> Error {
-        let imported = order.appendIndices(0,self_.options.imports.len);if imported != Error.none {return imported;}for root in self_.options.roots {let error = discover(candidate,path_cache,root,overrides,discovered);if error != Error.none {return error;}}let appended = order.appendIndices(self_.options.imports.len as u32,discovered.items.len);if appended != Error.none {return appended;}if order.items.len > 4096 {return Error.asset_limit;}
-        let definitions=DefinitionSources{self_.options.imports,discovered.items};
-        for position in 0..order.items.len {let definition=definitions.definitionAt(order.items[position]);if !validPath(definition.module) || !validPath(definition.path) {return Error.invalid_native_assets;}}
-        for index in 1..order.items.len {let item=order.items[index];var at=index;while at>0 && definitionLess(definitions.definitionAt(item),definitions.definitionAt(order.items[at-1])) {order.items[at]=order.items[at-1];at--;}order.items[at]=item;}
-        let canonical_entry,entry_error = candidate.canonical(path_cache,entry);if entry_error != Error.none {return entry_error;}var source_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};for source in sources {let name,error = candidate.canonical(path_cache,source.path);if error != Error.none {return error;}if source_names.get(name) {return Error.duplicate_source_path;}source_names.insert(name,true);}var module_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};var loads: dictionary<const u8[:],const u8[:]> = dictionary<const u8[:],const u8[:]> {};
-        var prev_by_module: dictionary<const u8[:],i64> = dictionary<const u8[:],i64> {};
-        let prev_last .= self_.last;
+    let error = captureAssets(self_, candidate, entry, sources, overrides, order, discovered, path_cache);path_cache.deinit();discovered.deinit();order.deinit();overrides.deinit();if error != Error.none {candidate.deinit();return null,error;}return candidate,Error.none;
+}
+fn captureAssets(self_: Session&, candidate: Candidate&, entry: const u8[:], sources: const Source[:],
+                 overrides: squid_reuse_source_overlays::Set&, order: DefinitionOrder&,
+                 discovered: DiscoveredDefinitions&, path_cache: squid_reuse_source_overlays::PathCache&) -> Error {
+    let imported = order.appendIndices(0,self_.options.imports.len);if imported != Error.none {return imported;}for root in self_.options.roots {let error = discover(candidate,path_cache,root,overrides,discovered);if error != Error.none {return error;}}let appended = order.appendIndices(self_.options.imports.len as u32,discovered.items.len);if appended != Error.none {return appended;}if order.items.len > 4096 {return Error.asset_limit;}
+    let definitions=DefinitionSources{self_.options.imports,discovered.items};
+    for position in 0..order.items.len {let definition=definitions.definitionAt(order.items[position]);if !validPath(definition.module) || !validPath(definition.path) {return Error.invalid_native_assets;}}
+    for index in 1..order.items.len {let item=order.items[index];var at=index;while at>0 && definitionLess(definitions.definitionAt(item),definitions.definitionAt(order.items[at-1])) {order.items[at]=order.items[at-1];at--;}order.items[at]=item;}
+    let canonical_entry,entry_error = candidate.canonical(path_cache,entry);if entry_error != Error.none {return entry_error;}var source_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};for source in sources {let name,error = candidate.canonical(path_cache,source.path);if error != Error.none {return error;}if source_names.get(name) {return Error.duplicate_source_path;}source_names.insert(name,true);}var module_names: dictionary<const u8[:],bool> = dictionary<const u8[:],bool> {};var loads: dictionary<const u8[:],const u8[:]> = dictionary<const u8[:],const u8[:]> {};
+    var prev_by_module: dictionary<const u8[:],i64> = dictionary<const u8[:],i64> {};
+    let prev_last .= self_.last;
+    if prev_last {
+        for old_m,oi in prev_last.modules.items {
+            prev_by_module.insert(old_m.module,oi);
+        }
+    }
+    var items: AssetItem[>..<] = [];
+    var jobs: u32[>..<] = [];
+    var pending_read_issue: opt::Option<Issue> = opt::none<Issue>();
+    for position in 0..order.items.len {
+        let borrowed_definition=definitions.definitionAt(order.items[position]);
+        let owned,definition_error = candidate.copyDefinition(borrowed_definition);if definition_error != Error.none {return definition_error;}let definition = owned;let module_path,module_error = candidate.canonical(path_cache,definition.module);if module_error != Error.none {return module_error;}if !validPath(module_path) {return Error.invalid_native_assets;}if module_names.get(module_path) || source_names.get(module_path) || module_path == canonical_entry {return Error.duplicate_asset_module;}module_names.insert(module_path,true);
+        let input_path,input_error = candidate.canonical(path_cache,definition.path);if input_error != Error.none {return input_error;}if !validPath(input_path) {return Error.invalid_native_assets;}if definition.kind == Kind.input {
+            candidate.tracks_inputs=true;
+            var text:u8[>..]=[];format(text,"pub const file: U32 = ",items.len+1,"\n");
+            let source,error=candidate.own(text);if error!=Error.none {return error;}
+            let override .= overrides.files().get(input_path);
+            var bytes:const u8[:]=default<const u8[:]>();var hidden=false;var overlaid=false;
+            if override {
+                overlaid=true;hidden=!override.present;
+                if !hidden {let copied,error=candidate.own(override.value);if error!=Error.none {return error;}bytes=copied;}
+            }
+            items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:bytes,source:source,overlaid:overlaid,hidden:hidden,..});
+            continue;
+        }
+        var read_failed = false;
+        let loaded_bytes: const u8[:] = {
+            let old .= loads.get(input_path);
+            if old { let cached: const u8[:] = old; registeredText(candidate.texts, cached) }
+            else {
+                let bytes: const u8[:] = {
+                    let overridden .= overrides.files().get(input_path);
+                    if overridden {
+                        if !overridden.present { candidate.fail(definition.path,"asset_missing","Asset hidden by overlay"); read_failed = true; default<const u8[:]>() }
+                        else { let copied,error = candidate.own(overridden.value); if error != Error.none { return error; } copied }
+                    } else {
+                        let copied,present,error = readInput(candidate,definition.path,input_path);
+                        if error != Error.none { return error; }
+                        if !present { read_failed = true; default<const u8[:]>()} else { copied }
+                    }
+                };
+                if !read_failed {
+                    if bytes.len > maximum_file { candidate.fail(definition.path,"asset_limit","Asset input exceeds 16 MiB"); read_failed = true; }
+                    else if bytes.len > max(maximum_total - candidate.stats.inputBytes, 0) { candidate.fail(definition.path,"asset_limit","Asset inputs exceed 64 MiB"); read_failed = true; }
+                    else { candidate.stats.inputBytes += bytes.len; loads.insert(input_path, bytes); }
+                }
+                bytes
+            }
+        };
+        if read_failed {
+            pending_read_issue = candidate.issue;
+            candidate.issue = opt::none<Issue>();
+            break;
+        }
+        var old = opt::none<Module>();
         if prev_last {
-            for old_m,oi in prev_last.modules.items {
-                prev_by_module.insert(old_m.module,oi);
+            let pi .= prev_by_module.get(module_path);
+            if pi {
+                let prev_m = prev_last.modules.items[pi];
+                if prev_m.definition.kind == definition.kind && prev_m.canonical == input_path && squid_native::sameBytes(prev_m.bytes,loaded_bytes) {
+                    old = opt::some<Module>(prev_m);
+                }
             }
         }
-        var items: AssetItem[>..<] = [];
-        var jobs: u32[>..<] = [];
-        var pending_read_issue: opt::Option<Issue> = opt::none<Issue>();
-        for position in 0..order.items.len {
-            let borrowed_definition=definitions.definitionAt(order.items[position]);
-            let owned,definition_error = candidate.copyDefinition(borrowed_definition);if definition_error != Error.none {return definition_error;}let definition = owned;let module_path,module_error = candidate.canonical(path_cache,definition.module);if module_error != Error.none {return module_error;}if !validPath(module_path) {return Error.invalid_native_assets;}if module_names.get(module_path) || source_names.get(module_path) || module_path == canonical_entry {return Error.duplicate_asset_module;}module_names.insert(module_path,true);
-            let input_path,input_error = candidate.canonical(path_cache,definition.path);if input_error != Error.none {return input_error;}if !validPath(input_path) {return Error.invalid_native_assets;}if definition.kind == Kind.input {
-                candidate.tracks_inputs=true;
-                var text:u8[>..]=[];format(text,"pub const file: U32 = ",items.len+1,"\n");
-                let source,error=candidate.own(text);if error!=Error.none {return error;}
-                let override .= overrides.files().get(input_path);
-                var bytes:const u8[:]=default<const u8[:]>();var hidden=false;var overlaid=false;
-                if override {
-                    overlaid=true;hidden=!override.present;
-                    if !hidden {let copied,error=candidate.own(override.value);if error!=Error.none {return error;}bytes=copied;}
-                }
-                items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:bytes,source:source,overlaid:overlaid,hidden:hidden,..});
-                continue;
+        if old.present {
+            var reused_source: const u8[:] = default<const u8[:]>();
+            if definition.kind != Kind.reference {
+                let copied, error = candidate.own(old.value.source);
+                if error != Error.none { return error; }
+                reused_source = copied;
             }
-            var read_failed = false;
-            let loaded_bytes: const u8[:] = {
-                let old .= loads.get(input_path);
-                if old { let cached: const u8[:] = old; registeredText(candidate.texts, cached) }
-                else {
-                    let bytes: const u8[:] = {
-                        let overridden .= overrides.files().get(input_path);
-                        if overridden {
-                            if !overridden.present { candidate.fail(definition.path,"asset_missing","Asset hidden by overlay"); read_failed = true; default<const u8[:]>() }
-                            else { let copied,error = candidate.own(overridden.value); if error != Error.none { return error; } copied }
-                        } else {
-                            let copied,present,error = readInput(candidate,definition.path,input_path);
-                            if error != Error.none { return error; }
-                            if !present { read_failed = true; default<const u8[:]>()} else { copied }
-                        }
-                    };
-                    if !read_failed {
-                        if bytes.len > maximum_file { candidate.fail(definition.path,"asset_limit","Asset input exceeds 16 MiB"); read_failed = true; }
-                        else if bytes.len > max(maximum_total - candidate.stats.inputBytes, 0) { candidate.fail(definition.path,"asset_limit","Asset inputs exceed 64 MiB"); read_failed = true; }
-                        else { candidate.stats.inputBytes += bytes.len; loads.insert(input_path, bytes); }
+            items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:loaded_bytes,source:reused_source,sha256:old.value.sha256,reused:true,..});
+        } else {
+            let job_id = (jobs.len + 1) as u32;
+            jobs.push(items.len as u32);
+            items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:loaded_bytes,job_id:job_id,..});
+        }
+    }
+    var shared: u64 = 0;
+    let max_asset_workers: i64 = if jobs.len < 24 { 4 } else { 8 };
+    let width: i64 = min(max_asset_workers, min(jobs.len, squid_native::available_workers() as i64));
+    if jobs.len >= 8 && width > 1 && squid_native::platform_is_linux() != 0 {
+        let opened = squid_native::persist_open(jobs.len as u32);
+        if opened != 0 {
+            var registered = true;
+            for job_idx, pos in jobs {
+                if !squid_native::persist_node(opened, (pos + 1) as u32, items[job_idx].input.len as u32) { registered = false; break; }
+            }
+            if registered {
+                var pids: i64[8] = [0; 8];
+                for lane in 1..width {
+                    let pid = squid_native::fork_process();
+                    if pid == 0 {
+                        if !runAssetLane(opened, items[..], jobs[..]) { squid_native::persist_fail(opened); squid_native::job_exit(1); }
+                        squid_native::job_exit(0);
                     }
-                    bytes
+                    if pid > 0 { pids[lane] = pid; }
                 }
-            };
-            if read_failed {
-                pending_read_issue = candidate.issue;
-                candidate.issue = opt::none<Issue>();
-                break;
-            }
-            var old = opt::none<Module>();
-            if prev_last {
-                let pi .= prev_by_module.get(module_path);
-                if pi {
-                    let prev_m = prev_last.modules.items[pi];
-                    if prev_m.definition.kind == definition.kind && prev_m.canonical == input_path && squid_native::sameBytes(prev_m.bytes,loaded_bytes) {
-                        old = opt::some<Module>(prev_m);
-                    }
+                var all_ok = runAssetLane(opened, items[..], jobs[..]);
+                for lane in 1..width {
+                    if pids[lane] > 0 && !squid_native::wait_success(pids[lane] as u32) { all_ok = false; }
                 }
-            }
-            if old.present {
-                var reused_source: const u8[:] = default<const u8[:]>();
-                if definition.kind != Kind.reference {
-                    let copied, error = candidate.own(old.value.source);
-                    if error != Error.none { return error; }
-                    reused_source = copied;
-                }
-                items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:loaded_bytes,source:reused_source,sha256:old.value.sha256,reused:true,..});
+                if all_ok { shared = opened; } else { squid_native::persist_close(opened); }
             } else {
-                let job_id = (jobs.len + 1) as u32;
-                jobs.push(items.len as u32);
-                items.push(AssetItem{module_path:module_path,input_path:input_path,definition:definition,input:loaded_bytes,job_id:job_id,..});
+                squid_native::persist_close(opened);
             }
         }
-        var shared: u64 = 0;
-        let max_asset_workers: i64 = if jobs.len < 24 { 4 } else { 8 };
-        let width: i64 = min(max_asset_workers, min(jobs.len, squid_native::available_workers() as i64));
-        if jobs.len >= 8 && width > 1 && squid_native::platform_is_linux() != 0 {
-            let opened = squid_native::persist_open(jobs.len as u32);
-            if opened != 0 {
-                var registered = true;
-                for job_idx, pos in jobs {
-                    if !squid_native::persist_node(opened, (pos + 1) as u32, items[job_idx].input.len as u32) { registered = false; break; }
-                }
-                if registered {
-                    var pids: i64[8] = [0; 8];
-                    for lane in 1..width {
-                        let pid = squid_native::fork_process();
-                        if pid == 0 {
-                            if !runAssetLane(opened, items[..], jobs[..]) { squid_native::persist_fail(opened); squid_native::job_exit(1); }
-                            squid_native::job_exit(0);
-                        }
-                        if pid > 0 { pids[lane] = pid; }
-                    }
-                    var all_ok = runAssetLane(opened, items[..], jobs[..]);
-                    for lane in 1..width {
-                        if pids[lane] > 0 && !squid_native::wait_success(pids[lane] as u32) { all_ok = false; }
-                    }
-                    if all_ok { shared = opened; } else { squid_native::persist_close(opened); }
-                } else {
-                    squid_native::persist_close(opened);
-                }
-            }
+    }
+    var meta_buf: u8[>..<] = [];
+    var gen_buf: u8[>..<] = [];
+    for item in items {
+        if item.definition.kind == Kind.input {
+            let added = candidate.modules.push(Module{module:item.module_path,canonical:item.input_path,definition:item.definition,source:item.source,bytes:item.input,overlaid:item.overlaid,hidden:item.hidden,..},candidate.texts);
+            if added != Error.none { if shared != 0 { squid_native::persist_close(shared); } return added; }
+            continue;
         }
-        var meta_buf: u8[>..<] = [];
-        var gen_buf: u8[>..<] = [];
-        for item in items {
-            if item.definition.kind == Kind.input {
-                let added = candidate.modules.push(Module{module:item.module_path,canonical:item.input_path,definition:item.definition,source:item.source,bytes:item.input,overlaid:item.overlaid,hidden:item.hidden,..},candidate.texts);
-                if added != Error.none { if shared != 0 { squid_native::persist_close(shared); } return added; }
-                continue;
-            }
-            var hash: u8[64] = item.sha256;
-            var source: const u8[:] = registeredText(candidate.texts, item.source);
-            var got_parallel = false;
-            if !item.reused && shared != 0 && item.job_id != 0 {
-                let meta_size = squid_native::persist_size(shared, item.job_id, 1);
-                if meta_size >= 65 {
-                    meta_buf.resize(meta_size, 0);
-                    if squid_native::persist_read(shared, item.job_id, 1, meta_buf[0], meta_size as u64) {
-                        for k in 0..64 { hash[k] = meta_buf[1 + k]; }
-                        got_parallel = true;
-                        var dependency_exists = false;
-                        for dependency in candidate.dependencies.items { if dependency.path == item.definition.path { dependency_exists = true; break; } }
-                        if !dependency_exists {
-                            let appended = candidate.dependencies.push(Dependency{path:item.definition.path,sha256:opt::some(hash)},candidate.texts);
+        var hash: u8[64] = item.sha256;
+        var source: const u8[:] = registeredText(candidate.texts, item.source);
+        var got_parallel = false;
+        if !item.reused && shared != 0 && item.job_id != 0 {
+            let meta_size = squid_native::persist_size(shared, item.job_id, 1);
+            if meta_size >= 65 {
+                meta_buf.resize(meta_size, 0);
+                if squid_native::persist_read(shared, item.job_id, 1, meta_buf[0], meta_size as u64) {
+                    for k in 0..64 { hash[k] = meta_buf[1 + k]; }
+                    got_parallel = true;
+                    var dependency_exists = false;
+                    for dependency in candidate.dependencies.items { if dependency.path == item.definition.path { dependency_exists = true; break; } }
+                    if !dependency_exists {
+                        let appended = candidate.dependencies.push(Dependency{path:item.definition.path,sha256:opt::some(hash)},candidate.texts);
+                        if appended != Error.none { squid_native::persist_close(shared); return appended; }
+                    }
+                    if meta_buf[0] == 1 {
+                        let start = getU32Le(meta_buf[..], 65);
+                        let end = getU32Le(meta_buf[..], 69);
+                        let code_len = getU32Le(meta_buf[..], 73) as i64;
+                        let msg_len = getU32Le(meta_buf[..], 77) as i64;
+                        let code_bytes = meta_buf[81..81 + code_len];
+                        let msg_bytes = meta_buf[81 + code_len..81 + code_len + msg_len];
+                        let message, merr = candidate.own(msg_bytes);
+                        if merr != Error.none { squid_native::persist_close(shared); return merr; }
+                        let code, cerr = candidate.own(code_bytes);
+                        if cerr != Error.none { squid_native::persist_close(shared); return cerr; }
+                        candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:start,end:end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)});
+                        squid_native::persist_close(shared);
+                        return Error.none;
+                    }
+                    if item.definition.kind == Kind.reference {
+                        var found = false; assert(item.definition.mediaType.present);
+                        for resource in candidate.resources.items { if resource.path == item.input_path && resource.mediaType == item.definition.mediaType.value && resource.sha256 == hash { found = true; break; } }
+                        if !found {
+                            let key, key_error = resourceKey(candidate, item.input_path, item.definition.mediaType.value, hash);
+                            if key_error != Error.none { squid_native::persist_close(shared); return key_error; }
+                            let appended = candidate.resources.push(Resource{id:0,path:item.input_path,mediaType:item.definition.mediaType.value,sha256:hash,bytes:item.input,key:key},candidate.texts);
                             if appended != Error.none { squid_native::persist_close(shared); return appended; }
                         }
-                        if meta_buf[0] == 1 {
-                            let start = getU32Le(meta_buf[..], 65);
-                            let end = getU32Le(meta_buf[..], 69);
-                            let code_len = getU32Le(meta_buf[..], 73) as i64;
-                            let msg_len = getU32Le(meta_buf[..], 77) as i64;
-                            let code_bytes = meta_buf[81..81 + code_len];
-                            let msg_bytes = meta_buf[81 + code_len..81 + code_len + msg_len];
-                            let message, merr = candidate.own(msg_bytes);
-                            if merr != Error.none { squid_native::persist_close(shared); return merr; }
-                            let code, cerr = candidate.own(code_bytes);
+                        candidate.stats.parsed++;
+                    } else {
+                        let gen_size = squid_native::persist_size(shared, item.job_id, 2);
+                        if gen_size >= 1 {
+                            gen_buf.resize(gen_size, 0);
+                            if !squid_native::persist_read(shared, item.job_id, 2, gen_buf[0], gen_size as u64) { squid_native::persist_close(shared); return Error.io; }
+                            let copied, cerr = candidate.own(gen_buf[1..gen_size]);
                             if cerr != Error.none { squid_native::persist_close(shared); return cerr; }
-                            candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:start,end:end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)});
-                            squid_native::persist_close(shared);
-                            return Error.none;
-                        }
-                        if item.definition.kind == Kind.reference {
-                            var found = false; assert(item.definition.mediaType.present);
-                            for resource in candidate.resources.items { if resource.path == item.input_path && resource.mediaType == item.definition.mediaType.value && resource.sha256 == hash { found = true; break; } }
-                            if !found {
-                                let key, key_error = resourceKey(candidate, item.input_path, item.definition.mediaType.value, hash);
-                                if key_error != Error.none { squid_native::persist_close(shared); return key_error; }
-                                let appended = candidate.resources.push(Resource{id:0,path:item.input_path,mediaType:item.definition.mediaType.value,sha256:hash,bytes:item.input,key:key},candidate.texts);
-                                if appended != Error.none { squid_native::persist_close(shared); return appended; }
-                            }
+                            source = copied;
                             candidate.stats.parsed++;
                         } else {
-                            let gen_size = squid_native::persist_size(shared, item.job_id, 2);
-                            if gen_size >= 1 {
-                                gen_buf.resize(gen_size, 0);
-                                if !squid_native::persist_read(shared, item.job_id, 2, gen_buf[0], gen_size as u64) { squid_native::persist_close(shared); return Error.io; }
-                                let copied, cerr = candidate.own(gen_buf[1..gen_size]);
-                                if cerr != Error.none { squid_native::persist_close(shared); return cerr; }
-                                source = copied;
-                                candidate.stats.parsed++;
-                            } else {
-                                got_parallel = false;
-                            }
+                            got_parallel = false;
                         }
                     }
                 }
             }
-            if !got_parallel {
-                if !item.reused { hash = digest(item.input); }
-                var dependency_exists = false;
-                for dependency in candidate.dependencies.items { if dependency.path == item.definition.path { dependency_exists = true; break; } }
-                if !dependency_exists {
-                    let appended = candidate.dependencies.push(Dependency{path:item.definition.path,sha256:opt::some(hash)},candidate.texts);
+        }
+        if !got_parallel {
+            if !item.reused { hash = digest(item.input); }
+            var dependency_exists = false;
+            for dependency in candidate.dependencies.items { if dependency.path == item.definition.path { dependency_exists = true; break; } }
+            if !dependency_exists {
+                let appended = candidate.dependencies.push(Dependency{path:item.definition.path,sha256:opt::some(hash)},candidate.texts);
+                if appended != Error.none { if shared != 0 { squid_native::persist_close(shared); } return appended; }
+            }
+            if item.definition.kind == Kind.reference {
+                var found = false; assert(item.definition.mediaType.present);
+                for resource in candidate.resources.items { if resource.path == item.input_path && resource.mediaType == item.definition.mediaType.value && resource.sha256 == hash { found = true; break; } }
+                if !found {
+                    let key, key_error = resourceKey(candidate, item.input_path, item.definition.mediaType.value, hash);
+                    if key_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return key_error; }
+                    let appended = candidate.resources.push(Resource{id:0,path:item.input_path,mediaType:item.definition.mediaType.value,sha256:hash,bytes:item.input,key:key},candidate.texts);
                     if appended != Error.none { if shared != 0 { squid_native::persist_close(shared); } return appended; }
                 }
-                if item.definition.kind == Kind.reference {
-                    var found = false; assert(item.definition.mediaType.present);
-                    for resource in candidate.resources.items { if resource.path == item.input_path && resource.mediaType == item.definition.mediaType.value && resource.sha256 == hash { found = true; break; } }
-                    if !found {
-                        let key, key_error = resourceKey(candidate, item.input_path, item.definition.mediaType.value, hash);
-                        if key_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return key_error; }
-                        let appended = candidate.resources.push(Resource{id:0,path:item.input_path,mediaType:item.definition.mediaType.value,sha256:hash,bytes:item.input,key:key},candidate.texts);
-                        if appended != Error.none { if shared != 0 { squid_native::persist_close(shared); } return appended; }
-                    }
-                    if item.reused { candidate.stats.reused++; } else { candidate.stats.parsed++; }
-                } else if item.reused {
-                    candidate.stats.reused++;
+                if item.reused { candidate.stats.reused++; } else { candidate.stats.parsed++; }
+            } else if item.reused {
+                candidate.stats.reused++;
+            } else {
+                if item.definition.kind == Kind.wgsl {
+                    let produced, error = squid_backend_native_asset_wgsl::generate(item.input); if error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return error; }
+                    var generated = produced; var generated_error = Error.none;
+                    match generated { source value => { let copied, error = candidate.own(value.bytes); source = copied; generated_error = error; }, issue value => { let issue = value.value; let message, error = candidate.own(issue.message); generated_error = error; if error == Error.none { let code, code_error = candidate.own(issue.code); generated_error = code_error; if code_error == Error.none { candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:issue.start,end:issue.end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)}); } } }, }
+                    generated.deinit(); if generated_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return generated_error; } if candidate.issue.present { if shared != 0 { squid_native::persist_close(shared); } return Error.none; }
                 } else {
-                    if item.definition.kind == Kind.wgsl {
-                        let produced, error = squid_backend_native_asset_wgsl::generate(item.input); if error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return error; }
-                        var generated = produced; var generated_error = Error.none;
-                        match generated { source value => { let copied, error = candidate.own(value.bytes); source = copied; generated_error = error; }, issue value => { let issue = value.value; let message, error = candidate.own(issue.message); generated_error = error; if error == Error.none { let code, code_error = candidate.own(issue.code); generated_error = code_error; if code_error == Error.none { candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:issue.start,end:issue.end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)}); } } }, }
-                        generated.deinit(); if generated_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return generated_error; } if candidate.issue.present { if shared != 0 { squid_native::persist_close(shared); } return Error.none; }
-                    } else {
-                        var kind = squid_backend_native_asset_readers::Kind.json; match item.definition.kind { json => { kind = squid_backend_native_asset_readers::Kind.json; }, catalog => { kind = squid_backend_native_asset_readers::Kind.catalog; }, text => { kind = squid_backend_native_asset_readers::Kind.text; }, tunables => { kind = squid_backend_native_asset_readers::Kind.tunables; }, _ => { abort("invalid native reader kind"); }, }
-                        let produced, error = squid_backend_native_asset_readers::generate(kind, item.input); if error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return error; }
-                        var generated = produced; var generated_error = Error.none;
-                        match generated { source value => { let copied, error = candidate.own(value.bytes); source = copied; generated_error = error; }, issue value => { let issue = value.value; let message, error = candidate.own(issue.message); generated_error = error; if error == Error.none { let code, code_error = candidate.own(issue.code); generated_error = code_error; if code_error == Error.none { candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:issue.start,end:issue.end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)}); } } }, }
-                        generated.deinit(); if generated_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return generated_error; } if candidate.issue.present { if shared != 0 { squid_native::persist_close(shared); } return Error.none; }
-                    }
-                    candidate.stats.parsed++;
+                    var kind = squid_backend_native_asset_readers::Kind.json; match item.definition.kind { json => { kind = squid_backend_native_asset_readers::Kind.json; }, catalog => { kind = squid_backend_native_asset_readers::Kind.catalog; }, text => { kind = squid_backend_native_asset_readers::Kind.text; }, tunables => { kind = squid_backend_native_asset_readers::Kind.tunables; }, _ => { abort("invalid native reader kind"); }, }
+                    let produced, error = squid_backend_native_asset_readers::generate(kind, item.input); if error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return error; }
+                    var generated = produced; var generated_error = Error.none;
+                    match generated { source value => { let copied, error = candidate.own(value.bytes); source = copied; generated_error = error; }, issue value => { let issue = value.value; let message, error = candidate.own(issue.message); generated_error = error; if error == Error.none { let code, code_error = candidate.own(issue.code); generated_error = code_error; if code_error == Error.none { candidate.issue = opt::some(Issue{filename:registeredText(candidate.texts,item.definition.path),start:issue.start,end:issue.end,code:registeredText(candidate.texts,code),message:registeredText(candidate.texts,message)}); } } }, }
+                    generated.deinit(); if generated_error != Error.none { if shared != 0 { squid_native::persist_close(shared); } return generated_error; } if candidate.issue.present { if shared != 0 { squid_native::persist_close(shared); } return Error.none; }
                 }
+                candidate.stats.parsed++;
             }
-            let appended = candidate.modules.push(Module{module:item.module_path,definition:item.definition,canonical:item.input_path,bytes:item.input,source:source,sha256:hash,..},candidate.texts);
-            if appended != Error.none { if shared != 0 { squid_native::persist_close(shared); } return appended; }
         }
-        if shared != 0 { squid_native::persist_close(shared); }
-        if pending_read_issue.present { candidate.issue = pending_read_issue; return Error.none; }
-        for index in 1..candidate.resources.items.len {let item = candidate.resources.items[index];var at = index;while at > 0 && resourceLess(item,candidate.resources.items[at - 1]) {candidate.resources.items[at] = candidate.resources.items[at - 1];at--;}candidate.resources.items[at] = item;}for index in 0..candidate.resources.items.len {candidate.resources.items[index].id = (index + 1) as u32;}
-        for index in 0..candidate.modules.items.len {
-            let module = candidate.modules.items[index];
-            if module.definition.kind == Kind.reference {assert(module.definition.ty.present && module.definition.export_name.present && module.definition.mediaType.present);for resource in candidate.resources.items {if resource.path != module.canonical || resource.mediaType != module.definition.mediaType.value {continue;}var text: u8[>..] = [];let ty = module.definition.ty.value;format(text,"pub type ",ty," is data = $",ty," U32\npub const ",module.definition.export_name.value,": ",ty," = ($",ty," ",resource.id,")\n");let source,error = candidate.own(text);if error != Error.none {return error;}candidate.modules.items[index].source = registeredText(candidate.texts,source);break;}}
-            let source = candidate.modules.items[index].source;if source.len > maximum_file || source.len > max(maximum_total - candidate.stats.generatedBytes,0) {return Error.asset_limit;}candidate.stats.generatedBytes += source.len;let appended = candidate.sources.push(Source {path: module.module,contents: opt::some<const u8[:]>(source)},candidate.texts);if appended != Error.none {return appended;}
-        }
-        for index in 1..candidate.dependencies.items.len {let item = candidate.dependencies.items[index];var at = index;while at > 0 && dependencyLess(item,candidate.dependencies.items[at - 1]) {candidate.dependencies.items[at] = candidate.dependencies.items[at - 1];at--;}candidate.dependencies.items[at] = item;}return Error.none;
+        let appended = candidate.modules.push(Module{module:item.module_path,definition:item.definition,canonical:item.input_path,bytes:item.input,source:source,sha256:hash,..},candidate.texts);
+        if appended != Error.none { if shared != 0 { squid_native::persist_close(shared); } return appended; }
     }
-    let error = capture();path_cache.deinit();discovered.deinit();order.deinit();overrides.deinit();if error != Error.none {candidate.deinit();return null,error;}return candidate,Error.none;
+    if shared != 0 { squid_native::persist_close(shared); }
+    if pending_read_issue.present { candidate.issue = pending_read_issue; return Error.none; }
+    for index in 1..candidate.resources.items.len {let item = candidate.resources.items[index];var at = index;while at > 0 && resourceLess(item,candidate.resources.items[at - 1]) {candidate.resources.items[at] = candidate.resources.items[at - 1];at--;}candidate.resources.items[at] = item;}for index in 0..candidate.resources.items.len {candidate.resources.items[index].id = (index + 1) as u32;}
+    for index in 0..candidate.modules.items.len {
+        let module = candidate.modules.items[index];
+        if module.definition.kind == Kind.reference {assert(module.definition.ty.present && module.definition.export_name.present && module.definition.mediaType.present);for resource in candidate.resources.items {if resource.path != module.canonical || resource.mediaType != module.definition.mediaType.value {continue;}var text: u8[>..] = [];let ty = module.definition.ty.value;format(text,"pub type ",ty," is data = $",ty," U32\npub const ",module.definition.export_name.value,": ",ty," = ($",ty," ",resource.id,")\n");let source,error = candidate.own(text);if error != Error.none {return error;}candidate.modules.items[index].source = registeredText(candidate.texts,source);break;}}
+        let source = candidate.modules.items[index].source;if source.len > maximum_file || source.len > max(maximum_total - candidate.stats.generatedBytes,0) {return Error.asset_limit;}candidate.stats.generatedBytes += source.len;let appended = candidate.sources.push(Source {path: module.module,contents: opt::some<const u8[:]>(source)},candidate.texts);if appended != Error.none {return appended;}
+    }
+    for index in 1..candidate.dependencies.items.len {let item = candidate.dependencies.items[index];var at = index;while at > 0 && dependencyLess(item,candidate.dependencies.items[at - 1]) {candidate.dependencies.items[at] = candidate.dependencies.items[at - 1];at--;}candidate.dependencies.items[at] = item;}return Error.none;
 }
