@@ -1215,45 +1215,52 @@ recursive fn recordUnboxedFieldVals(g: Generator&, f: Fn&, ptr: u32, base_off: u
 }
 fn wireWord(ty: Ty) -> bool { return ty == wasmty::f32_ || ty == wasmty::u32_ || ty == wasmty::i32_; }
 
-fn wireLoad(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, float: bool, mem: u32) -> Val {
+fn wireLoad(g: Generator&, f: const Fn&, ptr: u32, offset: u32, ty: Ty, float: bool, mem: u32) -> Val {
     lget(g, ptr);
     simdMemOpMem(g, SIMD_v128_load, 2, offset, mem);
     let reg = local(g, f, VT_v128);
     lset(g, reg);
-    return shadowOf(g, f, ty, reg, float, false, 0);
+    return shadowOf(g, f, ty, reg, float, false, f.depth);
 }
 
 fn startsWireRun(layout: const ValType[:], i: i64) -> bool {
-    return i + 3 < layout.len && layout[i + 1] == layout[i] && layout[i + 2] == layout[i] && layout[i + 3] == layout[i];
+    return i + 3 < layout.len && (layout[i] == VT_i32 || layout[i] == VT_f32) &&
+        layout[i + 1] == layout[i] && layout[i + 2] == layout[i] && layout[i + 3] == layout[i];
 }
 
 // Keep each full four-word run of a plain snapshot as a vector. Scalar
 // consumers extract lanes from that snapshot, never by rereading memory.
-// Demand-filtered, boxed, padded and handle-bearing rows use the normal path.
-fn wireRow(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u32 = 0) -> Val, bool {
+// Only load groups whose four words are demanded. Never widen a partial read.
+fn wireRow(g: Generator&, f: const Fn&, ptr: u32, offset: u32, ty: Ty, demand: u32, mem: u32) -> Val, bool {
     let tag = tagOf(g, ty);
     if tag != wasmty::Tag.record && tag != wasmty::Tag.nominal && tag != wasmty::Tag.tuple { return Val {}, false; }
     let words, werr = g.types.layout(ty);
     if werr != Error.none || words.len < 4 { return Val {}, false; }
     let plain, perr = g.types.isPlainMem(ty);
-    if perr != Error.none || !plain || !plainRowElement(g, ty) || loadWordDemand(g, f, ty, id) != 0xffffffff {
-        return Val {}, false;
-    }
+    if perr != Error.none || !plain || !plainRowElement(g, ty) { return Val {}, false; }
     // Type queries above may have grown the layout table.
     let layout, err = g.types.layout(ty);
     if err != Error.none { return Val {}, false; }
+    var narrow = true;
     for kind in layout {
-        if kind != VT_f32 && kind != VT_i32 { return Val {}, false; }
+        if kind == VT_f64 || kind == VT_i64 { narrow = false; }
+        else if kind != VT_f32 && kind != VT_i32 { return Val {}, false; }
     }
     let start = g.s.words.len as u32;
+    var off = offset;
     var i: i64 = 0;
     while i < layout.len {
         let kind = layout[i];
-        let off = offset + (i as u32) * 4;
-        if startsWireRun(layout, i) {
+        let wanted = demand >> (i as u32);
+        if (wanted & 1) == 0 {
+            g.s.words.push(local(g, f, kind));
+            off += wasm::wordBytes(kind);
+            i += 1;
+        } else if (wanted & 15) == 15 && startsWireRun(layout, i) {
             let _ = wireLoad(g, f, ptr, off, ty, kind == VT_f32, mem);
+            off += 16;
             i += 4;
-        } else if i + 3 < layout.len && !startsWireRun(layout, i + 1) &&
+        } else if narrow && (wanted & 15) == 15 && i + 3 < layout.len && !startsWireRun(layout, i + 1) &&
             !startsWireRun(layout, i + 2) && !startsWireRun(layout, i + 3) {
             // A mixed F32/integer snapshot has no single lane type. Extract
             // each word in its actual type, leaving any conversions to users.
@@ -1269,24 +1276,38 @@ fn wireRow(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u
                 lset(g, word);
                 g.s.words.push(word);
             }
+            off += 16;
             i += 4;
         } else {
             lget(g, ptr);
-            if kind == VT_f32 { op(g, OP_f32_load); } else { op(g, OP_i32_load); }
+            if kind == VT_f32 { op(g, OP_f32_load); }
+            else if kind == VT_f64 { op(g, OP_f64_load); }
+            else if kind == VT_i64 { op(g, OP_i64_load); }
+            else { op(g, OP_i32_load); }
             emitMemArg(g, 2, off, mem);
             let word = local(g, f, kind);
             lset(g, word);
             g.s.words.push(word);
+            off += wasm::wordBytes(kind);
             i += 1;
         }
     }
     return Val { ty, start, layout.len as u32 }, true;
 }
 
-fn wireElement(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u32 = 0, lanes: bool = false) -> Val, Error {
-    let row, loaded = wireRow(g, f, ptr, offset, ty, id, mem);
+fn loadSnapshot(g: Generator&, f: const Fn&, ptr: u32, offset: u32, ty: Ty, id: u32,
+    mem: u32, demand: u32) -> Val, Error {
+    let row, loaded = wireRow(g, f, ptr, offset, ty, demand, mem);
     if loaded { return row, Error.none; }
-    if lanes { return readElementAt(g, f, ptr, offset, ty, id, mem); }
+    return loadAt(g, f, ptr, offset, ty, id, mem, demand);
+}
+
+fn wireElement(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, mem: u32 = 0, lanes: bool = false) -> Val, Error {
+    if lanes {
+        let row, loaded = wireRow(g, f, ptr, offset, ty, loadWordDemand(g, f, ty, id), mem);
+        if loaded { return row, Error.none; }
+        return readElementAt(g, f, ptr, offset, ty, id, mem);
+    }
     return loadElement(g, f, ptr, offset, ty, id, mem);
 }
 
@@ -1305,9 +1326,7 @@ recursive fn readFlatCached(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty
     }
     let bytes, fberr = g.types.flatBytes(ty);
     if fberr != Error.none || bytes == 0 || !hasCachedFieldInRange(f, ptr, offset, offset + bytes) {
-        let row, loaded = wireRow(g, f, ptr, offset, ty, id);
-        if loaded { return row, Error.none; }
-        return loadAt(g, f, ptr, offset, ty, id);
+        return loadSnapshot(g, f, ptr, offset, ty, id, 0, loadWordDemand(g, f, ty, id));
     }
     if tag == wasmty::Tag.nominal {
         let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
@@ -1384,8 +1403,6 @@ recursive fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: T
                 return value, err;
             }
         }
-        let row, loaded = wireRow(g, f, ptr, offset, ty, id);
-        if loaded { return row, Error.none; }
         let value, err = readFlat(g, f, ptr, offset, ty, id);
         if err == Error.none && f.checked_field_vals_len != 0 && value.len >= 2 &&
             (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
@@ -1556,7 +1573,7 @@ fn cachedTupleItem(g: Generator&, f: Fn&, value: Val, position: i64, id: u32, pa
     let ty = g.types.tupleItems(value.ty)[position];
     if pattern != 0 {
         let mask = loadWordDemand(g, f, ty, id, pattern);
-        if mask != 0xffffffff { return loadAt(g, f, w(g, value, 0), off, ty, id, 0, mask); }
+        if mask != 0xffffffff { return loadSnapshot(g, f, w(g, value, 0), off, ty, id, 0, mask); }
     }
     return cachedFlatField(g, f, w(g, value, 0), off, ty, id);
 }
@@ -1569,7 +1586,7 @@ fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32,
     let ty = g.types.recordField(record.ty, position).ty;
     if pattern != 0 {
         let mask = loadWordDemand(g, f, ty, id, pattern);
-        if mask != 0xffffffff { return loadAt(g, f, w(g, record, 0), off, ty, id, 0, mask); }
+        if mask != 0xffffffff { return loadSnapshot(g, f, w(g, record, 0), off, ty, id, 0, mask); }
     }
     return cachedFlatField(g, f, w(g, record, 0), off, ty, id);
 }
@@ -2282,44 +2299,73 @@ fn fieldSlice(g: Generator&, f: const Fn&, ty: Ty, index: i64, id: u32) -> u32, 
 // A slot of `ordered` in product() that no field has filled.
 let absent_ty: Ty = 0xffffffff;
 
-// Only direct, inline field paths of one already-bound box qualify. No
-// index calculations, method calls, cells or intervening expressions.
-fn wireProjections(g: Generator&, f: Fn&, ids: const u32[:]) -> Val, bool {
+// A field path must resolve entirely inside a bound value. No indexing,
+// cells, handler state, variable variants or user-defined methods.
+fn wireField(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> u32, Val, u32, Ty {
+    var path: u32[8] = [0; 8];
+    var depth: i64 = 0;
+    var root = id;
+    while depth < path.len && m.node(root).tag == core::Tag.project {
+        path[depth] = root;
+        depth += 1;
+        root = m.node(root).a;
+    }
+    let b = localRef(m, root);
+    if depth == 0 || b == 0 || handlerStateRoot(g, f, m, root) != 0 { return 0, Val {}, 0, 0; }
+    let _, cell = withCellType(g, f, b);
+    let value, known = bindGet(g, f, b);
+    if cell || !known { return 0, Val {}, 0, 0; }
+    let off, ty, ok = resolveInlineProjectionChain(g, m, value.ty, path, depth);
+    if !ok { return 0, Val {}, 0, 0; }
+    return b, value, off, ty;
+}
+
+fn wireWindow(g: Generator&, f: Fn&, ids: const u32[:], lanes: u32[4]&) -> u32, u32, Ty, bool {
     let m .= g.units[f.unit - 1];
     var base: u32 = 0;
     var owner: u32 = 0;
-    var offset: u32 = 0;
+    var offset: u32 = 0xffffffff;
+    var bytes: u32 = 0;
     var elem: Ty = 0;
-    if ids.len != 4 { return Val {}, false; }
+    if ids.len != 4 { return 0, 0, 0, false; }
     for id, lane in ids {
-        var path: u32[8] = [0; 8];
-        var depth: i64 = 0;
-        var root = id;
-        while depth < path.len && m.node(root).tag == core::Tag.project {
-            path[depth] = root;
-            depth += 1;
-            root = m.node(root).a;
-        }
-        let binding = localRef(m, root);
-        if depth == 0 || binding == 0 || isProjectedLoopRow(g, f, binding) { return Val {}, false; }
-        let _, cell = withCellType(g, f, binding);
-        let box, known = bindGet(g, f, binding);
-        if cell || !known || box.len != 1 || handlerStateRoot(g, f, m, root) != 0 { return Val {}, false; }
-        let boxed, err = g.types.boxed(box.ty);
-        if err != Error.none || !boxed { return Val {}, false; }
-        let off, ty, ok = resolveInlineProjectionChain(g, m, box.ty, path, depth);
-        if !ok || !wireWord(ty) { return Val {}, false; }
+        let binding, box, off, ty = wireField(g, f, m, id);
+        if binding == 0 || box.len != 1 || !wireWord(ty) || isProjectedLoopRow(g, f, binding) { return 0, 0, 0, false; }
         if lane == 0 {
+            let boxed, err = g.types.boxed(box.ty);
+            if err != Error.none || !boxed { return 0, 0, 0, false; }
             base = w(g, box, 0);
             owner = binding;
-            offset = off;
             elem = ty;
-            if offset > 0xfffffff3 { return Val {}, false; }
-        } else if binding != owner || w(g, box, 0) != base || ty != elem || off != offset + (lane as u32) * 4 {
-            return Val {}, false;
+            let size, err = g.types.blockBytes(box.ty);
+            if err != Error.none || size < 16 { return 0, 0, 0, false; }
+            bytes = size;
+        } else if binding != owner || w(g, box, 0) != base || ty != elem {
+            return 0, 0, 0, false;
         }
+        offset = min(offset, off);
+        lanes[lane] = off;
     }
-    return wireLoad(g, f, base, offset, elem, elem == wasmty::f32_, 0), true;
+    // A broadcast near the end of the box can still overrun its allocation.
+    if offset > bytes - 16 { return 0, 0, 0, false; }
+    for i in 0..4 {
+        let delta = lanes[i] - offset;
+        if delta > 12 || (delta & 3) != 0 { return 0, 0, 0, false; }
+        lanes[i] = delta / 4;
+    }
+    return base, offset, elem, true;
+}
+
+fn wireProjections(g: Generator&, f: Fn&, ids: const u32[:]) -> Val, bool {
+    var lanes: u32[4] = [0; 4];
+    let base, offset, elem, ok = wireWindow(g, f, ids, lanes);
+    if !ok { return Val {}, false; }
+    let group = wireLoad(g, f, base, offset, elem, elem == wasmty::f32_, 0);
+    // Keep aliases to the captured lanes. ensureV128 emits a single shuffle
+    // for a vector consumer, while a scalar consumer can use its lane directly.
+    let first = w(g, group, 0);
+    for lane, i in lanes { g.s.words[group.start + i] = first + lane; }
+    return group, true;
 }
 
 // Keep each field available separately for immediate tuple consumers.
