@@ -1200,7 +1200,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_owned_seed.sq": {
-    "fmt": "fbf104398e1fbdf7f08afed2dac722d35c99f8e415eacd99a944e5d1e8e21a2f",
+    "fmt": "79a2ab35d8f65fd70f6d93e925569ce4694350bf39359c07182be5c0dd770bb6",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_propagation.sq": {

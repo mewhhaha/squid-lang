@@ -98,6 +98,19 @@ func nested_shadowing (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32,
   return use body.handle log
     .run ()
 
+func do_block_rebind (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  do:
+    body := 0u32
+    let _ = body
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
 func work (): U32 ! { Log } =>
   use Log.write 2
   use Log.write 3
@@ -236,6 +249,9 @@ test "a chain on a function parameter installs the handler in the same way":
   let (na, ne) = nested_shadowing #[1u32] work
   use test.eq "nested shadowing answer" 42u32 na
   use test.eq "nested shadowing entries" #[1u32, 2u32, 3u32] ne
+  let (da, de) = do_block_rebind #[1u32] work
+  use test.eq "do block rebind answer" 42u32 da
+  use test.eq "do block rebind entries" #[1u32, 2u32, 3u32] de
   let (ma, me) = many_bindings #[1u32] work
   use test.eq "many bindings answer" 42u32 ma
   use test.eq "many bindings entries" #[1u32, 2u32, 3u32] me

@@ -97,39 +97,25 @@ fn record_pattern_shadows(p: Parser&, root: Id) {
  if stack.failure != Error.none { p.failure = stack.failure; }
  stack.deinit();
 }
-fn record_stmt_shadows(p: Parser&, root: Id) {
- if root == 0 { return; }
- var stack = ScratchIdBuffer {};
- stack.push(root);
- while stack.len > 0 && stack.failure == Error.none {
-  let stmt_id = stack.items[stack.len - 1];
-  stack.resize(stack.len - 1);
-  if stmt_id == 0 { continue; }
-  let n = p.tree.node(stmt_id);
-  if n.tag == a_let_stmt { record_pattern_shadows(p, n.a); }
-  else if n.tag == a_use_stmt || n.tag == a_lazy_use_stmt || n.tag == a_handler_stmt || n.tag == a_value_decl {
-   push_scope_binding(p, n.a, false);
-  }
-  else if n.tag == a_rebind_stmt {
-   let target = p.tree.node(n.a);
-   if target.tag == a_name { push_scope_binding(p, target.a, false); }
-   else if target.tag == a_pattern_product {
-    let slots = p.tree.children(n.a);
-    for i in 0..slots.len {
-     let slot = p.tree.node(slots[i]);
-     if slot.tag == a_pattern_name { push_scope_binding(p, slot.a, false); }
-     else if slot.tag == a_rebind_let { record_pattern_shadows(p, slot.a); }
-    }
+fn record_stmt_shadows(p: Parser&, stmt_id: Id) {
+ if stmt_id == 0 { return; }
+ let n = p.tree.node(stmt_id);
+ if n.tag == a_let_stmt { record_pattern_shadows(p, n.a); }
+ else if n.tag == a_use_stmt || n.tag == a_lazy_use_stmt || n.tag == a_handler_stmt || n.tag == a_value_decl {
+  push_scope_binding(p, n.a, false);
+ }
+ else if n.tag == a_rebind_stmt {
+  let target = p.tree.node(n.a);
+  if target.tag == a_name { push_scope_binding(p, target.a, false); }
+  else if target.tag == a_pattern_product {
+   let slots = p.tree.children(n.a);
+   for i in 0..slots.len {
+    let slot = p.tree.node(slots[i]);
+    if slot.tag == a_pattern_name { push_scope_binding(p, slot.a, false); }
+    else if slot.tag == a_rebind_let { record_pattern_shadows(p, slot.a); }
    }
   }
-  else if n.tag == a_block {
-   let children = p.tree.children(stmt_id);
-   var i = children.len;
-   while i > 0 { i--; stack.push(children[i]); }
-  }
  }
- if stack.failure != Error.none { p.failure = stack.failure; }
- stack.deinit();
 }
 fn is_function_parameter(p: const Parser&, sym: Symbol) -> bool {
  let buf .= p.fn_params;
