@@ -41,3 +41,33 @@ func snapshots (): Unit ! { test.Test } =>
   return ()
 
 io test_snapshots (): test.Report => test.run snapshots
+
+// A direct nested loop over the same view is the control.
+func direct_sums (width: U32) -> (xs: &[U32]): #[U32] =>
+  let out: #[U32] = #[]
+  if width == 0:
+    return out
+  for start in 0..xs.length:
+    if xs.length - start >= width:
+      let sum = 0u32
+      for i in 0..width:
+        sum := self + xs.at (start + i)
+      out := self.push sum
+  return out
+
+func window_sums (): Unit ! { test.Test } =>
+  // Large sums wrap around. The views start and end inside the array.
+  let values = #[i * 0x9e3779b9 + 7 | i <- 0u32..70]
+  for length in 0u32..34:
+    let view = values.slice_clamped length (length + length)
+    for width in 0u32..36:
+      let expected = direct_sums width view
+      use test.eq "every window" expected #[sum | sum <- rolling.window_sums width view]
+      use test.eq "same as summed windows" expected
+        #[sum | sum <- iter.windows width view |> iter.map iter.sum]
+  // A consumer may stop early.
+  use test.eq "first two" #[iter.sum (values.slice_clamped 0 3), iter.sum (values.slice_clamped 1 4)] #[sum | sum <- iter.take 2 (rolling.window_sums 3 (&values[..]))]
+  use test.eq "all of them" 68 (iter.count (rolling.window_sums 3 (&values[..])))
+  return ()
+
+io test_window_sums (): test.Report => test.run window_sums

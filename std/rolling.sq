@@ -216,3 +216,21 @@ pub func Group.next (state: Group [i, s, f, g]) =>
     front := reverse left
     middle := right
   return $Just (@copy total, $Group { width, cursor, combine, inverse, front, middle, ready, back, total })
+
+/// Yield the wrapping sum of every `width` neighboring values, as
+/// `iter.windows width xs |> iter.map iter.sum` does. A width of zero or more
+/// than the length yields nothing.
+///
+/// Each step adds the arriving value and subtracts the leaving one, which it
+/// reads from `xs` again. The work does not grow with the width.
+@[inline]
+pub func window_sums (width: U32) -> (xs: &[U32]): [U32] => produce:
+  if width == 0 or width > xs.length:
+    return ()
+  let sum = 0u32
+  for i in 0..width:
+    sum := self + xs[i]
+  yield sum
+  for i in width..xs.length:
+    sum := self - xs[i - width] + xs[i]
+    yield sum

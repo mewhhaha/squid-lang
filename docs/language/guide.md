@@ -1915,7 +1915,9 @@ func sums_of_three (xs: &[U32]): #[U32] =>
 ```
 
 Each window is a borrowed slice. Passing `iter.sum` to `iter.map` sums each
-one in place. For `#[2, 3, 5, 7]` the two sums are `#[10, 15]`.
+one in place. For `#[2, 3, 5, 7]` the two sums are `#[10, 15]`. For wide
+windows of `U32` values, `rolling.window_sums width xs` from `std/rolling`
+gives the same sums and does two additions per window at any width.
 
 Give `collect` a destination type to choose a builder. The same producer
 can build an array, a packed array, a sequence or a user-defined collection.
