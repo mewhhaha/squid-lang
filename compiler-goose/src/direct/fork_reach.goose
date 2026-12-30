@@ -111,6 +111,10 @@ fn linkMember(graph: Graph&, m: const Module&, from: u32, field: u32) {
 
 fn holdsFunction(m: const Module&, id: u32) -> bool { return m.types.node(m.typeOf(id)).tag == types::Tag.function; }
 
+fn isReverseOperator(name: const char[:]) -> bool {
+    return name == "radd" || name == "rsub" || name == "rmul" || name == "rdiv" || name == "rrem";
+}
+
 fn memberMinArity(graph: const Graph&, m: const Module&, field: u32) -> u32, bool {
     let name = m.fieldSpelling(field);
     if !name.present { return 0, false; }
@@ -151,10 +155,11 @@ fn namedCallee(graph: const Graph&, units: const Module[:], m: const Module&, ca
             let arity, ok = memberMinArity(graph, m, m.projection(n.b).field);
             return ok && (1 + args) <= arity;
         },
+        // `associated` already carries two arguments (`n.a` and `n.b`).
         associated => {
             if n.c == 0 { return false; }
             let arity, ok = memberMinArity(graph, m, n.c);
-            return ok && args <= arity;
+            return ok && (2 + args) <= arity;
         },
         _ => { return false; },
     }
@@ -273,17 +278,19 @@ fn analyze(units: const Module[:], free: map::U64Map&) -> u64 {
     for m in units {
         for method in m.associated {
             let target, known = vertexOf(graph, units, m.unit, method.target);
+            var is_rev = false;
             if method.member != 0 {
                 let name = m.fieldSpelling(method.member);
                 if name.present {
                     let mv = memberVertex(graph, name.value);
                     recordMemberArity(graph, units, m.unit, mv, method.target);
                     if known { link(graph, mv, target); }
+                    is_rev = isReverseOperator(name.value);
                 }
             }
             if !known { continue; }
             link(graph, unknown, target);
-            if method.operator != types::Operator.none || method.member == 0 { link(graph, operators, target); }
+            if method.operator != types::Operator.none || method.member == 0 || is_rev { link(graph, operators, target); }
         }
         for impl_ in m.implementations {
             for member in m.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {

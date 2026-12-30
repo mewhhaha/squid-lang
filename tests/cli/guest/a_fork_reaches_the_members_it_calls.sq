@@ -184,3 +184,25 @@ io trait_writer (n: U32): U32 =>
     vault := mutate_generic self 40
     return vault.total
   return score * 10000 + vault.total
+
+@[noinline]
+func call_poke (by: U32) -> (xs: #[U32]): U32 =>
+  let buf = @copy xs
+  buf := poke_all self by
+  return (buf.at 0) + buf.length
+
+@[noinline]
+func make_box (): Box (U32 -> #[U32] -> U32) => $Box { item: call_poke }
+
+@[noinline]
+func invoke_poly (box: b) -> (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let score = fork ys:
+    ys[0] := 77
+    let v = (@type.call "pick" box 0) 10 ys
+    return v + ys[0]
+  return score * 100 + ys[0]
+
+// Over-applied polymorphic `@type.call` (which already carries 2 arguments)
+// returning a callback must keep the unknown reachability edge.
+io typecall_callback (n: U32): U32 => invoke_poly (make_box ()) n
