@@ -2129,6 +2129,12 @@ io run (n: U32): U32 =>
                 self.assertEqual(cli("run", *flags, module, "sum_slice", "18"), "42")
                 self.assertEqual(cli("run", *flags, module, "sequential"), "#[2, 4, 6]")
 
+    def test_small_results_let_large_scratch_go(self):
+        # 1,024 calls with 16 KiB of scratch each do not fit unless every call gives it back.
+        module, _ = self.build("guest/a_small_result_outlives_large_scratch", "--no-cache",
+                               "--stack-mb", "1", "--heap-mb", "1")
+        self.assertEqual(cli("run", module, "many", "1024"), "523776")
+
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)

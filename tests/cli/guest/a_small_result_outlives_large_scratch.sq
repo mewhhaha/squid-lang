@@ -1,0 +1,124 @@
+// A function gives its scratch arrays back around the one new array that it
+// returns. The packed argument holds the scratch length, the result length and
+// how many results the caller keeps.
+type Row = { key: U32, weight: F32, hits: U32 }
+
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+
+func sum (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := self * 31 + x
+  return total
+
+// Both on the stack.
+@[noinline]
+func filled (scratch: U32) -> (size: U32) -> (seed: U32): #[U32] =>
+  let tmp = @array.generate scratch (func i => i * 7 + seed)
+  return @array.generate size (func i => read tmp (i % scratch) + i)
+
+// The scratch grows on the heap. The result is on the stack.
+@[noinline]
+func pushed (scratch: U32) -> (size: U32) -> (seed: U32): #[U32] =>
+  let tmp: #[U32] = #[]
+  for i in 0..scratch:
+    tmp := self.push (i * 7 + seed)
+  return @array.generate size (func i => read tmp (i % scratch) + i)
+
+// The other way around, with the result below the scratch.
+@[noinline]
+func grown (scratch: U32) -> (size: U32) -> (seed: U32): #[U32] =>
+  let out: #[U32] = #[]
+  let tmp = @array.generate scratch (func i => i * 7 + seed)
+  for i in 0..size:
+    out := self.push (read tmp (i % scratch) + i)
+  return out
+
+// Two scratch arrays, and a result that takes part in a branch.
+@[noinline]
+func chosen (scratch: U32) -> (size: U32) -> (seed: U32): #[U32] =>
+  let first = @array.generate scratch (func i => i * 7 + seed)
+  let result = @array.generate size (func i => read first (i % scratch) + i)
+  let second = @array.fill scratch 5
+  if read second 0 == 5: return result
+  return first
+
+// Elements of three words.
+@[noinline]
+func rows (scratch: U32) -> (size: U32) -> (seed: U32): #[Row] =>
+  let tmp = @array.generate scratch (func i: Row => { key: i * 7 + seed, weight: 0.5, hits: i })
+  return @array.generate size (func i: Row => { key: (tmp.at (i % scratch)).key + i, weight: 1.5, hits: 1 })
+
+// The argument may be the result, and is older than the call.
+@[noinline]
+func lent (scratch: U32) -> (keep: Bool) -> (xs: own #[U32]): #[U32] =>
+  let tmp = @array.fill scratch 3
+  if keep: return xs
+  return #[read tmp 0, xs.length]
+
+func parts (packed: U32): (U32, U32, U32) => (packed >> 16, (packed >> 6) & 1023, packed & 63)
+
+func gather (make: U32 -> #[U32]) -> (count: U32): U32 =>
+  let kept: #[#[U32]] = #[]
+  for i in 0..count:
+    kept := self.push (make i)
+  let total = 0
+  for xs in kept:
+    total := self * 17 + sum xs
+  return total
+
+io both_on_stack (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  return gather (func i => filled scratch size i) count
+io scratch_on_heap (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  return gather (func i => pushed scratch size i) count
+io result_on_heap (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  return gather (func i => grown scratch size i) count
+io two_scratches (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  return gather (func i => chosen scratch size i) count
+io wide_elements (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  let total = 0
+  let kept: #[#[Row]] = #[]
+  for i in 0..count:
+    kept := self.push (rows scratch size i)
+  for each in kept:
+    for row in each:
+      total := self * 31 + row.key + row.hits
+  return total
+io older_arrays (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  let xs = @array.generate size (func i => i)
+  for i in 0..count:
+    xs := lent scratch (i % 3 != 2) self
+    xs := self.push i
+  return sum xs
+
+// The scratch is in a fork, whose writes are undone.
+io forked (packed: U32): U32 =>
+  let (scratch, size, count) = parts packed
+  let xs = @array.generate (size + 1) (func i => i)
+  let score = fork xs:
+    let total = 0
+    for i in 0..count:
+      let more = filled scratch size i
+      if xs.length > 0:
+        xs[0] := sum more
+      xs := self.push (xs.at 0)
+      total := self + (xs.at 0)
+    return total + xs.length
+  return score * 31 + sum xs
+
+// 1,024 results of one word beside 16 KiB of scratch each.
+io many (n: U32): U32 =>
+  let kept: #[#[U32]] = #[]
+  for i in 0..n:
+    kept := self.push (filled 4096 1 i)
+  let total = 0
+  for xs in kept:
+    total := self + read xs 0
+  return total

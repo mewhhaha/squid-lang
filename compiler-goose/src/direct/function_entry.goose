@@ -4383,8 +4383,56 @@ fn ownBoxedParamFlags(g: Generator&, f: const Fn&, m: const Module&, obligations
     return UNIQUE_BOXED_PREEXISTING, true;
 }
 
-// From how many opened owners on a function gives them back around a new array of its result.
+// From how many opened owners on a function gives them back around several new arrays of its result.
+// For a single one the runtime also weighs the bytes: see `worth_settling`.
 let frame_compaction_owners: u32 = 8;
+
+// Gives back what a function opened around one new array, if there is enough else. Most functions open only the array.
+fn settleArray(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, moved: ArrayMove) {
+    let rt = g.runtime_();
+    // Small work ends here, without a call: under 4 KiB of the stack and the heap, where each owner counts for 512 bytes.
+    gget(g, rt.owner_top);
+    lget(g, owner_mark);
+    op(g, OP_i32_sub);
+    i32Const(g, 4096 / (frame_compaction_owners * rt::entry_bytes));
+    op(g, OP_i32_mul);
+    gget(g, rt.stack_pointer);
+    lget(g, stack_mark);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_add);
+    gget(g, rt.heap_live_bytes);
+    op(g, OP_i32_add);
+    i32Const(g, 4096);
+    op(g, OP_i32_ge_u);
+    let _ = open(g, f, OP_if_);
+    lget(g, moved.slot);
+    i32Const(g, moved.step);
+    lget(g, owner_mark);
+    lget(g, stack_mark);
+    callf(g, rt.worth_settling);
+    let _ = open(g, f, OP_if_);
+    let base = local32(g, f);
+    let length = local32(g, f);
+    let cap = local32(g, f);
+    lget(g, moved.slot);
+    callf(g, rt.lift_array);
+    lset(g, cap);
+    lset(g, length);
+    lset(g, base);
+    lget(g, owner_mark);
+    callf(g, rt.release);
+    lget(g, stack_mark);
+    callf(g, rt.rewind_stack);
+    lget(g, base);
+    lget(g, length);
+    lget(g, cap);
+    i32Const(g, moved.step);
+    callf(g, rt.settle_array);
+    lset(g, moved.generation);
+    lset(g, moved.slot);
+    close(g, f);
+    close(g, f);
+}
 
 // Gives back what a function opened, unless something older or one of the `kept` owners of its result is part of it.
 // Newer arrays of the result, which are in `moves`, stay if there is enough else to give back.
@@ -4415,61 +4463,65 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
             if index != 0 { op(g, OP_i32_or); }
         }
         let _ = open(g, f, OP_if_);
-        gget(g, rt.owner_top);
-        lget(g, owner_mark);
-        op(g, OP_i32_sub);
-        i32Const(g, frame_compaction_owners * rt::entry_bytes);
-        op(g, OP_i32_ge_u);
-        let _ = open(g, f, OP_if_);
-        for index in 0..moves.len {
-            let base = local32(g, f);
-            let length = local32(g, f);
-            let cap = local32(g, f);
-            moves.items[index].base = base;
-            moves.items[index].length = length;
-            moves.items[index].cap = cap;
-            if moves.len > 1 {
-                let before = local32(g, f);
-                moves.items[index].twin = before;
-                lget(g, moves.items[index].slot);
-                lset(g, before);
-            }
-            lget(g, moves.items[index].slot);
+        if moves.len == 1 {
+            settleArray(g, f, owner_mark, stack_mark, moves.items[0]);
+        } else {
+            gget(g, rt.owner_top);
             lget(g, owner_mark);
-            i32Const(g, moves.items[index].step);
-            callf(g, rt.take_array);
-            lset(g, cap);
-            lset(g, length);
-            lset(g, base);
-        }
-        releaseTo(g, owner_mark, stack_mark);
-        for index in 0..moves.len {
-            let moved = moves.items[index];
-            lget(g, moved.cap);
+            op(g, OP_i32_sub);
+            i32Const(g, frame_compaction_owners * rt::entry_bytes);
+            op(g, OP_i32_ge_u);
             let _ = open(g, f, OP_if_);
-            lget(g, moved.base);
-            lget(g, moved.length);
-            lget(g, moved.cap);
-            callf(g, rt.open);
-            lset(g, moved.generation);
-            lset(g, moved.slot);
-            close(g, f);
-        }
-        // The same array can be in the result more than once. Only the first one has been taken out.
-        for index in 1..moves.len {
-            for earlier in 0..index {
-                lget(g, moves.items[index].twin);
-                lget(g, moves.items[earlier].twin);
-                op(g, OP_i32_eq);
+            for index in 0..moves.len {
+                let base = local32(g, f);
+                let length = local32(g, f);
+                let cap = local32(g, f);
+                moves.items[index].base = base;
+                moves.items[index].length = length;
+                moves.items[index].cap = cap;
+                if moves.len > 1 {
+                    let before = local32(g, f);
+                    moves.items[index].twin = before;
+                    lget(g, moves.items[index].slot);
+                    lset(g, before);
+                }
+                lget(g, moves.items[index].slot);
+                lget(g, owner_mark);
+                i32Const(g, moves.items[index].step);
+                callf(g, rt.take_array);
+                lset(g, cap);
+                lset(g, length);
+                lset(g, base);
+            }
+            releaseTo(g, owner_mark, stack_mark);
+            for index in 0..moves.len {
+                let moved = moves.items[index];
+                lget(g, moved.cap);
                 let _ = open(g, f, OP_if_);
-                lget(g, moves.items[earlier].slot);
-                lset(g, moves.items[index].slot);
-                lget(g, moves.items[earlier].generation);
-                lset(g, moves.items[index].generation);
+                lget(g, moved.base);
+                lget(g, moved.length);
+                lget(g, moved.cap);
+                callf(g, rt.open);
+                lset(g, moved.generation);
+                lset(g, moved.slot);
                 close(g, f);
             }
+            // The same array can be in the result more than once. Only the first one has been taken out.
+            for index in 1..moves.len {
+                for earlier in 0..index {
+                    lget(g, moves.items[index].twin);
+                    lget(g, moves.items[earlier].twin);
+                    op(g, OP_i32_eq);
+                    let _ = open(g, f, OP_if_);
+                    lget(g, moves.items[earlier].slot);
+                    lset(g, moves.items[index].slot);
+                    lget(g, moves.items[earlier].generation);
+                    lset(g, moves.items[index].generation);
+                    close(g, f);
+                }
+            }
+            close(g, f);
         }
-        close(g, f);
         op(g, OP_else_);
     }
     releaseTo(g, owner_mark, stack_mark);

@@ -577,7 +577,7 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         let is_rel = isNamed(module, i, "runtime.release");
         let is_free_p = isNamed(module, i, "runtime.free_persistent");
         c.release.push(is_rel || is_free_p || isNamed(module, i, "runtime.reset") ||
-            isNamed(module, i, "runtime.detach_temp_slot") || isNamed(module, i, "runtime.take_array") || isNamed(module, i, "runtime.undo_rewind") ||
+            isNamed(module, i, "runtime.detach_temp_slot") || isNamed(module, i, "runtime.take_array") || isNamed(module, i, "runtime.lift_array") || isNamed(module, i, "runtime.undo_rewind") ||
             (i >= imports && module.functions[i - imports].traces));
         c.invalidates_all.push(is_rel || is_free_p || (i < imports && !isSafeImport(module, i)));
         c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.create_empty"));
