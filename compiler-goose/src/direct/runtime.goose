@@ -244,6 +244,7 @@ struct Runtime {
     create_empty: u32 = 0,
     detach_temp_slot: u32 = 0,
     take_array: u32 = 0,
+    compact_small_array: u32 = 0,
     release: u32 = 0,
     check: u32 = 0,
     stack: u32 = 0,
@@ -540,6 +541,104 @@ fn emitPushStackFree(h: H&, r: const Runtime&, chunk_local: u32, std_cap: u32) {
     get(h, chunk_local);
     gset(h, r.stack_free_large);
     op(h, wasm::OP_end);
+}
+
+// compact_small_array(slot, generation, owner_mark, stack_mark) -> (slot, generation).
+// Called only below the eight-owner threshold. Fail closed before changing any
+// state. Capacity bounds both the copy and retained storage, even after truncate.
+fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u32) {
+    var h = H { parameters: 4, locals: 4, .. };
+    let slot = temp(h);
+    let blk = temp(h);
+    let entry = temp(h);
+    let cap = temp(h);
+    let bytes = temp(h);
+    let scratch = temp(h);
+    let base = temp(h);
+    let length = temp(h);
+    let dest = temp(h);
+    let other_cap = temp(h);
+    let max_result: u32 = 256;
+    let min_scratch: u32 = 4096;
+    open(h, wasm::OP_block);
+    if r.has_fork {
+        gget(h, r.fork_depth);
+        idx(h, wasm::OP_br_if, 0);
+    }
+    gget(h, r.owner_top); get(h, 2); op(h, wasm::OP_i32_sub);
+    k(h, 2 * entry_bytes); op(h, wasm::OP_i32_lt_u);
+    idx(h, wasm::OP_br_if, 0);
+    emitOwner(h, r.layout, 0, blk);
+    tee(h, entry); load(h, entry_capacity); tee(h, cap);
+    k(h, state_stack); op(h, wasm::OP_i32_lt_u);
+    idx(h, wasm::OP_br_if, 0);
+    get(h, cap); k(h, capacity_mask); op(h, wasm::OP_i32_and); tee(h, bytes);
+    k(h, max_result); op(h, wasm::OP_i32_gt_u);
+    idx(h, wasm::OP_br_if, 0);
+
+    // Count only other live mutable owners. Stop at the threshold so even
+    // several very large blocks cannot overflow the accumulator.
+    get(h, 2); set(h, slot);
+    open(h, wasm::OP_loop);
+    get(h, slot); get(h, 0); op(h, wasm::OP_i32_ne);
+    open(h, wasm::OP_if_);
+    emitOwner(h, r.layout, slot, blk);
+    load(h, entry_capacity); tee(h, other_cap);
+    k(h, state_stack); op(h, wasm::OP_i32_ge_u);
+    open(h, wasm::OP_if_);
+    get(h, other_cap); k(h, capacity_mask); op(h, wasm::OP_i32_and);
+    get(h, scratch); op(h, wasm::OP_i32_add); set(h, scratch);
+    op(h, wasm::OP_end);
+    op(h, wasm::OP_end);
+    get(h, slot); k(h, entry_bytes); op(h, wasm::OP_i32_add); tee(h, slot);
+    gget(h, r.owner_top); op(h, wasm::OP_i32_lt_u);
+    get(h, scratch); k(h, min_scratch); op(h, wasm::OP_i32_lt_u);
+    op(h, wasm::OP_i32_and);
+    idx(h, wasm::OP_br_if, 0);
+    op(h, wasm::OP_end);
+    get(h, scratch); k(h, min_scratch); op(h, wasm::OP_i32_lt_u);
+    idx(h, wasm::OP_br_if, 0);
+
+    get(h, entry); load(h, entry_base); set(h, base);
+    get(h, entry); load(h, entry_length); set(h, length);
+    get(h, cap); k(h, state_heap); op(h, wasm::OP_i32_ge_u);
+    open(h, wasm::OP_if_);
+    get(h, 0); call(h, r.detach_temp_slot);
+    op(h, wasm::OP_else_);
+    // Rewind must either make room at the mark or return a standard chunk
+    // to the free list. Never promote into a possibly full heap. Check the
+    // used suffix in the last chunk, since chunk addresses need not increase.
+    get(h, bytes);
+    open(h, wasm::OP_if_);
+    gget(h, r.stack_chunk); op(h, wasm::OP_i32_eqz);
+    idx(h, wasm::OP_br_if, 2);
+    gget(h, r.stack_chunk); load(h, 12); k(h, std_cap); op(h, wasm::OP_i32_ne);
+    idx(h, wasm::OP_br_if, 2);
+    gget(h, r.stack_pointer); gget(h, r.stack_chunk); op(h, wasm::OP_i32_sub);
+    k(h, stack_header_bytes); op(h, wasm::OP_i32_sub);
+    get(h, bytes); op(h, wasm::OP_i32_lt_u);
+    idx(h, wasm::OP_br_if, 2);
+    gget(h, r.stack_pointer); get(h, 3); op(h, wasm::OP_i32_sub);
+    get(h, bytes); op(h, wasm::OP_i32_lt_u);
+    idx(h, wasm::OP_br_if, 2);
+    op(h, wasm::OP_end);
+    op(h, wasm::OP_end);
+
+    get(h, 2); call(h, r.release);
+    get(h, 3); call(h, r.rewind_stack);
+    get(h, cap); k(h, state_heap); op(h, wasm::OP_i32_lt_u);
+    open(h, wasm::OP_if_);
+    // Rewind and stack reservation write only chunk headers. The old payload
+    // is still intact, and memory.copy permits overlapping source and target.
+    get(h, bytes); call(h, r.stack); tee(h, dest);
+    get(h, base); get(h, bytes); memoryCopy(h);
+    get(h, dest); set(h, base);
+    op(h, wasm::OP_end);
+    get(h, base); get(h, length); get(h, cap); call(h, r.open);
+    op(h, wasm::OP_return_);
+    op(h, wasm::OP_end);
+    get(h, 0); get(h, 1);
+    finish(h, module, r.compact_small_array);
 }
 
 // open(base, length, capacity) -> (slot, generation)
@@ -1194,6 +1293,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     r.allocate = helper(module, 1, 1);
     r.reset = helper(module, 1, 1);
     r.packet_length = helper(module, 1, 1);
+    r.compact_small_array = helper(module, 4, 2);
     if has_persistent_state {
         r.free_persistent = helper(module, 2, 0);
         r.ensure_persistent_slots = helper(module, 1, 0);
@@ -1722,6 +1822,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, capacity);
         finish(h, module, r.take_array);
     }
+    emitSmallArrayCompaction(module, r, std_cap);
 
     // release(mark): every temp owner opened above mark is invalidated and its backing freed.
     // The capacity of a free slot is 0, so that nothing is freed twice if an allocation fails.
@@ -4001,6 +4102,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     wasm::setName(module, r.create_empty, "runtime.create_empty");
     wasm::setName(module, r.detach_temp_slot, "runtime.detach_temp_slot");
     wasm::setName(module, r.take_array, "runtime.take_array");
+    wasm::setName(module, r.compact_small_array, "runtime.compact_small_array");
     wasm::setName(module, r.release, "runtime.release");
     wasm::setName(module, r.check, "runtime.check");
     wasm::setName(module, r.stack, "runtime.stack");
