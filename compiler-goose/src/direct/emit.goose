@@ -4333,6 +4333,7 @@ fn kindFromCode(code: u8) -> InstanceKind, bool {
     if code == 2 { return InstanceKind.partial, true; }
     if code == 3 { return InstanceKind.primitive, true; }
     if code == 4 { return InstanceKind.constructor, true; }
+    if code == 8 { return InstanceKind.operation, true; }
     return InstanceKind.named, false;
 }
 
@@ -5713,6 +5714,7 @@ fn replayParallelEvents(
             let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 4);
             let site_unit = squid_bytes::get_u32(ev_slice, pos + 8);
             pos += 12;
+            if kind == InstanceKind.operation && (unit != 0 || count != 0 || ev_ctx != 0) { return false, Error.none; }
             let key = InstanceKey { kind, unit, item_id, full_ty, count, ev_ctx };
             var real_id, present = find(g, key);
             if !present {

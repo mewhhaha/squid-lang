@@ -86,9 +86,20 @@ struct Known {
     // It only makes values from what it is given and what it reads.
     is_pure: bool = false,
     acts: bool = true,
-    first_called: i64 = 0,
-    called: i64 = 0,
     first_copy: u32 = 0
+}
+
+// Facts local to one immutable body. Calls use Wasm function numbers, followed
+// by one node per interned signature for indirect calls. Keep the order and
+// multiplicity of calls, including ones whose results are dropped.
+struct Summary {
+    body: wasm::Range = wasm::Range {},
+    first: i64 = 0,
+    end: i64 = 0,
+    readable: bool = false,
+    acts: bool = true,
+    checked_releases: bool = false,
+    invalidates: bool = false
 }
 
 root struct Pass {
@@ -145,7 +156,8 @@ root struct Pass {
     // The new numbers of the locals.
     places: u32[>..<] = [],
     known: Known[>..<] = [],
-    called: i64[>..<] = [],
+    summaries: Summary[>..<] = [],
+    called: u32[>..<] = [],
     copies: Copy[>..<] = [],
     copied: i64 = 0,
     // From `given`: which results of each function are the same as a parameter, and the number of that parameter plus one
@@ -446,25 +458,51 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
     return false;
 }
 
+// A rewrite appends a new body to module.text. Renumbering functions or
+// signatures invalidates the entire graph, even for unchanged bodies.
+fn resetSummaries(module: const wasm::Module&, p: Pass&) {
+    p.called.clear();
+    p.summaries.clear();
+    p.summaries.resize(module.functions.len, Summary {});
+}
+
+fn current(p: const Pass&, index: i64, body: wasm::Range) -> bool {
+    let saved = p.summaries[index].body;
+    return saved.start == body.start && saved.len == body.len;
+}
+
+// Record the current decode while its steps are still available.
+fn summarize(module: const wasm::Module&, p: Pass&, index: i64, readable: bool) {
+    var summary = Summary { body: module.functions[index].body, first: p.called.len, readable: readable, acts: !readable, .. };
+    if readable {
+        for step in p.steps {
+            if step.acts { summary.acts = true; }
+            if step.opcode == wasm::OP_call {
+                if step.operand < module.imports.len { summary.acts = true; }
+                p.called.push(step.operand);
+            } else if step.opcode == wasm::OP_call_indirect {
+                p.called.push((module.imports.len + module.functions.len + step.operand) as! u32);
+            }
+        }
+    }
+    summary.end = p.called.len;
+    p.summaries[index] = summary;
+}
+
 // Finds the functions that only make values. One that may call itself is none of them.
 fn findPure(module: const wasm::Module&, p: Pass&) {
+    if p.summaries.len != module.functions.len { resetSummaries(module, p); }
     p.known.clear();
-    p.called.clear();
     var waiting: i64[>..<] = [];
-    for index in 0..module.functions.len {
+    for function, index in module.functions {
+        if !current(p, index, function.body) {
+            let readable = function.body.len != 0 && read(module, p, index);
+            summarize(module, p, index, readable);
+        }
         var known = Known {};
         // To prepare a constant only matters to those who read it.
-        if module.functions[index].is_constant { known.is_pure = true; known.acts = false; }
-        else if module.functions[index].body.len != 0 && !module.functions[index].prepares && read(module, p, index) {
-            known.acts = false;
-            known.first_called = p.called.len;
-            for step in p.steps {
-                if step.acts || (step.opcode == wasm::OP_call && step.operand < module.imports.len) { known.acts = true; break; }
-                if step.opcode == wasm::OP_call { p.called.push(step.operand - module.imports.len); }
-            }
-            if known.acts { p.called.resize(known.first_called); }
-            known.called = p.called.len - known.first_called;
-        }
+        if function.is_constant { known.is_pure = true; known.acts = false; }
+        else { known.acts = function.prepares || p.summaries[index].acts; }
         if !known.acts && !known.is_pure { waiting.push(index); }
         p.known.push(known);
     }
@@ -472,10 +510,12 @@ fn findPure(module: const wasm::Module&, p: Pass&) {
         var kept: i64 = 0;
         for i in 0..waiting.len {
             let index = waiting[i];
-            let known = p.known[index];
+            let summary = p.summaries[index];
             var is_pure = true;
             var acts = false;
-            for called in p.called[known.first_called..known.first_called + known.called] {
+            // Calls to imports and indirect calls already act.
+            for target in p.called[summary.first..summary.end] {
+                let called = target - module.imports.len;
                 if !p.known[called].is_pure { is_pure = false; }
                 if p.known[called].acts { acts = true; }
             }
@@ -1113,10 +1153,13 @@ fn findAnswers(module: const wasm::Module&, p: Pass&) {
     for _ in 0..3 {
         var grew = false;
         for index in waiting {
-            if p.known[index].answers == Answers.yes || !read(module, p, index) { continue; }
+            if p.known[index].answers == Answers.yes { continue; }
+            let summary = p.summaries[index];
             let results = module.signatures[module.functions[index].signature].results.len;
-            for step in p.steps {
-                if step.opcode != wasm::OP_call || step.pushes != results || step.operand < module.imports.len || p.known[step.operand - module.imports.len].answers != Answers.yes { continue; }
+            for target in p.called[summary.first..summary.end] {
+                if target < module.imports.len || target >= module.imports.len + module.functions.len { continue; }
+                let called = target - module.imports.len;
+                if p.known[called].answers != Answers.yes || module.signatures[module.functions[called].signature].results.len != results { continue; }
                 p.known[index].answers = Answers.yes;
                 grew = true;
                 break;

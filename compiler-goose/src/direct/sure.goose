@@ -459,16 +459,20 @@ fn isSafeImport(module: const wasm::Module&, index: i64) -> bool {
 
 struct MarkFrame { at: i64, before: u64, alt: u64 }
 
-// Whether a readable body performs a cross-frame release, writes owner_top directly, or calls a function in `c.invalidates_all`.
+// Whether a readable body performs a cross-frame release or writes owner_top directly.
 // Releases whose mark is proven to come from `global.get owner_top` in this body only free newer slots.
-fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: const Checker&) -> bool {
+fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: const Checker&) -> bool {
     let imports = module.imports.len;
     let owner_top = p.next_array;
     let dead_live: u64 = 0xffffffffffffffff;
     var state: u8[>..<] = [];
     state.resize(p.kinds.len, 0);
     for param in 0..p.params { state[param] = 2; }
+    var needs_mark = false;
     for step, at in p.steps {
+        if step.opcode == wasm::OP_global_set && owner_top != unused::no_global && step.operand == owner_top { return true; }
+        if step.opcode == wasm::OP_call && (step.operand == c.rt_release ||
+            (step.operand >= imports && module.functions[step.operand - imports].traces)) { needs_mark = true; }
         if !isWrite(step) { continue; }
         let is_top = owner_top != unused::no_global && at > 0 &&
             p.steps[at - 1].opcode == wasm::OP_global_get && p.steps[at - 1].operand == owner_top;
@@ -478,6 +482,7 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
             state[step.operand] = 2;
         }
     }
+    if !needs_mark { return false; }
     var bit_of: i8[>..<] = [];
     bit_of.resize(p.kinds.len, -1);
     var next_bit: i8 = 0;
@@ -537,15 +542,9 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
             live = dead_live;
             continue;
         }
-        if opcode == wasm::OP_global_set && owner_top != unused::no_global && step.operand == owner_top { return true; }
         if isWrite(step) {
             let bit = bit_of[step.operand];
             if bit >= 0 { live |= (1 as u64) << (bit as u32); }
-            continue;
-        }
-        if opcode == wasm::OP_call_indirect {
-            let sig = step.operand as i64;
-            if c.table_invalidates_sig[sig] { return true; }
             continue;
         }
         if opcode != wasm::OP_call { continue; }
@@ -565,7 +564,6 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
             if !local_mark { return true; }
             continue;
         }
-        if c.invalidates_all[called] { return true; }
     }
     return false;
 }
@@ -586,10 +584,54 @@ fn choose(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
     return has_any;
 }
 
+// The full reader can decline a body (for example, one with tail calls).
+// Still account for every call, even in unreachable code. No local mark
+// proofs or signature changes are safe across such a call.
+fn readCalls(module: const wasm::Module&, p: unused::Pass&, index: i64) -> bool {
+    let code = wasm::text(module, module.functions[index].body);
+    let total = module.imports.len + module.functions.len;
+    var at: i64 = 0;
+    let groups, valid_groups = wasm::codeU32(code, at);
+    if !valid_groups { return false; }
+    for _ in 0..(groups as i64) {
+        let _, valid = wasm::codeU32(code, at);
+        if !valid || at >= code.len { return false; }
+        at += 1;
+    }
+    while at < code.len {
+        let opcode = code[at];
+        at += 1;
+        var place = at;
+        if !wasm::skipCodeOperand(code, at, opcode) { return false; }
+        if opcode == wasm::OP_call || opcode == wasm::OP_return_call {
+            let called, valid = wasm::codeU32(code, place);
+            if !valid || called >= total { return false; }
+            p.called.push(called);
+        } else if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
+            let sig, valid = wasm::codeU32(code, place);
+            if !valid || sig >= module.signatures.len { return false; }
+            p.called.push((total + sig) as! u32);
+        }
+    }
+    p.summaries[index].end = p.called.len;
+    return true;
+}
+
+struct Edge { caller: u32, next: u32 }
+root struct Callers {
+    heads: u32[>..<] = [],
+    edges: Edge[>..<] = []
+}
+fn depend(graph: Callers&, caller: i64, target: i64) {
+    graph.edges.push(Edge { caller as! u32, graph.heads[target] });
+    graph.heads[target] = graph.edges.len as! u32;
+}
+
 // Finds what may give arrays back that its caller has. Returns false for a module with code that this cannot read.
 fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
     let imports = module.imports.len;
     let total = imports + module.functions.len;
+    if p.summaries.len != module.functions.len { unused::resetSummaries(module, p); }
     c.arrays.resize(module.functions.len, 0);
     for i in 0..total {
         // Everything but these leaves the entries of older arrays alone, apart from their place and length.
@@ -605,92 +647,67 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         if is_rel { c.rt_release = i as! u32; }
         if isNamed(module, i, "runtime.check") { c.check = i as! u32; }
     }
-    var readable: bool[>..<] = [];
-    readable.resize(module.functions.len, false);
+    // A table entry invalidates its signature, which in turn invalidates
+    // indirect callers. A local release only affects that signature directly.
+    var graph = Callers {};
+    graph.heads.resize(total + module.signatures.len, 0);
+    c.table_releases_sig.resize(module.signatures.len, false);
+    for called in module.table {
+        let sig = if called < imports { module.imports[called].signature } else { module.functions[called - imports].signature };
+        depend(graph, total + sig, called);
+        if c.release[called] { c.table_releases_sig[sig] = true; }
+    }
+
+    // remembered can replace bodies before sure runs. Reuse local proofs
+    // for unchanged bodies, but rebuild reachability so removed edges and
+    // cycles that lost their last invalidating call can become safe again.
     for function, index in module.functions {
         if function.body.len == 0 { continue; }
-        if unused::read(module, p, index) {
-            readable[index] = true;
-            continue;
+        let id = imports + index;
+        let protected = c.invalidates_all[id] || c.opens[id] || id == c.par_enter;
+        if !p.summaries[index].checked_releases || !unused::current(p, index, function.body) {
+            let readable = unused::read(module, p, index);
+            unused::summarize(module, p, index, readable);
+            if readable {
+                if !protected { p.summaries[index].invalidates = invalidatesLocally(module, p, c); }
+            } else if !readCalls(module, p, index) {
+                return false;
+            }
+            p.summaries[index].checked_releases = true;
         }
-        c.arrays[index] = 0;
-        let code = wasm::text(module, function.body);
-        var at: i64 = 0;
-        let groups, _ = wasm::codeU32(code, at);
-        for _ in 0..(groups as i64) { let _, _ = wasm::codeU32(code, at); at += 1; }
-        while at < code.len {
-            let opcode = code[at];
-            at += 1;
-            let operand_at = at;
-            if !wasm::skipCodeOperand(code, at, opcode) { return false; }
-            if opcode != wasm::OP_call && opcode != wasm::OP_return_call { continue; }
-            var place = operand_at;
-            let called, valid = wasm::codeU32(code, place);
-            if !valid { return false; }
-            if called >= imports { c.arrays[called - imports] = 0; }
+        let summary = p.summaries[index];
+        if !summary.readable { c.arrays[index] = 0; }
+        if summary.invalidates { c.invalidates_all[id] = true; }
+        for called in p.called[summary.first..summary.end] {
+            if !summary.readable && called >= imports && called < total { c.arrays[called - imports] = 0; }
+            if protected || summary.invalidates { continue; }
+            // The local proof above accounts for these calls individually.
+            if summary.readable && (called == c.rt_release ||
+                (called >= imports && called < total && module.functions[called - imports].traces)) { continue; }
+            depend(graph, id, called);
         }
     }
-    // Wasm signatures are interned. An indirect call can only reach table
-    // entries with its signature, even when other entries can reenter the host.
-    c.table_invalidates_sig.resize(module.signatures.len, false);
-    c.table_releases_sig.resize(module.signatures.len, false);
-    // Propagate cross-frame / persistent / host-reentrant invalidation to a fixed point.
-    var changed = true;
-    while changed {
-        changed = false;
-        for called in module.table {
-            let sig = if called < imports { module.imports[called].signature as i64 } else { module.functions[called - imports].signature as i64 };
-            if c.release[called] { c.table_releases_sig[sig] = true; }
-            if c.invalidates_all[called] && !c.table_invalidates_sig[sig] {
-                c.table_invalidates_sig[sig] = true;
-                changed = true;
-            }
-        }
-        for function, index in module.functions {
-            let fn_id = imports + index;
-            if function.body.len == 0 || c.invalidates_all[fn_id] || c.opens[fn_id] { continue; }
-            // A worker that starts moves on to slots which hold nothing.
-            if fn_id == c.par_enter { continue; }
-            if readable[index] {
-                if unused::read(module, p, index) && bodyInvalidatesAll(module, p, c) {
-                    c.invalidates_all[fn_id] = true;
-                    changed = true;
-                }
-                continue;
-            }
-            // Unreadable body: conservatively propagate calls to release/invalidating functions or indirect calls.
-            let code = wasm::text(module, function.body);
-            var at: i64 = 0;
-            let groups, _ = wasm::codeU32(code, at);
-            for _ in 0..(groups as i64) { let _, _ = wasm::codeU32(code, at); at += 1; }
-            while at < code.len {
-                let opcode = code[at];
-                at += 1;
-                let operand_at = at;
-                if !wasm::skipCodeOperand(code, at, opcode) { return false; }
-                if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
-                    var place = operand_at;
-                    let sig, valid = wasm::codeU32(code, place);
-                    if !valid || sig >= c.table_invalidates_sig.len { return false; }
-                    if c.table_invalidates_sig[sig] {
-                        c.invalidates_all[fn_id] = true;
-                        changed = true;
-                        break;
-                    }
-                    continue;
-                }
-                if opcode != wasm::OP_call && opcode != wasm::OP_return_call { continue; }
-                var place = operand_at;
-                let called, valid = wasm::codeU32(code, place);
-                if !valid { return false; }
-                if c.invalidates_all[called] {
-                    c.invalidates_all[fn_id] = true;
-                    changed = true;
-                    break;
-                }
-            }
+
+    // Each newly invalidating function or signature enters the queue once.
+    c.invalidates_all.resize(graph.heads.len, false);
+    var waiting: u32[>..<] = [];
+    for invalidates, id in c.invalidates_all {
+        if invalidates { waiting.push(id as! u32); }
+    }
+    var next: i64 = 0;
+    while next < waiting.len {
+        var link = graph.heads[waiting[next]];
+        next += 1;
+        while link != 0 {
+            let edge = graph.edges[link - 1];
+            link = edge.next;
+            if c.invalidates_all[edge.caller] { continue; }
+            c.invalidates_all[edge.caller] = true;
+            waiting.push(edge.caller);
         }
     }
+    c.table_invalidates_sig.append(c.invalidates_all[total..]);
+    c.invalidates_all.resize(total);
     return true;
 }
 
