@@ -501,10 +501,18 @@ recursive fn isPureSelectExpr(g: const Generator&, f: const Fn&, m: const Module
     match n.tag {
         constant => { return true; },
         reference => {
-            let b = localRef(m, id);
-            if b == 0 { return false; }
-            let _, is_cell = withCellType(g, f, b);
-            return !is_cell;
+            if isLocalOrParamRef(m, id) {
+                let b = localRef(m, id);
+                if b == 0 || handlerStateRoot(g, f, m, id) != 0 { return false; }
+                let _, is_cell = withCellType(g, f, b);
+                return !is_cell;
+            }
+            let target = g.resolve(m, m.reference(id));
+            if !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            return body && !body.runtime && !body.is_function && body.root != 0 &&
+                tm.node(body.root).tag == core::Tag.constant && isCoreScalar(tm, body.root);
         },
         scalar => {
             if !isPureSelectOp(n.op) { return false; }

@@ -283,6 +283,54 @@ io run (n: U32): #[U32] =>
         self.expect("run", PAYLOAD, [bits(1), NEG_ZERO, PAYLOAD, 0x7FF80000, 0])
         self.expect("run", 0, [0, NAN, bits(1), 0, 0])
 
+    def test_select_does_not_speculate_trapping_constants(self):
+        wat = self.build("""
+const boom: U32 = 1 / 0
+const panics: U32 = @panic "unused"
+const safe_const: U32 = 42
+
+@[noinline]
+func early_return (n: U32): U32 =>
+  if n == 0:
+    return 17
+  return boom
+
+@[noinline]
+func explicit_else (n: U32): U32 =>
+  if n == 0:
+    return 19
+  else:
+    return panics
+
+@[noinline]
+func expr_select (n: U32): U32 => if n == 0 then 23 else boom
+
+@[noinline]
+func literal_const_select (n: U32): U32 =>
+  if n == 0:
+    return 1
+  return safe_const
+
+io run_early (n: U32): U32 => early_return n
+io run_else (n: U32): U32 => explicit_else n
+io run_expr (n: U32): U32 => expr_select n
+io run_safe (n: U32): U32 => literal_const_select n
+""")
+        for name in ("early_return", "explicit_else", "expr_select"):
+            body = emitted_body(wat, name)
+            self.assertIn("if", body)
+        safe_body = emitted_body(wat, "literal_const_select")
+        self.assertIn("select", safe_body)
+        self.assertNotRegex(safe_body, r"(?m)^\s*(if|br|br_if|br_table)\b")
+        self.expect("run_early", 0, 17)
+        self.traps("run_early", 1)
+        self.expect("run_else", 0, 19)
+        self.traps("run_else", 1)
+        self.expect("run_expr", 0, 23)
+        self.traps("run_expr", 1)
+        self.expect("run_safe", 0, 1)
+        self.expect("run_safe", 1, 42)
+
     def test_permuted_push_and_snapshot_lifetime(self):
         wat = self.build(PACKET + READ_BITS + """
 @[noinline]
