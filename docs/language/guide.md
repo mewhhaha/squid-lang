@@ -3347,6 +3347,9 @@ is replaced. The language server can fill missing `case` arms with `@todo`.
 in a Text or borrowed text slice, returning `$Just number` (leading zeroes
 are allowed) or `$Nothing` for any other character, an empty sequence or U32
 overflow. It does not trim whitespace or accept signs.
+The other readers (`parse_i32`, `parse_u64`, `parse_i64`, `parse_f64` and
+`parse_f32`) take a Text or a borrowed slice too, so tokens need no copy.
+`std/string` has the same six as methods of a borrowed `StringView`.
 `text.is_whitespace` recognizes the Unicode White_Space property.
 `text.split_whitespace source` lazily yields borrowed, nonempty words separated
 by those characters. `text.lines source` yields borrowed lines separated by

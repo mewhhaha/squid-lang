@@ -48,7 +48,7 @@ test ">>> and <<< function composition":
   use test.eq "split_by (== ',') + parse_u64" #[10u64, 4294967296u64, 5u64] nums
 
   let single: Text = "4294967296"
-  let parse_view = collect >>> text.parse_u64
+  let parse_view = collect >>> (func (value: Text) => text.parse_u64 value)
   use test.eq "collect >>> text.parse_u64" ($Just 4294967296u64) (parse_view (&single[0..single.length]))
 
   // Composing with effectful functions
