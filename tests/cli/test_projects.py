@@ -3433,8 +3433,9 @@ io run (i: U32): U32 =>
 
     def test_strict_f32_imported_function_and_multihop_chains(self):
         # 1. Imported function returning bounded F32 via `min`: edits to the
-        # defining function's literal must re-run strict checking even when the
-        # caller stays borrowed, while unrelated caller F32 edits still restore.
+        # defining function's literal must re-run strict checking, while
+        # unrelated caller F32 edits still restore (borrowed-caller persistent
+        # mode is covered in test_strict_f32_persistent_16plus_modules_and_staged_inputs).
         helper = self.tmp / "cap_helper.sq"
         hsrc = "pub func cap (x: F32): F32 => min x 3.5\n"
         msrc = """import { cap } from "./cap_helper"
@@ -3568,13 +3569,21 @@ io scale (i: U32): F32 => U32.to_f32 i * 0.058
                            executable=COMPILER, frontend_workers=1) as server:
             first = server.build()
             self.assertTrue(first.success, first.diagnostics)
-            checked = server.build(sources={std_consts: "pub const LIMIT: F32 = 2.5\n"})
+            checked_src = {std_consts: "pub const LIMIT: F32 = 2.5\n"}
+            checked = server.build(sources=checked_src)
             self.assertTrue(checked.success, checked.diagnostics)
             self.assertFalse(checked.stats["analysis"]["proofsRestored"])
-            rejected = server.build(sources={std_consts: "pub const LIMIT: F32 = 4.5\n"})
+            with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(checked.wasm, cold.build(sources=checked_src).wasm)
+            bad_std = {std_consts: "pub const LIMIT: F32 = 4.5\n"}
+            rejected = server.build(sources=bad_std)
             self.assertFalse(rejected.success)
             self.assertEqual(rejected.revision, checked.revision)
             self.assertEqual(rejected.diagnostics[0]["code"], "index_proof_required")
+            with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(rejected.diagnostics, cold.build(sources=bad_std).diagnostics)
             reloc_src = {std_consts: "pub const LIMIT: F32 = 2.5\n",
                          self.entry: std_caller.replace("0.058", "0.057")}
             reloc = server.build(sources=reloc_src)
@@ -3601,28 +3610,36 @@ io run (): U32 =>
             edited = {scalar: "pub const BIG: F32 = 2.0e20\n"}
             second = server.build(sources=edited)
             self.assertTrue(second.success, second.diagnostics)
+            self.assertEqual(second.stats["analysis"]["inputs"], "literals")
             self.assertFalse(second.stats["analysis"]["proofsRestored"])
             with self.session() as cold:
                 self.assertEqual(second.wasm, cold.build(sources=edited).wasm)
 
-        # 2. Non-F32 literal edits (U32, F64, Bool) never restore strict proofs,
-        # while non-relocatable unrelated F32 edits (0.0, 1.0, 2.0, 1.0e30) do.
+        # 2. Non-F32 literal edits (U32, low-word F64, Bool) hit matchInputs ==
+        # "literals" yet never restore strict proofs, while non-relocatable
+        # unrelated F32 edits (0.0, 1.0, 2.0, 1.0e30) do restore.
         lit_src = """io pick (i: U32): U32 =>
   let xs = #[1u32, 2, 3, 4]
   return xs[i & 3]
 io scale (x: F32): F32 => x * 0.5
 io k_u32 (): U32 => 42u32
-io k_f64 (): F64 => 1.5f64
+io k_f64 (): F64 => 1.0000000000000002f64
 io k_bool (): Bool => true
 """
         self.entry.write_text(lit_src)
         with self.session() as server:
             base = server.build()
             self.assertTrue(base.success, base.diagnostics)
-            for old, new in (("42u32", "43u32"), ("1.5f64", "2.5f64"), ("true", "false")):
+            for old, new in (
+                ("42u32", "43u32"),
+                ("1.0000000000000002f64", "1.0000000000000004f64"),
+                ("true", "false"),
+            ):
+                self.assertEqual(server.build().wasm, base.wasm)
                 edits = {self.entry: lit_src.replace(old, new)}
                 res = server.build(sources=edits)
                 self.assertTrue(res.success, res.diagnostics)
+                self.assertEqual(res.stats["analysis"]["inputs"], "literals", f"{old}->{new}")
                 self.assertFalse(res.stats["analysis"]["proofsRestored"], f"{old}->{new}")
                 with self.session() as cold:
                     self.assertEqual(res.wasm, cold.build(sources=edits).wasm)
@@ -3632,6 +3649,7 @@ io k_bool (): Bool => true
                 edits = {self.entry: lit_src.replace("0.5", val)}
                 res = server.build(sources=edits)
                 self.assertTrue(res.success, res.diagnostics)
+                self.assertEqual(res.stats["analysis"]["inputs"], "literals", f"0.5->{val}")
                 self.assertTrue(res.stats["analysis"]["proofsRestored"], f"0.5->{val}")
                 with self.session() as cold:
                     self.assertEqual(res.wasm, cold.build(sources=edits).wasm)
@@ -3816,9 +3834,9 @@ io scale (i: U32): F32 => U32.to_f32 i * 0.058
         self.entry.write_text(chk_src)
         with self.session() as server:
             self.assertTrue(server.build().success)
-            for target_path, payload in (
-                (chk_scalar, b"pub const OFFSET: F32 = 5.5\n"),
-                (self.entry, b"io run (): U32 => 42\n"),
+            for target_path, payload, expected_ok, expected_code in (
+                (chk_scalar, b"pub const OFFSET: F32 = 5.5\n", False, "index_proof_required"),
+                (self.entry, b"io run (): U32 => 42\n", True, None),
             ):
                 req = server._request("check")
                 req["sources"] = [{"path": str(target_path), "start": 0,
@@ -3826,6 +3844,11 @@ io scale (i: U32): F32 => U32.to_f32 i * 0.058
                 server._next_id += 1
                 reply, _ = server._exchange(req, [payload])
                 self.assertEqual(reply["kind"], "check")
+                self.assertEqual(reply["success"], expected_ok)
+                if expected_code is None:
+                    self.assertEqual(reply.get("diagnostics", []), [])
+                else:
+                    self.assertEqual(reply["diagnostics"][0]["code"], expected_code)
             bad = server.build(sources={chk_scalar: "pub const OFFSET: F32 = 5.5\n"})
             self.assertFalse(bad.success)
             self.assertEqual(bad.diagnostics[0]["code"], "index_proof_required")
@@ -3858,10 +3881,13 @@ io other (n: U32): U32 => n + 5
             self.assertEqual(r2.stats["relocatedOperands"], 1)
             with self.session() as cold:
                 self.assertEqual(r2.wasm, cold.build(sources=reloc_edit).wasm)
-            bad = server.build(sources={proc_scalar: "pub const OFFSET: F32 = 5.5\n", **reloc_edit})
+            bad_proc = {proc_scalar: "pub const OFFSET: F32 = 5.5\n", **reloc_edit}
+            bad = server.build(sources=bad_proc)
             self.assertFalse(bad.success)
             self.assertEqual(bad.revision, r2.revision)
             self.assertEqual(bad.diagnostics[0]["code"], "index_proof_required")
+            with self.session() as cold:
+                self.assertEqual(bad.diagnostics, cold.build(sources=bad_proc).diagnostics)
 
     def test_strict_f32_persistent_16plus_modules_and_staged_inputs(self):
         # 1. 19-module project exercises persistent worker mode (>= 16 modules),
@@ -3914,15 +3940,24 @@ io scale (x: F32): F32 => x * 0.058 + hscale x
                 self.assertTrue(r2.success, r2.diagnostics)
                 self.assertEqual(r2.stats["analysis"]["inputs"], "literals")
                 self.assertFalse(r2.stats["analysis"]["proofsRestored"])
+                if workers == 4:
+                    # revisedScalarLiteral unborrows helper.sq while main.sq and all pads stay borrowed.
+                    self.assertEqual(r2.stats["cachedModules"], 18)
                 with make_pclient() as cold:
                     self.assertEqual(r2.wasm, cold.build(sources={helper: valid_h}).wasm)
-                r3 = server.build(sources={helper: hsrc.replace("3.5", "5.5")})
+                bad_h = {helper: hsrc.replace("3.5", "5.5")}
+                r3 = server.build(sources=bad_h)
                 self.assertFalse(r3.success)
                 self.assertEqual(r3.revision, r2.revision)
                 self.assertEqual(r3.diagnostics[0]["code"], "index_proof_required")
-                r4 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n"})
+                with make_pclient() as cold:
+                    self.assertEqual(r3.diagnostics, cold.build(sources=bad_h).diagnostics)
+                r4_src = {helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n"}
+                r4 = server.build(sources=r4_src)
                 self.assertTrue(r4.success, r4.diagnostics)
                 self.assertTrue(r4.stats["analysis"]["proofsRestored"])
+                with make_pclient() as cold:
+                    self.assertEqual(r4.wasm, cold.build(sources=r4_src).wasm)
                 r5 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n", entry: esrc2})
                 self.assertTrue(r5.success, r5.diagnostics)
                 r6 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 5.5\n", entry: esrc2})
@@ -3998,6 +4033,9 @@ io scale (x: F32): F32 => x * 0.058 + hscale x
             self.assertFalse(rej.success)
             self.assertEqual(rej.revision, r1b.revision)
             self.assertEqual(rej.diagnostics[0]["code"], "index_proof_required")
+            with ProjectClient(entry=staged_entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1, native_assets=na_input) as cold:
+                self.assertEqual(rej.diagnostics, cold.build().diagnostics)
             std_link.unlink()
             std_link.symlink_to(std_a)
             self.assertEqual(server.build().wasm, r1.wasm)
@@ -4047,7 +4085,9 @@ io scale (x: F32): F32 => x * 0.058 + hscale x
             self.assertTrue(r4.success, r4.diagnostics)
             self.assertTrue(r4.stats.get("reusedStagedWasm"))
             self.assertEqual(r4.wasm, r3.wasm)
-            # Subsequent .sq edit after the zero-.sq-edit commit still matches clean build.
+            # Subsequent .sq edit after the zero-.sq-edit commit still matches clean
+            # build (@build.read marks the project value_observer, so any .sq edit
+            # takes the fresh path cleanly).
             r5 = server.build(sources={zentry: zsrc3},
                               asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"})
             self.assertTrue(r5.success, r5.diagnostics)
