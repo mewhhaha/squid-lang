@@ -159,11 +159,11 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             if track && reused && version_ok {matched=image::matchInputs(opened.core,payload.value);}
             let stable=matched!=image::Match.incompatible;
             let runtime=squid_config_state::runtime_index_checks;
-            var restored=matched==image::Match.identical && (runtime || all_cached);
+            var restored=matched==image::Match.identical && runtime;
             var have_proofs = false;
             var proof_kinds:u32[>..<]=[];
             var skip: bool[>..<] = [];
-            if !restored && (runtime || !all_cached) {
+            if !restored {
                 indexProofSkips(opened, payload.value.paths, skip);
                 if !runtime && (matched==image::Match.literals || matched==image::Match.identical) {
                     restored=image::canRestoreStrict(opened.image.receipt.proof_kinds,opened.core,payload.value,skip[..]);
@@ -179,7 +179,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 have_proofs = squid_index_proofs::opportunistic(payload.value.units, skip[..], emitWorkerCount(opened,payload.value.units.len,payload.value.source_bytes) as i64, prior);
                 proof_kinds.append(squid_index_proofs::unit_kinds[..]);
                 proofs_reused = squid_index_proofs::reused_units;
-            } else if !all_cached {
+            } else {
                 let failure, ierr = squid_index_proofs::check(payload.value.units, skip[..], track);
                 if track {
                     have_proofs=true;
@@ -203,7 +203,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 inputs=assets.allocation_index;
                 let previous .= opened.assets.value.last;
                 let external_wasm = track && opened.image.bytes.len!=0;
-                if previous && all_cached && (!track || version_ok) && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
+                if previous && all_cached && (!track || (version_ok && (runtime || restored))) && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
                     timing.exit();
                     let cached_receipt = previous.cached_receipt;
                     let cached_bytes = if previous.cached_wasm.len!=0 { previous.cached_wasm } else { opened.image.bytes };
@@ -217,7 +217,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             var current_non_staged=squid_check_wire_schema::NonStagedReceipt{};
             var pinfo=squid_check_wire_schema::ProgramInfo{};
             var has_analysis=false;
-            let skip_unchanged = track && all_cached && opened.image.receipt.valid && opened.image.bytes.len!=0 && (opened.image.receipt.non_staged.kernel_staging_sites_count==0 || opened.image.receipt.staged_dep_units_valid);
+            let skip_unchanged = track && all_cached && (runtime || restored) && opened.image.receipt.valid && opened.image.bytes.len!=0 && (opened.image.receipt.non_staged.kernel_staging_sites_count==0 || opened.image.receipt.staged_dep_units_valid);
             let skip_wire_schema = version_ok && (skip_unchanged || (track && reused && opened.image.bytes.len!=0 && squid_reuse_body_image::canSkipWireSchema(opened.image.receipt,opened.core,payload.value)));
             if skip_wire_schema {
                 current_non_staged=opened.image.receipt.non_staged;

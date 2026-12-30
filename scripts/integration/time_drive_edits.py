@@ -34,10 +34,10 @@ def main():
 
     path = GAME / "escort_grille.sq"
     source = path.read_text()
-    old = "U32.to_f32 i * 0.058"
+    old = "U32.to_f32 i * 0.063"
     if source.count(old) != 1:
         raise RuntimeError("Cannot identify the grille edit")
-    changed = {path: source.replace(old, "U32.to_f32 i * 0.057")}
+    changed = {path: source.replace(old, "U32.to_f32 i * 0.062")}
     project = dict(executable=args.compiler, entry=GAME / "main.sq", std_root=ROOT / "std",
                    prelude=ROOT / "std/prelude.sq", frontend_workers=args.frontend_workers,
                    runtime_index_checks=args.runtime_index_checks, profile_backend=True)

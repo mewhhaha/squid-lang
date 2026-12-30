@@ -2799,6 +2799,116 @@ io run (i: U32): U32 =>
                         self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
                     self.assertTrue(edit.stats["analysis"]["proofsRestored"])
 
+    def test_strict_skip_policy_retarget_symlink(self):
+        std_a = self.tmp / "std_a"
+        std_b = self.tmp / "std_b"
+        std_a.mkdir()
+        std_b.mkdir()
+        helper = std_a / "helper.sq"
+        helper.write_text("""pub func pick (i: U32): U32 =>
+  let xs = #[1u32, 2, 3]
+  return xs[i]
+""")
+        self.entry.write_text('import { pick } from "./std_a/helper"\nio run (i: U32): U32 => pick i\n')
+        std_link = self.tmp / "std_link"
+        std_link.symlink_to(std_a)
+        with ProjectClient(entry=self.entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                           executable=COMPILER, frontend_workers=1) as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            std_link.unlink()
+            std_link.symlink_to(std_b)
+            rejected = server.build()
+            self.assertFalse(rejected.success)
+            self.assertEqual(rejected.revision, first.revision)
+            self.assertEqual(rejected.diagnostics[0]["code"], "index_proof_required")
+            with ProjectClient(entry=self.entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(rejected.diagnostics, cold.build().diagnostics)
+            std_link.unlink()
+            std_link.symlink_to(std_a)
+            recovered = server.build()
+            self.assertTrue(recovered.success, recovered.diagnostics)
+            self.assertEqual(recovered.wasm, first.wasm)
+
+    def test_strict_f32_folded_bounds_and_worker_determinism(self):
+        scalar = self.tmp / "scalar.sq"
+        cases = [
+            (
+                "folded_finite",
+                "pub const HALF: F32 = 1.0e38\n",
+                "pub const HALF: F32 = 1.5e38\n",
+                "pub const HALF: F32 = 2.0e38\n",
+                """import { HALF } from "./scalar"
+@[invariant(is_finite x)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: HALF + HALF }
+  return F32.to_bits b.x + i
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+""",
+            ),
+            (
+                "two_sided_range",
+                "pub const VAL: F32 = 4.5\n",
+                "pub const VAL: F32 = -4.5\n",
+                "pub const VAL: F32 = -5.5\n",
+                """import { VAL } from "./scalar"
+@[invariant(x >= -4.9 and x <= 4.9)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: VAL }
+  return F32.to_bits b.x + i
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+""",
+            ),
+        ]
+        for label, base_s, valid_s, bad_s, caller in cases:
+            with self.subTest(case=label):
+                scalar.write_text(base_s)
+                self.entry.write_text(caller)
+                wasms = {}
+                for workers in (1, 8):
+                    with self.session(frontend_workers=workers) as server:
+                        first = server.build()
+                        self.assertTrue(first.success, first.diagnostics)
+                        checked = server.build(sources={scalar: valid_s})
+                        self.assertTrue(checked.success, checked.diagnostics)
+                        self.assertFalse(checked.stats["analysis"]["proofsRestored"])
+                        rejected = server.build(sources={scalar: bad_s})
+                        self.assertFalse(rejected.success)
+                        self.assertEqual(rejected.revision, checked.revision)
+                        self.assertEqual(rejected.diagnostics[0]["code"], "array_bounds")
+                        with self.session(frontend_workers=workers) as cold:
+                            self.assertEqual(rejected.diagnostics, cold.build(sources={scalar: bad_s}).diagnostics)
+                        reloc_sources = {scalar: valid_s, self.entry: caller.replace("0.058", "0.057")}
+                        reloc = server.build(sources=reloc_sources)
+                        self.assertTrue(reloc.success, reloc.diagnostics)
+                        self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+                        with self.session(frontend_workers=workers) as cold:
+                            self.assertEqual(reloc.wasm, cold.build(sources=reloc_sources).wasm)
+                        wasms[workers] = (first.wasm, checked.wasm, reloc.wasm)
+                self.assertEqual(wasms[1], wasms[8])
+        # Editing the invariant bound literal itself must re-run strict checking.
+        inv_src = """@[invariant(x >= -4.9 and x <= 4.9)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: 4.5 }
+  return F32.to_bits b.x + i
+"""
+        self.entry.write_text(inv_src)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            tightened = {self.entry: inv_src.replace("<= 4.9", "<= 4.0")}
+            rejected = server.build(sources=tightened)
+            self.assertFalse(rejected.success)
+            self.assertEqual(rejected.revision, first.revision)
+            self.assertEqual(rejected.diagnostics[0]["code"], "array_bounds")
+            with self.session() as cold:
+                self.assertEqual(rejected.diagnostics, cold.build(sources=tightened).diagnostics)
+            self.assertEqual(server.build().wasm, first.wasm)
+
     def test_f32_relocation_in_a_process_step(self):
         source = """func start (n: U32): U32 => n
 func next (st: own U32) -> (i: U32): (U32, F32) =>

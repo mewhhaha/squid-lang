@@ -125,7 +125,7 @@ fn sameGraph(source:const Project&,previous:const Retained&,entry_only:bool,scop
  if !squid_parse_symbols::samePrefix(source.symbols,old.symbols,prefix) {return false;}
  for unit,index in source.units.items {
   let prior:const Unit& =old.units.items[index];
-  if unit.filename!=prior.filename || source.symbols.get(unit.filename)!=old.symbols.get(prior.filename) || unit.implicit_prelude!=prior.implicit_prelude {return false;}
+  if unit.filename!=prior.filename || source.symbols.get(unit.filename)!=old.symbols.get(prior.filename) || unit.implicit_prelude!=prior.implicit_prelude || unit.is_std!=prior.is_std {return false;}
   let id=(index+1) as u32;
   let imports=source.unitImports(id);
   let prior_imports=old.unitImports(id);
