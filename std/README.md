@@ -694,7 +694,7 @@ still apply.
 | Module | Highlights |
 | --- | --- |
 | [sort.sq](sort.sq) | In-place introsort (`sort` via `std/ord.Ord`, `sort_by`, `sort_by_key`), stable index ordering (`order_u32`, `reorder_f32`), `top_k`, `reverse`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `binary_search_by` |
-| [graph.sq](graph.sq) | `bfs`, `bfs_01`, `dfs_preorder`, `dfs_postorder`, `has_cycle`, `topo_sort` (Kahn), `dijkstra`, `astar`, `bellman_ford`, `floyd_warshall`, `scc` (Kosaraju), `connected_components`, `mst_kruskal`, `is_bipartite` |
+| [graph.sq](graph.sq) | `bfs_reachable`, `bfs_distances` (arrays or streams of neighbors), `bfs_shortest_path`, `bfs_01`, `dfs_preorder`, `dfs_postorder`, `has_cycle`, `toposort` (Kahn), `dijkstra`, `astar`, `bellman_ford`, `floyd_warshall`, `scc` (Kosaraju), `connected_components`, `mst_kruskal`, `is_bipartite` |
 | [grid.sq](grid.sq) | 2D `Point`, `Dir` (4-way), `Dir8` (8-way), flat `Grid a` (`from_fn`, `row`/`col`, `flip_h`/`flip_v`, `subgrid`, `flood_fill`, `connected_region`, `iter`/`coords`, `Eq`/`Format`) |
 
 ### Text, bytes, serialization, and parsing

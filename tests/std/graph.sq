@@ -1,6 +1,7 @@
 import { eq } from "std/equality"
 import * as graph from "std/graph"
 import * as grid from "std/grid"
+import * as set from "std/set"
 import * as test from "std/test"
 
 func graph_checks (): Unit ! { test.Test } =>
@@ -16,7 +17,10 @@ func graph_checks (): Unit ! { test.Test } =>
   let dists = graph.bfs_distances (0u32, 0u32) maze_neighbors
   use test.eq "maze shortest distance" ($Just 6u32) (dists.get (3u32, 3u32))
 
-  let $Just path = graph.bfs_shortest_path (0u32, 0u32) (func p => eq p (3u32, 3u32)) maze_neighbors else:
+  let $Just path = graph.bfs_shortest_path (
+    0u32,
+    0u32
+  ) (func p => eq p (3u32, 3u32)) maze_neighbors else:
     @panic "expected path"
   use test.eq "shortest path len (edges + 1)" 7u32 path.length
 
@@ -104,7 +108,12 @@ func graph_checks (): Unit ! { test.Test } =>
   use test.is_err "bellman_ford detects negative cycle" bf_neg
 
   // Floyd-Warshall
-  let fw = graph.floyd_warshall 4 #[(0u32, 1u32, 3i64), (1u32, 2u32, -2i64), (0u32, 2u32, 5i64), (2u32, 3u32, 2i64)]
+  let fw = graph.floyd_warshall 4 #[
+    (0u32, 1u32, 3i64),
+    (1u32, 2u32, -2i64),
+    (0u32, 2u32, 5i64),
+    (2u32, 3u32, 2i64)
+  ]
   use test.eq "floyd 0->2" ($Just 1i64) ((fw.at 0).at 2)
   use test.eq "floyd 0->3" ($Just 3i64) ((fw.at 0).at 3)
   use test.is_nothing "floyd 3->0" ((fw.at 3).at 0)
@@ -131,7 +140,13 @@ func graph_checks (): Unit ! { test.Test } =>
   use test.eq "connected_components count" 3u32 ccs.length
 
   // Kruskal MST
-  let (mst_w, mst_e) = graph.mst_kruskal 4 #[(0u32, 1u32, 10u64), (0u32, 2u32, 6u64), (0u32, 3u32, 5u64), (1u32, 3u32, 15u64), (2u32, 3u32, 4u64)]
+  let (mst_w, mst_e) = graph.mst_kruskal 4 #[
+    (0u32, 1u32, 10u64),
+    (0u32, 2u32, 6u64),
+    (0u32, 3u32, 5u64),
+    (1u32, 3u32, 15u64),
+    (2u32, 3u32, 4u64)
+  ]
   use test.eq "mst_kruskal total weight" 19u64 mst_w
   use test.eq "mst_kruskal edge count" 3u32 mst_e.length
 
@@ -154,3 +169,101 @@ func graph_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_graph (): test.Report => test.run graph_checks
+
+// Arrays and streams of neighbors give the same search.
+type Visit is effect = { visit: U32 -> Unit }
+
+func recorded (action: Unit -> a ! { Visit }): (#[U32], a) =>
+  let log: Visit = handler run:
+    let seen: #[U32] = #[]
+    func visit node => seen := self.push node
+    try:
+      use result <- run ()
+      return (seen, result)
+  return use @handle log action
+
+// The producer visits the node only when the search asks for its neighbors.
+func visited_edges (node: U32): [U32] ! { Visit } => produce:
+  use Visit.visit node
+  for next in few_edges node:
+    yield next
+
+func few_edges (node: U32): #[U32] => case node of
+  0 => #[2, 1, 2]
+  1 => #[3, 0]
+  2 => #[3, 3, 4]
+  _ => #[]
+
+func source_checks (): Unit ! { test.Test } =>
+  let maze = grid.from_bytes b"S.#.\n..#.\n.#..\n...E\n"
+  let listed = func ((r, c): (U32, U32)): #[(U32, U32)] =>
+    return #[(nr, nc) | (nr, nc) <- maze.neighbors4 r c, if maze.at nr nc != '#']
+  let streamed = func ((r, c): (U32, U32)): [(U32, U32)] =>
+    return [(nr, nc) | (nr, nc) <- maze.each_neighbor4 r c, if maze.at nr nc != '#']
+  let starts = 0
+  for r in 0..maze.height:
+    for c in 0..maze.width:
+      use test.eq "neighbor order" (maze.neighbors4 r c) #[cell | cell <- maze.each_neighbor4 r c]
+      if maze.at r c != '#':
+        starts := self + 1
+        let reach = graph.bfs_reachable (r, c) listed
+        use test.holds "reachable set" (set.Set.eq reach (graph.bfs_reachable (r, c) streamed))
+        let near = graph.bfs_distances (r, c) listed
+        let far = graph.bfs_distances (r, c) streamed
+        use test.eq "distance count" reach.length far.length
+        for cell in reach:
+          use test.eq "distance" (near.get cell) (far.get cell)
+  use test.eq "starting cells" 13 starts
+
+  // Every node asks for its neighbors once, in breadth-first order. The
+  // callback's own effects run, and duplicate edges add nothing.
+  let (order, reach) = recorded (func () =>
+    return use graph.bfs_reachable 0 (func (node: U32) =>
+      use Visit.visit node
+      return few_edges node))
+  use test.eq "one call for each node" #[0, 2, 1, 3, 4] order
+  use test.eq "all nodes" 5 reach.length
+  let (streamed_order, streamed_reach) = recorded (func () =>
+    return use graph.bfs_reachable 0 visited_edges)
+  use test.eq "one call for each streaming node" #[0, 2, 1, 3, 4] streamed_order
+  use test.eq "all streamed nodes" 5 streamed_reach.length
+  // bfs_distances effect counts and exact distances, plus isolated, self-loop,
+  // disconnected, and wide-frontier (>8 deque capacity) cases.
+  let (dist_order, dist_map) = recorded (func () =>
+    return use graph.bfs_distances 0 visited_edges)
+  use test.eq "distances call order" #[0, 2, 1, 3, 4] dist_order
+  use test.eq "dist 0" ($Just 0u32) (dist_map.get 0)
+  use test.eq "dist 2" ($Just 1u32) (dist_map.get 2)
+  use test.eq "dist 1" ($Just 1u32) (dist_map.get 1)
+  use test.eq "dist 3" ($Just 2u32) (dist_map.get 3)
+  use test.eq "dist 4" ($Just 2u32) (dist_map.get 4)
+  use test.is_nothing "dist disconnected" (dist_map.get 99)
+  let isolated_fn = func (_: U32): [U32] => produce:
+    return ()
+  let isolated_d = graph.bfs_distances 7 isolated_fn
+  use test.eq "isolated size" 1u32 isolated_d.length
+  use test.eq "isolated dist" ($Just 0u32) (isolated_d.get 7)
+  let self_loop = func (node: U32): [U32] => produce:
+    yield node
+    if node == 0:
+      yield 1
+  let loop_d = graph.bfs_distances 0 self_loop
+  use test.eq "self-loop size" 2u32 loop_d.length
+  use test.eq "self-loop dist 0" ($Just 0u32) (loop_d.get 0)
+  use test.eq "self-loop dist 1" ($Just 1u32) (loop_d.get 1)
+  // Wide frontier (16 neighbors from 0, each pointing to 17) grows the deque past 8.
+  let wide = func (node: U32): [U32] => produce:
+    if node == 0:
+      for k in 1u32..17u32:
+        yield k
+    else if node < 17:
+      yield 17u32
+  let wide_d = graph.bfs_distances 0 wide
+  use test.eq "wide size" 18u32 wide_d.length
+  use test.eq "wide dist 0" ($Just 0u32) (wide_d.get 0)
+  use test.eq "wide dist 16" ($Just 1u32) (wide_d.get 16)
+  use test.eq "wide dist 17" ($Just 2u32) (wide_d.get 17)
+  use test.is_nothing "wide disconnected" (wide_d.get 18)
+  return ()
+
+io test_sources (): test.Report => test.run source_checks

@@ -14,8 +14,12 @@ import * as dsu from "./dsu"
 import * as sort from "./sort"
 
 /// Return the set of all nodes reachable from `start` via `neighbors`.
-pub func bfs_reachable (start: n) -> (neighbors: n -> #[n] ! { | e }): set.Set n ! { | e }
-  where { Hash n, Eq n } =>
+///
+/// `neighbors` returns an array or any other source of nodes. The search calls
+/// it once for each reachable node and goes through the result once, in order,
+/// so a stream saves the array.
+pub func bfs_reachable (start: n) -> (neighbors: n -> source ! { | e }): set.Set n ! { | e }
+  where { Hash n, Eq n, field "drive_steps" source ([n]) } =>
     let visited: set.Set n = set.singleton (@copy start)
     let q: deque.Deque n = deque.empty ()
     q := self.push_back start
@@ -30,8 +34,9 @@ pub func bfs_reachable (start: n) -> (neighbors: n -> #[n] ! { | e }): set.Set n
           q := self.push_back nxt
 
 /// Return shortest unweighted distances (edge count) from `start` to every reachable node.
-pub func bfs_distances (start: n) -> (neighbors: n -> #[n] ! { | e }): map.Map [n, U32] ! { | e }
-  where { Hash n, Eq n } =>
+/// `neighbors` works as it does in `bfs_reachable`.
+pub func bfs_distances (start: n) -> (neighbors: n -> source ! { | e }): map.Map [n, U32] ! { | e }
+  where { Hash n, Eq n, field "drive_steps" source ([n]) } =>
     let dist: map.Map [n, U32] = map.empty ()
     dist := self.insert (@copy start) 0u32
     let q: deque.Deque (n, U32) = deque.empty ()

@@ -296,6 +296,8 @@ pub func set_point (p: Point) -> (value: a) -> (g: own Grid a): Grid a =>
 
 /// Return in-bounds 4-connected `(row, col)` neighbors of `(row, col)`.
 pub func neighbors4 (row: U32) -> (col: U32) -> (g: Grid a): #[(U32, U32)] =>
+  if row >= g.height or col >= g.width:
+    return #[]
   let out: #[(U32, U32)] = Array.with_capacity 4
   if row > 0:
     out := self.push (row - 1, col)
@@ -306,6 +308,20 @@ pub func neighbors4 (row: U32) -> (col: U32) -> (g: Grid a): #[(U32, U32)] =>
   if col > 0:
     out := self.push (row, col - 1)
   return out
+
+/// Yield what `neighbors4` returns, in the same order, without building an array.
+@[inline]
+pub func each_neighbor4 (row: U32) -> (col: U32) -> (g: Grid a): [(U32, U32)] => produce:
+  if row >= g.height or col >= g.width:
+    return ()
+  if row > 0:
+    yield (row - 1, col)
+  if col + 1 < g.width:
+    yield (row, col + 1)
+  if row + 1 < g.height:
+    yield (row + 1, col)
+  if col > 0:
+    yield (row, col - 1)
 
 /// Return in-bounds 8-connected `(row, col)` neighbors of `(row, col)`.
 pub func neighbors8 (row: U32) -> (col: U32) -> (g: Grid a): #[(U32, U32)] =>
@@ -447,36 +463,42 @@ pub func count_by (pred: a -> Bool) -> (g: Grid a): U32 =>
 
 /// Return all 4-connected `(row, col)` coordinates reachable from `(start_row, start_col)`
 /// where every visited cell satisfies `can_enter`.
-pub func flood_fill (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Bool) -> (g: Grid a): #[(U32, U32)] =>
-  if start_row >= g.height or start_col >= g.width:
-    return #[]
-  let start_idx = start_row * g.width + start_col
-  if not (can_enter g.cells[start_idx]):
-    return #[]
-  let seen: #[Bool] = @array.fill g.cells.length false
-  seen[start_idx] := true
-  let q: deque.Deque (U32, U32) = deque.empty ()
-  q := self.push_back (start_row, start_col)
-  let out: #[(U32, U32)] = #[]
-  for ever:
-    let (next_q, popped) = q.pop_front
-    q := next_q
-    let $Just (r, c) = popped else:
-      return out
-    out := @storage.push self (r, c)
-    for (nr, nc) in neighbors4 r c g:
-      let nidx = nr * g.width + nc
-      if nidx < seen.length and not seen[nidx]:
-        if can_enter g.cells[nidx]:
-          seen[nidx] := true
-          q := self.push_back (nr, nc)
+pub func flood_fill (start_row: U32)
+  -> (start_col: U32)
+  -> (can_enter: a -> Bool)
+  -> (g: Grid a): #[(U32, U32)] =>
+    if start_row >= g.height or start_col >= g.width:
+      return #[]
+    let start_idx = start_row * g.width + start_col
+    if not (can_enter g.cells[start_idx]):
+      return #[]
+    let seen: #[Bool] = @array.fill g.cells.length false
+    seen[start_idx] := true
+    let q: deque.Deque (U32, U32) = deque.empty ()
+    q := self.push_back (start_row, start_col)
+    let out: #[(U32, U32)] = #[]
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just (r, c) = popped else:
+        return out
+      out := @storage.push self (r, c)
+      for (nr, nc) in each_neighbor4 r c g:
+        let nidx = nr * g.width + nc
+        if nidx < seen.length and not seen[nidx]:
+          if can_enter g.cells[nidx]:
+            seen[nidx] := true
+            q := self.push_back (nr, nc)
 
 /// Return the 4-connected region containing `(start_row, start_col)` whose cells equal the start cell.
-pub func connected_region (start_row: U32) -> (start_col: U32) -> (g: Grid a): #[(U32, U32)] where { Eq a } =>
-  if start_row >= g.height or start_col >= g.width:
-    return #[]
-  let target = at start_row start_col g
-  return flood_fill start_row start_col (func cell => eq cell target) g
+pub func connected_region (start_row: U32)
+  -> (start_col: U32)
+  -> (g: Grid a): #[(U32, U32)]
+  where { Eq a } =>
+    if start_row >= g.height or start_col >= g.width:
+      return #[]
+    let target = at start_row start_col g
+    return flood_fill start_row start_col (func cell => eq cell target) g
 
 /// Borrowing cursor over all `((row, col), value)` entries in row-major order.
 pub type GridCursor a is data = $GridCursor {
@@ -498,7 +520,10 @@ pub func GridCursor.next (c: GridCursor a): Maybe (((U32, U32), a), GridCursor a
     return $Nothing
   let r = c.index / c.width
   let col_i = c.index % c.width
-  return $Just (((r, col_i), @copy c.cells[c.index]), $GridCursor { cells: c.cells, width: c.width, index: c.index + 1 })
+  return $Just (
+    ((r, col_i), @copy c.cells[c.index]),
+    $GridCursor { cells: c.cells, width: c.width, index: c.index + 1 }
+  )
 
 /// Return all `(row, col)` coordinates in row-major order.
 pub func coords (g: Grid a): #[(U32, U32)] =>
@@ -509,8 +534,10 @@ pub func coords (g: Grid a): #[(U32, U32)] =>
   return out
 
 func grid_eq (left: Grid a) -> (right: Grid a): Bool where { Eq a } =>
-  if left.width != right.width or left.height != right.height or left.cells.length != right.cells.length:
-    return false
+  if left.width != right.width
+    or left.height != right.height
+    or left.cells.length != right.cells.length:
+      return false
   for i in 0..left.cells.length:
     if not (eq left.cells[i] right.cells[i]):
       return false
@@ -537,18 +564,39 @@ pub const Grid.Format: Format (Grid a) where { Format a } = { format: format_gri
 // Receiver methods for Grid (`g.width` and `g.height` are direct fields).
 @[inline]
 pub func Grid.in_bounds (g: Grid a) -> (row: I32) -> (col: I32): Bool => in_bounds row col g
+
 @[inline]
 pub func Grid.in_bounds_point (g: Grid a) -> (p: Point): Bool => in_bounds_point p g
+
 @[inline]
 pub func Grid.get (g: Grid a) -> (row: I32) -> (col: I32): Maybe a => get row col g
+
 @[inline]
 pub func Grid.get_point (g: Grid a) -> (p: Point): Maybe a => get_point p g
+
 @[inline]
 pub func Grid.at (g: Grid a) -> (row: U32) -> (col: U32): a => at row col g
-pub func Grid.set (g: own Grid a) -> (row: U32) -> (col: U32) -> (value: a): Grid a => set row col value g
+
+pub func Grid.set (g: own Grid a)
+  -> (row: U32)
+  -> (col: U32)
+  -> (value: a): Grid a => set row col value g
+
 pub func Grid.set_point (g: own Grid a) -> (p: Point) -> (value: a): Grid a => set_point p value g
-pub func Grid.neighbors4 (g: Grid a) -> (row: U32) -> (col: U32): #[(U32, U32)] => neighbors4 row col g
-pub func Grid.neighbors8 (g: Grid a) -> (row: U32) -> (col: U32): #[(U32, U32)] => neighbors8 row col g
+
+pub func Grid.neighbors4 (g: Grid a)
+  -> (row: U32)
+  -> (col: U32): #[(U32, U32)] => neighbors4 row col g
+
+@[inline]
+pub func Grid.each_neighbor4 (g: Grid a)
+  -> (row: U32)
+  -> (col: U32): [(U32, U32)] => each_neighbor4 row col g
+
+pub func Grid.neighbors8 (g: Grid a)
+  -> (row: U32)
+  -> (col: U32): #[(U32, U32)] => neighbors8 row col g
+
 pub func Grid.find (g: Grid a) -> (target: a): Maybe (U32, U32) where { Eq a } => find target g
 pub func Grid.find_all (g: Grid a) -> (target: a): #[(U32, U32)] where { Eq a } => find_all target g
 pub func Grid.transpose (g: Grid a): Grid a => transpose g
@@ -560,9 +608,24 @@ pub func Grid.map (g: Grid a) -> (f: a -> b): Grid b => map f g
 pub func Grid.map_indexed (g: Grid a) -> (f: U32 -> U32 -> a -> b): Grid b => map_indexed f g
 pub func Grid.row (g: Grid a) -> (r: U32): &[a] => row r g
 pub func Grid.col (g: Grid a) -> (c: U32): #[a] => col c g
-pub func Grid.subgrid (g: Grid a) -> (r0: U32) -> (c0: U32) -> (w: U32) -> (h: U32): Grid a => subgrid r0 c0 w h g
+
+pub func Grid.subgrid (g: Grid a)
+  -> (r0: U32)
+  -> (c0: U32)
+  -> (w: U32)
+  -> (h: U32): Grid a => subgrid r0 c0 w h g
+
 pub func Grid.count (g: Grid a) -> (target: a): U32 where { Eq a } => count target g
 pub func Grid.count_by (g: Grid a) -> (pred: a -> Bool): U32 => count_by pred g
-pub func Grid.flood_fill (g: Grid a) -> (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Bool): #[(U32, U32)] => flood_fill start_row start_col can_enter g
-pub func Grid.connected_region (g: Grid a) -> (start_row: U32) -> (start_col: U32): #[(U32, U32)] where { Eq a } => connected_region start_row start_col g
+
+pub func Grid.flood_fill (g: Grid a)
+  -> (start_row: U32)
+  -> (start_col: U32)
+  -> (can_enter: a -> Bool): #[(U32, U32)] => flood_fill start_row start_col can_enter g
+
+pub func Grid.connected_region (g: Grid a)
+  -> (start_row: U32)
+  -> (start_col: U32): #[(U32, U32)]
+  where { Eq a } => connected_region start_row start_col g
+
 pub func Grid.coords (g: Grid a): #[(U32, U32)] => coords g
