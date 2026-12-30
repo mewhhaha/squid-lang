@@ -201,7 +201,12 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let rolled = (d.roll - 0.044*sweep) * (1.0 - sqrt (max 0.0 (1.0 - curved * curved)))
   let rocker = smoothstep 0.86 1.0 below
   let tuck = d.tuck * (below * below * 0.58 + rocker * 0.42)
-  let recess = (if car.id == fleet.escort then 0.0058 else if car.id == fleet.bmw then 0.0085 else 0.0040) * smoothstep (-0.002) 0.025 (depth - fall)
+  let crease = case car.id of
+    1 => 0.0085
+    3 => 0.0058
+    5 => 0.0
+    _ => 0.0040
+  let recess = crease * smoothstep (-0.002) 0.025 (depth - fall)
   let rise = max 0.0 (y - car.radius)
   let offset = abs (z - fleet.axle_mid car) - car.wheelbase * 0.5
   let radius = sqrt (rise * rise + offset * offset) - arch car
@@ -260,6 +265,14 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     let under = 1.0-smoothstep 0.280 0.439 y
     return width-0.085*fade*under
   if car.id != fleet.trabant: return width
+  // The door and the rear wing of the 601 are a continuous arc
+  // below the bright joint. There is no second horizontal swage.
+  // Keep the chrome on the original lip. Bring the skin between
+  // the wheels out to meet it in a shallow curve.
+  let arch_fill = 0.008*(1.0-relief)
+  let ends = 1.0 - smoothstep 1.256 1.640 (abs z)
+  let wrap = smoothstep 0.020 0.243 depth
+  width := self + (arch_fill*ends-0.0040)*wrap
   if z < -1.0:
     // Keep the side over the top of the flexible guard, then turn
     // under the body behind the rear tyre. A second radius runs
@@ -1227,6 +1240,73 @@ func cavity (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
   let crown = if car.id == fleet.bmw and front then max y (hem car front a y) else y
   return (a,crown + 0.003*smoothstep 0.380 0.604 y)
 
+// The steel strips stop short of the ends of the openings. The
+// front and rear wings meet the sill at different heights, and
+// the two aprons finish higher. Keep the untrimmed returns behind.
+func strip_end (front: Bool) -> (i: U32) -> (z: F32) -> (y: F32): (F32,F32) =>
+  if front:
+    if i == 0: return (0.837,0.294)
+    if i == 1: return (0.840,0.299)
+    if i == 2: return (0.842,0.309)
+    if i == 3: return (0.845,0.321)
+    if i == corners: return (1.508,0.409)
+    if i == corners-1: return (1.505,0.414)
+    if i == corners-2: return (1.503,0.420)
+    if i == corners-3: return (1.501,0.426)
+  else:
+    if i == 0: return (-1.157,0.350)
+    if i == 1: return (-1.155,0.357)
+    if i == 2: return (-1.153,0.372)
+    if i == corners: return (-0.493,0.304)
+    if i == corners-1: return (-0.502,0.311)
+    if i == corners-2: return (-0.510,0.322)
+    if i == corners-3: return (-0.517,0.336)
+    if i == corners-4: return (-0.524,0.351)
+    if i == corners-5: return (-0.533,0.370)
+  return (z,y)
+
+// The dark packing turns under each end of the polished strip.
+func end_seal (out: own Shape) -> (row: U32) -> (way: F32) -> (end: Bool): Shape =>
+  let start = out.count
+  let sign = if end then way else 0.0-way
+  for i in 0..3:
+    for j in 0..9:
+      let p = position out (row + (if j == 8 then 9 else j))
+      let a = position out (row + (max j 1 - 1))
+      let b = position out (row + (if j >= 7 then 9 else j+1))
+      let d = (vec (b.z-a.z) 0.0 (a.x-b.x)).normalized*sign
+      let down = vec 0.0 (-1.0) 0.0
+      let low = if i == 0 then 0.0 else if i == 1 then 0.0035 else 0.0065
+      let inset = if i == 0 then 0.0 else if i == 1 then 0.0004 else 0.0028
+      let face = if i == 0 then d else if i == 1 then d+down*0.41 else d*0.35+down
+      out := corner self (p+down*low-d*inset) face 0.0 0.0 seal
+  return weave out start 3 9 (end == (way < 0.0))
+
+// A folded clip spans the return and the two small fasteners
+// on the trailing edge. Follow the actual strip on each wing.
+func arch_clip (out: own Shape) -> (way: F32) -> (row: U32): Shape =>
+  let zinc = stuff 0xb9bdbb 0.33 0.66 shape.plain 0.91
+  for i in 0..2:
+    let k = if i == 0 then row+1 else row+3*14
+    let a = position out k
+    let b = position out (k+1)
+    let tangent = (position out (k+14) - position out (k-14)).normalized
+    let axis = ((b-a).cross tangent).normalized * way
+    let p = (a+b)*0.5
+    let radius = if i == 0 then 0.0040 else 0.0046
+    let metal = if i == 0 then zinc else stuff 0x222326 0.29 0.47 shape.plain 0.86
+    let tip = p+axis*0.0028
+    out := shape.rod self (p-axis*0.0023) tip 0.0023 radius 10 metal
+    out := shape.rod self tip (tip+axis*0.0014) radius 0.0 10 metal
+  let k = row+1
+  let a = position out k
+  let b = position out (k+14)
+  let rise = (b-a).normalized
+  let across = (position out (k+15) - position out (k+13)).normalized
+  let face = (across.cross rise).normalized
+  let seat = (a+b)*0.5 + face*(way*0.0007)
+  return shape.oriented out seat (rise.cross face) rise 0.0095 0.0042 0.0024 0.0018 0.0 3 zinc
+
 func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
   let inset = tunnel car
   if not simple:
@@ -1261,8 +1341,9 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   for i in 0..corners + 1:
     if simple and i%2 != 0: continue
     let (well,top) = cavity car (centre > 0.0) i
-    let (a,y) = opening car (centre > 0.0) i
-    let z = centre + a
+    let (raw,cut) = opening car (centre > 0.0) i
+    let (z,y) = if bright then strip_end (centre > 0.0) i (centre+raw) cut else (centre+raw,cut)
+    let a = if bright then z-centre else raw
     let x = height car p d z y
     let radial = (vec 0.0 (max 0.0 (y - car.radius)) a).normalized
     // On the 601 the rear opening flattens well before the tub.
@@ -1271,6 +1352,9 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
       let (back_z,back_y) = rear_lip (max 1 i - 1)
       let (fore_z,fore_y) = rear_lip (min corners (i+1))
       radial := (vec 0.0 (fore_z-back_z) (back_y-fore_y)).normalized
+      let upright = (vec 0.0 0.190 (if i < 8 then -1.0 else 1.0)).normalized
+      let f = smoothstep 2.0 5.0 (min i (corners-i)).to_f32
+      radial := (self*f + upright*(1.0-f)).normalized
     // At the raised ends of the Mk I openings the lip follows the
     // ground for a few millimetres. Offset perpendicular to the hem.
     if car.id == fleet.escort and (if centre > 0.0 then i >= corners-3 else i <= 3):
@@ -1285,21 +1369,24 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     let span = band
     if bright and centre < 0.0:
       let shoulder = 1.0 - smoothstep 0.0 0.13 (abs (z+0.987))
-      span := self + 0.016*smoothstep (-0.788) (-0.578) z - 0.010*shoulder
+      span := self + 0.016*smoothstep (-0.788) (-0.578) z - 0.012*shoulder
+      span := self - 0.009*smoothstep 1.000 1.086 (0.0-z)*(1.0-smoothstep 1.107 1.144 (0.0-z))
     else if bright:
       span := self - 0.012*(1.0 - smoothstep 0.0 0.158 (abs (z-1.044)))
-      span := self + 0.009*(1.0 - smoothstep 0.0 0.105 (abs (z-1.411)))
+      span := self + 0.015*(1.0 - smoothstep 0.0 0.134 (abs (z-1.411)))
       span := self + 0.012*(1.0 - smoothstep 0.0 0.085 (abs (z-0.857)))
-    let taper = if bright then 0.095+0.905*smoothstep 0.0 3.2 foot.to_f32 else if coupe then 0.44+0.56*smoothstep 0.387 0.566 y else 1.0
+    let taper = if bright then 0.413+0.587*smoothstep (-0.5) 3.3 foot.to_f32 else if coupe then 0.44+0.56*smoothstep 0.387 0.566 y else 1.0
     if car.id == fleet.escort and (if centre > 0.0 then i > turns-1 else i < 5):
       taper := 0.28 + 0.72*smoothstep 1.3 4.6 foot.to_f32
     let edge = (func (t: F32) -> (extra: F32): Vec3 =>
-      let h = y + radial.y * (span * taper * t)
+      let curl = if bright then 0.0037*t*t*t*(1.0-smoothstep 0.0 2.8 foot.to_f32) else 0.0
+      let h = y + radial.y * (span * taper * t) + curl
       let along = z + radial.z * (span * taper * t)
       return vec (way * (height car p d along h + extra)) h along)
-    let reveal = if bright and centre > 0.0 then 0.003+0.015*taper*(1.0-smoothstep 0.866 1.014 z) else 0.004
+    let reveal = if bright and centre > 0.0 then 0.003+0.015*(1.0-smoothstep 0.866 1.014 z) else 0.004
     if bright and centre < 0.0:
-      reveal := self+0.012*(1.0-smoothstep 0.345 0.435 y)
+      let depth = if z < -0.980 then 0.0040 else 0.012
+      reveal := self + depth*(1.0-smoothstep 0.345 0.435 y)
     let inner = radial * (-1.0)
     let fold = vec (way * (x-reveal)) y z
     if simple:
@@ -1319,7 +1406,8 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     // The short return on the live rear axle leaves room for tilt.
     let lining_x = if car.id == fleet.bmw and centre < 0.0 then 0.006 else if car.id == fleet.escort then reveal+0.003 else if fold_over then reveal+0.006 else 0.019
     out := corner self (vec (way * (x-lining_x)) top (centre+well)) inner 0.0 0.0 seal
-    out := corner self fold inner 0.0 0.0 seal
+    let turn = if bright then vec (way*(height car p d (centre+raw) cut-reveal)) cut (centre+raw) else fold
+    out := corner self turn inner 0.0 0.0 seal
     if gti: continue
     out := corner self fold (inner + norm * 0.24) 0.0 0.0 lip
     if bright:
@@ -1350,7 +1438,12 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     out := weave self lining (corners+1) 3 (way < 0.0)
     return gti_guard out car p d way centre false
   if guard: return shape.bands out lining (corners+1) #[3,7] (way < 0.0)
-  if bright: return shape.bands out lining (corners+1) #[3,8,3] (way < 0.0)
+  if bright:
+    out := shape.bands self lining (corners+1) #[3,8,3] (way < 0.0)
+    out := end_seal self (lining+3) way false
+    out := end_seal self (lining+3+corners*14) way true
+    let row = lining+3 + (if centre > 0.0 then 4 else 2)*14
+    return arch_clip out way row
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
 
 pub func hinge_line (car: Chassis) -> (p: Profile): F32 =>

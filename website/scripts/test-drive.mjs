@@ -1836,12 +1836,42 @@ function checkGolfGrille(points, indices, distant) {
 // The shallow rear lip is independent of the larger suspension tub.
 // The mudflap rises behind it and must remain inside the wing.
 function checkSaloonWings(points, indices) {
-  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const { traits: packed, checkFacing, component } = meshNormals(points);
+  // There is no pressed horizontal crease below the 601's waist.
+  // A 4 mm step in this panel used to break up the reflection.
+  const sides = [0, 0];
+  const bright = (i) =>
+    ((packed[i + 7] >>> 16) & 255) === 39 && ((packed[i + 7] >>> 8) & 255) > 160;
+  for (let k = 0; k < indices.length; k += 3) {
+    const i = indices[k] * 8;
+    const x = Math.abs(points[i]),
+      y = points[i + 1],
+      z = points[i + 2];
+    if (x < 0.65) continue;
+    if (
+      bright(i) &&
+      y < 0.73 &&
+      Math.abs(Math.abs(z - axleOffsets[5]) - wheelbases[5] * 0.5) < 0.39
+    )
+      checkFacing(i, indices[k + 1] * 8, indices[k + 2] * 8);
+    if (((packed[i + 7] >>> 16) & 255) === 3 && z > -1.19 && z < -0.5 && y > 0.64 && y < 0.795) {
+      assert(
+        x > 0.736 && x < 0.747 && Math.abs(component(i, 10)) < 40,
+        "crease over 601 rear wheel",
+      );
+      sides[Number(points[i] > 0)]++;
+    }
+  }
+  assert(
+    sides.every((n) => n > 0),
+    "missing 601 rear wing",
+  );
   for (const front of [true, false]) {
     const axle = axleOffsets[5] + wheelbases[5] * (front ? 0.5 : -0.5);
     const hub = front ? frontHubs[5] : rearHubs[5];
     const maxReach = hub + sections[5] / 2 + 0.012;
     for (const side of [-1, 1]) {
+      const ends = [Infinity, Infinity];
       let crown = 0,
         width = 0,
         mount = 0;
@@ -1856,11 +1886,19 @@ function checkSaloonWings(points, indices) {
           assert(x <= maxReach, "mudflap pierces 601 wing");
           mount = Math.max(mount, y);
         }
+        if (x > 0.65 && y < 0.73 && Math.abs(z) < 0.39 && bright(off)) {
+          const end = Number(z > 0);
+          ends[end] = Math.min(ends[end], y);
+        }
         if (tag === 39 && x > 0.68 && y < 0.73 && Math.abs(z) < 0.12) {
           crown = Math.max(crown, y);
           width = Math.max(width, x);
         }
       }
+      // One toe reaches down to the sill, the other stops at the apron.
+      const trimHeights = front ? [0.294, 0.409] : [0.35, 0.304];
+      for (const [j, h] of trimHeights.entries())
+        assert(Math.abs(ends[j] - h) < 0.005, "601 strip end");
       assert(mount > (front ? 0.3 : 0.35), "601 mudflap has no attachment");
       assert(Math.abs(crown - (front ? 0.682 : 0.619)) < 0.002, "601 arch height");
       assert(width > maxReach && width < 0.756, "601 arch width");

@@ -795,6 +795,14 @@ shows the painted blades with black ends, polished arch mouldings and
 small amber indicators. These follow the slope of the wing below the
 round headlamp. The rally seats, cage and door numbers belong to the game.
 
+The side panel runs in a shallow curve from the waist to the wheel
+openings. The strips sit over a thin dark seal and turn back into
+the wheelhouses. Their ends near the sill stop about 295 mm above
+the road at the front wheel and 305 mm at the rear. The other ends
+follow the higher aprons. These heights and the small clips on the
+trailing edges are estimates from the moving car. The tyre sweep
+and the 1505 mm width still constrain the shape.
+
 The [original aluminium grille](https://www.trabantwelt.de/Aluminiumgrill-Original-IFA-Trabant-601/20305)
 has eight horizontal slats and fifteen uprights. The
 [six fixings](https://www.trabantwelt.de/Aluminiumgrill-Befestigungsset-Trabant-601/21339)
