@@ -4384,7 +4384,7 @@ fn ownBoxedParamFlags(g: Generator&, f: const Fn&, m: const Module&, obligations
     return UNIQUE_BOXED_PREEXISTING, true;
 }
 
-// From how many opened owners on a function gives them back around a new array of its result.
+// At this many owners keep the general, multi-result compaction policy.
 let frame_compaction_owners: u32 = 8;
 
 // Gives back what a function opened, unless something older or one of the `kept` owners of its result is part of it.
@@ -4469,6 +4469,19 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
                 lset(g, moves.items[index].generation);
                 close(g, f);
             }
+        }
+        if moves.len == 1 && kept.len == 0 {
+            // The outer guards prove a fresh plain result with no escaping store.
+            // Below the count threshold only try an allocation-free move.
+            op(g, OP_else_);
+            let moved = moves.items[0];
+            lget(g, moved.slot);
+            lget(g, moved.generation);
+            lget(g, owner_mark);
+            lget(g, stack_mark);
+            callf(g, rt.compact_small_array);
+            lset(g, moved.generation);
+            lset(g, moved.slot);
         }
         close(g, f);
         op(g, OP_else_);

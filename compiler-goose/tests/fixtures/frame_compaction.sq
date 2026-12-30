@@ -1,0 +1,76 @@
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+
+@[noinline]
+func helper (i: U32): #[U32] =>
+  let tmp = @array.fill 4096 i
+  return #[read tmp (i % 4096)]
+
+@[noinline]
+func grown (i: U32): #[U32] =>
+  let tmp = @array.fill 4096 i
+  let row: #[U32] = #[]
+  row := self.push (read tmp (i % 4096))
+  return row
+
+io retain (n: U32): U32 =>
+  let rows: #[#[U32]] = Array.with_capacity n
+  for i in 0..n:
+    let row = if i % 2 == 0 then helper i else grown i
+    rows := rows.push row
+  let sum = 0u32
+  for i in 0..rows.length:
+    let x = read (rows.at i) 0
+    if x != i: return 0xffffffff
+    sum := self + x
+  return sum
+
+@[noinline]
+func older (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let tmp = @array.fill 4096 n
+  xs[0] := self + (read tmp 0)
+  return xs
+
+@[noinline]
+func pair (i: U32): (#[U32], #[U32]) =>
+  let tmp = @array.fill 4096 i
+  let row = #[read tmp 0]
+  let twin = @copy row
+  return (row, twin)
+
+io aliases (n: U32): U32 =>
+  let (a, b) = pair n
+  let xs = older #[5] n
+  let snap = @copy xs
+  let score = fork xs:
+    let row = helper n
+    xs[0] := self + (read row 0)
+    return read xs 0
+  let later = helper (n + 1)
+  return score + (read xs 0) + (read snap 0) + (read a 0) + (read b 0) + (read later 0)
+
+// The stack has room for helper, but the live heap spill fills its whole budget.
+io full_heap (n: U32): U32 =>
+  let ballast = @array.fill (262144 + (n % 2)) n
+  let row = helper n
+  return (read row 0) + (read ballast 262143)
+
+// Export memory so the regression can check capacity after retaining all rows.
+io sample (n: U32): #[U32] => return helper n
+
+@[noinline]
+func sized (i: U32) -> (words: U32) -> (keep: U32): #[U32] =>
+  let tmp = @array.fill words i
+  return @array.fill keep (read tmp (i % words))
+
+io boundaries (mode: U32): U32 =>
+  let words = if mode == 0 then 1023 else 1024
+  let keep = if mode == 2 then 65 else 64
+  let rows: #[#[U32]] = Array.with_capacity 128
+  for i in 0..128:
+    let row = sized i words keep
+    rows := rows.push row
+  let sum = 0u32
+  for row in rows:
+    sum := self + (read row (keep - 1))
+  return sum
