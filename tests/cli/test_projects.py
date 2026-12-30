@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -22,6 +23,48 @@ class ProjectTests(unittest.TestCase):
     def session(self, **options):
         return ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
                              prelude=ROOT / "std/prelude.sq", **options)
+
+    def test_an_edited_std_module_leaves_the_others_checked(self):
+        self.entry.write_text("""import * as heap from "std/heap"
+import * as path from "std/path"
+
+io run (n: U32): U32 =>
+  let queue: heap.MinHeap U32 = heap.min_empty ()
+  queue := self.push n
+  queue := self.push 3
+  return queue.length + (path.join "a" "b").length
+""")
+        std = self.tmp / "std"
+
+        def build(*edits):
+            shutil.rmtree(std, ignore_errors=True)
+            shutil.copytree(ROOT / "std", std)
+            for name, text in edits:
+                with (std / name).open("a") as file:
+                    file.write(text)
+            self.wasm.unlink(missing_ok=True)
+            proc = subprocess.run([COMPILER, "build-project", self.entry, self.wasm, "--std-root", std,
+                                   "--prelude", std / "prelude.sq"], capture_output=True, text=True, timeout=60)
+            records = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()]
+            steps = records[-1]["checker"]["inference_steps"]
+            codes = [record["code"] for record in records if record["kind"] == "diagnostic"]
+            return self.wasm.read_bytes() if self.wasm.exists() else None, steps, codes
+
+        wasm, none_checked, _ = build()
+        self.assertEqual(cli("run", self.wasm, "run", "10"), "5")
+        everything = [(path.name, "\n// edited\n") for path in std.glob("*.sq") if path.name != "prelude.sq"]
+        same, all_checked, _ = build(*everything)
+        self.assertEqual(same, wasm)
+        for name, text in [("path.sq", "\n// edited\n"),
+                           ("path.sq", "\npub func unused_here (x: U32): U32 => x + 1\n")]:
+            with self.subTest(text):
+                same, steps, _ = build((name, text))
+                self.assertEqual(same, wasm)
+                self.assertLess(none_checked, steps)
+                self.assertLess(steps, all_checked / 2)
+        rejected, _, codes = build(("path.sq", "\npub func broken (x: U32): U32 => missing_value\n"))
+        self.assertIsNone(rejected)
+        self.assertIn("unknown_value", codes)
 
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):

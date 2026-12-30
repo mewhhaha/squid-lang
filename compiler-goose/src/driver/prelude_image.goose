@@ -428,20 +428,22 @@ fn readStandard(mapping:u64,offset:i64,length:i64,buf:u8[>..<]&) {
     squid_native::copy_library(mapping,offset as u64,buf[0],length as u64);
 }
 
-// Only use a complete, exact standard dependency graph. Retain the project's
-// source IDs and symbol IDs so the backend sees the same program as before.
+// Use every checked standard module whose source is unchanged and whose imports
+// are all used as well. A module with an edit, and each one that depends on it,
+// is checked like an application module. Retain the project's source IDs and
+// symbol IDs so the backend sees the same program as before.
 fn useStandard(source:project::Project&,
                owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&) {
     let count=source.units.len;
     // Keep application modules live. Only a closed set of standard
     // imports can be removed from the dependency-first checking order.
-    var expected:i64=0;
+    var any=false;
     for unit,i in source.units.items {
         let cached=i+1!=source.entry && unit.is_std;
         reuse.push(cached);
-        if cached && i!=0 {expected++;}
+        if cached && i!=0 {any=true;}
     }
-    if expected==0 {return;}
+    if !any {return;}
     var size:u64=0;
     let mapping=squid_native::standard_image(size);
     if size==0 {return;}
@@ -462,6 +464,9 @@ fn useStandard(source:project::Project&,
     let budget=squid_inference_limits::configured();
     var unpacked:u8[>..]=[];
     var digests:u8[32][>..]=[];
+    // The entry of the image that each module came from.
+    var slots:i64[>..]=[];
+    slots.resize(count,0);
     for unit,index in source.units.items {
         if index==0 || !reuse[index] {digests.push([0;32]);continue;}
         digests.push(squid_support_goosehash::hash256(unit.source));
@@ -471,44 +476,69 @@ fn useStandard(source:project::Project&,
         let start=squid_bytes::get_u32(header[..],offset) as i64;
         if start==0 {continue;}
         first=min(first,start);
-        var j:i64=0;
-        for digest,k in digests {
-            if k!=0 && reuse[k] && digest[..]==header[offset+12..offset+directory_entry] {j=k;break;}
+        let digest=header[offset+12..offset+directory_entry];
+        var known=false;
+        for current,k in digests {
+            if k!=0 && reuse[k] && current[..]==digest {known=true;break;}
         }
-        if j==0 {continue;}
-        if modules[j].core.unit!=0 {return;}
+        if !known {continue;}
         let flat=squid_bytes::get_u32(header[..],offset+4) as i64;
         let end=squid_bytes::get_u32(header[..],offset+8) as i64;
         if unpacked.len<end {unpacked.resize(end,0);}
         let tables=squid_native::standard_unpack(start as u64,unpacked[0],end as u64);
         var owner,err=payload::init();
         if err!=ok {return;}
-        owners[j]=owner;
         let limits=wire::Limits{};
         var reader=wire::Decoder<payload::Owner>{owner:owner,bytes:unpacked[..flat],limits:limits,remaining:limits.elements,mapping:tables,flat:flat,end:end,trusted:true,..};
         let module,error=wire::readValue(reader,default<Module>(),0);
-        if error!=ok || reader.at!=flat || reader.flat!=end {return;}
+        if error!=ok || reader.at!=flat || reader.flat!=end {owner.deinit();return;}
+        // Two files can hold the same source. The path tells them apart.
         let name=module.identity.normalized_path;
-        let path=source.filename((j+1) as u32);
-        let at=path.len-name.len;
-        if at<1 || (path[at-1]!='/' && path[at-1]!='\\') || path[at..]!=name {return;}
-        if source.units.items[j].implicit_prelude!=module.implicit_prelude {return;}
+        var j:i64=0;
+        for current,k in digests {
+            if k==0 || !reuse[k] || modules[k].core.unit!=0 || current[..]!=digest {continue;}
+            let path=source.filename((k+1) as u32);
+            let at=path.len-name.len;
+            if at<1 || (path[at-1]!='/' && path[at-1]!='\\') || path[at..]!=name {continue;}
+            if source.units.items[k].implicit_prelude==module.implicit_prelude {j=k;break;}
+        }
+        if j==0 {owner.deinit();continue;}
+        owners[j]=owner;
         ids[i]=(j+1) as u32;
         modules[j]=module;
-        expected--;
+        slots[j]=i;
+    }
+    // Dependencies come first in the order, so one pass finds the closed set.
+    var matched:i64=0;
+    for id in source.order.items {
+        let j=(id-1) as i64;
+        if j==0 || !reuse[j] {continue;}
+        let module=modules[j];
+        var closed=module.core.unit!=0;
+        if closed {
+            let edges=source.unitImports(id);
+            closed=module.source_imports.len==edges.len;
+            if closed {
+                for edge,k in edges {
+                    if ids[module.source_imports[k].target-1]!=edge.target {closed=false;break;}
+                }
+            }
+            if !closed {
+                ids[slots[j]]=0;
+                owners[j].deinit();
+                owners[j]=payload::Owner{};
+                modules[j]=default<Module>();
+            }
+        }
+        reuse[j]=closed;
+        if !closed {continue;}
+        matched++;
         resolution+=module.resolution_used;
         associated+=module.associated_used;
         if resolution>1000000 || associated>budget {return;}
     }
-    if expected!=0 {return;}
-    for module,j in modules {
-        if j==0 || !reuse[j] {continue;}
-        let edges=source.unitImports((j+1) as u32);
-        if module.source_imports.len!=edges.len {return;}
-        for edge,k in edges {
-            if ids[module.source_imports[k].target-1]!=edge.target {return;}
-        }
-    }
+    if matched==0 {return;}
+    for module,j in modules {if j!=0 && module.core.unit==0 {reuse[j]=false;}}
     // Parsed names retain their IDs. Lazily intern only the spellings
     // actually referenced by the matched standard modules.
     metadata.resize(first-header.len,0);
