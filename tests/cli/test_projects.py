@@ -2573,8 +2573,9 @@ io answer (n: U32): U32 => return do:
 
         for count in (120, 135):
             with self.subTest(count=count):
-                limit, own = sorted(check(count, 20000), key=lambda row: row["code"])
-                self.assertEqual((limit["code"], own["code"]), ("associated_limit", "type_mismatch"))
+                limit, dep, own = sorted(check(count, 20000), key=lambda row: row["code"])
+                self.assertEqual((limit["code"], dep["code"], own["code"]),
+                                 ("associated_limit", "dependency_failed", "type_mismatch"))
                 self.assertIn("shared budget of 20000 steps", limit["message"])
                 self.assertIn("settings.inferenceBudget", limit["message"])
                 # Every module after the reported one, and the entry, is counted.
@@ -2582,6 +2583,81 @@ io answer (n: U32): U32 => return do:
                 self.assertIn(f"{count - failed} later modules", limit["message"])
         # An ordinary failure still names the modules that depend on it.
         self.assertEqual([row["code"] for row in check(2, 1000000)][:2], ["type_mismatch", "dependency_failed"])
+
+        # Mixed import ordering: a budget-blocked dependency must not hide
+        # an independent unknown_export from a healthy dependency.
+        (self.tmp / "healthy.sq").write_text("pub func ok (x: U32): U32 => x\n")
+        for order_name, import_lines in (
+            ("blocked_first", 'import * as last from "./m119.sq"\nimport { missing } from "./healthy.sq"\n'),
+            ("healthy_first", 'import { missing } from "./healthy.sq"\nimport * as last from "./m119.sq"\n'),
+        ):
+            with self.subTest(order=order_name):
+                entry = self.tmp / "main.sq"
+                entry.write_text(import_lines + "pub func run (x: U32): Bool => last.f x\n")
+                proc = subprocess.run([COMPILER, "check-project", entry, "--std-root", ROOT / "std",
+                                       "--prelude", ROOT / "std/prelude.sq", "--inference-budget", "20000"],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(proc.returncode, 1)
+                diags = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()
+                         if line.startswith("{")]
+                codes = sorted(r["code"] for r in diags if r["kind"] == "diagnostic")
+                self.assertEqual(codes, ["associated_limit", "unknown_export"])
+
+        # Explicit per-module tracking: a module whose error is attributed to
+        # another unit (overlapping_implementation) must still cause its
+        # importer to report dependency_failed even after budget exhaustion.
+        (self.tmp / "trait_base.sq").write_text(
+            "pub type Ping a is trait = { ping: a -> U32 }\n"
+            "pub const Any.Ping: Ping a = { ping: func _ => 0u32 }\n")
+        (self.tmp / "overlap.sq").write_text(
+            'import { Ping } from "./trait_base.sq"\n'
+            "pub type Box is data = $Box U32\n"
+            "pub const Box.Ping: Ping Box = { ping: func ($Box v) => v }\n")
+        entry = self.tmp / "main.sq"
+        entry.write_text(
+            'import * as ov from "./overlap.sq"\n'
+            'import * as last from "./m119.sq"\n'
+            "pub func run (x: U32): Bool => last.f x\n")
+        proc = subprocess.run([COMPILER, "check-project", entry, "--std-root", ROOT / "std",
+                               "--prelude", ROOT / "std/prelude.sq", "--inference-budget", "20000"],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 1)
+        diags = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
+        diag_rows = [r for r in diags if r["kind"] == "diagnostic"]
+        codes = [r["code"] for r in diag_rows]
+        self.assertIn("associated_limit", codes)
+        self.assertIn("overlapping_implementation", codes)
+        self.assertIn("dependency_failed", codes)
+        # Confirm overlap.sq itself had no diagnostic attributed to it, yet main.sq still got dependency_failed.
+        self.assertFalse(any(Path(r["filename"]).name == "overlap.sq" for r in diag_rows))
+        self.assertTrue(any(r["code"] == "dependency_failed" and Path(r["filename"]).name == "main.sq" for r in diag_rows))
+
+        # Retained-session exhaust -> repair -> exhaust sequence across 1 and 8
+        # workers on a project above the 4,096-node parallel checking threshold.
+        heavy_entry = 'import * as last from "./m119.sq"\nio answer (x: U32): Bool => last.f x\n'
+        light_entry = 'io answer (x: U32): Bool => x < 9\n'
+        entry.write_text(heavy_entry)
+        outcomes = {}
+        for w in (1, 8):
+            with ProjectClient(entry=entry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=w, inference_budget=20000) as server:
+                bad1 = server.build()
+                self.assertFalse(bad1.success)
+                self.assertEqual([d["code"] for d in bad1.diagnostics], ["associated_limit"])
+                with ProjectClient(entry=entry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                                   executable=COMPILER, frontend_workers=w, inference_budget=20000) as cold:
+                    self.assertEqual(bad1.diagnostics, cold.build().diagnostics)
+                repaired = server.build(sources={entry: light_entry})
+                self.assertTrue(repaired.success, repaired.diagnostics)
+                with ProjectClient(entry=entry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                                   executable=COMPILER, frontend_workers=w, inference_budget=20000) as cold:
+                    self.assertEqual(repaired.wasm, cold.build(sources={entry: light_entry}).wasm)
+                bad2 = server.build(sources={entry: heavy_entry})
+                self.assertFalse(bad2.success)
+                self.assertEqual(bad2.revision, repaired.revision)
+                self.assertEqual(bad2.diagnostics, bad1.diagnostics)
+                outcomes[w] = (bad1.diagnostics, repaired.wasm)
+        self.assertEqual(outcomes[1], outcomes[8])
 
     def test_empty_guard_invalidated_by_helper_edit(self):
         helper = self.tmp / "guard.sq"
