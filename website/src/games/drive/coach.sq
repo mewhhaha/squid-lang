@@ -744,12 +744,20 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let s = front_roll end z
     let roll = s*s*s*s*s
     let run = clamp 0.0 1.0 ((z+bonnet_offset s 0.0-p.sill_z)/(end-margin+0.072-p.sill_z))
-    // The wing stands above the bottom of the A pillar. Only
-    // part of that rise continues to the middle of the scuttle.
+    // The rear of the bonnet arches towards the wiper spindles.
+    // Roll it under the scuttle, then let the crown run out smoothly.
     let rise = 0.70 * glazing.scuttle car.id - 0.015
     let dome = lerp (0.007+rise) d.crown (smoothstep 0.0 0.46 f) - 0.056*roll
-    let skin = dome * (1.0-t*t) - 0.082*run*run - 0.048*roll
-    return lerp inside skin (smoothstep 0.042 0.132 x)
+    let at = z+0.022*t*t
+    let crown = 0.042*(1.0-smoothstep 1.015 1.446 at)
+    let ridge = 0.012*(1.0-smoothstep 0.886 0.981 at)
+    let bulge = (crown+ridge)*smoothstep 0.824 0.894 z
+    let skin = (dome+bulge) * (1.0-t*t) - 0.082*run*run - 0.048*roll
+    // At the scuttle the whole panel has a single transverse
+    // crown. The headlight recess starts further up the wing.
+    let wing = lerp inside skin (smoothstep 0.042 0.132 x)
+    let cowl = (dome+bulge-0.082*run*run)*(1.0-t*t)
+    return lerp cowl wing (smoothstep 0.944 1.324 z)
   if car.id == fleet.trabant:
     // Behind the bowed backlight the pressing rises above the bright
     // trim, then rolls below it. The fin crests stay on the belt line.

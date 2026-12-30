@@ -690,8 +690,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         joint(edge,side,seam,0.0028*step(0.693,q.z)*step(q.z,rim));
         joint(edge,q.z,rim,0.0025*step(side,0.637));
       } else if (trabi) {
+        // The narrow rear cut bends towards the headlamps at
+        // both ends. The central jet sits on the bonnet ahead of it.
         float seam = mix(0.670,0.5915,smoothstep(0.82,1.674,q.z));
-        joint(edge,side,seam,0.003 * step(0.776,q.z)*step(q.z,1.685));
+        float rear = 0.884 + 0.049*q.x*q.x;
+        joint(edge,side,seam,0.003*step(rear,q.z)*step(q.z,1.685));
+        joint(edge,q.z,rear,0.0023*step(side,seam)*step(0.874,q.y));
       } else {
         joint(edge,side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003 * step(0.84,q.z));
         joint(edge,q.z,1.98 - 0.11*q.x*q.x,0.004 * step(side,0.61));

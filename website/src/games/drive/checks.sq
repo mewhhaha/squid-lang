@@ -4183,6 +4183,32 @@ func check_washer (): Unit ! { test.Test } =>
     use test.eq "chassis" id car.id
     let (a,b) = body.front_glass car
     let sheet = rain.dimensions id a b
+    // At full pressure follow each visible jet from the fitting to
+    // the glass. A common pump feeds the two bores of the saloon.
+    let (active,_) = washer.run washer.idle true 0.0 0.18 20.0 0.18
+    let chords = washer.jets active car a sheet 20.0
+    let expected = if id == fleet.trabant then 2u32 else 4u32
+    let starts = 0u32
+    let ends = 0u32
+    for j in 0..chords.length/12:
+      let i = j*12
+      if at chords (i+3) == 0.0:
+        if id == fleet.trabant:
+          let x = at chords i
+          let y = at chords (i+1)
+          let z = at chords (i+2)
+          let bore = if starts == 0 then 0.0011 else -0.0011
+          use test.holds "one central twin jet" (abs (x-bore) < 0.00001 and y > 0.981 and y < 1.004 and z > 0.95 and z < 0.98)
+        starts := self + 1
+      if at chords (i+7) == 1.0:
+        let dy = at chords (i+5)-a.y
+        let dz = at chords (i+6)-a.z
+        use test.holds "jet ends on glass" (abs (dz*sheet.rise-dy*sheet.run) < 0.000001)
+        if id == fleet.trabant:
+          use test.holds "one stream per blade" ((at chords (i+4) > 0.0) == (ends == 0))
+        ends := self + 1
+    use test.eq "visible jets" expected starts
+    use test.eq "jets arriving" expected ends
     for speed in #[0.0,52.0]:
       for hz in #[20u32,24u32,30u32,60u32,120u32,240u32]:
         let dt = 1.0 / hz.to_f32
@@ -4215,10 +4241,13 @@ func check_washer (): Unit ! { test.Test } =>
             let (s,c) = sin_cos (centre+blade.angle+travel)
             use test.holds "reachable by the blade" (station2 >= blade.heel*blade.heel and station2 <= blade.tip*blade.tip and dx*q-p*dy >= blade.offset and dx*c-s*dy <= blade.offset)
             use test.holds "inside" (hit.y > 0.15*sheet.span and hit.y < 0.84*sheet.span and abs hit.x < sheet.top)
-        use test.eq "two twin nozzles" 120u32 total
-        for count in stations:
-          use test.eq "jet" 30u32 count
-        use test.holds "volume" (volume > 6480.0 and volume < 7200.0)
+        let single = id == fleet.trabant
+        use test.eq "packets from all outlets" (if single then 60u32 else 120u32) total
+        for i in 0u32..4u32:
+          let idle = single and (i == 0 or i == 3)
+          use test.eq "packets per jet" (if idle then 0u32 else 30u32) stations[i]
+        let per_head = if single then volume else volume*0.5
+        use test.holds "volume per twin jet" (per_head > 3240.0 and per_head < 3600.0)
         use test.holds "end" (last > 0.48 and last < 0.67 and pump.returns == 0)
 
   // The trace left behind is part of the transfer. Clean water on

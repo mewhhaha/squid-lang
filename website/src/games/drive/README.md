@@ -927,6 +927,17 @@ between the polished lips, with an estimated 3 mm gap at each door cut.
 The shelf under the glass shares its outer edge with the wing and
 door panels, even in the simpler mesh used in the mirrors.
 
+The bonnet rises towards the wiper spindles. Seen
+[from above](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_IV.jpg),
+the rear cut bows forward at both ends. The single black fitting
+sits just ahead of it. The
+[1986 car](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG)
+and the cream saloon show the same arrangement. The parts listing
+describes the [original IFA fitting](https://www.trabantwelt.de/Spritzduese-schwarz-fuer-Scheibenwaschanlage-Original-IFA-Trabant/20843)
+as a twin jet. The model puts its centre 972 mm forward of the
+body centre. The position, housing profile and aiming angles are
+estimates from the pictures and the sweep of the two blades.
+
 The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
 and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
 views of the cream saloon, both three-quarter views, the side view
@@ -2563,14 +2574,15 @@ splits a frame at the top of the stroke and when the rubber parks.
 At reversal, an accumulation at the end of the blade that is too
 small to break free clings to the last section with its dirt intact.
 
-The [washer](washer.sq) is rally equipment on all six cars. Each bonnet
-carries two twin nozzles, aimed within reach of its own blades. The
-nominal flow is 3.6 ml/s per outlet. Liquid takes 40 ms to reach the
-nozzles, then follows a ballistic path under gravity with an estimate
-of the airflow up the glass. The visible [spray](shaders/jet.vert) and
-the landing times use the same trajectories. Each of the four jets
-feeds the pane in 60 parcels per second, even across a slow frame or
-an intermediate replay exposure. Their estimated retained volume
+The [washer](washer.sq) on the 601 sends two jets from the centre of
+the bonnet, one towards each blade. The other five cars carry a pair of
+twin nozzles as rally equipment. The simulation assumes a nominal
+flow of 3.6 ml/s per outlet. Liquid takes 40 ms to reach the nozzles,
+then follows a ballistic path under gravity with an estimate of
+the airflow up the glass. The visible [spray](shaders/jet.vert) and
+the landing times use the same trajectories. Each outlet feeds the
+pane in 60 parcels per second, even across a slow frame or an
+intermediate replay exposure. Their estimated retained volume
 forms a thin sheet, a mobile core and smaller droplets. You hear
 the [pump motor](washer.ts) spin up before the spray hits the glass.
 

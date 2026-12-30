@@ -55,9 +55,9 @@ pub func run (p: own Pump) -> (pull: Bool) -> (motor: F32) -> (dt: F32) -> (spee
     if crossed >= p.off.to_f32+tail: p.returns := self - 1
   return (p,next)
 
-// The centre of the outlet is 9 mm above the local surface, just
-// behind the top of the rubber boot. Left/right are in driver space.
+// Mount the jet on the panel including its fore and aft slope.
 func stem (car: Chassis) -> (driver: Bool): (Vec3,Vec3) =>
+  if car.id == fleet.trabant: return coach.bonnet car 0.972 0.0
   // The GTI pair is close to the short slotted scuttle grille.
   if car.id == fleet.peugeot:
     return coach.bonnet car 0.796 (if driver then 0.148 else -0.148)
@@ -68,7 +68,38 @@ func stem (car: Chassis) -> (driver: Bool): (Vec3,Vec3) =>
 func mouth (base: Vec3) -> (up: Vec3): Vec3 =>
   return base + up*0.009 - vec 0.0 0.0 0.006
 
+// The 601 has a single central twin jet. Offset each bore
+// from the centre of its ball, aiming one at each swept area.
+func streams (id: U32): U32 => if id == fleet.trabant then 2u32 else 4u32
+
+func bore (base: Vec3) -> (up: Vec3) -> (way: F32): Vec3 =>
+  return base + up*0.0061 + vec (way*0.0011) 0.0007 (-0.0071)
+
+func twin (out: own Shape) -> (car: Chassis): Shape =>
+  let shell = stuff 0x17181a 0.43 0.02 shape.plain 0.54
+  let seat = stuff 0x101114 0.58 0.07 shape.plain 0.35
+  let ball = stuff 0x83827f 0.29 0.74 shape.plain 0.86
+  let (p,n) = stem car true
+  let cap = p + n*0.0014
+  out := rod self (p-n*0.003) p 0.0078 0.0083 16 seat
+  out := rod self p cap 0.0083 0.0080 16 seat
+  out := rod self cap (p+n*0.0040) 0.0080 0.0068 16 shell
+  out := rod self (p+n*0.0040) (p+n*0.0078) 0.0068 0.0047 16 shell
+  out := rod self (p+n*0.0078) (p+n*0.0092) 0.0047 0.0027 16 shell
+  out := rod self (p+n*0.0092) (p+n*0.0098) 0.0027 0.0 16 shell
+  let centre = bore p n 0.0
+  let angle = vec 0.0 0.0005 (-0.0009)
+  out := rod self (centre-angle*3.1) (centre-angle) 0.0028 0.0025 12 ball
+  out := rod self (centre-angle) centre 0.0025 0.0019 12 ball
+  out := rod self centre (centre+angle*0.09) 0.0019 0.0 12 ball
+  for way in #[-1.0,1.0]:
+    let jet = bore p n way
+    out := rod self jet (jet+angle*0.22) 0.00068 0.00046 8 seat
+    out := rod self (jet+angle*0.22) (jet+angle*0.23) 0.00046 0.0 8 seat
+  return out
+
 pub func install (out: own Shape) -> (car: Chassis): Shape =>
+  if car.id == fleet.trabant: return twin out car
   let rubber = stuff 0x121418 0.66 0.03 shape.plain 0.39
   let nylon = stuff 0x222329 0.36 0.08 shape.plain 0.64
   let rim = stuff 0x88847b 0.27 0.73 shape.plain 0.89
@@ -94,22 +125,25 @@ pub type Path is data = $Path {
 }
 
 pub func path (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (i: U32) -> (speed: F32): Path =>
-  let driver = i < 2
+  let single = car.id == fleet.trabant
+  let driver = if single then i == 0 else i < 2
   let (a,n) = stem car driver
   let seat = fleet.seat car.id
   let side = if i%2 == 0 then -1.0 else 1.0
-  let source = mouth a n + vec (-0.0023*seat*side) 0.00088 (-0.00165)
+  let source = if single then bore a n (-side)
+    else mouth a n + vec (-0.0023*seat*side) 0.00088 (-0.00165)
   // Aim the outer passenger stream below the end of the shorter
   // blade. Leave space for the spray cone and lift at road speed.
   let blade = rain.linkage g driver
   // Even on a short screen the two fans need 100 mm between axes
   // for their outer droplets to land in separate parts of the sweep.
-  let x = if i == 2 then 0.0 - clamp 252.0 337.0 (50.0+0.46*blade.tip)
+  let x = if single then (if driver then 189.0 else -158.0)
+    else if i == 2 then 0.0 - clamp 252.0 337.0 (50.0+0.46*blade.tip)
     else if i == 3 then -152.0 else if i == 0 then 148.0 else 334.0
   let reach = blade.tip-15.0
   let dx = abs (x-blade.x)+41.0
   let ceiling = blade.y + sqrt (max 0.0 (reach*reach-dx*dx))
-  let height = g.span*(if i == 1 then 0.676 else if i == 2 then 0.525 else 0.609)
+  let height = g.span*(if single then 0.591 else if i == 1 then 0.676 else if i == 2 then 0.525 else 0.609)
   let y = min height (ceiling-56.0-0.052*g.span)
   let up = vec 0.0 g.rise g.run
   // The flow over the scuttle accelerates the free jet along the pane.
@@ -145,7 +179,7 @@ pub func point (lane: Path) -> (jet: Jet) -> (age: F32): Vec3 =>
   return lane.origin + jet.velocity*age + lane.accel*(0.5*age*age)
 
 // Integrate each 3.6 ml/s orifice as 60 packets per second, staggered
-// across both heads. A long render step can see more than one landing
+// between outlets. A long render step can see more than one landing
 // per stream. The age sent to the blade collision test is sub-frame.
 pub func wet (hits: own #[rain.Splash]) -> (p: Pump) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (speed: F32) -> (dt: F32): #[rain.Splash] =>
   let now = p.clock.to_f32
@@ -153,10 +187,11 @@ pub func wet (hits: own #[rain.Splash]) -> (p: Pump) -> (car: Chassis) -> (low: 
   if p.off <= 0.0f64 or now < prime or now-dt > p.off.to_f32+tail: return hits
   let first = F32.to_u32 (max 0.0 (since-tail-prime)*60.0)
   let stop = F32.to_u32 (60.0*min now p.off.to_f32)+1
-  for i in 0u32..4u32:
+  let count = streams car.id
+  for i in 0u32..count:
     let lane = path car low g i speed
     for j in first..stop:
-      let release = prime+(j.to_f32+(i.to_f32+0.5)*0.25)/60.0
+      let release = prime+(j.to_f32+(i.to_f32+0.5)/count.to_f32)/60.0
       if release > p.off.to_f32 or release >= now: break
       if release > p.closed and release < p.resumed: continue
       let jet = spray lane release
@@ -190,7 +225,7 @@ pub func jets (p: Pump) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (
 func interval (out: own #[F32]) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (speed: F32) -> (now: F32) -> (first: F32) -> (last: F32): #[F32] =>
   if first >= last: return out
   let count = 1u32 + F32.to_u32 ((last-first)*400.0)
-  for i in 0u32..4u32:
+  for i in 0u32..(streams car.id):
     let lane = path car low g i speed
     let age = first
     let jet = spray lane (now-age)
