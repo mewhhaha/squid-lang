@@ -1070,7 +1070,6 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
         if tag!=ast::tag_value_decl {let err=self_.diagnostic(Code.unsupported,id);if err!=Error.none {return err;}continue;}let declaration=tree.value_decl(id);if self_.hasGlobal(declaration.name) {let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}continue;}
         let named=tree.node(declaration.body).tag==ast::tag_lambda && !ast::hasNonHintAttributes(tree,pool,declaration.attributes);let fresh,err=self_.types.fresh();if err!=Error.none {return err;}let binding,err=self_.addBinding(Binding{ private:ast::declaration_traits(tree,id).private, name:declaration.name, declaration:id, owner:id, kind:iface::Kind.global, named_function:named, ty:fresh, .. });if err!=Error.none {return err;}self_.catalogs.globals.insert(declaration.name,binding);intmap::put(self_.source_orders,self_.global_order,declaration.name,0);self_.global_states.insert(binding,Global{..});self_.resolved[id]=binding;
     }
-    if self_.shared_associated_budget && self_.types.projection_exhausted {return Error.none;}
     // Catalogs repeat the members they import; each copy is recorded once.
     var assoc_slots:u32[>..<]=[];
     let assoc_start=self_.associated.len;
@@ -1095,7 +1094,12 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
         let err=self_.importBinding(imported,index);
         if err!=Error.none {return err;}
     }
-    for imported in headers {let err=self_.importHeader(imported);if err!=Error.none {return err;}}let err=self_.effectHeaders();if err!=Error.none {return err;}
+    for imported in headers {let err=self_.importHeader(imported);if err!=Error.none {return err;}}
+    if self_.shared_associated_budget && self_.types.projection_exhausted {
+        let err=self_.ownParameterHeaders();if err!=Error.none {return err;}
+        return self_.validateExhaustedHeaders();
+    }
+    let err=self_.effectHeaders();if err!=Error.none {return err;}
     {let err=self_.ownParameterHeaders();if err!=Error.none {return err;}}
     let err=self_.dataBodies();if err!=Error.none {return err;}
     if self_.builtin_catalog {self_.bindProducerNames();}
@@ -3504,9 +3508,95 @@ recursive fn resolveTraitImplPrerequisites(self_:Engine&,member_name:u32,source:
 }
 fn resolvePredicate(self_:Engine&,before:types::Obligation)->types::Obligation,Error {var result=before;let value,e=self_.types.resolve(before.ty,0);if e!=Error.none {return result,e;}result.ty=value;let value,e=self_.types.resolve(before.other,0);if e!=Error.none {return result,e;}result.other=value;let value,e=self_.types.resolve(before.result,0);if e!=Error.none {return result,e;}result.result=value;let value,e=self_.types.resolve(before.signature,0);if e!=Error.none {return result,e;}result.signature=value;return result,Error.none;}
 fn memberTemplates(self_:Engine&)->Error {for slot in self_.catalogs.contract_names.slots {if slot.tag==0 {continue;}let key=slot.key;let contract=self_.contracts[slot.val];for member in self_.contract_members[contract.members.start..contract.members.start+contract.members.len] {if member.kind!=iface::ContractMemberKind.value {continue;}let allowed,err=self_.associatedStep(0);if err!=Error.none || !allowed {return err;}self_.name_bytes.clear();if key.namespace_!=0 {for byte in self_.pool.get(key.namespace_) {self_.name_bytes.push(byte);}self_.name_bytes.push('.' as u8);}for byte in self_.pool.get(key.member) {self_.name_bytes.push(byte);}self_.name_bytes.push('.' as u8);for byte in self_.pool.get(member.name) {self_.name_bytes.push(byte);}let name,err=self_.pool.intern(self_.name_bytes);if err==Error.symbol_limit {return Error.type_limit;}if err!=Error.none {return err;}if self_.hasGlobal(name) {continue;}let start=self_.obligations.len as u32;for predicate in self_.contract_predicates[contract.predicates.start..contract.predicates.start+contract.predicates.len] {self_.obligations.push(predicate);}let member_index=self_.memberIndex(contract,member.name);let scalar_lookup_36 .= self_.member_sources.get(member_index.value);var source:u32=0;if scalar_lookup_36 {let origin:u32=scalar_lookup_36;source=origin;}let pack,err=self_.implementationArgumentPack(contract.parameters);if err!=Error.none {return err;}self_.obligations.push(types::Obligation{ ty:pack, kind:types::ObligationKind.contract, source:source, identity:contract.identity, explicit:true, .. });let principal=types::Scheme{root:member.root,variables:contract.variables,row_variables:contract.row_variables,obligations:types::List{start:start,len:self_.obligations.len as u32-start, ..}, ..};let summary,err=self_.summarize(principal);if err!=Error.none {return err;}let binding,err=self_.addBinding(Binding{capability_parameters:self_.takeDeclared(member.root,32),private:contract.private,name:name,declaration:source,owner:source,kind:iface::Kind.global,named_function:true,ty:member.root,scheme:principal,summary:summary, ..});if err!=Error.none {return err;}self_.global_states.insert(binding,Global{state:State.complete, ..});self_.catalogs.globals.insert(name,binding);intmap::put(self_.source_orders,self_.global_order,name,0);self_.member_templates.push(iface::MemberTemplate{binding:binding,contract:contract.identity,name:member.name,arguments:contract.parameters, ..});}}return Error.none;}
-fn contractHeaders(self_:Engine&)->Error {let ast_walk_18_count=self_.tree.roots.items.len;for ast_walk_18_index in 0..ast_walk_18_count {let id=self_.tree.roots.items[ast_walk_18_index];let node=self_.tree.node(id);if node.tag!=ast::tag_contract_decl {continue;}let key=Qualified{namespace_:0,member:node.a, ..};if self_.catalogs.contract_names.contains(key) || self_.catalogs.nominal_names.contains(key) {let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}continue;}let meta=checkedAstRange(self_.tree,node.c,node.c+4);if self_.tree.list(meta)[3]!=0 {let err=self_.diagnostic(Code.unsupported_attribute,id);if err!=Error.none {return err;}}self_.type_env.clear();self_.row_env.clear();let parameters=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let patterns=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);let result=contractHeaderParameters(self_,id,node,key,meta,parameters,patterns);equation_type_ids.free_slice(patterns);equation_type_ids.free_slice(parameters);if result!=Error.none {return result;}if self_.shared_associated_budget && self_.types.projection_exhausted {self_.type_env.clear();self_.row_env.clear();return Error.none;}}self_.type_env.clear();self_.row_env.clear();return Error.none;}
+fn validateExhaustedHeaders(self_:Engine&)->Error {
+    var seen_ctors:dictionary<u32,bool> =dictionary<u32,bool>{};
+    var seen_effects:dictionary<u32,bool> =dictionary<u32,bool>{};
+    let count=self_.tree.roots.items.len;
+    for i in 0..count {
+        let id=self_.tree.roots.items[i];
+        let node=self_.tree.node(id);
+        if node.tag==ast::tag_data_decl {
+            let variants=self_.tree.children(node.b);
+            for cid in variants {
+                let cnode=self_.tree.node(cid);
+                let key=self_.catalogKey(cnode.a);
+                if seen_ctors.contains(cnode.a) || self_.catalogs.constructor_names.contains(key) {
+                    let err=self_.diagnostic(Code.duplicate_name,cid);if err!=Error.none {return err;}continue;
+                }
+                seen_ctors.insert(cnode.a,true);
+            }
+            continue;
+        }
+        if node.tag!=ast::tag_effect_decl && node.tag!=ast::tag_effect_type_decl {continue;}
+        let attributes=checkedAstRange(self_.tree,node.c,self_.tree.extra.items.len);
+        var attribute_index:i64=3;
+        if node.tag==ast::tag_effect_decl {attribute_index=1;}
+        if self_.tree.list(attributes)[attribute_index]!=0 {
+            let err=self_.diagnostic(Code.unsupported_attribute,id);if err!=Error.none {return err;}
+        }
+        if self_.pool.get(node.a)=="Foreign" {
+            let err=self_.diagnostic(Code.sealed_effect,id);if err!=Error.none {return err;}continue;
+        }
+        let key=self_.catalogKey(node.a);
+        if seen_effects.contains(node.a) || self_.catalogs.effect_family_names.contains(key) || self_.catalogs.nominal_names.contains(key) || self_.hasGlobal(node.a) {
+            let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}continue;
+        }
+        seen_effects.insert(node.a,true);
+        if self_.tree.node(node.b).tag==ast::tag_effect_operations {
+            var seen_ops:dictionary<u32,bool> =dictionary<u32,bool>{};
+            for member in self_.tree.children(node.b) {
+                let op=self_.tree.node(member);
+                if seen_ops.contains(op.a) {
+                    let err=self_.diagnostic(Code.duplicate_name,member);if err!=Error.none {return err;}continue;
+                }
+                seen_ops.insert(op.a,true);
+            }
+        }
+    }
+    return Error.none;
+}
+fn contractHeaders(self_:Engine&)->Error {
+    var seen_contracts:dictionary<u32,bool> =dictionary<u32,bool>{};
+    let ast_walk_18_count=self_.tree.roots.items.len;
+    for ast_walk_18_index in 0..ast_walk_18_count {
+        let id=self_.tree.roots.items[ast_walk_18_index];
+        let node=self_.tree.node(id);
+        if node.tag!=ast::tag_contract_decl {continue;}
+        let key=Qualified{namespace_:0,member:node.a, ..};
+        if seen_contracts.contains(node.a) || self_.catalogs.contract_names.contains(key) || self_.catalogs.nominal_names.contains(key) {
+            let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}continue;
+        }
+        seen_contracts.insert(node.a,true);
+        let meta=checkedAstRange(self_.tree,node.c,node.c+4);
+        if self_.tree.list(meta)[3]!=0 {
+            let err=self_.diagnostic(Code.unsupported_attribute,id);if err!=Error.none {return err;}
+        }
+        if self_.shared_associated_budget && self_.types.projection_exhausted {
+            let body=self_.tree.node(node.b);
+            let members=ast::List{body.a,body.b, ..};
+            var seen_members:dictionary<u32,bool> =dictionary<u32,bool>{};
+            for mi in 0..self_.tree.list(members).len {
+                let child=self_.tree.list(members)[mi];
+                let item=self_.tree.node(child);
+                if item.tag!=ast::tag_contract_type_member && item.tag!=ast::tag_contract_value_member {continue;}
+                if seen_members.contains(item.a) {
+                    let err=self_.diagnostic(Code.duplicate_name,child);if err!=Error.none {return err;}continue;
+                }
+                seen_members.insert(item.a,true);
+            }
+            continue;
+        }
+        self_.type_env.clear();self_.row_env.clear();
+        let parameters=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);
+        let patterns=equation_type_ids.alloc_slice(self_.tree.list(meta)[1]);
+        let result=contractHeaderParameters(self_,id,node,key,meta,parameters,patterns);
+        equation_type_ids.free_slice(patterns);equation_type_ids.free_slice(parameters);
+        if result!=Error.none {return result;}
+    }
+    self_.type_env.clear();self_.row_env.clear();return Error.none;
+}
 fn contractHeaderParameters(self_:Engine&,id:u32,node:ast::Node,key:Qualified,meta:ast::List,parameters:u32[:],patterns:u32[:])->Error {let syntax_source_14=ast::List{start:self_.tree.list(meta)[0],len:self_.tree.list(meta)[1], ..};let syntax_count_14=self_.tree.list(syntax_source_14).len;for index in 0..syntax_count_14 {let parameter=self_.tree.list(syntax_source_14)[index];let parsed,err=self_.parameterAnnotation(parameter,0);if err!=Error.none {return err;}parameters[index]=parsed.ty;patterns[index]=parsed.pattern;}let names=equation_type_ids.alloc_slice(self_.type_env.items.len);let variables=equation_type_ids.alloc_slice(names.len);for entry,index in self_.type_env.items {names[index]=entry.name;variables[index]=entry.ty;}let row_names=equation_type_ids.alloc_slice(self_.row_env.items.len);let row_parameters=equation_type_ids.alloc_slice(row_names.len);for entry,index in self_.row_env.items {row_names[index]=entry.name;row_parameters[index]=entry.row;}let result=contractHeaderBody(self_,id,node,key,parameters,patterns,names,variables,row_names,row_parameters);equation_type_ids.free_slice(row_parameters);equation_type_ids.free_slice(row_names);equation_type_ids.free_slice(variables);equation_type_ids.free_slice(names);return result;}
-fn contractHeaderBody(self_:Engine&,id:u32,node:ast::Node,key:Qualified,parameters:const u32[:],patterns:const u32[:],names:const u32[:],variables:const u32[:],row_names:const u32[:],row_parameters:const u32[:])->Error {let index=self_.contracts.len as u32;let identity=Identity{unit:self_.unit,decl:types::opaque_name_bit|node.a, ..};let product,err=self_.types.product(parameters);if err!=Error.none {return err;}let header_rows,err=self_.types.freeRowVariables(product);if err!=Error.none {return err;}let body=self_.tree.node(node.b);let start=self_.contract_members.len as u32;var requires=false;let syntax_source_15=ast::List{body.a,body.b, ..};let syntax_count_15=self_.tree.list(syntax_source_15).len;for syntax_index_15 in 0..syntax_count_15 {let child=self_.tree.list(syntax_source_15)[syntax_index_15];let item=self_.tree.node(child);if item.tag!=ast::tag_contract_type_member && item.tag!=ast::tag_contract_value_member {continue;}let allowed,err=self_.associatedStep(child);if err!=Error.none {return err;}if !allowed {if self_.shared_associated_budget && self_.types.projection_exhausted {return Error.none;}continue;}var duplicate=false;for member in self_.contract_members[start..] {if member.name==item.a {duplicate=true;}}if duplicate {let err=self_.diagnostic(Code.duplicate_name,child);if err!=Error.none {return err;}continue;}var kind=iface::ContractMemberKind.defined_type;if item.tag==ast::tag_contract_value_member {kind=iface::ContractMemberKind.value;}else if item.b==0 {kind=iface::ContractMemberKind.abstract_type;}requires=requires || kind!=iface::ContractMemberKind.defined_type;let member=self_.contract_members.len as u32;self_.contract_members.push(ContractMember{contract:identity,name:item.a,kind:kind, ..});self_.member_sources.insert(member,child);}let members=types::List{start:start,len:self_.contract_members.len as u32-start, ..};self_.has_associated_types=self_.has_associated_types || members.len!=0;let parameter_list,err=self_.types.saveList(parameters);if err!=Error.none {return err;}let pattern_list,err=self_.parameter_patterns.saveList(patterns);if err!=Error.none {return err;}let variable_list,err=self_.types.saveList(variables);if err!=Error.none {return err;}let name_list,err=self_.types.saveList(names);if err!=Error.none {return err;}let row_list,err=self_.types.saveList(header_rows);if err!=Error.none {return err;}let row_name_list,err=self_.types.saveList(row_names);if err!=Error.none {return err;}let row_parameters_list,err=self_.types.saveList(row_parameters);if err!=Error.none {return err;}let __alias_field_1_declaration: u32 = id; let __alias_field_2_private: bool = ast::declaration_traits(self_.tree,id).private; let __alias_field_3_identity: iface::Identity = identity; let __alias_field_4_name: u32 = node.a; let __alias_field_5_parameters: iface::List = parameter_list; let __alias_field_6_patterns: iface::List = pattern_list; let __alias_field_7_variables: iface::List = variable_list; let __alias_field_8_parameter_names: iface::List = name_list; let __alias_field_9_members: iface::List = members; let __alias_field_10_requires_implementation: bool = requires; let __alias_field_11_row_variables: iface::List = row_list; let __alias_field_12_row_parameter_names: iface::List = row_name_list; let __alias_field_13_row_parameters: iface::List = row_parameters_list; self_.contracts.push(Contract{ declaration: __alias_field_1_declaration, private: __alias_field_2_private, identity: __alias_field_3_identity, name: __alias_field_4_name, parameters: __alias_field_5_parameters, variables: __alias_field_7_variables, patterns: __alias_field_6_patterns, parameter_names: __alias_field_8_parameter_names, row_variables: __alias_field_11_row_variables, row_parameter_names: __alias_field_12_row_parameter_names, row_parameters: __alias_field_13_row_parameters, members: __alias_field_9_members, requires_implementation: __alias_field_10_requires_implementation, .. });self_.catalogs.contract_names.insert(key,index);self_.catalogs.contract_identities.insert(identity,index);return Error.none;}
+fn contractHeaderBody(self_:Engine&,id:u32,node:ast::Node,key:Qualified,parameters:const u32[:],patterns:const u32[:],names:const u32[:],variables:const u32[:],row_names:const u32[:],row_parameters:const u32[:])->Error {let index=self_.contracts.len as u32;let identity=Identity{unit:self_.unit,decl:types::opaque_name_bit|node.a, ..};let product,err=self_.types.product(parameters);if err!=Error.none {return err;}let header_rows,err=self_.types.freeRowVariables(product);if err!=Error.none {return err;}let body=self_.tree.node(node.b);let start=self_.contract_members.len as u32;var requires=false;let syntax_source_15=ast::List{body.a,body.b, ..};let syntax_count_15=self_.tree.list(syntax_source_15).len;for syntax_index_15 in 0..syntax_count_15 {let child=self_.tree.list(syntax_source_15)[syntax_index_15];let item=self_.tree.node(child);if item.tag!=ast::tag_contract_type_member && item.tag!=ast::tag_contract_value_member {continue;}let allowed,err=self_.associatedStep(child);if err!=Error.none {return err;}if !allowed {if self_.shared_associated_budget && self_.types.projection_exhausted {var seen_members:dictionary<u32,bool> =dictionary<u32,bool>{};for member in self_.contract_members[start..] {seen_members.insert(member.name,true);}for rest_i in syntax_index_15..syntax_count_15 {let rest_child=self_.tree.list(syntax_source_15)[rest_i];let rest_item=self_.tree.node(rest_child);if rest_item.tag!=ast::tag_contract_type_member && rest_item.tag!=ast::tag_contract_value_member {continue;}if seen_members.contains(rest_item.a) {let derr=self_.diagnostic(Code.duplicate_name,rest_child);if derr!=Error.none {return derr;}continue;}seen_members.insert(rest_item.a,true);}return Error.none;}continue;}var duplicate=false;for member in self_.contract_members[start..] {if member.name==item.a {duplicate=true;}}if duplicate {let err=self_.diagnostic(Code.duplicate_name,child);if err!=Error.none {return err;}continue;}var kind=iface::ContractMemberKind.defined_type;if item.tag==ast::tag_contract_value_member {kind=iface::ContractMemberKind.value;}else if item.b==0 {kind=iface::ContractMemberKind.abstract_type;}requires=requires || kind!=iface::ContractMemberKind.defined_type;let member=self_.contract_members.len as u32;self_.contract_members.push(ContractMember{contract:identity,name:item.a,kind:kind, ..});self_.member_sources.insert(member,child);}let members=types::List{start:start,len:self_.contract_members.len as u32-start, ..};self_.has_associated_types=self_.has_associated_types || members.len!=0;let parameter_list,err=self_.types.saveList(parameters);if err!=Error.none {return err;}let pattern_list,err=self_.parameter_patterns.saveList(patterns);if err!=Error.none {return err;}let variable_list,err=self_.types.saveList(variables);if err!=Error.none {return err;}let name_list,err=self_.types.saveList(names);if err!=Error.none {return err;}let row_list,err=self_.types.saveList(header_rows);if err!=Error.none {return err;}let row_name_list,err=self_.types.saveList(row_names);if err!=Error.none {return err;}let row_parameters_list,err=self_.types.saveList(row_parameters);if err!=Error.none {return err;}let __alias_field_1_declaration: u32 = id; let __alias_field_2_private: bool = ast::declaration_traits(self_.tree,id).private; let __alias_field_3_identity: iface::Identity = identity; let __alias_field_4_name: u32 = node.a; let __alias_field_5_parameters: iface::List = parameter_list; let __alias_field_6_patterns: iface::List = pattern_list; let __alias_field_7_variables: iface::List = variable_list; let __alias_field_8_parameter_names: iface::List = name_list; let __alias_field_9_members: iface::List = members; let __alias_field_10_requires_implementation: bool = requires; let __alias_field_11_row_variables: iface::List = row_list; let __alias_field_12_row_parameter_names: iface::List = row_name_list; let __alias_field_13_row_parameters: iface::List = row_parameters_list; self_.contracts.push(Contract{ declaration: __alias_field_1_declaration, private: __alias_field_2_private, identity: __alias_field_3_identity, name: __alias_field_4_name, parameters: __alias_field_5_parameters, variables: __alias_field_7_variables, patterns: __alias_field_6_patterns, parameter_names: __alias_field_8_parameter_names, row_variables: __alias_field_11_row_variables, row_parameter_names: __alias_field_12_row_parameter_names, row_parameters: __alias_field_13_row_parameters, members: __alias_field_9_members, requires_implementation: __alias_field_10_requires_implementation, .. });self_.catalogs.contract_names.insert(key,index);self_.catalogs.contract_identities.insert(identity,index);return Error.none;}
 recursive fn resolveContract(self_:Engine&,index:u32)->Error {let contract=self_.contracts[index];if contract.identity.unit!=self_.unit {return Error.none;}let state .= self_.contract_states.get(index);if state {if state==Engine_contract_states_state.visiting {return self_.diagnostic(Code.recursive_contract,contract.declaration);}return Error.none;}if self_.contract_depth>=256 {return Error.type_limit;}self_.contract_depth+=1;self_.contract_states.insert(index,Engine_contract_states_state.visiting);let saved_types=self_.type_env;let saved_rows=self_.row_env;let saved_closed=self_.closed_type_variables;let saved_alias_rows=self_.implicit_row_parameters;self_.type_env=TypeEnvironment{..};self_.row_env=RowEnvironment{..};self_.closed_type_variables=true;self_.implicit_row_parameters=true;let result=resolveContractBody(self_,index,contract);self_.type_env.deinit();self_.row_env.deinit();self_.type_env=canonicalTypeEnvironment(saved_types);self_.row_env=canonicalRowEnvironment(saved_rows);self_.closed_type_variables=saved_closed;self_.implicit_row_parameters=saved_alias_rows;self_.contract_depth-=1;return result;}
 recursive fn resolveContractBody(self_:Engine&,index:u32,contract:Contract)->Error {for parameter in 0..contract.variables.len {let err=self_.type_env.append(Engine_type_env{name:self_.types.list(contract.parameter_names)[parameter],ty:self_.types.list(contract.variables)[parameter], ..});if err!=Error.none {return err;}}let type_span_26=checkedTypeList(self_.types,contract.row_parameter_names);for ordinal in 0..(type_span_26.len as i64) {let name=self_.types.list(type_span_26)[ordinal];let err=self_.row_env.append(Engine_row_env{name:name,row:self_.types.list(contract.row_parameters)[ordinal], ..});if err!=Error.none {return err;}}let body=self_.tree.node(contract.declaration).b;let node=self_.tree.node(body);var predicates=PredicateBuffer{..};var roots=IdBuffer{..};let result=resolveContractPredicates(self_,index,contract,body,node,predicates,roots);buffers::deinit(roots,equation_type_ids);buffers::deinit(predicates,equation_values);return result;}
 type PredicateBuffer=buffers::Buffer<types::Obligation>;

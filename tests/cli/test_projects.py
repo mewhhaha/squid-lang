@@ -2766,35 +2766,45 @@ io answer (n: U32): U32 => return do:
                                      capture_output=True, text=True, timeout=60)
             self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
 
-        # Independent duplicate top-level values in a later exhausted sibling
-        # must still be reported alongside the legitimate downstream dependency_failed.
-        for order_label, order in (("forward", (0, 1, 2, 3)), ("reverse", (3, 2, 1, 0))):
-            last_idx = order[-1]
-            for idx in range(4):
-                body = ("pub const z = $A\npub const z = $A\n" if idx == last_idx else "") + tr_src
-                (self.tmp / f"tr_sib_{idx}.sq").write_text(body)
-            entry.write_text(
-                "".join(f'import * as s{i} from "./tr_sib_{i}.sq"\n' for i in order)
-                + f"pub func ok (x: s{order[0]}.A): s{order[0]}.A => x\n")
-            for sib_budget, expected_codes in (
-                (73, ["associated_limit", "dependency_failed", "duplicate_name"]),
-                (75, ["associated_limit", "dependency_failed", "duplicate_name"]),
-                (76, ["associated_limit", "dependency_failed", "duplicate_name"]),
-                (1000, ["dependency_failed", "duplicate_name"]),
-            ):
-                results = {}
-                for w in (1, 8):
-                    with self.subTest(dup_order=order_label, sib_budget=sib_budget, workers=w):
-                        proc = subprocess.run([COMPILER, "check-project", entry, "--prelude", "none",
-                                               "--inference-budget", str(sib_budget),
-                                               "--frontend-workers", str(w)],
-                                              capture_output=True, text=True, timeout=60)
-                        self.assertEqual(proc.returncode, 1)
-                        rows = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
-                        diag_rows = [r for r in rows if r["kind"] == "diagnostic"]
-                        self.assertEqual(sorted(r["code"] for r in diag_rows), expected_codes, diag_rows)
-                        results[w] = diag_rows
-                self.assertEqual(results[1], results[8])
+        # Independent header diagnostics in a later exhausted sibling must all
+        # be preserved alongside the legitimate downstream dependency_failed.
+        header_variants = [
+            ("dup_value", "pub const z = $A\npub const z = $A\n", "duplicate_name"),
+            ("dup_trait", "pub type DupTr a is trait = { f: a -> A }\npub type DupTr a is trait = { g: a -> A }\n", "duplicate_name"),
+            ("dup_ctor", "pub type W is data = $Dup\npub type V is data = $Dup\n", "duplicate_name"),
+            ("dup_effect", "pub effect E1: A -> A\npub effect E1: A -> A\n", "duplicate_name"),
+            ("foreign_effect", "pub effect Foreign: A -> A\n", "sealed_effect"),
+            ("conflict_inline", "@[inline]\n@[noinline]\npub func cf (x: A): A => x\n", "unsupported_attribute"),
+            ("inline_const", "@[inline]\npub const ic = $A\n", "unsupported_attribute"),
+        ]
+        for label, prefix, expected_err in header_variants:
+            for order_label, order in (("forward", (0, 1, 2, 3)), ("reverse", (3, 2, 1, 0))):
+                last_idx = order[-1]
+                for idx in range(4):
+                    body = (prefix if idx == last_idx else "") + tr_src
+                    (self.tmp / f"tr_sib_{idx}.sq").write_text(body)
+                entry.write_text(
+                    "".join(f'import * as s{i} from "./tr_sib_{i}.sq"\n' for i in order)
+                    + f"pub func ok (x: s{order[0]}.A): s{order[0]}.A => x\n")
+                for sib_budget, expected_codes in (
+                    (73, sorted(["associated_limit", "dependency_failed", expected_err])),
+                    (75, sorted(["associated_limit", "dependency_failed", expected_err])),
+                    (76, sorted(["associated_limit", "dependency_failed", expected_err])),
+                    (1000, sorted(["dependency_failed", expected_err])),
+                ):
+                    results = {}
+                    for w in (1, 8):
+                        with self.subTest(variant=label, order=order_label, sib_budget=sib_budget, workers=w):
+                            proc = subprocess.run([COMPILER, "check-project", entry, "--prelude", "none",
+                                                   "--inference-budget", str(sib_budget),
+                                                   "--frontend-workers", str(w)],
+                                                  capture_output=True, text=True, timeout=60)
+                            self.assertEqual(proc.returncode, 1)
+                            rows = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
+                            diag_rows = [r for r in rows if r["kind"] == "diagnostic"]
+                            self.assertEqual(sorted(r["code"] for r in diag_rows), expected_codes, diag_rows)
+                            results[w] = diag_rows
+                    self.assertEqual(results[1], results[8])
 
     def test_empty_guard_invalidated_by_helper_edit(self):
         helper = self.tmp / "guard.sq"
