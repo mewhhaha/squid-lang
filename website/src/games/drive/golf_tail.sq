@@ -1,0 +1,168 @@
+// Golf II three-door. The fixed panel steps in under the moving
+// hatch. Its painted lip carries the plate recess above the gap.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, triangle } from "./shape"
+
+// Crown between the two rear light gaskets. Keep a little more
+// material behind the screw bosses at the low edge of the handle.
+func gate (x: F32) -> (y: F32): F32 =>
+  let t = (y-0.736)/0.208
+  return -1.973 + 0.016*t + 0.011*t*t + (0.046+0.013*t)*x*x
+
+// Keep the stations at the wing and at the bottom of the apron.
+// Progressively crowd five rows into the undercut as they clear
+// the lamp. The narrow return is visible from a low camera.
+pub func press (p: Vec3) -> (way: F32) -> (k: U32) -> (i: U32): Vec3 =>
+  if i < 12 or k < 5: return p
+  let strong = smoothstep 4.0 9.0 k.to_f32
+  let height = case i of
+    12 => 0.659
+    13 => 0.697
+    14 => 0.719
+    15 => 0.725
+    16 => 0.736
+    17 => 0.742
+    18 => 0.766
+    19 => 0.846
+    20 => 0.916
+    _ => 0.943
+  let h = lerp p.y height strong
+  let x = case k of
+    12 => 0.344
+    13 => 0.300
+    14 => 0.255
+    15 => 0.140
+    _ => abs p.x
+  let span = lerp (abs p.x) x (smoothstep 11.0 17.0 i.to_f32)
+  let cut = smoothstep 0.411 0.528 span
+  let base = gate span h
+  let z = case i of
+    12 => p.z
+    13 => p.z
+    14 => p.z+0.001
+    15 => p.z+0.009
+    16 => base+0.009
+    17 => base+0.0007
+    _ => base
+  let w = lerp strong (1.0-cut) (smoothstep 13.0 16.0 i.to_f32)
+  return vec (way*span) h (lerp p.z z w)
+
+func pad (h: F32): F32 => 0.30*(h-0.835)-1.934
+
+// Seven folds carry the painted edge around the two lower corners,
+// up the tall walls and into the flat mounting pad. The narrow top
+// return is hidden by the handle except at the ends of the pull.
+func recess (out: own Shape) -> (way: F32) -> (skin: Stuff): Shape =>
+  let first = out.count
+  for i in 0u32..21:
+    let j = min i (20-i)
+    let angle = 1.57079633*clamp 0.0 1.0 ((j.to_f32-3.0)/6.0)
+    let radial = if i == 10 then vec way 0.0 0.0 else vec (way*sin angle) ((if i > 10 then 1.0 else -1.0)*cos angle) 0.0
+    let x = case j of
+      0 => 0.0
+      1 => 0.140
+      2 => 0.251
+      _ => 0.277
+    let y = if i < 10 then 0.777 else if i == 10 then 0.846 else 0.909
+    let centre = vec (way*x) y 0.0
+    for (r,depth,scale) in #[
+      (0.024,0.0,0.0), (0.022,0.017,18.0), (0.020,0.087,57.0),
+      (0.016,0.390,99.0), (0.011,0.829,65.0), (0.008,0.972,24.0), (0.005,1.0,0.0),
+    ]:
+      let v = centre+radial*r
+      let z = gate v.x v.y
+      let t = (v.y-0.736)/0.208
+      let dn = vec ((0.092+0.026*t)*v.x) ((0.016+0.022*t+0.013*v.x*v.x)/0.208) 0.0
+      let relief = pad v.y-z
+      let n = vec 0.0 0.0 (-1.0) + dn*(1.0-depth) + vec 0.0 (0.30*depth) 0.0 - radial*(relief*scale)
+      out := corner self (vec v.x v.y (z+relief*depth)) n 0.0 0.0 skin
+  let flip = way < 0.0
+  out := shape.weave self first 21 7 flip
+  let mid = out.count
+  out := corner self (vec 0.0 0.835 (-1.934)) (vec 0.0 0.30 (-1.0)) 0.0 0.0 skin
+  for i in 0u32..20:
+    let a = first+i*7+6
+    out := if flip then triangle self mid a (a+7) else triangle self mid (a+7) a
+  return out
+
+// Columns 12 to 16 frame the opening. Leave out the three internal
+// stations in each of the last four columns, where the pad replaces
+// the original skin. Both halves meet exactly on the centreline.
+const frame = 12u32
+const bottom = 17u32
+const top = 21u32
+
+pub func skip (k: U32) -> (i: U32): Bool =>
+  return k > frame and i > bottom and i < top
+
+pub func join (out: own Shape) -> (first: U32) -> (pitch: U32) -> (way: F32) -> (skin: Stuff): Shape =>
+  let flip = way < 0.0
+  let row = first+frame*pitch
+  let place = (func (k: U32) -> (i: U32): U32 =>
+    if k == 0: return row+i
+    return row+pitch+(k-1)*(pitch-3)+(if i >= top then i-3 else i))
+  let face = (func (q: own Shape) -> (a: U32) -> (b: U32) -> (c: U32): Shape =>
+    if flip then triangle q a c b else triangle q a b c)
+  out := shape.weave self first (frame+1) pitch (not flip)
+  for k in 0u32..4:
+    for i in 0..pitch-1:
+      if i >= bottom and i < top: continue
+      let a = place k i
+      let b = place (k+1) i
+      out := face self a b (a+1)
+      out := face self (a+1) b (b+1)
+  let ring = out.count
+  out := recess self way skin
+  let rim = #[
+    place 4 bottom,place 3 bottom,place 2 bottom,place 1 bottom,place 0 bottom,
+    place 0 18,place 0 19,place 0 20,place 0 top,
+    place 1 top,place 2 top,place 3 top,place 4 top,
+  ]
+  let inside = #[0u32,1,2,3,3,9,10,11,11,17,18,19,20]
+  for i in 0u32..12:
+    let a = rim[i]
+    let b = rim[i+1]
+    let start = inside[i]
+    let end = inside[i+1]
+    let fan = if i == 4 or i == 8 then end else start
+    for j in start..fan:
+      let u = ring+j*7
+      out := face self a u (u+7)
+    let cut = ring+fan*7
+    out := face self a cut b
+    if end > fan: out := face self b cut (cut+7)
+  return out
+
+// In mirrors the large face from the lamps to the centreline
+// crosses the tilted plate. Keep the four corners of the mounting
+// plane and a narrow painted return around its three exposed edges.
+pub func reduced (out: own Shape) -> (first: U32) -> (way: F32) -> (skin: Stuff): Shape =>
+  let flip = way > 0.0
+  out := shape.weave self first 3 4 flip
+  out := shape.strip self (first+8) 2 3 4 flip
+  let rim = out.count
+  let normal = vec 0.0 0.30 (-1.0)
+  for i in 0u32..4:
+    let up = i >= 2
+    let side = i == 1 or i == 2
+    let x = if side then 0.301 else 0.0
+    let y = if up then 0.933 else 0.753
+    let panel = vec (way*x) y (gate x y)
+    let n = vec (way*x*0.1) (if up then 0.17 else 0.08) (-1.0)
+    out := corner self panel n 0.0 0.0 skin
+    let v = if up then 0.914 else 0.772
+    let u = if side then way*0.282 else 0.0
+    out := corner self (vec u v (pad v)) normal 0.0 0.0 skin
+  let outer = #[first+14,first+10,first+11,first+15]
+  for j in 0u32..3:
+    let a = outer[j]
+    let b = outer[j+1]
+    let u = rim+j*2
+    out := if flip then triangle self a u b else triangle self a b u
+    out := if flip then triangle self b u (u+2) else triangle self b (u+2) u
+  out := shape.weave self rim 4 2 (not flip)
+  let a = rim+1
+  out := if flip then triangle self a (a+4) (a+2) else triangle self a (a+2) (a+4)
+  return if flip then triangle out a (a+6) (a+4) else triangle out a (a+4) (a+6)

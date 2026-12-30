@@ -481,10 +481,12 @@ pub func tow (out: own Shape) -> (car: Chassis): Shape =>
       out := corner self (at + n * (inside * 0.002) + x * (side * 0.023)) normal side inside red
   return weave out start 15 5 false
 
-// The AE86 rear plate and its pair of recessed lamps share a raked
-// frame. The upright also locates the backing and rubber bump stops.
+// The AE86 and Mk II have different plate inclinations. Measure the
+// displacement to each lamp in the same frame as the embossed face.
 pub func plate_rise (id: U32) -> (rear: Bool): Vec3 =>
-  if id == fleet.trueno and rear: return (vec 0.0 1.0 0.250).normalized
+  if rear:
+    if id == fleet.trueno: return (vec 0.0 1.0 0.250).normalized
+    if id == fleet.golf: return (vec 0.0 1.0 0.300).normalized
   return up
 
 // Mount the rear lights and send their exact centres to the plate shader.
@@ -504,7 +506,7 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
     else if east then (vec 101.0 102.0 15.0,41.0)
     else if small then (vec 164.0 74.0 14.0,36.0)
     else if id == fleet.bmw then (vec 81.0 63.0 9.0,42.0)
-    else if id == fleet.golf then (vec 145.0 68.0 11.0,44.0)
+    else if id == fleet.golf then (vec 145.0 62.0 33.0,44.0)
     else (vec 161.0 129.0 10.0,48.0)
   let below = id == fleet.escort
   let reach = F32.to_u32 offset.z | (if below then 128 else 0)

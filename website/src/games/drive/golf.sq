@@ -251,21 +251,65 @@ pub func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32) -> 
   out := panel self end way (stop+0.051) (stop+0.143) 2 simple turn
   return panel out end way (stop+0.051) (stop+0.143) 3 simple clear
 
-// The early short bumper sits well below the painted tailgate.
-// Its black pull houses two lamps in its underside and a centre lock.
+// The moulding rolls over the grip and down in front of the lamps.
+// Its two ends fall away at the top and turn back into the hatch.
+// The underside stays level so the slots light the plate evenly.
+func pull (out: own Shape) -> (p: Vec3): Shape =>
+  let first = out.count
+  let stations = #[
+    (0.0,0.0,0.0),(0.235,0.0,0.0),(0.280,0.0,0.0),
+    (0.287,0.017,0.082),(0.293,0.044,0.22),(0.298,0.090,0.44),
+    (0.301,0.15,0.59),(0.303,0.22,0.75),(0.3045,0.33,0.91),
+    (0.306,0.47,1.0),(0.307,0.74,1.0),(0.3077,1.0,1.0),
+  ]
+  // Height and depth along the underside, lip, face and crown.
+  let profile = #[
+    (-0.020,0.031),(-0.020,-0.021),(-0.021,-0.0237),(-0.025,-0.0246),
+    (-0.026,-0.0258),(-0.026,-0.0274),(-0.024,-0.0286),(-0.018,-0.0282),
+    (-0.009,-0.027),(0.003,-0.024),(0.009,-0.021),(0.013,-0.017),
+    (0.015,-0.011),(0.0156,0.003),(0.015,0.031),
+  ]
+  let last = stations.length-1
+  let at = (func (i: U32) -> (k: U32): Vec3 =>
+    let j = if i < last then last-i else i-last
+    if j >= stations.length or k >= profile.length: return p
+    let way = if i < last then -1.0 else 1.0
+    let (span,turn,fall) = stations[j]
+    let (h,d) = profile[k]
+    let top = (h+0.026)*(1.0-0.545*fall)
+    let depth = lerp d (0.017+d*0.32) turn
+    return p + vec (way*span) (top-0.026) depth)
+  for i in 0..last*2+1:
+    for j in 0..profile.length:
+      let v = at i j
+      // The curled ends have a tight radius on the underside.
+      // Give each adjoining section equal weight across that bend.
+      let a = v - at (max i 1-1) j
+      let b = at (min (last*2) (i+1)) j - v
+      let c = v - at i (max j 1-1)
+      let d = at i (min (profile.length-1) (j+1)) - v
+      let before = (c.cross a).normalized + (c.cross b).normalized
+      let after = (d.cross a).normalized + (d.cross b).normalized
+      out := corner self v (before+after) 0.0 0.0 trim
+  return weave out first (last*2+1) profile.length false
+
+// The lock stands proud of the black moulding. Its two lamps are
+// level under the grip, above the forward-leaning registration.
 pub func hatch (out: own Shape) -> (end: F32) -> (simple: Bool): Shape =>
-  let plate = vec 0.0 0.835 (end+0.042)
-  let latch = vec 0.0 0.924 (end+0.043)
+  let plate = vec 0.0 0.835 (end+0.047)
+  let latch = vec 0.0 0.927 (end+0.046)
   if simple:
-    out := block self latch 0.293 0.022 0.031 trim
+    out := block self (latch-y*0.005-z*0.004) 0.306 0.020 0.021 trim
   else:
-    out := rounded self (plate+z*0.010) 0.263 0.058 0.011 0.009 rubber
-    out := rounded self latch 0.293 0.022 0.031 0.012 trim
-    out := rounded self (latch-z*0.030) 0.290 0.018 0.004 0.009 rubber
-    out := rounded self (latch-z*0.034) 0.025 0.017 0.003 0.004 black
-    out := rod self (latch-z*0.037) (latch-z*0.043) 0.014 0.012 20 alloy
-    out := rod self (latch-z*0.043) (latch-z*0.044) 0.012 0.0 20 brass
-    out := block self (latch-z*0.045) 0.002 0.008 0.001 black
+    let rise = mouldings.plate_rise fleet.golf true
+    let into = x.cross rise
+    out := oriented self (plate+into*0.009) x rise 0.263 0.058 0.008 0.009 0.0 4 rubber
+    out := pull self latch
+    let lock = latch-z*0.026-y*0.009
+    out := rounded self lock 0.026 0.017 0.004 0.004 black
+    out := rod self (lock-z*0.004) (lock-z*0.006) 0.012 0.0105 20 alloy
+    out := rod self (lock-z*0.006) (lock-z*0.007) 0.0105 0.0 20 brass
+    out := block self (lock-z*0.0075) 0.001 0.007 0.0007 black
   return mouldings.number out fleet.golf plate 0.004 (not simple)
 
 // The sloped Golf name and the upright GTI sit on two tangents

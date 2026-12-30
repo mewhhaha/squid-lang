@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { real, vec } from "./bits"
 import * as fleet from "./fleet"
+import * as golf_tail from "./golf_tail"
 import * as peugeot_tail from "./peugeot_tail"
 import * as glazing from "./glazing"
 import * as grille from "./escort_grille"
@@ -1022,9 +1023,6 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
       let well = smoothstep 0.424 0.545 y * (1.0-smoothstep 0.691 (top-0.013) y)
       delta := turn*(0.033+0.637*high) - (1.0-smoothstep 0.898 1.0 t)*0.041*well
     else:
-      // A broad flat hatch between the lamp recesses narrows towards
-      // the glass. The plate sits in a shallow recess under its handle.
-      let plate = (1.0-smoothstep 0.30 0.51 t)*smoothstep 0.728 0.780 y*(1.0-smoothstep 0.879 0.926 y)
       let pocket = smoothstep 0.516 0.699 t*(1.0-smoothstep 0.850 1.0 t)
       let seat = smoothstep 0.697 0.755 y*(1.0-smoothstep 0.894 top y)
       // A stiffening fold runs across the valance below the blade.
@@ -1039,7 +1037,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
       let fold = bead*(1.0-smoothstep 0.796 0.976 t)
       let under = turn*(0.29+0.65*high) - 0.007*(1.0-high)*(1.0-t*t) + fold
       let flat = turn*(0.87-0.457*roll)
-      delta := lerp under flat (smoothstep 0.535 0.633 y) - 0.025*plate - 0.025*pocket*seat
+      delta := lerp under flat (smoothstep 0.535 0.633 y) - 0.025*pocket*seat
   if car.id == fleet.trueno:
     let slope = smoothstep 0.435 0.689 y
     if z < 0.0:
@@ -1060,6 +1058,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     h := self + 0.037*(1.0-smoothstep 0.025 0.075 gap)*(1.0-smoothstep 0.294 0.362 h)
   let point = vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
   if car.id == fleet.trueno and z > 1.99: point := step_down self
+  if car.id == fleet.golf and z < 0.0: return golf_tail.press point way k i
   if car.id == fleet.escort and z < 0.0 and k > 0:
     if i > middle: return escort_fold point z t i
     return escort_apron car point z t i
@@ -1126,13 +1125,16 @@ func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let z = last_station car sign * sign
   let first = out.count
   let rs = car.id == fleet.escort and sign > 0.0
+  let hatch = car.id == fleet.golf and sign < 0.0
   let rows = if rs then apron_rows else ranks
   for k in 0..width:
     for i in 0..rows:
+      if hatch and golf_tail.skip k i: continue
       let (place,n) = end_vertex car p d way sign z k i
       out := corner self place n 0.0 0.0 skin
   if car.id == fleet.peugeot and sign < 0.0:
     return peugeot_tail.join out first width rows way skin false
+  if hatch: return golf_tail.join out first rows way skin
   if rs: return cooling_slot out first way
   return weave out first width rows (sign * way < 0.0)
 
@@ -1398,6 +1400,7 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
         out := corner self point normal 0.0 0.0 skin
     out := peugeot_tail.join self first columns.length levels.length way skin true
   else:
+    let golf = car.id == fleet.golf and sign < 0.0
     for column in #[0u32,5u32,9u32,width-1]:
       for row in #[0u32,3u32,7u32,10u32,middle+1,ranks-1]:
         let k = column
@@ -1406,6 +1409,8 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
         // spans the whole face in the reduced model.
         let pocket = car.id == fleet.escort and k == width-1 and row == 10
         let level = if pocket then 12 else row
+        // The Golf needs the straight ledge under the plate recess.
+        if golf and k >= 9 and row == middle+1: level := middle
         if row == 3 or row == 7:
           if not slots: continue
           k := case column of
@@ -1425,7 +1430,8 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
           if row == ranks-1: v := at k row - at k (middle+1)
         let normal = v.cross u * (way*sign)
         out := corner self (at k level) normal 0.0 0.0 skin
-    out := weave self first 4 (if slots then 6 else 4) flip
+    if golf: out := golf_tail.reduced self first way skin
+    else: out := weave self first 4 (if slots then 6 else 4) flip
     if slots:
       for i in #[1u32,2u32]:
         let a = first+i

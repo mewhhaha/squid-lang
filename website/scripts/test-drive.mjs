@@ -1751,17 +1751,42 @@ function checkSaloonGrille(points, indices, distant) {
 // lower bank is red, with clear inboard and amber outboard above it.
 function checkGolfLamps(points, indices) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
-  const faces = [];
+  const faces = [],
+    panel = [];
   const at = (index) => points.subarray(8 * index, 8 * index + 3);
   for (let k = 0; k < indices.length; k += 3) {
     const off = indices[k] * 8;
     if (points[off + 2] > -1.5) continue;
     const type = packed[off + 7] >>> 16;
-    const tag = (type & 255) === 11 ? 1 + (type >>> 8) : 0;
-    faces.push([tag, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
+    const face = [type, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])];
+    faces.push(face);
+    if (type === 0xff03) panel.push(face);
   }
   for (const sign of [-1, 1]) {
-    const lens = (x, y) => visibleFace(faces, -1, sign * x, y) - 1;
+    // The top of the tilted plate is about 32 mm farther in than
+    // the bottom. Keep the same depth behind both ends in mirrors.
+    for (const x of [0.012, 0.188, 0.251]) {
+      for (const y of [0.796, 0.835, 0.874]) {
+        const [tag, front] = sampleFace(faces, -1, sign * x, y);
+        const back = sampleFace(panel, -1, sign * x, y)[1];
+        assert.equal(tag & 255, 12, "Golf registration obscured");
+        assert(Math.abs(front - back - 0.0157) < 0.0005, "Golf plate mount");
+      }
+    }
+    const depth = (x, y) => sampleFace(panel, -1, sign * x, y)[1];
+    const slope = (depth(0.275, 0.796) - depth(0.275, 0.874)) / 0.078;
+    assert(Math.abs(slope - 0.3) < 0.001, "Golf registration angle");
+    const recess = depth(0.301, 0.843) - depth(0.275, 0.843);
+    assert(recess > 0.016 && recess < 0.032, "Golf recess");
+    // The lower edge of the moulding screens both bulbs at eye level.
+    for (const x of [0.115, 0.145, 0.175]) {
+      const [tag, distance] = sampleFace(faces, -1, sign * x, 0.904);
+      assert((tag & 255) === 0 && distance > 1.97, "Golf plate lamp shield");
+    }
+    const lens = (x, y) => {
+      const tag = visibleFace(faces, -1, sign * x, y);
+      return (tag & 255) === 11 ? tag >>> 8 : -1;
+    };
     for (const x of [0.525, 0.61, 0.69, 0.72]) assert.equal(lens(x, 0.785), 255, "GTI stop lamp");
     for (const x of [0.646, 0.69, 0.709])
       assert(Math.abs(lens(x, 0.882) - 89) <= 1, "GTI indicator");
@@ -2914,7 +2939,8 @@ function frameEdges(points, indices) {
       // Save the crown while the opaque mesh is still in the transport.
       for (let j = 0; j < 3; j++) {
         const b = 8 * indices[k + j],
-          c = 8 * indices[k + ((j + 1) % 3)];
+          c = 8 * indices[k + ((j + 1) % 3)],
+          d = 8 * indices[k + ((j + 2) % 3)];
         if (points[b + 2] < points[c + 2])
           deck.push([
             points[b],
@@ -2923,6 +2949,9 @@ function frameEdges(points, indices) {
             points[c],
             points[c + 1],
             points[c + 2],
+            points[d],
+            points[d + 1],
+            points[d + 2],
           ]);
       }
     }
@@ -2943,17 +2972,39 @@ function checkGlassSills(points, deck) {
   for (const i of [0, 16]) {
     const [side, base, along] = points.subarray(i, i + 3);
     let extent = 0;
-    for (const [ax, ay, az, bx, by, bz] of deck) {
+    const intervals = [];
+    for (const [ax, ay, az, bx, by, bz, cx, cy, cz] of deck) {
       if (along < az || along > bz) continue;
       const t = (along - az) / (bz - az);
       const x = ax + (bx - ax) * t;
       if (Math.abs(x) > Math.abs(side) - 0.035) continue;
       const at = ay + (by - ay) * t;
       assert(at < base + 0.013, "paint covers the windscreen seal");
-      if (Math.abs(x) < 0.02) assert(at >= base - 0.012, "open gap under glass");
+      // More than one face can cross this station. For example, the
+      // tilted plate recess passes below the sill on the Mk II. Clip
+      // the section through this triangle to the lower seal limit.
+      const [x0, y0, z0] = along < cz ? [ax, ay, az] : [bx, by, bz];
+      const v = cz === z0 ? 1 : (along - z0) / (cz - z0);
+      const other = x0 + (cx - x0) * v;
+      const end = y0 + (cy - y0) * v;
+      const limit = base - 0.012;
+      if (Math.max(at, end) >= limit) {
+        const cut = end === at ? x : x + ((limit - at) * (other - x)) / (end - at);
+        const left = at < limit ? cut : x;
+        const right = end < limit ? cut : other;
+        intervals.push([Math.min(left, right), Math.max(left, right)]);
+      }
       extent |= Math.abs(x) < 0.02 ? 1 : x < -0.5 ? 2 : x > 0.5 ? 4 : 0;
     }
     assert.equal(extent, 7);
+    // The full 40 mm across the centre must be supported. A lower
+    // fold cannot close a hole in the upper pressing.
+    let reach = -0.02;
+    for (const [left, right] of intervals.toSorted(([a], [b]) => a - b)) {
+      if (left > reach + 1e-6) break;
+      reach = Math.max(reach, right);
+    }
+    assert(reach >= 0.02, "open gap under glass");
   }
 }
 
@@ -3672,13 +3723,13 @@ function plateOverlap(points, offsets, sign, left, right, low, high, depth) {
   return poly.some((p) => p[2] > depth);
 }
 
-// Rotate the full shell into the Trueno’s rear plate frame, including
+// Rotate the full shell into each inclined plate’s frame, including
 // everything that could pierce it. This also keeps every lighting and
 // size check in the same coordinates as the die.
-function truenoPlateFrame(body) {
+function rearPlateFrame(body, rake) {
   const panel = body.slice();
-  const c = 1 / Math.hypot(1, 0.25),
-    s = c * 0.25;
+  const c = 1 / Math.hypot(1, rake),
+    s = c * rake;
   for (let j = 0; j < panel.length; j += 8) {
     panel[j + 1] = body[j + 1] * c + body[j + 2] * s;
     panel[j + 2] = body[j + 2] * c - body[j + 1] * s;
@@ -3697,7 +3748,8 @@ function checkPlates(body, words, triangles, distant, id) {
     if (kind === 12) faces[Number(body[j + 2] < 0)].push(j);
   }
   for (const [rear, face] of faces.entries()) {
-    const points = rear && id === 0 ? truenoPlateFrame(body) : body;
+    const rake = id === 0 ? 0.25 : id === 2 ? 0.3 : 0;
+    const points = rear && rake ? rearPlateFrame(body, rake) : body;
     const limits = (list, axis) => {
       const mm = list.map((j) => points[j + axis] * 1000);
       return [Math.min(...mm), Math.max(...mm)];

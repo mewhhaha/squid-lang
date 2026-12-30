@@ -1316,6 +1316,18 @@ rear glass, black surround and roof spoiler. The hatch angle, radii,
 badge positions and wiper geometry are estimates from these views.
 The number boards, cage and mud flaps belong to the game.
 
+We used the 520 × 110 mm plate as a scale in those five rear views.
+The vertical edges suggest that the top sits roughly 32 mm farther in
+than the bottom. Fitting the hatch with one photograph omitted at a
+time put the opening between 596 and 602 mm wide. The
+[pressed panel](golf_tail.sq) uses a 602 mm mouth and a mounting face
+that leans about 17° from vertical. The rolled edge of the pull hides
+the two lamps at eye level. Their positions in [mouldings.sq](mouldings.sq)
+are relative to the tilted face. The distant car keeps the same slope
+and supporting metal behind the plate. The rear window sits over the
+recess, so the glass check traces the metal supporting the seal across
+the middle 40 mm of the opening.
+
 The front quarter lights retain the early plain seals. Compare the
 [left clear assembly](https://www.heritagepartscentre.com/uk/191845241-front-door-quarter-light-with-plain-seal-clear-left.html)
 and the [right tinted assembly](https://www.heritagepartscentre.com/uk/191845242b-front-quarter-light-with-plain-seal-green-tinted-right.html).

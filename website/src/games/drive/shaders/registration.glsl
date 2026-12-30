@@ -143,8 +143,9 @@ void registration(inout Skin s) {
   grad *= sign(det)/max(1.0e-8,abs(det));
   grad *= smoothstep(0.64,0.98,way*face_local.z)*(1.0-smoothstep(0.86,3.8,pixel));
   vec3 n = normalize(vec3(-grad,1.0));
-  // The Trueno’s rear plate leans forward with the hatch.
-  vec3 up = japan && rear ? normalize(vec3(0.0,1.0,0.25)) : vec3(0,1,0);
+  // Match the pressed ribs to the inclination of each rear plate.
+  float rake = japan ? 0.25 : badge.w == 9.0 ? 0.30 : 0.0;
+  vec3 up = normalize(vec3(0,1,rear ? rake : 0.0));
   s.n = normalize(s.n-mat3(model)*(vec3(way*grad.x,0,0)+up*grad.y));
   s.open *= 1.0-0.22*filled(abs(ink.y-1.5)-0.58,pixel);
 

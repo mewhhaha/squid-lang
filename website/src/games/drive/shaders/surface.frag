@@ -628,11 +628,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,side,0.657+0.016*roll,0.0025);
     }
     if (golf && q.z < -1.78) {
-      // The bottom edge of the hatch meets the base of each lamp.
-      // Its sides follow the inner gasket up to the black window mask.
+      // The GTI hatch closes on a deep rubber seal between the
+      // rear lamps. At either end a much finer joint turns upwards.
       float h = clamp((q.y-0.734)/0.200,0.0,1.0);
       float sideCut = 0.469+h*(0.046+0.036*h);
-      joint(edge,q.y,0.727,0.0035*step(side,0.759));
+      float lip = smoothstep(0.450,0.489,side);
+      joint(edge,q.y,mix(0.7305,0.727,lip),mix(0.0081,0.0035,lip)*step(side,0.759));
       joint(edge,side,sideCut,0.003*step(0.727,q.y)*step(q.y,0.937));
       joint(edge,q.y,0.937,0.003*step(sideCut,side));
       joint(edge,q.y,0.596,0.0025*step(side,0.754));
