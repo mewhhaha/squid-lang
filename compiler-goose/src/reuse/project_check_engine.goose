@@ -119,10 +119,16 @@ fn canonicalModuleDebits(debits:const ModuleDebit[:])->ModuleDebit[:] {
 }
 fn releaseModuleDebits(debits:const ModuleDebit[:]) {if debits.len!=0 {module_debit_runs.free_slice(debits);}}
 
+// The modules of a rebuild. `before` is the checkpoint's source, and `edited`
+// the modules that cannot be taken from it whatever their dependencies are.
+struct Rebuild {before:const Project&,edited:const bool[:],propagates:const bool[:]}
+
 // The caller has verified that every skipped module's checker inputs are
 // equivalent to the checkpoint. Replay its global budget and symbol changes
 // at exactly its original position, including for independent modules.
-fn checkRetainedModules(source:Project,retained:const CheckedProject&,changed:const bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->CheckedProject,Error {
+// `changed` holds the edited modules and all that depend on them, and loses
+// those that no change of an interface reaches.
+fn checkRetainedModules(source:Project,retained:const CheckedProject&,rebuild:Rebuild,changed:bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var engine,error=initEngine(source,Editor.none);
  if error!=Error.none {timing.exit();return CheckedProject{..},error;}
@@ -140,17 +146,28 @@ fn checkRetainedModules(source:Project,retained:const CheckedProject&,changed:co
   }
  }
  if engine.prelude_methods_slot==0 {engine.populateSerialPreludeMethods();}
- let error=checkChangedModules(engine,changed,debits,candidate_debits,symbols);
+ let error=checkChangedModules(engine,retained,rebuild,changed,debits,candidate_debits,symbols);
  if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}
  let result=finishProject(engine);
  engine.deinit();timing.exit();
  return result,Error.none;
 }
 
-fn checkChangedModules(self_:Engine&,changed:const bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->Error {
+fn checkChangedModules(self_:Engine&,retained:const CheckedProject&,rebuild:Rebuild,changed:bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->Error {
  let error=self_.result.allocateModules(changed.len);
  if error!=Error.none {return error;}
+ var changes:InterfaceChange[>..]=[];
+ for _ in changed.len {changes.push(InterfaceChange{});}
  for unit in self_.source.order.items {
+  let index=unit-1;
+  var inherited=false;
+  if changed[index] {
+   inherited=reaches(self_.source,unit,changes[..]);
+   if !inherited && !rebuild.edited[index] {
+    changed[index]=false;
+    self_.typed_values[index]=indexValues(unit,canonicalExports(retained.modules[index].value.exports));
+   }
+  }
   let before=self_.source.symbols.entries.len;
   let debit=debits[unit-1];
   if debit.symbols_after<before {return Error.invalid_artifact;}
@@ -166,6 +183,7 @@ fn checkChangedModules(self_:Engine&,changed:const bool[:],debits:const ModuleDe
     if self_.source.symbols.get(symbol)!=symbols.get(symbol) {return Error.invalid_artifact;}
    }
    candidate_debits[unit-1]=ModuleDebit{resolution-self_.resolution_remaining,associated-self_.associated_remaining,debit.symbols_after};
+   changes[index]=self_.interfaceChange(retained,rebuild,unit,inherited);
   } else {
    if debit.resolution>self_.resolution_remaining || debit.associated>self_.associated_remaining {return Error.invalid_artifact;}
    self_.resolution_remaining-=debit.resolution;
@@ -176,6 +194,26 @@ fn checkChangedModules(self_:Engine&,changed:const bool[:],debits:const ModuleDe
   }
  }
  return Error.none;
+}
+
+// A dependency that changed can reach further through types that this module passes on.
+fn interfaceChange(self_:const Engine&,retained:const CheckedProject&,rebuild:Rebuild,unit:u32,inherited:bool)->InterfaceChange {
+ let index=unit-1;
+ if !inherited && !rebuild.propagates[index] {return InterfaceChange{};}
+ if inherited || !retained.modules[index].present || unit==self_.source.entry {return InterfaceChange{changed:true,..};}
+ let old .= retained.modules[index].value;
+ let next .= self_.result.modules[index].value;
+ let old_tree .= rebuild.before.unit(unit).tree;
+ let next_tree .= self_.source.unit(unit).tree;
+ var before:u8[>..<]=[];
+ var after:u8[>..<]=[];
+ if encodePersistentInterface(old_tree,old.checked,old.exports,before)!=Error.none ||
+    encodePersistentInterface(next_tree,next.checked,next.exports,after)!=Error.none {return InterfaceChange{changed:true,..};}
+ if before[..]==after[..] {return InterfaceChange{};}
+ var change=InterfaceChange{changed:true,..};
+ if !editedFunctions(rebuild.before.unit(unit),self_.source.unit(unit),self_.source.symbols,change) ||
+    !sameButFunctions(old_tree,old,next_tree,next,change.names()) {change.count=0;}
+ return change;
 }
 
 fn replaySymbols(pool:squid_parse_symbols::Pool&,original:const squid_parse_symbols::Pool&,end:i64)->Error {

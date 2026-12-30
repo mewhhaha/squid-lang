@@ -154,6 +154,228 @@ func private_missing x => x
         self.assertEqual(summary_all["missing"], 14)
         self.assertTrue(any("private_missing" in line for line in diag_lines(recs_all)))
 
+    def test_edits_reach_only_importers_that_can_see_them(self):
+        producer = self.tmp / "producer.sq"
+        producer.write_text("pub func same (x: U32): U32 => x + 1\n\npub func spare (x: U32): U32 => x\n\n"
+                            "pub func inferred x => spare x\n\npub func apart (y: U32): U32 => y\n\npub type Box is data = $Box { value: U32 }\n\n"
+                            "pub func Box.read box => box.value\n")
+        names = 16
+        for index in range(names):
+            (self.tmp / f"leaf{index}.sq").write_text(
+                'import { same } from "./producer"\n\npub func wrap (x: U32): U32 => same x\n')
+        (self.tmp / "whole.sq").write_text(
+            'import * as producer from "./producer"\n\npub func whole (x: U32): U32 => producer.same x\n')
+        self.entry.write_text("".join(f'import * as leaf{i} from "./leaf{i}"\n' for i in range(names))
+                              + 'import { whole } from "./whole"\n\nio run (x: U32): U32 => whole x'
+                              + "".join(f" + leaf{i}.wrap x" for i in range(names)) + "\n")
+        source = producer.read_text()
+        everything = names + 3
+        edits = [
+            # Every interface stays as it was.
+            ("x + 1", "x + 2", 1), ("x + 1", "(x ^ 1) + 1", 1), ("x + 1", "spare x + 1", 1),
+            # `whole` can name `apart`, and the entry imports `whole`.
+            ("apart (y: U32): U32", "apart (y: I32): I32", 3),
+            # The type of another export follows, so the change is not one of `spare` alone.
+            ("spare (x: U32): U32 => x", "spare (x: I32): I32 => x", everything),
+            # An importer finds methods and types without naming them.
+            ("=> box.value", "=> box.value > 1", everything),
+            ("value: U32 }", "value: U32, more: U32 }", everything),
+        ]
+        for workers in (1, 4):
+            with self.session(frontend_workers=workers, semantic_workers=workers) as retained:
+                for before, after, checked in edits:
+                    with self.subTest(workers=workers, after=after):
+                        self.assertEqual(source.count(before), 1)
+                        self.assertTrue(retained.build().success)
+                        sources = {producer: source.replace(before, after)}
+                        edit = retained.build(sources=sources)
+                        with self.session(frontend_workers=1) as cold:
+                            fresh = cold.build(sources=sources)
+                        self.assertTrue(fresh.success, fresh.diagnostics)
+                        self.assertEqual((edit.success, edit.wasm), (True, fresh.wasm))
+                        self.assertEqual(edit.stats["freshModules"], checked)
+
+    def test_early_cutoff_simultaneous_edits_and_edges(self):
+        # P1 reproducer: simultaneous producer edit + whitespace shift in an
+        # unaffected leaf must not leave stale Core spans for a subsequent
+        # literal edit (both invariant-violating 0.75 and valid 0.50 variants).
+        def assert_matches_cold(retained, sources, *, expect_success, expect_code=None, expected_revision=None):
+            got = retained.build(sources=sources)
+            with self.session(frontend_workers=1) as cold:
+                fresh = cold.build(sources=sources)
+            self.assertEqual(got.success, expect_success, got.diagnostics)
+            self.assertEqual(got.success, fresh.success)
+            self.assertEqual(got.diagnostics, fresh.diagnostics)
+            if expect_code is not None:
+                self.assertEqual(got.diagnostics[0]["code"], expect_code)
+            self.assertEqual(got.wasm, fresh.wasm)
+            if expected_revision is not None:
+                self.assertEqual(got.revision, expected_revision)
+            return got
+
+        producer = self.tmp / "producer.sq"
+        prod_src = ("pub func same (x: U32): U32 => x + 1\n\n"
+                    "pub func spare (x: U32): U32 => x\n\n"
+                    "pub func apart (y: U32): U32 => y\n")
+        producer.write_text(prod_src)
+        leaf0 = self.tmp / "leaf0.sq"
+        leaf0_src = (
+            'import { same } from "./producer"\n\n'
+            '@[invariant(abs x <= 0.5)]\n'
+            'pub type Sample is data = $Sample { x: F32 }\n\n'
+            'pub func wrap (n: U32): U32 =>\n'
+            '  let v = $Sample { x: 0.25 }\n'
+            '  return F32.to_bits (v.x - 0.25) + same n\n'
+        )
+        leaf0.write_text(leaf0_src)
+        names = 16
+        for i in range(1, names):
+            (self.tmp / f"leaf{i}.sq").write_text(
+                'import { same } from "./producer"\n\npub func wrap (x: U32): U32 => same x\n')
+        (self.tmp / "whole.sq").write_text(
+            'import * as producer from "./producer"\n\npub func whole (x: U32): U32 => producer.same x\n')
+        self.entry.write_text(
+            "".join(f'import * as leaf{i} from "./leaf{i}"\n' for i in range(names))
+            + 'import { whole } from "./whole"\n\nio run (x: U32): U32 => whole x'
+            + "".join(f" + leaf{i}.wrap x" for i in range(names)) + "\n"
+        )
+        prod_edited = prod_src.replace("apart (y: U32): U32", "apart (y: I32): I32")
+        leaf0_spaced = leaf0_src.replace("x: 0.25", "x: " + (" " * 35) + "0.25", 1)
+        leaf0_bad = leaf0_spaced.replace("0.25", "0.75", 1)
+        leaf0_half = leaf0_spaced.replace("0.25", "0.50", 1)
+
+        for workers in (1, 8):
+            with self.subTest(case="p1_stale_span", workers=workers):
+                with self.session(frontend_workers=workers, semantic_workers=workers) as retained:
+                    base = retained.build()
+                    self.assertTrue(base.success, base.diagnostics)
+                    # Confirm early cutoff skips unaffected leaves on producer-only edit.
+                    probe = assert_matches_cold(retained, {producer: prod_edited},
+                                                expect_success=True, expected_revision=base.revision + 1)
+                    self.assertEqual(probe.stats["freshModules"], 3)
+                    # Reset to baseline, then apply simultaneous producer edit + 35-space shift.
+                    reset = assert_matches_cold(retained, {}, expect_success=True,
+                                                expected_revision=probe.revision + 1)
+                    step2 = assert_matches_cold(retained, {producer: prod_edited, leaf0: leaf0_spaced},
+                                                expect_success=True, expected_revision=reset.revision + 1)
+                    # Unshifted unaffected leaves stay cached; leaf0 itself rechecks so spans update.
+                    self.assertEqual(step2.stats["freshModules"], 4)
+                    # Variant A: 0.75 violates `abs x <= 0.5` -> array_bounds, revision unchanged.
+                    assert_matches_cold(retained, {producer: prod_edited, leaf0: leaf0_bad},
+                                        expect_success=False, expect_code="array_bounds",
+                                        expected_revision=step2.revision)
+                    # Variant B: 0.50 satisfies invariant -> +0.25 bits, exact Wasm & runtime result.
+                    step3 = assert_matches_cold(retained, {producer: prod_edited, leaf0: leaf0_half},
+                                                expect_success=True, expected_revision=step2.revision + 1)
+                    self.wasm.write_bytes(step3.wasm)
+                    got_out = cli("run", self.wasm, "run", "2")
+                    with self.session(frontend_workers=1) as cold:
+                        cold_half = cold.build(sources={producer: prod_edited, leaf0: leaf0_half})
+                    self.wasm.write_bytes(cold_half.wasm)
+                    self.assertEqual(got_out, cli("run", self.wasm, "run", "2"))
+
+        # P2 edge cases: re-export alias, named import alias, multi-edge import,
+        # constant length, imported float invariant, strict proof weakening, and #run staging.
+        re_a = self.tmp / "re_a.sq"
+        re_b = self.tmp / "re_b.sq"
+        re_a_src = "pub func f (x: U32): U32 => x + 1\n"
+        re_a.write_text(re_a_src)
+        re_b.write_text('export { f as g } from "./re_a"\n')
+        self.entry.write_text('import { g } from "./re_b"\nio run (x: U32): U32 => g x\n')
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            bad_a = re_a_src.replace("(x: U32): U32 => x + 1", "(x: I32): I32 => x + 1")
+            assert_matches_cold(retained, {re_a: bad_a}, expect_success=False, expected_revision=r0.revision)
+            r1 = assert_matches_cold(retained, {re_a: re_a_src}, expect_success=True, expected_revision=r0.revision + 1)
+            assert_matches_cold(retained, {re_a: bad_a}, expect_success=False, expected_revision=r1.revision)
+
+        # Named import alias + multiple import declarations from the same producer.
+        self.entry.write_text(
+            'import { same } from "./producer"\n'
+            'import { spare as local } from "./producer"\n'
+            'import { apart } from "./producer"\n'
+            'io run (x: U32): U32 => same x + local x + apart x\n'
+        )
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            assert_matches_cold(retained, {producer: prod_src.replace("spare (x: U32): U32", "spare (x: I32): I32")},
+                                expect_success=False, expected_revision=r0.revision)
+            assert_matches_cold(retained, {producer: prod_edited},
+                                expect_success=False, expected_revision=r0.revision)
+
+        # Constant length edit across fixed array annotation and invariant.
+        cfg = self.tmp / "cfg_len.sq"
+        cfg_src = "pub const N: U32 = 4u32\n"
+        cfg.write_text(cfg_src)
+        self.entry.write_text(
+            'import { N } from "./cfg_len"\n'
+            '@[invariant(items.length <= N)]\n'
+            'type Packet is data = $Packet { items: #[U32] }\n'
+            'func take (xs: #[N; U32]): U32 => xs[0]\n'
+            'io run (v: U32): U32 =>\n'
+            '  let p = $Packet { items: #[v, 2u32, 3u32, 4u32] }\n'
+            '  return p.items[0] + take #[1u32, 2u32, 3u32, 4u32]\n'
+        )
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            assert_matches_cold(retained, {cfg: "pub const N: U32 = 3u32\n"},
+                                expect_success=False, expected_revision=r0.revision)
+
+        # Imported F32 constant edit across an abs x <= 4.9 invariant.
+        fconst = self.tmp / "fconst.sq"
+        fconst.write_text("pub const K: F32 = 4.5\n")
+        self.entry.write_text(
+            'import { K } from "./fconst"\n'
+            '@[invariant(abs x <= 4.9)]\n'
+            'type Bounded is data = $Bounded { x: F32 }\n'
+            'io run (): U32 => F32.to_bits ($Bounded { x: K }).x\n'
+        )
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            assert_matches_cold(retained, {fconst: "pub const K: F32 = 5.5\n"},
+                                expect_success=False, expect_code="array_bounds", expected_revision=r0.revision)
+
+        # Strict proof weakening with unchanged signature.
+        maker = self.tmp / "maker.sq"
+        maker.write_text("pub func pair (n: U32): #[U32] => #[n, n + 1]\n")
+        self.entry.write_text(
+            'import { pair } from "./maker"\n'
+            'io run (n: U32): U32 => (pair n)[1]\n'
+        )
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            assert_matches_cold(retained, {maker: "pub func pair (n: U32): #[U32] => #[n]\n"},
+                                expect_success=False, expect_code="array_bounds",
+                                expected_revision=r0.revision)
+
+        # #run typed staging dependency edit -> compile-time trap -> fix -> edit again.
+        staged = self.tmp / "staged_dep.sq"
+        staged.write_text("pub func factor (): U32 => 2u32\n")
+        self.entry.write_text(
+            'import { factor } from "./staged_dep"\n'
+            'io run (): U32 => #run (12u32 / factor ())\n'
+        )
+        with self.session(frontend_workers=4, semantic_workers=4) as retained:
+            r0 = retained.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            self.wasm.write_bytes(r0.wasm)
+            self.assertEqual(cli("run", self.wasm, "run"), "6")
+            assert_matches_cold(retained, {staged: "pub func factor (): U32 => 0u32\n"},
+                                expect_success=False, expected_revision=r0.revision)
+            r1 = assert_matches_cold(retained, {staged: "pub func factor (): U32 => 3u32\n"},
+                                     expect_success=True, expected_revision=r0.revision + 1)
+            self.wasm.write_bytes(r1.wasm)
+            self.assertEqual(cli("run", self.wasm, "run"), "4")
+            r2 = assert_matches_cold(retained, {staged: "pub func factor (): U32 => 4u32\n"},
+                                     expect_success=True, expected_revision=r1.revision + 1)
+            self.wasm.write_bytes(r2.wasm)
+            self.assertEqual(cli("run", self.wasm, "run"), "3")
+
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

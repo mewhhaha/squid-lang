@@ -32,6 +32,7 @@ import .project_check_parallel;
 import .project_check_factory;
 import .project_check_workers;
 import .persistent_unit;
+import .interface_changes;
 type Error=squid_error::Error;
 type Project=squid_reuse_project::Project;
 type ExportKind=squid_reuse_frozen_dependency::ExportKind;

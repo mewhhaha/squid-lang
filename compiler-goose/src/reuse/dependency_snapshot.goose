@@ -315,8 +315,8 @@ fn freezePrincipal(tree: const Tree&,checked: const Checked&) -> OwnedInterface,
  var summaries:ProjectedSchemeSummary[>..]=[];
  return freezeMode(tree,checked,true,false,summaries);
 }
-fn freezePersistent(tree:const Tree&,checked:const Checked&,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>()) -> OwnedInterface,Error {
- return freezeMode(tree,checked,true,true,summaries,ready);
+fn freezePersistent(tree:const Tree&,checked:const Checked&,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>(),omitted:const u32[:]=default<const u32[:]>()) -> OwnedInterface,Error {
+ return freezeMode(tree,checked,true,true,summaries,ready,omitted);
 }
 fn projectSchemeSummary<C>(projector:Projector<C>&,source:SchemeSummary)->SchemeSummary,Error {
  var value=source;
@@ -343,7 +343,7 @@ fn projectSchemeSummary<C>(projector:Projector<C>&,source:SchemeSummary)->Scheme
 }
 reusable[] var private_flags: bool[>..]=[];
 fn projectPredicate<C>(projector: Projector<C>&,source: types::Obligation) -> types::Obligation,Error { var value=source; let ty,error=projector.projectType(source.ty,0); if error!=Error.none { return default<types::Obligation>(),error; } value.ty=ty; let other,e=projector.projectType(source.other,0); if e!=Error.none { return default<types::Obligation>(),e; } value.other=other; let result,e2=projector.projectType(source.result,0); if e2!=Error.none { return default<types::Obligation>(),e2; } value.result=result; let signature,e3=projector.projectType(source.signature,0); if e3!=Error.none { return default<types::Obligation>(),e3; } value.signature=signature; value.source=0; return value,Error.none; }
-fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,publish_summaries:bool,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>()) -> OwnedInterface,Error {
+fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,publish_summaries:bool,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>(),omitted:const u32[:]=default<const u32[:]>()) -> OwnedInterface,Error {
  var projector=Projector<NoPrivate> {private_ctx:NoPrivate {},allow_rank:principal_only,checked:checked,tree:tree};  let initialized=projector.initialize(); if initialized!=Error.none { let __cleanup_result_81_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_81_1: Error = initialized; { projector.deinit(); } return __cleanup_result_81_0, __cleanup_result_81_1; } var owner,error=payload::init(); if error!=Error.none { let __cleanup_result_82_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_82_1: Error = error; { projector.deinit(); } return __cleanup_result_82_0, __cleanup_result_82_1; } var alive=true;  var result=default<Interface>(); result.unit=checked.unit;
  var retained: bool[:]=default<bool[:]>(); var binding_count=checked.bindings.len;
  var compact_src: u32[>..]=[];
@@ -361,6 +361,8 @@ fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,pub
    let old=checked.bindings[method.binding];
    if ready.len==0 && !old.private && (!publish_summaries || !old.external.present) { retained[method.binding]=true; }
   }
+  // Something that stays can still require an omitted binding below.
+  for binding in omitted {retained[binding]=false;}
   if publish_summaries {
    for old in checked.member_templates { if ready.len==0 && !checked.bindings[old.binding].private { retained[old.binding]=true; } }
    var changed=true;

@@ -303,6 +303,9 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
    if affected[i] {propagates[i]=true;}
   }
  }
+ var edits:bool[>..]=[];
+ var roots:bool[>..]=[];
+ for dirty,i in changed {edits.push(dirty || propagates[i]);roots.push(propagates[i]);}
  includeDependents(source,propagates[..]);
  for dirty,i in propagates {if dirty {changed[i]=true;}}
  if previous.debits.len!=source.units.len {return Preparation.inactive,Error.none;}
@@ -318,20 +321,21 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
  var symbols,error=squid_parse_symbols::initPooled();
  if error!=Error.none {return declineRetained(error);}
  let debits=project_check::allocateModuleDebits(source.units.len);
- let value,error=prepareRetainedWithSymbols(source,previous,previous_core,changed[..],symbols,debits,candidate);
+ let rebuild=project_check::Rebuild{previous.source,edits[..],roots[..]};
+ let value,error=prepareRetainedWithSymbols(source,previous,previous_core,rebuild,changed[..],symbols,debits,candidate);
  symbols.deinit();
  if candidate.source.lease==0 {project_check::releaseModuleDebits(debits);}
  return value,error;
 }
 
-fn prepareRetainedWithSymbols(source:Project&,previous:const Retained&,previous_core:const Prepared&,changed:const bool[:],symbols:squid_parse_symbols::Pool&,debits:ModuleDebit[:],candidate:Retained&)->Preparation,Error {
+fn prepareRetainedWithSymbols(source:Project&,previous:const Retained&,previous_core:const Prepared&,rebuild:project_check::Rebuild,changed:bool[:],symbols:squid_parse_symbols::Pool&,debits:ModuleDebit[:],candidate:Retained&)->Preparation,Error {
  let mat_err=source.materializeAllDeferred();
  if mat_err!=Error.none {return declineRetained(mat_err);}
  let error=project_check::replaySymbols(symbols,source.symbols,previous.parsed_symbols);
  if error!=Error.none {return declineRetained(error);}
  var checking=project::canonicalLoaded(source,source.compiled_modules,source.compiled_reuse);
  checking.symbols=squid_parse_symbols::canonical(symbols);
- var checked,error=project_check::checkRetainedModules(checking,previous.checked,changed,previous.debits,debits,previous.source.symbols);
+ var checked,error=project_check::checkRetainedModules(checking,previous.checked,rebuild,changed,previous.debits,debits,previous.source.symbols);
  if error!=Error.none {return declineRetained(error);}
  if checked.diagnostics.len!=0 {checked.deinit();return Preparation.inactive,Error.none;}
  let result,error=prepareWithRetainedCore(checking,checked,previous_core,changed);
@@ -555,10 +559,10 @@ fn sameTriviaSyntax(old:const Unit&,next:const Unit&,old_syms:const squid_parse_
  for i in 0..ot.nodes.len {
   let a=ot.nodes.items[i];
   let b=nt.nodes.items[i];
-  if a.tag!=b.tag || a.a!=b.a || a.b!=b.b || a.c!=b.c {return false;}
+  let sa=ot.spans.items[i];
+  let sb=nt.spans.items[i];
+  if a.tag!=b.tag || a.a!=b.a || a.b!=b.b || a.c!=b.c || sa.start!=sb.start || sa.end!=sb.end {return false;}
   if a.tag==ast::tag_string {
-   let sa=ot.spans.items[i];
-   let sb=nt.spans.items[i];
    if sa.end>old.source.len || sb.end>next.source.len || old.source[sa.start..sa.end]!=next.source[sb.start..sb.end] {return false;}
   }
  }
@@ -805,12 +809,45 @@ fn trySelectiveRetainedUnit(engine:project_check::Engine&,unit:u32,old_tree:cons
  return error==Error.none,error;
 }
 
+// Checks the earlier source of `unit` again to see which functions an edit changed. The
+// session keeps only the packet of that check, which does not tell them apart.
+fn findChangedFunctions(engine:project_check::Engine&,unit:u32,old:const Unit&,change:project_check::InterfaceChange&)->Error {
+ let current=engine.source.unit(unit);
+ var edited=project_check::InterfaceChange{changed:true,..};
+ if !project_check::editedFunctions(old,current,engine.source.symbols,edited) {return Error.none;}
+ let resolution=engine.resolution_remaining;
+ let associated=engine.associated_remaining;
+ let symbol_count=engine.source.symbols.entries.len;
+ let slots=project_check::moduleSlots(engine.result);
+ let kept=slots[unit-1];
+ slots[unit-1]=squid_support::none<project_check::Module>();
+ let visible=current.visible_names;
+ let source=current;
+ engine.source.units.items[unit-1]=old;
+ engine.source.units.items[unit-1].visible_names=visible;
+ let continued,error=engine.checkOrdered(unit);
+ if error==Error.none && continued && engine.diagnostics.items.len==0 && slots[unit-1].present &&
+    project_check::sameButFunctions(old.tree,slots[unit-1].value,source.tree,kept.value,edited.names()) {
+  change=edited;
+ }
+ if slots[unit-1].present {slots[unit-1].value.deinit();}
+ slots[unit-1]=kept;
+ engine.source.units.items[unit-1]=source;
+ engine.resolution_remaining=resolution;
+ engine.associated_remaining=associated;
+ if error!=Error.none {return error;}
+ if !continued || engine.persistentCache().error!=Error.none || engine.diagnostics.items.len!=0 ||
+    engine.source.symbols.entries.len!=symbol_count {return Error.invalid_artifact;}
+ return Error.none;
+}
+
 fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retained&,previous_core:const Prepared&,changed:bool[:],affected:const bool[:],symbol_shifted:const bool[:],debits:ModuleDebit[:],packets:const u8[:][:],ready:Prepared&)->Error {
  let owned=retained_packet_tables.realloc_slice(packets,packets.len);
  let cache .= engine.persistentCache();
  // An unchanged packet certifies the complete catalog that a caller reads.
  // Forward a changed transitive origin even through an identical re-export.
- var propagated:bool[>..]=[];propagated.resize(changed.len,false);
+ var changes:project_check::InterfaceChange[>..]=[];
+ for _ in changed.len {changes.push(project_check::InterfaceChange{});}
  for unit in engine.source.order.items {
   let index=unit-1;
   let path,error=ready.catalog_owner.copy(engine.source.filename(unit));
@@ -818,8 +855,7 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   ready.paths[index]=path;
   var inherited=false;
   if changed[index] {
-   if engine.source.unit(unit).implicit_prelude {inherited=propagated[engine.source.prelude_unit-1];}
-   for edge in engine.source.unitImports(unit) {if propagated[edge.target-1] {inherited=true;break;}}
+   inherited=project_check::reaches(engine.source,unit,changes[..]);
    changed[index]=affected[index] || inherited || !project::sameSource(engine.source.unit(unit),previous.source.unit(unit));
   }
   var literal:u32=0;
@@ -901,7 +937,7 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   let encoded=project_check::encodePersistentInterface(engine.source.unit(unit).tree,module.checked,module.exports,packet);
   freeze.exit();
   if encoded!=Error.none {return encoded;}
-  propagated[index]=inherited || symbol_shifted[index] || packet[..]!=previous.packets[index];
+  changes[index].changed=inherited || symbol_shifted[index] || packet[..]!=previous.packets[index];
   owned[index]=project_check::copyOwned(packet[..]);
   let lowered=lowerCheckedUnit(engine.source,module.checked,unit,ready,true);
   if lowered!=Error.none {return lowered;}
@@ -910,6 +946,11 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   ready.stats.imported_schemes+=module.checked.imported_schemes;
   ready.stats.normalization.merge(module.checked.types.normalization);
   debits[index]=ModuleDebit{resolution-engine.resolution_remaining,associated-engine.associated_remaining,symbol_count};
+  if changes[index].changed && !inherited && !affected[index] && unit!=engine.source.entry &&
+     sameSymbolPrefix(previous.source.symbols,engine.source.symbols) {
+   let error=findChangedFunctions(engine,unit,previous.source.unit(unit),changes[index]);
+   if error!=Error.none {return error;}
+  }
   slots[index].value.deinit();
   slots[index]=squid_support::none<project_check::Module>();
   cache.current=0;
