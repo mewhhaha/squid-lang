@@ -51,6 +51,18 @@ class Guests(unittest.TestCase):
                     for export, expected in calls.items():
                         self.assertEqual(cli("run", wasm, export), expected, export)
 
+    def test_ecs_example(self):
+        with tempfile.TemporaryDirectory() as work:
+            wasm = Path(work) / "ecs.wasm"
+            cli("build", ROOT / "examples/ecs.sq", wasm, "--no-cache")
+            for ticks in [*range(65), 100, 256]:
+                with self.subTest(ticks=ticks):
+                    self.assertEqual(float(cli("run", wasm, "run", str(ticks))), 33 + 6 * ticks)
+                    self.assertEqual(cli("run", wasm, "ghost_count", str(ticks)), "4" if ticks else "0")
+            self.assertEqual(float(cli("run", wasm, "snapshot")), 6)
+            for ticks in ("0", "1", "100"):
+                self.assertEqual(cli("run", wasm, "incomplete_unchanged", ticks), "true")
+
     def test_persistent_rolling_windows(self):
         fixture = HERE / "compiler/cursor_forks_reference_summaries_and_noncommutative_groups.sq"
         with tempfile.TemporaryDirectory() as tmp:
