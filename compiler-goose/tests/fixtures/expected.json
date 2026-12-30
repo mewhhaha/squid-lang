@@ -4226,7 +4226,7 @@
      },
      "core_nodes": 5919,
      "effect_rows": 303,
-     "emitted_functions": 42,
+     "emitted_functions": 50,
      "filename": "frame_compaction.sq",
      "files": 2,
      "imported_schemes": 14,
@@ -4239,11 +4239,11 @@
      "syntax_nodes": 551,
      "type_nodes": 998,
      "type_versions": 157,
-     "wasm_bytes": 10195
+     "wasm_bytes": 14935
     }
    ],
-   "wasm_bytes": 10195,
-   "wasm_sha256": "261ad6495a37d3d6b8d4ac21a90eb1df52aa486b269c1fb268925e131792041a"
+   "wasm_bytes": 14935,
+   "wasm_sha256": "f25e0515f98e6fedb20e01f7410e3584a32249f1c21f5347ceac31851cddbacd"
   },
   "fresh_owner_borrow_escape.sq": {
    "exit": 0,

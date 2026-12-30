@@ -1,0 +1,208 @@
+// A call to a member leads to every member with that name, not to every
+// function. Each fork below reaches a writer by another kind of member, and
+// the array has its old contents when the fork ends.
+
+type Cell is data = $Cell { xs: #[U32] }
+type Wide is data = $Wide { ys: #[U32], extra: U32 }
+type Row is data = $Row { key: U32, hits: U32 }
+type Table is data = $Table { rows: #[Row] }
+type Held is data = $Held { grow: U32 -> U32, base: U32 }
+
+@[noinline]
+func poke_all (xs: own #[U32]) -> (value: U32): #[U32] =>
+  for i in 0..xs.length:
+    xs[i] := self + value
+  xs := self.push value
+  return xs
+
+@[noinline]
+func Cell.grow (cell: own Cell) -> (value: U32): Cell =>
+  cell.xs := poke_all self value
+  return cell
+
+@[noinline]
+func Wide.grow (wide: own Wide) -> (value: U32): Wide =>
+  wide.ys := poke_all self (value + wide.extra)
+  return wide
+
+// Rows are written in place, one field at a time.
+@[noinline]
+func Table.grow (table: own Table) -> (value: U32): Table =>
+  for i in 0..table.rows.length:
+    table.rows[i] := $Row { key: self.key + value, hits: self.hits + 1 }
+  return table
+
+func Table.total (table: Table): U32 =>
+  let sum = 0
+  for row in table.rows:
+    sum := self + row.key * 10 + row.hits
+  return sum
+
+func Cell.total (cell: Cell): U32 =>
+  let sum = cell.xs.length * 1000
+  for x in cell.xs:
+    sum := self + x
+  return sum
+
+func Wide.total (wide: Wide): U32 =>
+  let sum = wide.ys.length * 1000
+  for y in wide.ys:
+    sum := self + y
+  return sum
+
+func Cell.adder (cell: Cell) -> (by: U32) -> (x: U32): U32 => x + by + cell.xs.length
+
+@[noinline]
+func grown (value: own a) -> (by: U32) => value.grow by
+
+@[noinline]
+func each (step: U32 -> U32) -> (xs: own #[U32]): #[U32] =>
+  for i in 0..xs.length:
+    xs[i] := step self
+  return xs
+
+io direct (n: U32): U32 =>
+  let cell = $Cell { xs: #[n, 2] }
+  let score = fork cell:
+    cell := self.grow 50
+    return cell.total
+  return score * 10 + cell.total
+
+io generic (n: U32): U32 =>
+  let cell = $Cell { xs: #[n, 2] }
+  let wide = $Wide { ys: #[n, 3], extra: 1 }
+  let one = fork cell:
+    cell := grown self 50
+    return cell.total
+  let two = fork wide:
+    wide := grown self 50
+    return wide.total
+  return one * 10 + two + cell.total + wide.total
+
+io rows (n: U32): U32 =>
+  let table = $Table { rows: #[$Row { key: i, hits: 0 } | i <- 0..n] }
+  let one = fork table:
+    table := self.grow 50
+    return table.total
+  let two = fork table:
+    table := grown self 7
+    return table.total
+  table := self.grow 1
+  return one * 10000 + two * 100 + table.total
+
+func ordered (rows: #[Row]): U32 =>
+  let sum = 0
+  for row in rows:
+    sum := self * 3 + row.key * 10 + row.hits
+  return sum
+
+// `reverse` keeps its name until the backend picks the member.
+io reversed (n: U32): U32 =>
+  let rows = #[$Row { key: i, hits: 0 } | i <- 0..n]
+  let score = fork rows:
+    rows := self.reverse
+    return ordered rows
+  return score * 1000 + ordered rows
+
+// A member that is not applied to all its arguments is called later.
+io partial (n: U32): U32 =>
+  let cell = $Cell { xs: #[n, 2] }
+  let ys = #[n, n + 1]
+  let add = cell.adder 7
+  let score = fork ys:
+    ys := each add self
+    return (ys.at 0) * 100 + (ys.at 1)
+  ys := each (cell.adder 1) self
+  return score * 1000 + (ys.at 0) + (ys.at 1)
+
+// A field can have the name of a member.
+io field (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let held = $Held { grow: func x => (poke_all #[x, x] 3).length + x, base: 1 }
+  let score = fork ys:
+    ys := each held.grow self
+    ys := self.push (held.grow held.base)
+    return (ys.at 0) * 100 + (ys.at 2)
+  return score * 100 + (ys.at 0) + (ys.at 1) + ys.length
+
+io nested (n: U32): U32 =>
+  let cell = $Cell { xs: #[n, 2] }
+  let outer = fork cell:
+    cell := self.grow 1
+    let inner = fork cell:
+      cell := grown (self.grow 10) 20
+      return cell.total
+    return inner * 10 + cell.total
+  cell := self.grow 3
+  return outer * 10 + cell.total
+
+type Box a is data = $Box { item: a }
+
+@[noinline]
+func Box.pick (box: Box a) -> (_ignored: U32): a => box.item
+
+@[noinline]
+func invoke_picked (box: Box (own #[U32] -> #[U32])) -> (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let score = fork ys:
+    ys := box.pick 0 self
+    return (ys.at 0) * 100 + (ys.at 1) + ys.length
+  return score * 1000 + ys.length * 100 + (ys.at 0) * 10 + (ys.at 1)
+
+// A generic member returning a callback supplied outside the fork must still
+// keep the unknown reachability edge for the extra application.
+io returned_callback (n: U32): U32 =>
+  let box = $Box { item: func (xs: own #[U32]): #[U32] => poke_all xs 10 }
+  return invoke_picked box n
+
+type Mutator a is trait = { mutate: own a -> U32 -> a }
+type Vault is data = $Vault { items: #[U32] }
+
+@[noinline]
+func vault_mutate (v: own Vault) -> (by: U32): Vault =>
+  for i in 0..v.items.length:
+    v.items[i] := self + by
+  v.items := self.push by
+  return v
+
+const Vault.Mutator: Mutator Vault = { mutate: vault_mutate }
+
+@[noinline]
+func mutate_generic (v: own a) -> (by: U32): a where { Mutator a } => Mutator.mutate v by
+
+func Vault.total (v: Vault): U32 =>
+  let sum = v.items.length * 1000
+  for x in v.items:
+    sum := self + x
+  return sum
+
+// Trait implementation bodies reached through a contract call under fork must
+// journal writes and restore the original aggregate contents.
+io trait_writer (n: U32): U32 =>
+  let vault = $Vault { items: #[n, n + 1] }
+  let score = fork vault:
+    vault := mutate_generic self 40
+    return vault.total
+  return score * 10000 + vault.total
+
+@[noinline]
+func call_poke (by: U32) -> (xs: #[U32]): U32 =>
+  let buf = @copy xs
+  buf := poke_all self by
+  return (buf.at 0) + buf.length
+
+@[noinline]
+func make_box (): Box (U32 -> #[U32] -> U32) => $Box { item: call_poke }
+
+@[noinline]
+func invoke_poly (box: b) -> (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let score = fork ys:
+    ys[0] := 77
+    let v = (@type.call "pick" box 0) 10 ys
+    return v + ys[0]
+  return score * 100 + ys[0]
+
+// Over-applied polymorphic `@type.call` (which already carries 2 arguments)
+// returning a callback must keep the unknown reachability edge.
+io typecall_callback (n: U32): U32 => invoke_poly (make_box ()) n

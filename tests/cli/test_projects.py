@@ -631,6 +631,50 @@ io total (n: U32): U32 =>
                     with self.session(frontend_workers=1) as cold:
                         self.assertEqual(build.wasm, cold.build(sources={self.entry: text}).wasm)
 
+    def test_an_unrelated_fork_leaves_buffer_reuse_alone(self):
+        # Without reuse, 4096 passes of 4 KiB do not fit the arena.
+        source = """
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+
+io carried (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := @spark #[i + j | j <- 0..1024]
+  if n == 0: return 0
+  return read out (n % 1024)
+
+io other (n: U32): U32 =>
+  let ys = #[n]
+  let outer = fork ys:
+    ys[0] := 3
+    ys := self.push n
+    let inner = fork ys:
+      let second = read ys 1
+      ys[0] := second + 1
+      return ys[0]
+    return inner * 10 + ys[0]
+  return outer * 10 + ys[0] + ys.length
+"""
+        # A member kept as a value may be called from the fork.
+        edits = ["xs.at i\n", "Array.at xs i\n", "\n  let at = xs.at\n  return at i\n", "xs.at i\n"]
+        self.entry.write_text(source)
+        with self.session() as retained:
+            for edit in edits:
+                with self.subTest(edit=edit):
+                    sources = {self.entry: source.replace("xs.at i\n", edit)}
+                    build = retained.build(sources=sources)
+                    self.assertTrue(build.success, build.diagnostics)
+                    with self.session() as cold:
+                        self.assertEqual(build.wasm, cold.build(sources=sources).wasm)
+                    self.wasm.write_bytes(build.wasm)
+                    self.assertEqual(cli("run", self.wasm, "other", "40"), "4171")
+                    if "let" not in edit:
+                        tight = self.tmp / "tight.sq"
+                        tight.write_text(sources[self.entry])
+                        cli("build", tight, self.wasm, "--stack-mb", "1", "--heap-mb", "1", "--no-cache")
+                        self.assertEqual(cli("run", self.wasm, "carried", "4096"), "4095")
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x
