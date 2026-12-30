@@ -2,8 +2,8 @@
 //
 // Lowers a `Tag.use_batch` through three ordered strategies:
 //   1. Parallel multi-core worker dispatch (`"squid:par"."dispatch"`) when
-//      all RHS items (after optional 1-arg `do adapt:`/`do try:` unwrapping)
-//      are pure, non-allocating, plain-word results with shareable captures.
+//      all raw operands are pure, non-allocating, plain-word results
+//      with shareable captures.
 //   2. Concurrent host `SSYS1` `OP_BATCH` dispatch over `Sys.call` when all
 //      items are `Sys.call`, `sys_wire.call`, `with_sys`-handled capability
 //      effect operations, or monomorphic 1-effect thin wrappers, with runtime
@@ -318,15 +318,6 @@ fn unitMayParallelBatch(g: const Generator&, unit: const Module&) -> bool {
             let cn = unit.node(ch);
             let rhs = if cn.tag == core::Tag.bind { cn.b } else { ch };
             if !parBatchExprAllocates(g, unit.unit, rhs) { continue; }
-            let rn = unit.node(rhs);
-            if rn.tag == core::Tag.apply && unit.node(rn.a).tag == core::Tag.reference &&
-                !parBatchExprAllocates(g, unit.unit, rn.b) {
-                continue;
-            }
-            if rn.tag == core::Tag.call && unit.call(rhs).arguments.len == 1 &&
-                !parBatchExprAllocates(g, unit.unit, unit.call(rhs).arguments[0]) {
-                continue;
-            }
             all_ok = false;
             break;
         }
@@ -774,42 +765,19 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
 
     var bind_ids: u32[32] = [0; 32];
     var raw_nodes: u32[32] = [0; 32];
-    var adapter_fns: u32[32] = [0; 32];
-    var adapter_calls: u32[32] = [0; 32];
-    var apply_nodes: u32[32] = [0; 32];
     var res_tys: Ty[32] = [0; 32];
 
     for i in 0..count {
         let ch = g.units[f.unit - 1].children(id)[i];
         let cn = g.units[f.unit - 1].node(ch);
         var b_id: u32 = 0;
-        var rhs: u32 = ch;
+        var raw = ch;
         if cn.tag == core::Tag.bind {
             if cn.c >= 2 { return declineBatch(g, f, id, "binding-mode"); }
             b_id = cn.a;
-            rhs = cn.b;
+            raw = cn.b;
         }
-        var raw = rhs;
-        var adapt_fn: u32 = 0;
-        var adapt_call: u32 = 0;
-        var apply_id: u32 = 0;
-        if parBatchExprAllocates(g, f.unit, rhs) {
-            let rn = g.units[f.unit - 1].node(rhs);
-            if rn.tag == core::Tag.apply &&
-                g.units[f.unit - 1].node(rn.a).tag == core::Tag.reference &&
-                !parBatchExprAllocates(g, f.unit, rn.b) {
-                raw = rn.b;
-                adapt_fn = rn.a;
-                apply_id = rhs;
-            } else if rn.tag == core::Tag.call &&
-                g.units[f.unit - 1].call(rhs).arguments.len == 1 &&
-                !parBatchExprAllocates(g, f.unit, g.units[f.unit - 1].call(rhs).arguments[0]) {
-                raw = g.units[f.unit - 1].call(rhs).arguments[0];
-                adapt_call = rhs;
-            } else {
-                return declineBatch(g, f, id, "may-allocate");
-            }
-        }
+        if parBatchExprAllocates(g, f.unit, raw) { return declineBatch(g, f, id, "may-allocate"); }
         if parBatchHasBoxedAlloc(g, f, g.units[f.unit - 1], raw, 0) {
             return declineBatch(g, f, id, "boxed-allocation");
         }
@@ -832,9 +800,6 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
 
         bind_ids[i] = b_id;
         raw_nodes[i] = raw;
-        adapter_fns[i] = adapt_fn;
-        adapter_calls[i] = adapt_call;
-        apply_nodes[i] = apply_id;
         res_tys[i] = rty;
     }
 
@@ -1004,45 +969,13 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     op(g, OP_unreachable_);
     close(g, f);
 
-    var raw_vals: Val[32] = [Val {}; 32];
     for i in 0..count {
         let lv, lerr = loadPlainWords(g, f, desc_ptr, res_offs[i], res_tys[i], raw_nodes[i], 0);
         if lerr != Error.none { return neverVal(), true, lerr; }
-        raw_vals[i] = lv;
+        if bind_ids[i] != 0 { bindPut(g, f, bind_ids[i], lv); }
     }
     releaseTo(g, owner_mark, stack_mark);
 
-    // Apply any unwrapped `do try:` / `do adapt:` adapters and bind outputs in source order.
-    var last = unitVal();
-    for i in 0..count {
-        var final_val = raw_vals[i];
-        if adapter_fns[i] != 0 {
-            let callee_v, cerr = expr(g, f, adapter_fns[i]);
-            if cerr != Error.none { return callee_v, true, cerr; }
-            if callee_v.ty == wasmty::never { return callee_v, true, Error.none; }
-            let applied, aerr = applyEvaluatedChain(g, f, callee_v, g.saveVals([raw_vals[i]]), apply_nodes[i], false);
-            if aerr != Error.none { return applied, true, aerr; }
-            if applied.ty == wasmty::never { return applied, true, Error.none; }
-            final_val = applied;
-        } else if adapter_calls[i] != 0 {
-            let ac = adapter_calls[i];
-            let target = g.resolve(g.units[f.unit - 1], g.units[f.unit - 1].call(ac).target);
-            let args_v = g.saveVals([raw_vals[i]]);
-            let callee_ty, cerr = calleeOf(g, f, target, args_v, ac);
-            if cerr != Error.none { return neverVal(), true, cerr; }
-            let rest_ty, rerr = restType(g, f, callee_ty, 1, ac);
-            if rerr != Error.none { return neverVal(), true, rerr; }
-            let applied, aerr = callTarget(g, f, target, args_v, callee_ty, rest_ty, ac);
-            if aerr != Error.none { return applied, true, aerr; }
-            if applied.ty == wasmty::never { return applied, true, Error.none; }
-            final_val = applied;
-        }
-        if bind_ids[i] != 0 {
-            bindPut(g, f, bind_ids[i], final_val);
-        }
-        last = final_val;
-    }
-    if last.ty == wasmty::never { return last, true, Error.none; }
     return unitVal(), true, Error.none;
 }
 
@@ -1821,9 +1754,6 @@ struct SysBatchItem {
     kind: u8 = 0,
     bind_id: u32 = 0,
     raw_node: u32 = 0,
-    adapter_fn: u32 = 0,
-    adapter_call: u32 = 0,
-    apply_node: u32 = 0,
     res_ty: Ty = 0,
     // For kind 1/2/3:
     op_id: u32 = 0,
@@ -2041,24 +1971,7 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         var item = SysBatchItem { bind_id: b_id };
         let ok, err = classifySysBatchRaw(g, f, rhs, item);
         if err != Error.none { return neverVal(), true, err; }
-        if !ok {
-            let rn = g.units[f.unit - 1].node(rhs);
-            if rn.tag == core::Tag.apply && g.units[f.unit - 1].node(rn.a).tag == core::Tag.reference {
-                item.adapter_fn = rn.a;
-                item.apply_node = rhs;
-                let ok2, err2 = classifySysBatchRaw(g, f, rn.b, item);
-                if err2 != Error.none { return neverVal(), true, err2; }
-                if !ok2 { return unitVal(), false, Error.none; }
-            } else if rn.tag == core::Tag.call && g.units[f.unit - 1].call(rhs).arguments.len == 1 {
-                item.adapter_call = rhs;
-                let arg0 = g.units[f.unit - 1].call(rhs).arguments[0];
-                let ok2, err2 = classifySysBatchRaw(g, f, arg0, item);
-                if err2 != Error.none { return neverVal(), true, err2; }
-                if !ok2 { return unitVal(), false, Error.none; }
-            } else {
-                return unitVal(), false, Error.none;
-            }
-        }
+        if !ok { return unitVal(), false, Error.none; }
         items[i] = item;
     }
 
@@ -2408,37 +2321,9 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
     popCheckedArraysAt(f, batch_if);
     close(g, f);
 
-    // 4. Apply any unwrapped `do try:` / `do adapt:` adapters and bind outputs in source order.
-    var last = unitVal();
     for i in 0..count {
-        var final_val = res_vals[i];
-        if items[i].adapter_fn != 0 {
-            let callee_v, cerr = expr(g, f, items[i].adapter_fn);
-            if cerr != Error.none { return callee_v, true, cerr; }
-            if callee_v.ty == wasmty::never { return callee_v, true, Error.none; }
-            let applied, aerr = applyEvaluatedChain(g, f, callee_v, g.saveVals([res_vals[i]]), items[i].apply_node, false);
-            if aerr != Error.none { return applied, true, aerr; }
-            if applied.ty == wasmty::never { return applied, true, Error.none; }
-            final_val = applied;
-        } else if items[i].adapter_call != 0 {
-            let ac = items[i].adapter_call;
-            let target = g.resolve(g.units[f.unit - 1], g.units[f.unit - 1].call(ac).target);
-            let args_v = g.saveVals([res_vals[i]]);
-            let callee_ty, cerr = calleeOf(g, f, target, args_v, ac);
-            if cerr != Error.none { return neverVal(), true, cerr; }
-            let rest_ty, rerr = restType(g, f, callee_ty, 1, ac);
-            if rerr != Error.none { return neverVal(), true, rerr; }
-            let applied, aerr = callTarget(g, f, target, args_v, callee_ty, rest_ty, ac);
-            if aerr != Error.none { return applied, true, aerr; }
-            if applied.ty == wasmty::never { return applied, true, Error.none; }
-            final_val = applied;
-        }
-        if items[i].bind_id != 0 {
-            bindPut(g, f, items[i].bind_id, final_val);
-        }
-        last = final_val;
+        if items[i].bind_id != 0 { bindPut(g, f, items[i].bind_id, res_vals[i]); }
     }
-    if last.ty == wasmty::never { return last, true, Error.none; }
     return unitVal(), true, Error.none;
 }
 

@@ -293,7 +293,7 @@ class ProjectClient:
                  dependencies=None, native_assets=None, storage=None, inference_budget=None,
                  runtime_index_checks=False, frontend_workers=None, semantic_workers=None,
                  profile_backend=False, profile_trace=False, startup_timeout_ms=30_000,
-                 cache_dir=None, test_mode=False):
+                 cache_dir=None, test_mode=False, parallel_dispatch=True):
         self.entry = _absolute(entry)
         self.revision = 0
         self.compiler_identity = None
@@ -324,6 +324,8 @@ class ProjectClient:
             options["nativeAssets"] = self._asset_options(native_assets)
 
         command = [_absolute(executable), "serve-project"]
+        if not parallel_dispatch:
+            command.append("--no-parallel-dispatch")
         if test_mode:
             command.append("--test")
         if runtime_index_checks:
