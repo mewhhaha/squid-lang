@@ -4052,9 +4052,35 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     var base: u32 = 0;
     var static_addr: u32 = 0;
     var bytes: u32 = 0xffffffff;
-    if dynamic || total_bytes > 65536 {
-        guardAllocationCount(g, f, len_local, step);
-        bytes = emitScaledBytes(g, f, len_local, step);
+    let elem_is_sn, _, _, _, _, _, _, elem_sn_err = g.types.scalarNiche(elem_ty);
+    let elem_is_dn, _, _, _, _, _, elem_dn_err = g.types.disjointNiche(elem_ty);
+    let is_scalar_elem = isScalarTag(tagOf(g, elem_ty)) ||
+        (elem_sn_err == Error.none && elem_is_sn) ||
+        (elem_dn_err == Error.none && elem_is_dn);
+    var is_static = false;
+    var static_base: u32 = 0;
+    if !dynamic && total_bytes <= 65536 {
+        let sb, addr, ok_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
+        if ok_static {
+            static_base = sb;
+            static_addr = addr;
+            is_static = true;
+        }
+    }
+    if is_static {
+        base = static_base;
+        reportAllocNote(g, f, binding, "static-bss", total_bytes, "zero-init");
+    } else if !dynamic && total_bytes <= 65536 && is_scalar_elem {
+        base = allocate(g, f, total_bytes);
+        reportAllocNote(g, f, binding, "stack-direct", total_bytes, "stack-frame");
+    } else {
+        if dynamic || total_bytes > 65536 {
+            guardAllocationCount(g, f, len_local, step);
+            bytes = emitScaledBytes(g, f, len_local, step);
+        } else {
+            bytes = constLocal(g, f, total_bytes);
+            recordConstU32(f, bytes, total_bytes);
+        }
         // open_array uses the remaining stack budget before spilling to the
         // heap. The scope keeps the slot for cleanup. Accesses only need base.
         noteAllocation(f);
@@ -4065,12 +4091,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         lset(g, base);
         op(g, OP_drop); // generation
         op(g, OP_drop); // slot
-        reportAllocNote(g, f, binding, "direct", total_bytes, "runtime-size");
-    } else {
-        let static_base, addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
-        static_addr = addr;
-        base = if is_static { static_base } else { allocate(g, f, total_bytes) };
-        reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
+        reportAllocNote(g, f, binding, "direct", total_bytes, if dynamic { "runtime-size" } else { "spill-safe" });
     }
     if is_lit {
         for i in 0..(count_val as i64) {
@@ -4150,9 +4171,9 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
                 field_is_da[ci] = true;
                 any_da = true;
                 total_b_need += f_b_count + 1;
+            }
         } else {
             reportAllocNote(g, f, binding, "runtime-heap", 0, "escaping-record-field");
-            }
         }
     }
     if !any_da { return neverVal(), false, Error.none; }

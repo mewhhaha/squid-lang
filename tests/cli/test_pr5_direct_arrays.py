@@ -350,9 +350,37 @@ class DirectArrays(unittest.TestCase):
 
     def test_fixed_aggregates(self):
         wat = self.build(FIXED)
-        self.direct(wat, "literal", "filled", "generated", "tuples", "pair", "choices")
+        self.direct(wat, "literal", "filled", "generated", "pair", "choices", opens=1)
+        self.direct(wat, "tuples", opens=3)
         self.expect("fixed", 3, [653, 104, 432, 17, 7, 13])
         self.expect("fixed", 0, [620, 104, 384, 11, 7, 0])
+
+    def test_fixed_aggregate_heap_spill(self):
+        wat = self.build(TYPES + """
+io fixed_large (n: U32): U32 =>
+  let xs = @array.fill n 7u32
+  let ys = @array.fill 4096 ($Quad { a: 1, b: n, c: 2, d: 3 })
+  return xs[n - 1] + ys[4095].b
+
+io fixed_small (n: U32): U32 =>
+  let xs = @array.fill n 7u32
+  let ys = @array.fill 100 ($Quad { a: 1, b: n, c: 2, d: 3 })
+  return xs[n - 1] + ys[99].b
+
+@[noinline]
+func direct_record_escape (n: U32): Rows =>
+  let rows = $Rows { items: @array.generate n (func i => $Pair { a: n, b: i }) }
+  return rows
+
+io call_escape (n: U32): U32 =>
+  let rows = direct_record_escape n
+  return rows.items[n - 1].b
+""")
+        self.direct(wat, "fixed_large", "fixed_small", opens=2)
+        self.allocation("direct_record_escape", "runtime-heap")
+        self.expect("fixed_large", 250000, 250007)
+        self.expect("fixed_small", 262000, 262007)
+        self.expect("call_escape", 17, 16)
 
     def test_boxed_snapshot_and_generator_scratch(self):
         # Plain data can stay unboxed through 32 words.
@@ -400,7 +428,8 @@ io carried (n: U32): U32 =>
     last := x
   return last.f0
 """)
-        self.direct(wat, "boxed", "traverse", opens=1)
+        self.direct(wat, "boxed", opens=3)
+        self.direct(wat, "traverse", opens=1)
         self.allocation("owner_rows", "runtime-heap")
         self.expect("run", 10000, 33 + 99 + 33 + 10030)
         self.expect("traverse", 10000, 49995000)
@@ -436,8 +465,7 @@ io outlined (n: U32): U32 =>
 
     def test_dynamic_lengths_and_reclamation(self):
         wat = self.build(DYNAMIC)
-        self.direct(wat, "at_limit")
-        self.direct(wat, "scalar_fill", "scalar_generate", "record_fill",
+        self.direct(wat, "at_limit", "scalar_fill", "scalar_generate", "record_fill",
                     "record_generate", "local_rows", "over_limit", opens=1)
         self.expect("at_limit", 4095, 7)
         self.expect("over_limit", 4096, 4096)
@@ -477,7 +505,7 @@ io outlined (n: U32): U32 =>
 
     def test_invariants(self):
         wat = self.build(INVARIANTS)
-        self.direct(wat, "changed")
+        self.direct(wat, "changed", opens=1)
         self.expect("update", 0x3F800000, 0x3F800000)
         self.expect("construct", 0x3F800000, 2)
         for name in ("update", "construct", "empty_fill"):
