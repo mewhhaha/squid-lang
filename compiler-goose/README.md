@@ -103,6 +103,18 @@ Each search inspects at most 24 expression nodes and rotates statement IDs
 in place. A failed search leaves the order unchanged. These are compiler
 choices under [the language's placement rule](../docs/language/spec.md#91-let-always-new-names).
 
+## Deferred batches
+
+For `use x <~ expr` in an adapted block, the Core builder binds the raw
+value of `expr` inside `use_batch`. It emits the adapter calls in source
+order after the batch, then unpacks any patterns. This order also applies
+to discarded results. A later operand can trap before an earlier `$Nothing`
+exits a `do try:` block.
+
+Worker dispatch, host `OP_BATCH` and sequential execution all evaluate the
+same raw operands. An ordinary one-argument call inside an operand stays
+there. The backend does not need to infer which calls are adapters.
+
 ## Build
 
 From the repository root:

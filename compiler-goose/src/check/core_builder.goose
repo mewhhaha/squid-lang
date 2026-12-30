@@ -1375,7 +1375,21 @@ recursive fn providerBlock(self_:Builder&, source:u32, metadata:check::ProviderB
  if error!=Error.none {return 0,error;}
  return self_.make(source,core::Node{tag:core::Tag.handle,ty:result_type,a:provider,b:inner, ..});
 }
-recursive fn runnerOperand(self_:Builder&,source:u32,ty:u32,prefix:WordBuffer&,depth:i64)->u32,Error {let value,error=self_.expression(source,depth+1);if error!=Error.none {return 0,error;}if self_.tables.bindings.len==0xffffffff {return 0,Error.core_limit;}let binding=self_.tables.bindings.len as u32;self_.tables.bindings.push(core::Binding{kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},target:core::BindingRef{binding:0, ..},span:self_.source.tree.span(source), ..});let node,error=self_.make(source,core::Node{tag:core::Tag.bind,ty:types::unit,a:self_.mappedBinding(binding),b:value, ..});if error!=Error.none {return 0,error;}let error=builder::append(prefix,node);if error!=Error.none {return 0,error;}return self_.referenceNode(source,binding,ty);}
+recursive fn runnerOperand(self_:Builder&,source:u32,ty:u32,prefix:WordBuffer&,depth:i64)->u32,Error {
+ let value,error=self_.expression(source,depth+1);
+ if error!=Error.none {return 0,error;}
+ return self_.bindOperand(source,value,ty,prefix);
+}
+fn bindOperand(self_:Builder&,source:u32,value:u32,ty:u32,prefix:WordBuffer&)->u32,Error {
+ if self_.tables.bindings.len==0xffffffff {return 0,Error.core_limit;}
+ let binding=self_.tables.bindings.len as u32;
+ self_.tables.bindings.push(core::Binding{kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},target:core::BindingRef{binding:0, ..},span:self_.source.tree.span(source), ..});
+ let node,error=self_.make(source,core::Node{tag:core::Tag.bind,ty:types::unit,a:self_.mappedBinding(binding),b:value, ..});
+ if error!=Error.none {return 0,error;}
+ let error=builder::append(prefix,node);
+ if error!=Error.none {return 0,error;}
+ return self_.referenceNode(source,binding,ty);
+}
 fn runnerOperation(self_:Builder&,source:u32,token:u32,parameter:u32,result:u32,row:u32)->u32,Error {let identity=self_.tables.type_nodes[token];if identity.tag!=types::Tag.nominal {return 0,Error.core_limit;}let count=self_.tables.type_extra[identity.c];let signature,error=self_.addType(types::Node{tag:types::Tag.function,a:parameter,b:result,c:row, ..});if error!=Error.none {return 0,error;}let index=self_.tables.operation_values.len as u32;self_.tables.operation_values.push(core::OperationValue{identity:Identity{unit:identity.a,decl:identity.b, ..},arguments:types::List{start:identity.c+1,len:count, ..},signature:signature, ..});return self_.make(source,core::Node{tag:core::Tag.operation_value,ty:signature,a:index, ..});}
 recursive fn effectRunner(self_:Builder&,source:u32,metadata:check::EffectRunner,depth:i64)->u32,Error {var prefix=WordBuffer{..};let result,error=effectRunnerValues(self_,source,metadata,depth,prefix);builder::deinit(prefix);return result,error;}
 recursive fn effectRunnerValues(self_:Builder&,source:u32,metadata:check::EffectRunner,depth:i64,prefix:WordBuffer&)->u32,Error {let state,error=self_.projectType(metadata.state_type,0);if error!=Error.none {return 0,error;}let result,error=self_.projectType(metadata.body_result,0);if error!=Error.none {return 0,error;}let outer,error=self_.projectRow(metadata.outer_effects,0);if error!=Error.none {return 0,error;}let extended,error=self_.projectRow(metadata.body_effects,0);if error!=Error.none {return 0,error;}let read,error=self_.projectType(metadata.read_token,0);if error!=Error.none {return 0,error;}let write,error=self_.projectType(metadata.write_token,0);if error!=Error.none {return 0,error;}var initial:u32=0;if metadata.kind==check::EffectRunnerKind.run {let value,error=self_.runnerOperand(metadata.initial,state,prefix,depth+1);if error!=Error.none {return 0,error;}initial=value;}var witness:u32=0;if metadata.witness!=0 {let ty,error=self_.typeOf(metadata.witness);if error!=Error.none {return 0,error;}let value,error=self_.runnerOperand(metadata.witness,ty,prefix,depth+1);if error!=Error.none {return 0,error;}witness=value;}var implementation:u32=0;if metadata.implementation!=0 {let ty,error=self_.projectType(metadata.implementation_type,0);if error!=Error.none {return 0,error;}let value,error=self_.runnerOperand(metadata.implementation,ty,prefix,depth+1);if error!=Error.none {return 0,error;}implementation=value;}let action_type,error=self_.projectType(metadata.action_type,0);if error!=Error.none {return 0,error;}let action,error=self_.runnerOperand(metadata.action,action_type,prefix,depth+1);if error!=Error.none {return 0,error;}var first=write;if read!=0 {first=read;}var provider:u32=0;var second:u32=0;if metadata.kind==check::EffectRunnerKind.run {let reader,error=self_.runnerOperation(source,read,types::unit,state,extended);if error!=Error.none {return 0,error;}let writer,error=self_.runnerOperation(source,write,state,types::unit,extended);if error!=Error.none {return 0,error;}let ty,error=self_.addType(types::Node{tag:types::Tag.state_provider,a:read,b:write,c:state, ..});if error!=Error.none {return 0,error;}let value,error=self_.make(source,core::Node{tag:core::Tag.state_provider,ty:ty,a:reader,b:writer,c:initial, ..});if error!=Error.none {return 0,error;}provider=value;second=write;}else {var parameter=state;var returned=types::unit;if read!=0 {parameter=types::unit;returned=state;}let operation,error=self_.runnerOperation(source,first,parameter,returned,extended);if error!=Error.none {return 0,error;}let operation_index=self_.tables.nodes[operation].a;self_.tables.operation_values[operation_index].witness=witness;self_.tables.operation_values[operation_index].witness_result=state;let ty,error=self_.addType(types::Node{tag:types::Tag.provider,a:first,c:outer, ..});if error!=Error.none {return 0,error;}let value,error=self_.make(source,core::Node{tag:core::Tag.effect_provider,ty:ty,a:operation,b:implementation, ..});if error!=Error.none {return 0,error;}provider=value;}let unit,error=self_.make(source,core::Node{tag:core::Tag.constant,ty:types::unit, ..});if error!=Error.none {return 0,error;}let call,error=self_.make(source,core::Node{tag:core::Tag.apply,ty:result,a:action,b:unit, ..});if error!=Error.none {return 0,error;}let handler_type,error=self_.projectType(metadata.result,0);if error!=Error.none {return 0,error;}let handler,error=self_.make(source,core::Node{tag:core::Tag.handle,ty:handler_type,a:provider,b:call,c:(self_.tables.handle_effects.len+1) as u32, ..});if error!=Error.none {return 0,error;}self_.tables.handle_effects.push(core::HandleEffects{node:handler,first:first,second:second,extended:extended,residual:outer, ..});return self_.sequenceValue(source,prefix.items,handler);}
@@ -1639,14 +1653,34 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:ast:
 }
 
 fn sequenceValue(self_:Builder&,source:u32,prefix:const u32[:],value:u32)->u32,Error {if prefix.len==0 {return value,Error.none;}let id,error=self_.reserve(source);if error!=Error.none {return 0,error;}var children=WordBuffer{..};let error=builder::appendSlice(children,prefix);if error!=Error.none {builder::deinit(children);return 0,error;}let returned,error=self_.make(source,core::Node{tag:core::Tag.return_,ty:types::never,a:value,b:id, ..});if error!=Error.none {builder::deinit(children);return 0,error;}let error=builder::append(children,returned);if error!=Error.none {builder::deinit(children);return 0,error;}let range,error=self_.save(children.items);builder::deinit(children);if error!=Error.none {return 0,error;}self_.tables.nodes[id]=core::Node{tag:core::Tag.block_,ty:self_.tables.nodes[value].ty,a:range.start,b:range.len, ..};return id,Error.none;}
-// Emit the batch, then take its results apart in source order.
+// A batch contains only raw operands. Keep the checked adapter calls in
+// the enclosing suite, in source order, before any pattern unpacking.
+// An adapter can exit that suite, but cannot skip work in the batch.
 recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],unpacks:const u32[:],children:WordBuffer&,depth:i64)->Error {
  var items=WordBuffer{..};
+ var adapters:u32[64]=[0;64];
+ var count:i64=0;
  for child in pending {
-  let lowered,err=self_.statement(child,depth+1);
-  if err!=Error.none {builder::deinit(items);return err;}
-  let aerr=builder::append(items,lowered);
-  if aerr!=Error.none {builder::deinit(items);return aerr;}
+  let adapter=self_.source.tree.node(self_.source.tree.node(child).b);
+  if adapter.tag==ast::tag_adapted_use && self_.source.checked.expr_types[adapter.b]!=0 {
+   let raw,error=self_.expression(adapter.a,depth+1);
+   if error!=Error.none {builder::deinit(items);return error;}
+   let ref,rerr=self_.bindOperand(adapter.a,raw,self_.tables.nodes[raw].ty,items);
+   if rerr!=Error.none {builder::deinit(items);return rerr;}
+   // Lower the original use (including a discarded result) with a
+   // reference to the saved operand in place of its expression.
+   self_.scratch.ast_map[adapter.a]=ref;
+   let lowered,err=self_.statement(child,depth+1);
+   self_.scratch.ast_map[adapter.a]=raw;
+   if err!=Error.none {builder::deinit(items);return err;}
+   adapters[count]=lowered;
+   count+=1;
+  } else {
+   let lowered,err=self_.statement(child,depth+1);
+   if err!=Error.none {builder::deinit(items);return err;}
+   let aerr=builder::append(items,lowered);
+   if aerr!=Error.none {builder::deinit(items);return aerr;}
+  }
  }
  let range,rerr=self_.save(items.items);
  builder::deinit(items);
@@ -1655,6 +1689,8 @@ recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],unpacks:const
  if berr!=Error.none {return berr;}
  let appended=builder::append(children,batch);
  if appended!=Error.none {return appended;}
+ let adapted=builder::appendSlice(children,adapters[..count]);
+ if adapted!=Error.none {return adapted;}
  for child in unpacks {
   let lowered,err=self_.statement(child,depth+1);
   if err!=Error.none {return err;}
