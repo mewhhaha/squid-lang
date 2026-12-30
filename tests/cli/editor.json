@@ -308,8 +308,8 @@
     "lint": "ef02ba0fe5696d5f4f4441be6b8160ef7b00f5b23e89a0e21652459bb978ef92"
   },
   "std/string_pattern.sq": {
-    "fmt": "fb447730a7ddbb7ddf63e38066c96d78ba3d9201a4c83ec187a42be04d031171",
-    "lint": "c9da444342cc8480d4925947994e21d702ab9f5ff1605bab50813c6932e529d4"
+    "fmt": "b8fbd2792e6377263cf55219f2f16d07a002e1867e7749fc44c16a13a43c4532",
+    "lint": "0d3dd231afd8b0a314c967f8846b4088a37832365aa138f6157b6cd15e9cc5b5"
   },
   "std/summary.sq": {
     "fmt": "65593a627c41ebb77a293081bdc2084ce1c1d016e8b8322603b0a243e69fa893",
@@ -2156,8 +2156,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/template_string_execution.sq": {
-    "fmt": "34484eeee32fef9c2b791a7ca1547377d313cfe35c05eb9b8a2443f6e48702ea",
-    "lint": "d9a1095d561b5337fb0f3482d546271bf00e5ff0a110f0ee0c6202897fbe7f54"
+    "fmt": "dab3d807ac2fbc614ef192b7b9b3ba6b1a2e137d99477dfdaefab82b756f06e3",
+    "lint": "acd5dc282a1de2efd736ba010a6e6071c08fc76853af3d74491754dff4972ca0"
   },
   "tests/lang/batch_d/temporary_arrays.sq": {
     "fmt": "3ac4bb666273da2dc3c10b3c1515eabfd1cb2100e20f79c6d15cd4bd69d7a896",
