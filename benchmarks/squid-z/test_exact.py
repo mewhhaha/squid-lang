@@ -135,6 +135,14 @@ class Exact(unittest.TestCase):
         self.assertGreater(r["defect"], 0)
         self.assertEqual(r["defect"] % (1 << 32), 0)
         self.assertEqual(report(["pack", bad], ["result", [[1, 0]]])["status"], "invalid_pack")
+        program = encode([BOOL, tag(0), tag(1), ["pack", bad], ["result", [[1, 0]]]])
+        result = run(program, diagnostic=True)
+        self.assertEqual((result["status"], result["row"], result["witness"]), ("invalid_pack", 2, [(0,)]))
+        self.assertEqual(dict(result["replies"]), {(0,): c, (1,): 1 - c})
+        self.assertEqual(json.loads(program[slice(*result["span"])]), ["pack", bad])
+        interrupted = run(program, Limits(witness_steps=0), diagnostic=True)
+        self.assertEqual(interrupted["status"], "inconclusive")
+        self.assertNotIn("defect", interrupted)
         huge = 1 << 3000
         self.assertEqual(report(["if", [[slot(0), slot(0)]], tag(0), tag(1)],
                                 ["infer", [[huge, 0], [1 - huge, 2]]])["supported"], "unlimited")

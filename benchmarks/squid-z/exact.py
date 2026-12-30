@@ -45,12 +45,6 @@ def sequence(x, length=None):
     return x
 
 
-def accumulate(out, key, value):
-    out[key] = out.get(key, 0) + value
-    if not out[key]:
-        del out[key]
-
-
 def count(d, q, equations, prefix):
     """Nonnegative roots are free slots, negative roots are pinned tags."""
     free = d - len(prefix)
@@ -199,15 +193,19 @@ class Checker:
                 return k - 1
         raise AssertionError("support bound violated")
 
-    def define(self, row):
+    def define(self, row, diagnostic=False):
         kind = sequence(row)[0]
         if kind in ("linear", "pack"):
             c = self.linear(sequence(row, 2)[1])
             if kind == "linear":
                 self.definitions.append(c)
                 return
-            if self.mass(c) != 1 or self.defect(c, 1):
-                raise Stop("invalid_pack", "non-ordinary intermediate", requested=1, supported=0)
+            mass = self.mass(c)
+            defect = self.defect(c, 1) if mass == 1 else None
+            if mass != 1 or defect:
+                details = self.counterexample(c, mass, 1) if diagnostic else {}
+                raise Stop("invalid_pack", "non-ordinary intermediate", requested=1, supported=0,
+                           mass=mass, defect=defect, **details)
             fn = c
         else:
             fn = self.primitive(row)
@@ -219,6 +217,12 @@ class Checker:
 
     def replies(self, c, calls):
         """Group whole answer tuples. Each occurrence of a pack is ONE function."""
+        def accumulate(out, key, value):
+            self.charge("work")
+            out[key] = self.add(out.get(key, 0), value)
+            if not out[key]:
+                del out[key]
+
         columns = []
         for call in calls:
             values = []
@@ -235,6 +239,7 @@ class Checker:
                         return call[x] if x >= 0 else -1 - x
 
                     _, tests, yes = row[0 if len(row) == 1 else 1]
+                    self.charge("work", len(tests))
                     answer = read(yes if all(read(x) == read(y) for x, y in tests) else row[0][2])
                 values.append(answer)
             columns.append(values)
@@ -273,6 +278,14 @@ class Checker:
             alive = {(i, j) for i, j in alive if matrix[i][j]}
         return calls
 
+    def counterexample(self, c, mass, k):
+        if mass == 1:
+            calls = self.witness(c, k)
+        else:
+            self.charge("witness_steps", self.d)
+            calls = [(0,) * self.d]
+        return dict(witness=calls, replies=sorted(self.replies(c, calls).items()))
+
     def check(self, lines, diagnostic=False):
         header, *body = lines
         tags, slots = sequence(header, 2)
@@ -285,7 +298,7 @@ class Checker:
         if len(body) - 1 > self.limits.rows:
             raise Stop("inconclusive", "rows")
         for self.line, row in enumerate(body[:-1], 2):
-            self.define(row)
+            self.define(row, diagnostic)
         self.line = len(lines)
         kind = sequence(body[-1])[0]
         if kind not in ("infer", "result", "share"):
@@ -306,9 +319,7 @@ class Checker:
             result = dict(status="insufficient_grade", requested=k, supported=self.infer(c),
                           defect=defect)
         if diagnostic:
-            calls = [(0,) * self.d] if mass != 1 else self.witness(c, result["supported"] + 1)
-            replies = self.replies(c, calls)
-            result.update(witness=calls, replies=sorted(replies.items()))
+            result.update(self.counterexample(c, mass, result["supported"] + 1))
         return result
 
     def stats(self):
@@ -325,11 +336,17 @@ def run(source, limits=Limits(), diagnostic=False):
             raise Stop("inconclusive", "literal_bits")
         return int(token)
 
+    raw = []
     try:
+        if isinstance(source, str):
+            source = source.encode()
         if len(source) > limits.source_bytes:
             raise Stop("inconclusive", "source_bytes")
         lines = []
-        for proof.line, line in enumerate(source.splitlines(), 1):
+        raw = source.splitlines(keepends=True)
+        if len(raw) > limits.rows + 2:
+            raise Stop("inconclusive", "rows")
+        for proof.line, line in enumerate(raw, 1):
             lines.append(json.loads(line, parse_int=number))
         require(lines, "empty input")
         proof.line = 1
@@ -339,8 +356,11 @@ def run(source, limits=Limits(), diagnostic=False):
     except (ValueError, RecursionError):
         result = dict(status="invalid_ir", reason="invalid JSON")
     result.update(line=proof.line, stats=proof.stats(), limits=asdict(limits))
-    if result["status"] != "proved" and 1 < proof.line < len(source.splitlines()):
-        result["row"] = proof.line - 2
+    if result["status"] != "proved" and 1 <= proof.line <= len(raw):
+        start = sum(map(len, raw[:proof.line - 1]))
+        result["span"] = [start, start + len(raw[proof.line - 1].rstrip(b"\r\n"))]
+        if 1 < proof.line < len(raw):
+            result["row"] = proof.line - 2
     return result
 
 
