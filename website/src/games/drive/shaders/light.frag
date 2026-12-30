@@ -12,7 +12,7 @@ uniform sampler2D car_image;
 uniform highp sampler2D car_depth;
 uniform mat4 road_views[6];
 uniform vec4 footprints[54]; // per car: road normal and four (centre, direction) pairs
-uniform vec2 lamp_pair[6]; // inward and forward distances to a second reflector
+uniform vec4 lamp_pair[6]; // inner headlamp offsets, separate stop lens half-size
 uniform vec4 light_size[6]; // half width and height of head, tail lenses
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
@@ -355,6 +355,87 @@ float return_gain(vec3 lamp, vec3 n, vec3 eyeRay) {
   float skirt = 1.0/(1.0 + 480.0*(separation+radius2));
   return entry*smoothstep(0.08,0.83,entry)*(107.0*core*core + 34.0*skirt*skirt);
 }
+#ifndef LOW_COST
+// Cosine integral along a great circle, divided by 2 pi. A (3,2)
+// rational interpolant of acos(x)/(2 pi sqrt(1-x*x)) at six Chebyshev
+// nodes in [0,1]. Use the cross product for sin near opposite corners.
+float lamp_arc(vec3 a, vec3 b) {
+  float c = dot(a,b);
+  float x = min(1.0,abs(c));
+  vec3 arc = cross(a,b);
+  float k = (0.249999976+x*(0.172999670+x*(0.008717613-0.000503632*x)))
+          / (1.0+x*(1.32861142+0.380783748*x));
+  if (c < 0.0) k = 0.5*inversesqrt(max(dot(arc,arc),1.e-20))-k;
+  return arc.z*k;
+}
+
+void lamp_vertex(vec3 point, inout vec3 first, inout vec3 last, inout float sum) {
+  vec3 d = point*inversesqrt(max(dot(point,point),1.e-20));
+  if (first.z == 0.0) first = d;
+  else sum += lamp_arc(last,d);
+  last = d;
+}
+
+// Integrate a projected rectangle. Clip its edges against the panel
+// before normalising them. Keep only the start and end of the chain.
+float lamp_patch(vec4 c, vec4 dx, vec4 dy) {
+  float span = abs(dx.w)+abs(dy.w);
+  if (c.w <= -span) return 0.0;
+  if (c.w >= span) {
+    vec3 a = normalize(c.xyz-dx.xyz-dy.xyz);
+    vec3 b = normalize(c.xyz+dx.xyz-dy.xyz);
+    vec3 d = normalize(c.xyz-dx.xyz+dy.xyz);
+    vec3 e = normalize(c.xyz+dx.xyz+dy.xyz);
+    return abs(lamp_arc(a,b)+lamp_arc(b,e)+lamp_arc(e,d)+lamp_arc(d,a));
+  }
+  vec3 first = vec3(0.0), last = vec3(0.0);
+  float sum = 0.0;
+  vec4 a = c-dx-dy;
+  for (int j=0; j<4; j++) {
+    vec4 b = j==0 ? c+dx-dy : j==1 ? c+dx+dy : j==2 ? c-dx+dy : c-dx-dy;
+    if (a.w >= 0.0) lamp_vertex(a.xyz,first,last,sum);
+    if ((a.w < 0.0) != (b.w < 0.0))
+      lamp_vertex(mix(a.xyz,b.xyz,a.w/(a.w-b.w)),first,last,sum);
+    a = b;
+  }
+  return abs(sum+lamp_arc(last,first));
+}
+
+// Map the GGX slope distribution into a cosine lobe about the
+// reflected eye. At the specular direction the ray turns twice as
+// fast as the half vector in the plane of incidence, and 2 N.V across
+// that plane. This local approximation needs no table for glossy paint.
+float lacquer_lamp(vec3 src, vec3 dx, vec3 dy, vec3 n, vec3 ray, float alpha, float nv) {
+  float t = dot(src,ray);
+  float nearEdge = t-abs(dot(ray,dx))-abs(dot(ray,dy));
+  if (nearEdge <= 0.0) return 0.0;
+  float radius = sqrt(dot(dx,dx)+dot(dy,dy));
+  vec3 miss = src-ray*t;
+  float outer = radius+16.0*alpha*t;
+  if (dot(miss,miss) >= outer*outer) return 0.0;
+  vec3 side = cross(n,ray);
+  if (dot(side,side) < 1.e-6)
+    side = cross(abs(ray.y)<0.99 ? vec3(0,1,0) : vec3(1,0,0),ray);
+  side = normalize(side);
+  vec3 plane = cross(ray,side);
+  float k = min(3.0,alpha*sqrt(max(0.0,1.0-nv*nv))/nv);
+  k *= smoothstep(0.018,0.154,k);
+  float width = 1.0+k*(min(0.48,2.4*k)+0.38*k);
+  float height = 0.43+0.57*inversesqrt(1.0+2.0*k*k);
+  float centre = k*inversesqrt(0.85+0.52*k*k);
+  float skew = k*min(1.98,1.15+1.65*k);
+  float energy = 1.0-0.184*k*inversesqrt(1.0+0.80*k*k);
+  mat3 frame = transpose(mat3((plane-ray*(centre*2.0*alpha))*(nv*width),side/height,
+                              (ray*(2.0*alpha)+plane*skew)*nv));
+  vec4 c = vec4(frame*src,dot(src,n));
+  vec4 x = vec4(frame*dx,dot(dx,n));
+  vec4 y = vec4(frame*dy,dot(dy,n));
+  float inner = radius+10.0*alpha*t;
+  float fade = 1.0-smoothstep(inner*inner,outer*outer,dot(miss,miss));
+  return smoothstep(0.0,0.07,nearEdge)*fade*energy*lamp_patch(c,x,y);
+}
+#endif
+
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, float foil, inout float contact) {
@@ -393,7 +474,7 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
                          reflected_lamp(b,ray,n,rough,light_size[i].xy));
         // Resolve both reflected discs in wet gravel. They share
         // the flux of one side and sit at different depths.
-        vec2 pair = lamp_pair[i];
+        vec2 pair = lamp_pair[i].xy;
         if (pair.x > 0.0) {
           vec3 insideA = a - left*pair.x + axis*pair.y;
           vec3 insideB = b + left*pair.x + axis*pair.y;
@@ -422,42 +503,51 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       }
       lit += vec3(1.0,0.78,0.49) * cone * radiance;
     } else if (along < -tail_reach(i) && height < 1.65 && d2 < 75.0) {
-      // The near field resolves into two patches. A lamp emits much
-      // less at grazing angles, even just behind the bumper. The
-      // far lamp can also glint off a wet rut across the centre line.
+      // Resolve each source at its own position. Shared cups add
+      // both filaments there. A separate stop cup stays below the
+      // running light even while the driver eases off the pedal.
       float stop = cars[i].w;
-      float behind = -along - tail_reach(i);
-      vec3 commonTo = axis * behind + up * (lamps[i].w - height) - left * side;
-      vec3 halfWidth = left * lamps[i].z + axis * (0.5*(mounts[i].w-mounts[i].z));
-      vec3 a = commonTo - halfWidth;
-      vec3 b = commonTo + halfWidth;
-      float cut = smoothstep(0.0,0.24,behind) * (1.0 - smoothstep(16.0,75.0,d2))
-                * (1.0 - smoothstep(1.05,1.65,height));
-      float lobe = rear_light(a,n,behind) + rear_light(b,n,behind);
-      lit += vec3(1.0,0.025,0.004) * (0.32 + 1.7 * stop) * (base + 0.017) * (cut * lobe);
-      if (height < 0.42 && n.y > 0.25 && rough < 0.57) {
-        float spot = reflected_lamp(a,ray,n,rough,light_size[i].zw)
-                   + reflected_lamp(b,ray,n,rough,light_size[i].zw);
-        float roadFacing = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
-        lit += vec3(1.0,0.018,0.004) * (1.65 + 6.40 * stop) * (cut * roadFacing * spot);
-      }
-      // A broad white pool immediately behind the car. Image the
-      // separate lenses on wet ground at their actual projected size.
       float flux = reversing[i].w;
-      if (flux > 0.0001) {
-        float spill = 0.0;
-        float returnLight = 0.0;
-        for (int j=0;j<2;j++) {
-          if (j==0 && reversing[i].x<0.0) continue;
-          vec3 delta = clear_source(i,j)-vec3(side,height,along);
-          vec3 src = left*delta.x + up*delta.y + axis*delta.z;
-          float beam = smoothstep(0.0,0.26,delta.z);
-          spill += beam*rear_light(src,n,max(0.0,delta.z));
-          if (height < 0.42 && n.y > 0.25 && rough < 0.57)
-            returnLight += beam*reflected_lamp(src,ray,n,rough,clear_lens[i].zw);
+      vec4 lower = stop_lens[i];
+      bool stacked = lower.x > 0.0;
+      int redCount = stacked && stop > 0.0001 ? 4 : 2;
+      int count = redCount + (flux > 0.0001 ? 2 : 0);
+      float reach = (1.0-smoothstep(16.0,75.0,d2))*(1.0-smoothstep(1.05,1.65,height));
+      float road = smoothstep(0.25,0.58,n.y)*(1.0-smoothstep(0.30,0.42,height));
+      for (int j=0; j<count; j++) {
+        int sideIndex = j & 1;
+        bool white = j >= redCount;
+        bool brake = !white && j >= 2;
+        if (white && sideIndex == 0 && reversing[i].x < 0.0) continue;
+        vec4 lens = brake ? lower : vec4(mounts[i].zw,lamps[i].zw);
+        vec3 source = white ? clear_source(i,sideIndex)
+                            : vec3(sideIndex == 0 ? lens.z : -lens.z,lens.w,-lens[sideIndex]);
+        vec3 delta = source - vec3(side,height,along);
+        if (delta.z <= 0.0) continue;
+        vec3 src = left*delta.x + up*delta.y + axis*delta.z;
+        float cut = reach*smoothstep(0.0,white ? 0.26 : 0.24,delta.z);
+        vec2 radius = white ? clear_lens[i].zw : brake ? lamp_pair[i].zw : light_size[i].zw;
+        float tail = brake ? 0.0 : 1.0;
+        float pedal = !stacked || brake ? stop : 0.0;
+        vec3 reverse = white ? reverse_colour(flux)*flux : vec3(0.0);
+        vec3 power = white ? reverse*3.15 : vec3(1.0,0.025,0.004)*(0.32*tail+1.70*pedal);
+        lit += power*(base+0.017)*(cut*rear_light(src,n,delta.z));
+        #ifndef LOW_COST
+        if (film >= 0.0) {
+          if (rough < 0.36) {
+            float nv = clamp(dot(n,ray),0.02,1.0);
+            float shape = lacquer_lamp(src,left*radius.x,up*radius.y,n,ray,max(0.012,rough*rough),nv);
+            vec3 radiance = white ? reverse*3.85 : vec3(1.0,0.008,0.005)*(0.39*tail+1.79*pedal);
+            lit += radiance*(cut*shape*polish(nv,film)*(1.0-smoothstep(0.20,0.36,rough)));
+          }
+          continue;
         }
-        float road = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
-        lit += reverse_colour(flux) * (flux * cut) * (3.15*(base+0.017)*spill+11.5*road*returnLight);
+        #endif
+        if (road > 0.0 && rough < 0.57) {
+          float spot = reflected_lamp(src,ray,n,rough,radius);
+          vec3 colour = white ? reverse*11.5 : vec3(1.0,0.018,0.004)*(1.65*tail+6.40*pedal);
+          lit += colour*(cut*road*spot);
+        }
       }
     }
   }

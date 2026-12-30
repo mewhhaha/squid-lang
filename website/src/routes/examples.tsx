@@ -157,8 +157,13 @@ function Examples() {
               ? `${name} was measured with Squid ${result.squid} on a ${result.cpu}. `
               : null;
           })}
-          The planets were measured on a {build.cpu.replace(/^AMD /, "")}. The games are independent
-          tributes. Their makers have no affiliation with the makers of the originals.
+          The Apex Ink build used a{" "}
+          <a href={sourceOf("website/src/games/drive/README.md#working-on-the-race")}>
+            development compiler
+          </a>{" "}
+          on a shared machine. The planets were measured on a {build.cpu.replace(/^AMD /, "")}. The
+          games are independent tributes. Their makers have no affiliation with the makers of the
+          originals.
         </p>
       </div>
       <InkEdge kind="drips" />

@@ -355,11 +355,15 @@ func profile (left: F32) -> (bank: F32) -> (phase: F32): F32 =>
   let width = min side half
   let tilt = clamp (-5.0) 5.0 left * bank
   let crown = 0.0 - width * width * 0.0038
-  let rut = (1.0 - smoothstep 0.07 0.52 (abs (side - 0.72))) * (0.014 + 0.005 * sin (phase * 292.0))
+  // Only sample the two wheel tracks within reach of their edges.
+  let distance = abs (side - 0.72)
+  let rut = if distance < 0.52 then (1.0 - smoothstep 0.07 0.52 distance) * (0.014 + 0.005 * sin (phase * 292.0)) else 0.0
   let chop = sin (phase * 538.0 + left * 0.42) * 0.006 + sin (phase * 253.0 - left * 1.7) * 0.008
   let ditch = 0.135 * smoothstep (half + 0.12) (half + 1.22) side
+  let road = tilt + crown + chop - rut - ditch
+  if side <= 4.65: return road
   let bank_height = 1.7 + 1.20 * sin (phase * 28.0 + left * 0.11) + 0.95 * sin (phase * 12.0 - left * 0.21)
-  return tilt + crown + chop - rut - ditch + bank_height * smoothstep 4.65 8.90 side
+  return road + bank_height * smoothstep 4.65 8.90 side
 
 pub func height (road: Circuit) -> (spot: Spot): F32 =>
   // Use whole cycles around the loop. The elevation and its derivative

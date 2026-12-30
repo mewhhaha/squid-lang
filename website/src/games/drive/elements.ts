@@ -84,10 +84,10 @@ export function lensBounds(points: Uint32Array) {
   let outside = 0,
     inside = 0,
     innerFace = 0;
-  let runningFace = 0,
-    stopFace = 0;
-  const low = Array<number>(6).fill(Infinity);
-  const high = Array<number>(6).fill(0);
+  let running: Float32Array | undefined;
+  let stop: Float32Array | undefined;
+  const low = Array<number>(8).fill(Infinity);
+  const high = Array<number>(8).fill(0);
   for (let i = 0; i + 7 < points.length; i += 8) {
     const trait = points[i + 7]! >>> 16;
     const kind = trait & 255;
@@ -112,8 +112,11 @@ export function lensBounds(points: Uint32Array) {
     // The stacked 601 lenses have separate front centre vertices.
     // Use the outer face of each cup, clear of the bevel and flange.
     if (kind === 11 && xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
-      if (lamp === 255) runningFace = Math.max(runningFace, -xyz[i + 2]!);
-      if (lamp === 191) stopFace = Math.max(stopFace, -xyz[i + 2]!);
+      const depth = -xyz[i + 2]!;
+      if (lamp === 255 && depth > (running?.[2] ?? 0))
+        running = Float32Array.of(Math.abs(xyz[i]!), xyz[i + 1]!, depth);
+      if (lamp === 191 && depth > (stop?.[2] ?? 0))
+        stop = Float32Array.of(Math.abs(xyz[i]!), xyz[i + 1]!, depth);
     }
     const start =
       kind === 21 && lamp !== 64
@@ -122,7 +125,9 @@ export function lensBounds(points: Uint32Array) {
           ? 2
           : kind === 11 && lamp === 0
             ? 4
-            : -1;
+            : kind === 11 && lamp === 191
+              ? 6
+              : -1;
     if (start < 0) continue;
     if (start === 0) front = Math.max(front, xyz[i + 2]!);
     else if (start === 2) rear = Math.max(rear, -xyz[i + 2]!);
@@ -137,11 +142,14 @@ export function lensBounds(points: Uint32Array) {
     // The 205's rear lamps also rake in two directions. Project the
     // red glow from the face centre instead of its low inboard edge.
     front = reflector;
-    if (runningFace) rear = runningFace;
+    if (running) rear = running[2]!;
   }
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
-  const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
-  const pair =
-    outside && inside ? Float32Array.of(outside - inside, innerFace - front) : new Float32Array(2);
+  const stacked = running && stop ? { running, stop } : null;
+  // Secondary sources on the E30 (inner headlight) and the 601
+  // (lower stop lens). Read each moulding at its own size.
+  const pair = new Float32Array(4);
+  if (outside && inside) pair.set([outside - inside, innerFace - front]);
+  if (stacked) pair.set(radii.subarray(6), 2);
   return { pair, radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear, stacked };
 }

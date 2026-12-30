@@ -64,18 +64,21 @@ void competing_lamps(vec3 p,vec3 world_point,mat3 local_frame) {
       float value=transmission(p,d,0.057)*cone*clear*(1.0-smoothstep(20.0,34.0,beam.y));
       add_ray(d,vec3(1.0,0.78,0.49)*value*39.5/(12.0+beam.y*beam.y));
     } else if (z < -tail_reach(i) && range<76.0) {
-      float drop = lamps[i].w-y;
       float falloff = 1.0-smoothstep(16.0,76.0,range);
-      float filament = 0.32 + 1.7*cars[i].w;
-      for (int j=0;j<2;j++) {
-        float side = (j==0 ? lamps[i].z : -lamps[i].z)-x;
-        float close = -z-(j==0 ? mounts[i].z : mounts[i].w);
-        vec3 bulb = forward*close + up*drop + left*side;
+      bool stacked = stop_lens[i].x > 0.0;
+      int count = stacked && cars[i].w > 0.0001 ? 4 : 2;
+      for (int j=0;j<count;j++) {
+        int sideIndex = j & 1;
+        vec4 lens = j<2 ? vec4(mounts[i].zw,lamps[i].zw) : stop_lens[i];
+        float filament = (j<2 ? 0.32 : 0.0) + (j>=2 || !stacked ? 1.7*cars[i].w : 0.0);
+        float side = (sideIndex==0 ? lens.z : -lens.z)-x;
+        float close = -z-lens[sideIndex];
+        vec3 bulb = forward*close + up*(lens.w-y) + left*side;
         vec3 d = local_frame*normalize(bulb);
         float value = transmission(p,d,0.052)*falloff*filament;
         add_ray(d,vec3(1.0,0.025,0.004)*value/(0.6+dot(bulb,bulb)));
         float flux = reversing[i].w;
-        if (flux > 0.0001 && (j==1 || reversing[i].x>0.0)) {
+        if (j<2 && flux > 0.0001 && (j==1 || reversing[i].x>0.0)) {
           vec3 delta = clear_source(i,j)-vec3(x,y,z);
           vec3 src = left*delta.x + up*delta.y + forward*delta.z;
           vec3 ray = local_frame*normalize(src);

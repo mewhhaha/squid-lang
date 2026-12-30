@@ -288,13 +288,21 @@ float hatch_print(vec2 st, int which) {
   vec2 origin = which == 0 ? vec2(504,254) : which == 1 ? vec2(504,278) :
                 which == 2 ? vec2(648,256) : vec2(648,280);
   vec2 span = which == 0 ? vec2(132,20) : which == 1 ? vec2(132,12) :
-              which == 2 ? vec2(132,26) : vec2(84.5,12);
+              which == 2 ? vec2(132,26) : which == 3 ? vec2(84.5,12) : vec2(100,9);
   vec2 p = (st-0.5)*vec2(span.x,-span.y);
   vec2 dx = dFdx(p), dy = dFdy(p);
   float footprint = max(length(dx),length(dy));
   float scale = min(1.0,4.0/max(footprint,0.001));
   // Leave two texels beyond the cut edge for bilinear filtering.
-  vec2 uv = (origin+clamp(p,-span*0.5-2.0,span*0.5+2.0))/vec2(768,288);
+  vec2 texel = origin+clamp(p,-span*0.5-2.0,span*0.5+2.0);
+  if (which == 4) {
+    // Split only after taking derivatives. Each row has a clear
+    // margin above and below it, even with mip filtering.
+    float x = p.x+50.0;
+    vec2 shift = x < 41.25 ? vec2(0,0) : x < 72.75 ? vec2(-42,16) : vec2(-73.5,32);
+    texel = vec2(723.0+x,248.0+p.y)+shift;
+  }
+  vec2 uv = texel/vec2(768,288);
   vec2 ink = textureGrad(letters,uv,dx*scale/vec2(768,288),dy*scale/vec2(768,288)).rg;
   float aa = clamp(0.073*footprint,0.008,0.19);
   float cut = smoothstep(0.5-aa,0.5+aa,ink.r);
@@ -471,7 +479,14 @@ void shut_line(inout Skin s, vec2 edge) {
 void liftback_joint(inout vec2 edge, vec3 q) {
   float station = clamp((-q.z-0.848)/0.992,0.0,1.0);
   float hinge = q.z + 0.842 + 0.011*q.x*q.x;
-  float run = abs(q.x) - (0.538 + 0.148*station);
+  // Along the C pillar the cut follows the edge of the glass.
+  // Across the rolled shoulder use a plane through both skins.
+  // Its last 20 mm turn down beside the smoked lamp housing.
+  float pillar = abs(q.x) - (0.538 + 0.185*station);
+  float heel = q.y - 0.839;
+  float corner = dot(vec2(abs(q.x)-0.691,q.z+1.895),vec2(0.888,0.46));
+  corner -= 0.293*(heel + sqrt(heel*heel+0.00008));
+  float run = mix(corner,pillar,smoothstep(0.975,1.076,q.y));
   vec2 d = vec2(hinge, run) + 0.022;
   float turn = min(max(d.x,d.y),0.0) + length(max(d,0.0)) - 0.022;
   joint(edge,turn,0.0,0.0026*smoothstep(0.816,0.829,q.y));
@@ -522,8 +537,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       if (q.z < -1.63 && q.y > 0.816) liftback_joint(edge,q);
       strip = max(1.0 - smoothstep(belt-0.077,belt-0.073,q.y), line(q.y,belt,0.026));
       float quarter = smoothstep(1.318,1.462,-q.z);
-      strip = max(strip, quarter*(1.0-smoothstep(belt+0.033,belt+0.041,q.y)));
-      strip = max(strip, smoothstep(1.877,1.935,-q.z) * (1.0 - smoothstep(0.808, 0.817, q.y)));
+      // Leave a narrow painted step under the rear swage. The
+      // gasket follows the end of the lens and its 0.16 rake.
+      strip = max(strip, quarter*(1.0-smoothstep(belt+0.013,belt+0.016,q.y)));
+      float end = -q.z+0.16*(q.y-0.697);
+      float seat = max(1.934-end,q.y-0.823);
+      strip = max(strip,filled(seat,max(fwidth(seat),0.002)));
     }
     if (flank > 0.30) {
       if (skin.x > 0.0 && skin.y < 0.0) {
@@ -573,6 +592,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         vec2 corner = vec2(jamb,bottom-q.y) + radius;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - radius;
         joint(edge,seam,0.0,0.003);
+      }
+      if (panda && q.x < 0.0 && q.z < -1.42) {
+        // The bottom of the filler door crosses the swage line.
+        float lid = box(q.zy,vec2(-1.568,0.654),vec2(0.093,0.083),0.012);
+        joint(edge,lid,0.0,0.0021);
+        float inset = box(q.zy,vec2(-1.568,0.586),vec2(0.087,0.009),0.004);
+        float inner = filled(lid,max(fwidth(lid),0.0008));
+        strip = mix(strip,filled(inset,max(fwidth(inset),0.0008)),inner);
       }
       if (munich) {
         if (q.x < 0.0 && q.z < -1.43) {
@@ -745,10 +772,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       // Positions follow the crease above the lamps, with the
       // smaller engine lettering aligned at the foot of APEX.
       bool left = q.x > 0.0;
-      bool apex = left && side > 0.486;
-      vec2 size = apex ? vec2(0.158,0.025) : left ? vec2(0.172,0.015) : vec2(0.163,0.033);
-      float x = apex ? 0.572-side : left ? 0.395-side : side-0.504;
-      float y = q.y - (left && !apex ? 0.868 : 0.873);
+      bool apex = left && side > 0.473;
+      vec2 size = apex ? vec2(0.158,0.025) : left ? vec2(0.172,0.015) : vec2(0.185,0.033);
+      float x = apex ? 0.557-side : left ? 0.381-side : side-0.504;
+      float y = q.y - (left && !apex ? 0.847 : 0.852);
       vec2 st = vec2(x,y)/size;
       if (all(lessThan(abs(st),vec2(0.514,0.63)))) {
         float ink = hatch_print(st+0.5,apex ? 0 : left ? 1 : 2);
@@ -1540,6 +1567,13 @@ void main() {
     int row = int(extra*10.0+0.5);
     if (row == 2) {
       s.tint = mix(colour.rgb,vec3(0.008),hub_print(skin));
+    } else if (row == 3 && badge.w == 86.0) {
+      // The small red name shows through the right-hand smoked cover.
+      vec2 p = vec2(-local.x-0.471,local.y-0.795) / vec2(0.208,0.019);
+      if (all(lessThan(abs(p),vec2(0.51,0.71)))) {
+        float ink = hatch_print(p+0.5,4);
+        s.tint = mix(colour.rgb,vec3(0.37,0.023,0.030),ink);
+      }
     } else if (row == 1 && badge.w == 86.0) {
       float ink = hatch_print((skin-0.5)*vec2(1.06,1.52)+0.5,3);
       s.tint = mix(vec3(0.010),colour.rgb,ink);

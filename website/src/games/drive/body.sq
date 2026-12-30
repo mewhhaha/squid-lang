@@ -9,6 +9,7 @@ import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as trueno from "./trueno"
+import * as liftback from "./liftback"
 import * as recess from "./recess"
 import * as peugeot from "./peugeot"
 import * as golf from "./golf"
@@ -880,6 +881,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   let span = car.wheelbase * 0.5 - arch
   for way in #[1.0, -1.0]:
     out := interior.door self car p way brow span
+  if car.id == fleet.trueno: out := liftback.finish self
   let last = out.corners.length
   out := crew.floor self car
   let finish = out.corners.length
@@ -953,4 +955,4 @@ func outer_shell (car: Chassis): Shape =>
   if hatch:
     return peugeot.distant out end (head_out car) up height lintel
   out := trueno.distant self car (head_out car) up
-  return trueno.rear out (0.0-end) true
+  return liftback.finish (trueno.rear out (0.0-end) true)

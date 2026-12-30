@@ -456,6 +456,7 @@ for (const grade of [-0.28, 0.12]) {
       panels,
       reverse,
       clear,
+      new Float32Array(24),
     );
     const backup = [2.094, 2.074, ...radius];
     for (let k = 0; k < 4; k++) assert(Math.abs(clear[4 * i + k] - backup[k]) < 1e-6);
@@ -1144,8 +1145,25 @@ function checkPillars(points, indices, car, front, distant) {
   let returns = 0;
   // The seam from sill to eave must share the same edges.
   // A vertex partway along an unsplit triangle can leak light.
+  // Lower GT Apex jamb, from the belt towards the roof. The lower
+  // knots are closer together where the panel rolls over the lens.
+  const gtReturn = [
+    [0.688661, 0.907167, -1.76],
+    [0.690764, 0.919405, -1.747427],
+    [0.694202, 0.930689, -1.732835],
+    [0.698549, 0.941003, -1.716326],
+    [0.703203, 0.950537, -1.697996],
+    [0.711115, 0.979597, -1.633084],
+  ];
   const onJamb = (i) => {
     if (coupe) {
+      if (!front && points[i + 2] < -1.6)
+        return gtReturn.some(
+          ([x, y, z]) =>
+            Math.abs(z - points[i + 2]) < 0.00005 &&
+            Math.abs(y - points[i + 1]) < 0.00005 &&
+            Math.abs(x - Math.abs(points[i])) < 0.00005,
+        );
       const t = (points[i + 1] - (front ? 0.848 : 0.896)) / (front ? 0.43 : 0.381);
       const z = front ? 0.766 - 0.653 * t : -1.76 + 0.911 * t - 0.542 * t * (1 - t) * (1 - t);
       const x = front
@@ -1252,7 +1270,7 @@ function checkPillars(points, indices, car, front, distant) {
   }
   if (coupe) {
     for (const rise of jamb)
-      assert(Math.abs(rise - (front ? 0.43 : 0.381)) < 0.0001, "Trueno jamb height " + rise);
+      assert(Math.abs(rise - (front ? 0.43 : 0.369833)) < 0.0001, "Trueno jamb height " + rise);
     for (const rise of extent)
       assert(
         rise > (front ? 0.405 : 0.335) && rise < (front ? 0.465 : 0.388),
@@ -2069,6 +2087,17 @@ function checkTruenoHatch(points, indices, distant) {
     for (const x of [0.664, 0.703, 0.734])
       assert.equal(visibleFace(faces, -1, sign * x, 0.745), 30, "Trueno indicator return");
     assert.equal(visibleFace(faces, -1, sign * 0.474, 0.697), 11, "Trueno reversing insert");
+    // The amber lens runs inwards as it rises. Check both edges
+    // of the return against the painted wing on either mesh.
+    for (const [y, inboard, outboard] of [
+      [0.681, 0.75, 0.757],
+      [0.756, 0.729, 0.736],
+    ]) {
+      assert.equal(visibleFace(faces, -1, sign * inboard, y), 30, "Trueno wraparound lens");
+      assert.equal(visibleFace(faces, -1, sign * outboard, y) & 255, 3, "Trueno lamp recess");
+    }
+    const crown = (x) => sampleFace(paint, -1, sign * x, 0.92)[1];
+    assert(crown(0.703) > 1.74 && crown(0.728) === -Infinity, "Trueno hatch shoulder");
     if (distant) continue;
     // The light strikes the plate, while its black lip hides the source.
     for (const x of [0.087, 0.109, 0.131])
@@ -4638,8 +4667,7 @@ for (let batch = 0; batch < 64; batch++) {
         assert(solid > 8000 && edges > 1000);
         // Every plate die in use has an uninked margin. A stray texel
         // at the boundary can run the full height of a number plate.
-        for (let die = 0; die < 32; die++) {
-          if (die >= 25 && die < 31) continue; // Two continuous strips, checked below.
+        for (let die = 0; die < 25; die++) {
           const start = i + 5 + (4 + (die >> 4)) * 48 * width + (die & 15) * 48;
           let press = 0;
           for (let y = 0; y < 48; y++) {
@@ -4649,8 +4677,7 @@ for (let batch = 0; batch < 64; batch++) {
               press += ink;
             }
           }
-          if (die < 25 && die !== 3 && die !== 7) assert(press > 12000);
-          if (die === 31) assert.equal(press, 0);
+          if (die !== 3 && die !== 7) assert(press > 12000);
         }
         // Each transfer spans several cells. Filter across the internal
         // boundaries and leave an unprinted border by the other labels.
@@ -4659,6 +4686,10 @@ for (let batch = 0; batch < 64; batch++) {
           [432, 268, 144, 20],
           [576, 240, 144, 32],
           [576, 272, 144, 16],
+          // SPR, INT and ER share the last cell.
+          [720, 240, 48, 16],
+          [720, 256, 48, 16],
+          [720, 272, 48, 16],
         ]) {
           let printed = 0;
           for (let y = 0; y < high; y++) {
@@ -5316,14 +5347,35 @@ for (let batch = 0; batch < 64; batch++) {
             const lamps = new Float32Array(96);
             const mounts = new Float32Array(24);
             const body = new Float32Array(CONDITION_WORDS);
-            // Put the 601 in a rival's slot. Only its running lamp
-            // and brake filament should move the source in depth.
-            for (const pedal of [0, 0.12, 0.16, 1, 0]) {
+            const stops = new Float32Array(24);
+            const clearLamps = new Float32Array(24);
+            const reverse = new Float32Array(24);
+            assert(Math.abs(cups.pair[2] - 0.045585) < 1e-5);
+            assert(Math.abs(cups.pair[3] - 0.04766) < 1e-5);
+            // Put the 601 in a rival's slot. As the dominant bulb
+            // switches over, both cups must stay fixed in space.
+            for (const pedal of [0, 0.12, 0.139, 0.141, 0.16, 1, 0]) {
               lamps[11] = pedal;
-              placeLamps(mounts, 2, cups, lamps, body, lamps, new Float32Array(24));
-              const depth = pedal > 0.14 ? 1.70176 : 1.716462;
-              assert(Math.abs(depth - mounts[10]) < 1e-5 && mounts[10] === mounts[11]);
+              lamps.set(pedal > 0.14 ? [0.65436, 0.616663] : [0.655775, 0.695288], 58);
+              placeLamps(mounts, 2, cups, lamps, body, reverse, clearLamps, stops);
+              assert(Math.abs(1.716462 - mounts[10]) < 1e-5 && mounts[10] === mounts[11]);
+              assert(Math.abs(1.70176 - stops[8]) < 1e-5 && stops[8] === stops[9]);
+              assert(
+                Math.abs(0.655775 - lamps[58]) < 1e-5 && Math.abs(0.695288 - lamps[59]) < 1e-5,
+              );
+              assert(Math.abs(0.65436 - stops[10]) < 1e-5 && Math.abs(0.616663 - stops[11]) < 1e-5);
             }
+            // Crush the left corner. The lower cup moves further into
+            // the panel than the one closer to the top hinge.
+            body.set([0.752, 1.755, 0.85, 0.41, 0, 0, 0.08, 0], FOLDS + 2 * PANEL_WORDS);
+            placeLamps(mounts, 2, cups, lamps, body, reverse, clearLamps, stops);
+            assert(mounts[10] < mounts[11] && stops[8] < stops[9]);
+            assert(1.70176 - stops[8] > 1.716462 - mounts[10]);
+            // Both lens centres are aft of the bending zone. The
+            // rise at its hinge must not pull the tail of the car up.
+            assert.equal(stops[11], stacked.stop[1]);
+            assert.equal(lamps[59], stacked.running[1]);
+            assert(stops[7] === 0 && stops[12] === 0);
           }
           const spans = [
             [42, 26],

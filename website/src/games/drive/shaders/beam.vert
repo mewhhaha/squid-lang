@@ -28,6 +28,15 @@ void main() {
     vec3 left = cross(up,axis);
     vec2 lamp = front ? lamps[car].xy : lamps[car].zw;
     float reach = front ? 0.5*(mounts[car].x+mounts[car].y) : -tail_reach(car);
+    // The broad shaft in mist uses one centre per cluster. Follow
+    // the two filaments' light output as the lower bulb warms.
+    if (!front && stop_lens[car].x > 0.0) {
+      vec4 lower = stop_lens[car];
+      float stop = 0.925*cars[car].w;
+      float share = stop/(0.075+stop);
+      reach = mix(reach,-0.5*(lower.x+lower.y),share);
+      lamp = mix(lamp,lower.zw,share);
+    }
     source = cars[car].xyz - eye.xyz + axis * reach + up * lamp.y;
     vec3 aim = front ? beam_axis(car,axis,left) : -axis;
     axes = mat3(cross(up,aim),up,aim);

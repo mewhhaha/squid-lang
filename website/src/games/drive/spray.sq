@@ -1,6 +1,7 @@
 // Wheel wake. Fine spray hangs in the air. Individual stones, clods
 // and drops leave the contact patch with momentum, then hit the road.
 import { Vec3 } from "std/vector"
+import * as math from "std/math"
 import { at, chance, fade, vec } from "./bits"
 import * as aerosol from "./aerosol"
 import * as deflect from "./deflect"
@@ -254,7 +255,6 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
         // Turbulent air in the wake slows and spreads the plume.
         q.p := self + p.v * dt
         q.v := self * fade 2.8 dt + vec 0.27 0.18 0.0 * dt
-        q.angle := self + (0.25 + 0.4 * p.seed) * dt
       else:
         let spin = if p.kind == water or p.kind == spark then 5.0 + p.seed * 24.0
           else (13.0 + 26.0 * (1.0-p.seed)) * (if p.bounced then 0.54 else 1.0)
@@ -419,8 +419,11 @@ pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (f
         let p = foot + left * offset - ahead * (forward * 0.11) + vec 0.0 0.063 0.0 + (v - velocity) * age
         let size = if cloud then 0.115 + 0.18 * b else if wet_hit then 0.005 + 0.014 * salt else 0.008 + 0.032 * salt * salt
         let opacity = if kind == mist then 0.11 + 0.22 * wet else if kind == mud then 0.11 + 0.16 * loose else if kind == dust then 0.048 + slip * 0.064 else 0.95
+        // Keep the wheel's outward bearing at release. The micro-spray
+        // must continue along that axis after the car countersteers.
+        let angle = if cloud then math.atan2_f32 (left.z*way) (left.x*way) else b * 6.2831853
         wake.particles := self.push ($Particle {
-          p, was: if cloud then p else p-v*age, last: p, roll: b * 6.2831853, v, size, kind, opacity, angle: b * 6.2831853, seed: salt, age,
+          p, was: if cloud then p else p-v*age, last: p, roll: angle, v, size, kind, opacity, angle, seed: salt, age,
           grow: if cloud then 0.86 + 0.44 * c + 0.39 * wet else 0.0,
           life: if cloud then 0.54 + 0.61 * a else 0.66 + 0.82 * a,
           index: car.spot.index, bounced: false,
@@ -476,7 +479,10 @@ pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32) -> (remember: 
       // A hub travels farther between emissions than the slowing
       // cloud. Send that separation to the shader in metres.
       let drift = if p.kind == steam then (p.last-p.v)*p.roll else p.v
-      out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,t, drift.x,drift.y,drift.z,p.seed]
+      // The fine grains in a wheel plume use seconds for flight time.
+      // Other effects still use a fraction of their individual lives.
+      let age = if p.kind < clod then p.age else t
+      out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,age, drift.x,drift.y,drift.z,p.seed]
     if solid and remember:
       wake.particles[i].last := p.p
       wake.particles[i].roll := p.angle

@@ -14,7 +14,8 @@ const RECORD = 3 * 5 * 4;
 export const REVERSE = AT_CAPTURE + 6 * RECORD;
 export const CLEAR_LENS = REVERSE + 24;
 export const LIFT = CLEAR_LENS + 24;
-export const FRAME_FLOATS = LIFT + 8;
+export const STOP_LENS = LIFT + 8;
+export const FRAME_FLOATS = STOP_LENS + 24;
 
 /** Retain the poses which are actually present in this face of the cube. */
 export function captureFace(frame: Float32Array, side: number, at: V3): void {
@@ -425,23 +426,29 @@ export function placeLamps(
     front: number;
     rear: number;
     clear: Float32Array;
-    stacked?: { runningFace: number; stopFace: number } | null;
+    stacked?: { running: Float32Array; stop: Float32Array } | null;
   },
   lights: Float32Array,
   condition: Float32Array,
   reverse: Float32Array,
   clear: Float32Array,
+  stops: Float32Array,
 ): void {
   const k = car * 4,
     row = FOLDS + car * PANEL_WORDS;
   const half = condition[row]!;
   mounts[k] = mounts[k + 1] = lens.front;
   const stack = lens.stacked;
-  mounts[k + 2] = mounts[k + 3] = stack
-    ? lights[k + 3]! > 0.14
-      ? stack.stopFace
-      : stack.runningFace
-    : lens.rear;
+  mounts[k + 2] = mounts[k + 3] = stack ? stack.running[2]! : lens.rear;
+  // The simulation reports the dominant bulb. Resolve both centres
+  // on the stacked housing so braking never moves the running light.
+  if (stack) {
+    lights[48 + k + 2] = stack.running[0]!;
+    lights[48 + k + 3] = stack.running[1]!;
+    stops[k] = stops[k + 1] = stack.stop[2]!;
+    stops[k + 2] = stack.stop[0]!;
+    stops[k + 3] = stack.stop[1]!;
+  }
   clear[k] = clear[k + 1] = reverse[k + 2]!;
   clear.set(lens.clear, k + 2);
   if (!half) return;
@@ -449,15 +456,16 @@ export function placeLamps(
   const span = condition[row + 1]! - support - 0.067;
   // The clear lenses follow the same tail deformation as the red
   // ones. Their spacing, height and reach are independent.
-  for (let pair = 0; pair < 3; pair++) {
+  const pairs = stack ? 4 : 3;
+  for (let pair = 0; pair < pairs; pair++) {
     const end = pair === 0 ? 0 : 2;
     const left = condition[row + 4 + end]!,
       right = condition[row + 5 + end]!;
     if (left + right === 0) continue;
-    const at = pair === 2 ? clear : mounts;
-    const lamps = pair === 2 ? reverse : lights;
-    const i = pair === 2 ? k : k + end;
-    const j = pair === 2 ? k : 48 + i;
+    const at = pair === 3 ? stops : pair === 2 ? clear : mounts;
+    const lamps = pair === 3 ? stops : pair === 2 ? reverse : lights;
+    const i = pair >= 2 ? k : k + end;
+    const j = pair === 3 ? k + 2 : pair === 2 ? k : 48 + i;
     const reach = at[i]!;
     const height = lamps[j + 1]!;
     const zone = smooth((reach - support) / span);

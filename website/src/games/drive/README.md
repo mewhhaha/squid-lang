@@ -1153,10 +1153,26 @@ at 920 mm above the road to 135 mm at 1240 mm. These are estimates from
 the two early GT Apex photographs and the three-door catalogue views,
 using the wheel centres for scale. They vary with camera alignment.
 
-The rear quarter ends in a short upturn. The lower corners of the
-hatch fold forward onto the wings while the centre of the pressing
-rises to carry the spindle. The two-door photographs only inform the
-shared front end and windscreen.
+The [side view of the three-door](https://commons.wikimedia.org/wiki/File:Toyota_E-AE86_Sprinter_Trueno_3door_GT_APEX_%2823122507233%29.jpg)
+shows the slight upturn at the rear quarter. A
+[front view](https://commons.wikimedia.org/wiki/File:Toyota_SPRINTER_TRUENO_3door_GT_APEX_%28E-AE86-FCMVF%29_front.jpg)
+of another early GT Apex shows both headlights raised. Its auxiliary
+lamps and wheels differ from the equipment on the game car. The two-door
+photographs only inform the shared front end and windscreen.
+
+The lower corners of the [hatch](https://commons.wikimedia.org/wiki/File:TOYOTA_SPRINTER_TRUENO_1600GT-APEX_E-AE86_REAR_IMAGE.jpg)
+fold forward onto the wings. Follow the
+[left return](https://commons.wikimedia.org/wiki/File:1983_SPRINTER_TRUENO_1600GT-APEX_REAR.jpg)
+upwards from the bumper. The shoulder leans in above the wrapped amber
+lens and turns across the flattened edge below the glass. The
+[right rear view](https://commons.wikimedia.org/wiki/File:Toyota_SPRINTER_TRUENO_3door_GT_APEX_%28E-AE86-FCMVF%29_rear.jpg)
+shows the filler door crossing the crease, the low transfer above the
+lamp and the red SPRINTER lettering behind its smoked cover. The
+[car with a rear wiper](https://commons.wikimedia.org/wiki/File:AE86_%E5%89%8D%E6%9C%9F%E3%83%AA%E3%82%A2.jpg)
+also shows where the stamping rises to carry the spindle. The game car
+has that wiper. Fitting the views to the wheel centres and lamps gives
+about 186 by 166 mm for the filler door and 21 mm of taper on each
+lamp over 75 mm of height. These are estimates from photographs.
 
 The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
 shows the three-door from both ends. The
@@ -2313,9 +2329,16 @@ the far field from doubling in brightness. The light tapers to zero
 before the shadow tile ends, including under the front bumper where
 the gravel is closest. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission
-angle. The same lamp positions light airborne water and mist. Five
-depth samples across a lens control how much of its halo is visible
-around an obstruction.
+angle. Five depth samples across a lens control how much of its halo
+is visible around an obstruction.
+
+The 601's frame packet identifies the brighter of its two red bulbs.
+For the [light pass](shaders/light.frag), [cabin](shaders/bounce.frag)
+and [halos](shaders/lamp.vert), both bulb centres come from the front
+faces of the two cups on the car mesh. Each follows the deformation
+of its own part of the rear wing. The upper lamp stays lit as the
+lower one heats up. The wider [shaft in mist](shaders/beam.vert) follows
+the light-weighted centre of the two bulbs.
 
 Each driver carries the temperature of the stop and reversing filaments
 through the tyre steps. The brake switch and reverse gear heat them
@@ -2531,6 +2554,16 @@ smooth density profile along each ray up to the nearest opaque surface.
 Half-metre depth bands put the distant spray behind the near spray. A
 following car lights up the trail ahead, while a brake lamp casts a
 red tint on the droplets just behind it.
+
+At close range the full renderer resolves each young wheel plume into
+eight additional [grains and beads](shaders/puff.vert). The simulation
+records the outboard bearing at release and the elapsed flight time.
+The vertex shader estimates the starting point from the slowing plume,
+then integrates each grain's launch velocity, drag and gravity in world
+space. Water slows more quickly than grit. The samples stay fixed across
+camera changes and countersteer. They fade into the unresolved spray
+over 11–20 m. These flecks share a draw with the plume and add no
+collision bodies. The low-cost renderer draws the plume alone.
 
 Large [clods and stones](shaders/gravel.vert) tumble next to the wheels.
 Each piece deforms an icosahedron, carries its own local texture and writes
@@ -2894,6 +2927,26 @@ Beads and splashes change that mixture pixel by pixel. The local
 reflection cube supplies the colours of the canopy and the ground on
 the nearest panels. Each headlamp has its own direction and angular
 size, which broadens the highlight as another car closes in.
+
+In full quality the red and reversing lamps on a nearby car reflect
+in the clear coat even when the lenses are outside the picture. The
+shader approximates each lens by a rectangle at its measured width
+and height, facing back along the car's axis. It clips the rectangle
+against the panel's tangent plane and integrates a transformed cosine
+over the visible part. The lobe starts at the mirror direction and
+broadens towards the surface normal at grazing angles. The fit is for
+glossy GGX reflections. It fades out as roughness rises from 0.20 to
+0.36. Mud and rough gravel keep their broader lighting.
+
+This uses the edge integration approach from
+[Heitz, Dupuy, Hill and Neubelt](https://eheitzresearch.wordpress.com/415-2/)
+and the idea of streaming the clipped edges from
+[Pen's area lights](https://github.com/mewhhaha/pen/blob/8e0b44a96c98cab0196d3be3ca0b3c18fa322eef/crates/pen-render/src/shaders/lights.wgsl).
+The game fits the lobe directly in the shader. It needs no new texture
+or extra render pass. The rectangle approximates the emitting glass
+as a whole, so individual lens flutes and occlusion by a third car
+are outside this local reflection model.
+
 [Water on the paint](shaders/coat.glsl) uses a three-dimensional grid
 fixed to the body. Projecting each bead onto the local tangent plane
 keeps the highlights continuous over a rolled wing or a panel joint.
@@ -3102,3 +3155,11 @@ the canvas resolution. Software renderers and touch devices reporting at
 most 4 GB of memory use smaller maps, fewer nearby trees and a reflection
 probe in place of screen-space ray marching. CPU rasterisation can still
 be too slow for real-time driving. The poster is a 960 × 600 capture of the actual game.
+
+The 4,418,243-byte module was built with
+[Squid aa51c98](https://github.com/mewhhaha/squid-lang/commit/aa51c9862f4437c9581437c7f1dae346359d84f3).
+The CLI still reports 0.25.0 at this revision. The compiler was built
+with `--dev --inline=-O2 --units 6`, which leaves native C optimisation
+off. The time on the examples page measures 15 uncached builds with
+that development compiler. It measures compilation separately from
+loading the game or running a frame.

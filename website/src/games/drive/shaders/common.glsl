@@ -38,6 +38,7 @@ layout(std140) uniform Frame {
   vec4 clear_lens[6]; // current L/R reach and the lens half-width and height
   vec4 buckets;   // sine and cosine of remaining travel, now and before
   vec4 pod_axis;     // height, reach, dipped light output, motor clock
+  vec4 stop_lens[6]; // separate stop cups only, L/R reach, half-spacing, height
 };
 
 mat3 chassis_frame() {

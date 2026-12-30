@@ -195,6 +195,11 @@ pub func recording (out: own #[F32]) -> (pan: F32): #[F32] =>
 // The two taps move symmetrically about a fixed latency of 12
 // samples. The 19-sample maximum separation fits inside 32 slots.
 // Interpolate so a moving source does not jump from sample to sample.
+@[inline] func feed (line: own #[F32]) -> (voice: U32) -> (next: U32) -> (sample: F32): #[F32] =>
+  let pos = voice*taps + next
+  if pos < line.length: line[pos] := sample
+  return line
+
 @[inline] func at_ear (line: #[F32]) -> (slot: U32) -> (next: U32) -> (delay: F32): F32 =>
   let n = F32.to_u32 delay
   let t = delay - U32.to_f32 n
@@ -257,10 +262,13 @@ func levels (box: Transmission) -> (inside: Bool): Levels =>
     edge: if box.reverse then 0.48 else 0.16 + 0.15 * coast,
   }
 
+// All oscillator phases have a period of one revolution.
+@[inline] func turn (phase: F32): F32 => phase - floor phase
+
 @[inline] func tooth (s: own Note) -> (target: F32) -> (volume: F32) -> (ripple: F32) -> (edge: F32): (Note, F32) =>
   s.speed := settle self target 0.004
   s.level := settle self volume 0.003
-  s.phase := wrap 1.0 (self + s.speed / rate)
+  s.phase := turn (self + s.speed / rate)
   let phase = s.phase * tau + ripple
   let tone = sin phase + edge * sin (phase * 2.0 + 0.31)
   return (s, tone * s.level)
@@ -271,7 +279,7 @@ func levels (box: Transmission) -> (inside: Bool): Levels =>
 // full torque reversal takes about 4 ms to cross the gap.
 @[inline] func gearbox (s: own Box) -> (drive: Transmission) -> (v: Levels) -> (pulse: F32) -> (grain: F32): (Box, F32) =>
   s.speed := settle self drive.output 0.004
-  s.angle := wrap 1.0 (self + s.speed / rate)
+  s.angle := turn (self + s.speed / rate)
   let turn = sin (s.angle * tau)
   // The compliant shaft filters the firing impulses. This excites the
   // sidebands of the mesh even at steady road speed.
@@ -324,9 +332,9 @@ pub func tune (_: Unit): Sound => $Sound {
 
 // Each cylinder fires once per cam revolution. The pulse and its returning pressure
 // wave have opposite signs. Each runner has a slightly different length.
-@[inline] func bank (phase: F32) -> (cylinders: F32): F32 =>
+@[inline] func bank (runners: #[F32]) -> (phase: F32) -> (cylinders: F32): F32 =>
   let cycle = phase * cylinders
-  let runner = sin (floor cycle * 2.4)
+  let runner = at runners (F32.to_u32 (floor cycle))
   let x = cycle - floor cycle - 0.20 - runner * 0.039
   let back = x - 0.28
   return (1.0 + runner * 0.19) * (1.0 / (1.0 + 92.0 * x * x) - 0.7 / (1.0 + 45.0 * back * back))
@@ -342,7 +350,7 @@ pub func tune (_: Unit): Sound => $Sound {
 // Each car has its own crank, tuned pipe and propagation filter. Keep
 // its phase through a lift or a change of position in the pack. Smooth
 // distance and direction on the audio clock as a car crosses the lens.
-@[inline] func pass (s: own Voice) -> (p: Source): (Voice, F32) =>
+@[inline] func pass (s: own Voice) -> (p: Source) -> (runners: #[F32]): (Voice, F32) =>
   if p.revs == 0.0 and s.level < 0.00001:
     return (s, 0.0)
   s.revs := settle self p.revs 0.003
@@ -353,7 +361,7 @@ pub func tune (_: Unit): Sound => $Sound {
   let period = if twin then 60.0 else 120.0
   let cylinders = fleet.cylinders p.engine
   let before = floor (s.phase*cylinders)
-  s.phase := wrap 1.0 (self + s.revs / (rate*period))
+  s.phase := turn (self + s.revs / (rate*period))
   s.dice := self * 1664525 + 1013904223
   let noise = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
   if floor (s.phase*cylinders) != before:
@@ -361,7 +369,7 @@ pub func tune (_: Unit): Sound => $Sound {
     // some cycles lose a larger fraction of their fresh charge.
     let rough = if twin then 0.18 + 0.45*(1.0-s.gas) else 0.048 + 0.086*(1.0-s.gas)
     s.pulse := 1.0 + rough*noise
-  let pressure = bank s.phase cylinders * s.pulse
+  let pressure = bank runners s.phase cylinders * s.pulse
   let fire = pressure * (0.32 + 0.68*s.gas)
   s.pipe := ring self fire (pipe p.engine) 0.022
   let resonance = if twin then 704.0 else if p.engine == fleet.bmw then 336.0 else 425.0
@@ -418,6 +426,9 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   ]
   let ears = @copy s.ears
   let line = @copy s.history
+  // A runner's offset depends only on the cylinder index. Prepare
+  // all six once for the block, shared by the player and five rivals.
+  let runners = #[0.0, sin 2.4, sin (2.0 * 2.4), sin (3.0 * 2.4), sin (4.0 * 2.4), sin (5.0 * 2.4)]
   let next = s.next
   for i in 0..count:
     let t = U32.to_f32 (i + 1) / U32.to_f32 count
@@ -427,11 +438,11 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.dice := self * 1664525 + 1013904223
     let a = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
     let b = U32.to_f32 ((s.dice ^ (s.dice >> 16)) & 65535) / 32768.0 - 1.0
-    s.cam := wrap 1.0 (self + rpm / (rev_time * rate))
+    s.cam := turn (self + rpm / (rev_time * rate))
     // One firing per cylinder per crank revolution in the 601.
     // The intake charge is less even at its low two-stroke idle.
     let rough = if twin then 0.21 + 0.15 * (1.0 - gas) else if six then 0.045 else 0.075
-    let fire = bank s.cam cylinders * (0.26 + 0.74 * gas) * (1.0 + rough * b)
+    let fire = bank runners s.cam cylinders * (0.26 + 0.74 * gas) * (1.0 + rough * b)
     s.exhaust := ring self fire exhaust 0.014
     s.intake := ring self fire (intake + 160.0 * gas) 0.057
     let engine = soft (1.3 * fire + s.exhaust.x * 1.8 + s.intake.v * 0.82)
@@ -455,26 +466,34 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     let blade = s.wind * abs wipe * 0.24
     let motor = if now.cabin then 0.41 else 0.55
     let mine = engine * motor + whine + wash + knock
-    (one, let p1) := pass self now.one
-    (two, let p2) := pass self now.two
-    (three, let p3) := pass self now.three
-    (four, let p4) := pass self now.four
-    (five, let p5) := pass self now.five
+    (one, let p1) := pass self now.one runners
+    (two, let p2) := pass self now.two runners
+    (three, let p3) := pass self now.three runners
+    (four, let p4) := pass self now.four runners
+    (five, let p5) := pass self now.five runners
     // One crankcase, five opponents and four wheel wells. Each
     // has its own filters and 32-sample history on the same clock.
-    // Even the near tap trails the writer by more than two samples.
-    let samples = #[mine, p1, p2, p3, p4, p5, front_l, front_r, back_l, back_r]
+    // Commit all ten dry samples first. Even the nearest interpolation
+    // stencil reads behind the write cursor, on its own delay line.
+    line := feed self 0 next mine
+    line := feed self 1 next p1
+    line := feed self 2 next p2
+    line := feed self 3 next p3
+    line := feed self 4 next p4
+    line := feed self 5 next p5
+    line := feed self 6 next front_l
+    line := feed self 7 next front_r
+    line := feed self 8 next back_l
+    line := feed self 9 next back_r
     let left_mix = 0.0
     let right_mix = 0.0
     for j in 0..ears.length:
-      if j < sides.length and j < samples.length:
+      if j < sides.length:
         let slot = j*taps
         let (pair, l, r) = hear (@copy ears[j]) line slot next sides[j]
         ears[j] := pair
         left_mix := self + l
         right_mix := self + r
-        let index = slot + next
-        if index < line.length: line[index] := samples[j]
     next := (self + 1) & (taps-1)
     let left = left_mix + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
     let right = right_mix + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14

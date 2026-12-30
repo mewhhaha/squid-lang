@@ -1,7 +1,7 @@
 in vec2 spot;
 in vec4 puff;
 in vec3 at;
-flat in vec3 shape;
+flat in vec4 shape;
 flat in vec3 lighting;
 in vec2 bead;
 flat in float exposed_to_sun;
@@ -34,10 +34,27 @@ void main() {
     return;
   }
   if (puff.x > 2.5 && puff.x < 5.5) {
-    // Individual facets are subpixel here. Integrate their area instead.
+    // At a distance integrate a speck's area. Up close, a turning
+    // flake has a chipped silhouette and a bevel that catches the sky.
     float broken = 0.13*(shape.z-0.5);
     bool drop = abs(puff.x-4.0)<0.5;
     float edge = drop ? 0.9 : 0.76+broken;
+    float face = 1.0;
+#ifndef LOW_COST
+    if (!drop && shape.w > 0.72) {
+      // Work in the grain's frame even if the billboard is stretched
+      // along its image velocity. Keep the two opposing faces unequal.
+      float k = cos(puff.z), s = sin(puff.z);
+      vec2 local = mat2(k,-s,s,k)*bead;
+      float cut = dot(local,vec2(0.69,0.82));
+      float side = max(abs(local.x*0.91+0.07),abs(local.y*1.22-0.06));
+      float chip = max(side,max(abs(cut+broken),abs(dot(local,vec2(-0.76,0.83))-0.09)));
+      float resolved = smoothstep(0.72,1.86,shape.w);
+      r = mix(r,chip,resolved);
+      float bevel = smoothstep(0.21,0.62,side);
+      face += resolved*(0.62*bead.y + bevel*(0.51-0.62*cut));
+    }
+#endif
     float alpha = (1.0-smoothstep(edge-0.21,edge+0.095,r))*puff.y;
     alpha *= visible*shape.y/sqrt(shape.x);
     vec3 c;
@@ -62,11 +79,25 @@ void main() {
       float sunspot = pow(max(0.0,dot(reflected,sun.xyz)),64.0) * exposed_to_sun;
       c = mix(wet,shine,fresnel) + lighting*(0.29+1.24*fresnel);
       c += SUN * sunspot * (0.27+2.55*fresnel);
+#ifndef LOW_COST
+      // The local cube has very narrow gaps in the canopy. A moving
+      // drop also sees the broad skylight scattered by the wake. Its
+      // transmitted patch is inverted, the reflected one stays upright.
+      float lens_light = smoothstep(0.08,0.93,through.y);
+      float rim_light = max(0.0,reflected.y);
+      float sheen = rim_light*rim_light;
+      float aperture = mix(lens_light,sheen,fresnel);
+      vec3 scatter = sky + lighting + SUN*(0.13*exposed_to_sun);
+      vec3 arc = scatter*(0.045 + 0.45*aperture + 0.55*sheen*sheen);
+      // Below one pixel the arcs merge. Keep their average energy
+      // instead of flashing a single sample of sky on and off.
+      c += mix(0.20*scatter,arc,smoothstep(0.50,1.75,shape.w));
+#endif
       alpha *= 0.54 + 0.36*fresnel;
     } else {
       vec3 albedo = puff.x < 3.5 ? vec3(0.084,0.048,0.025) : vec3(0.19,0.17,0.15);
       float facet = 0.46+0.24*sin(puff.z+shape.z*19.0);
-      c = albedo*(0.31+shape.z)*(sky*0.52+SUN*facet*0.34+lighting*2.7);
+      c = face*albedo*(0.31+shape.z)*(sky*0.52+SUN*facet*0.34+lighting*2.7);
     }
     light = vec4(c,alpha);
     return;

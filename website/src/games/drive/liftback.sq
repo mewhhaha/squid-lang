@@ -2,7 +2,8 @@
 // at the centre post. At the ends they turn in towards the A post
 // and the short clipped corner above the rear wheel.
 import { Vec3 } from "std/vector"
-import { vec } from "./bits"
+import { real, vec } from "./bits"
+import { Shape, facing } from "./shape"
 
 // Traverse the top of each pillar from the flange to the door.
 // The last knot is the shared top corner at the door shut line.
@@ -58,3 +59,78 @@ pub func opening (door: Bool): (Vec3,Vec3,Vec3,Vec3,Vec3) =>
 pub func tangent (door: Bool) -> (front: Bool): (F32,F32) =>
   if door: return if front then (0.041,0.084) else (0.008,0.015)
   return if front then (0.018,0.016) else (0.024,0.153)
+
+// From behind the early three-door, the line from the quarter
+// window to the amber lens leans inwards. It rolls across the
+// narrow strip of painted steel below the hatch seal. Carry the
+// same section through the wings, trim and wrapped lamp ends.
+@[inline] func blend (a: F32) -> (b: F32) -> (x: F32): (F32,F32) =>
+  let t = clamp 0.0 1.0 ((x-a)/(b-a))
+  return (t*t*(3.0-2.0*t), 6.0*t*(1.0-t)/(b-a))
+
+// The steel and lenses roll in from different shoulders, with a
+// straight centre between them. Match tangents as the roll starts.
+func roll_in (x: F32) -> (start: F32): (F32,F32) =>
+  let run = 0.756-start
+  let t = max 0.0 ((x-start)/run)
+  let q = if t < 0.28 then t*t/0.56 else t-0.14
+  return (q/0.86,min 1.0 (t/0.28)/(0.86*run))
+
+func section (p: Vec3): (Vec3,Vec3,Vec3) =>
+  let side = if p.x < 0.0 then -1.0 else 1.0
+  let x = abs p.x
+  let z = 0.0-p.z
+  // Leave the red stop panel square to its divider. Above the
+  // indicator the hatch rolls in sooner, just outside the gasket.
+  let (lens,dl) = roll_in x 0.658
+  let (panel,dp) = roll_in x 0.600
+  let (band,db) = blend 0.748 0.859 p.y
+  let q = lerp lens panel band
+  let dx = lerp dl dp band
+  // Carry the 7 mm side fold intact as far as the lamp housing.
+  let (up,dy) = blend 0.514 0.607 p.y
+  let (run,dz) = blend 1.600 1.880 z
+  let (lip,ly) = blend 0.680 0.942 p.y
+  let width = 0.014*up + 0.090*lip
+  let slope = q*(0.014*dy+0.090*ly) + db*(panel-lens)*width
+  let across = vec (1.0-dx*width*run) (0.0-side*slope*run) (side*q*width*dz)
+
+  // Let the shoulder rise into the pillar without moving the sill
+  // under the wiper spindle. Both slopes die out above the lenses.
+  let (roll,rx) = blend 0.616 0.714 x
+  let (edge,ry) = blend 0.802 0.952 p.y
+  let (lead,a) = blend 1.620 1.822 z
+  let (fall,b) = blend 1.887 2.047 z
+  let curl = 0.021*lead*(1.0-fall)
+  let rise = vec (side*rx*edge*curl) (1.0+roll*ry*curl) (0.021*roll*edge*(lead*b-a*(1.0-fall)))
+  return (vec (p.x-side*q*width*run) (p.y+roll*edge*curl) p.z, across, rise)
+
+// Normals use signed ten-bit components, with two flag bits above.
+@[inline] func component (packed: U32): F32 => U32.to_f32 ((packed & 1023) ^ 512)-512.0
+
+pub func finish (out: own Shape): Shape =>
+  for i in 0..out.count:
+    let j = i*8
+    let z = real out.points (j+2)
+    if z >= -1.600: continue
+    let h = j+1
+    if h >= out.points.length: break
+    let y = F32.from_bits out.points[h]
+    if y <= 0.514: continue
+    if j >= out.points.length: break
+    let x = F32.from_bits out.points[j]
+    if abs x <= 0.600: continue
+    let (p,a,b) = section (vec x y z)
+    let k = j+3
+    if k >= out.points.length: break
+    let bits = out.points[k]
+    let n = vec (component bits) (component (bits >> 10)) (component (bits >> 20))
+    // Inverse transpose, scaled by the determinant. The longitudinal
+    // coordinate stays fixed so the third row is always (0,0,1).
+    let nx = b.y*n.x-b.x*n.y
+    let ny = a.x*n.y-a.y*n.x
+    let nz = (a.x*b.y-a.y*b.x)*n.z-a.z*nx-b.z*ny
+    out.points[j] := F32.to_bits p.x
+    out.points[h] := F32.to_bits p.y
+    out.points[k] := (bits & 0xc0000000) | facing (vec nx ny nz)
+  return out

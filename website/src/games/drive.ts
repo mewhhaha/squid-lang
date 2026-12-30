@@ -33,6 +33,7 @@ import {
   REVERSE,
   CLEAR_LENS,
   LIFT,
+  STOP_LENS,
   RETRACTORS,
   FOOTPRINT_WORDS,
   glassView,
@@ -213,6 +214,13 @@ const STONE = new Uint8Array([
   0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
   3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
 ]);
+// The first quad carries the parent. Eight more resolve the grains
+// peeling out of a young tyre plume. All nine share one instance.
+const FLECKS = new Uint8Array(9 * 6);
+for (let i = 0; i < FLECKS.length / 6; i++) {
+  const v = 4 * i;
+  FLECKS.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], 6 * i);
+}
 // Fold each side of a leaf separately. Adjacent patches share the
 // vertices down the midrib, so the two halves always stay together.
 const BLADE = new Uint8Array(4 * 6 * 6);
@@ -537,6 +545,7 @@ class Painter {
   #mounts = this.#blockData.subarray(412, 436);
   #reverse = this.#blockData.subarray(REVERSE, CLEAR_LENS);
   #clearLens = this.#blockData.subarray(CLEAR_LENS, LIFT);
+  #stopLens = this.#blockData.subarray(STOP_LENS, FRAME_FLOATS);
   #models = new Float32Array();
   #posts = new Float32Array();
   #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
@@ -560,7 +569,7 @@ class Painter {
     { start: number; count: number; exterior: number; end: number; sill: number }
   >();
   #lenses = new Map<number, ReturnType<typeof lensBounds>>();
-  #lampPairs = new Float32Array(2 * 6);
+  #lampPairs = new Float32Array(4 * 6);
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
@@ -621,7 +630,10 @@ class Painter {
   #height = 0;
   #frame = 0;
   #before: { lens: Matrix; eye: V3 } | undefined;
-  #loose = new Map<string, { array: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }>();
+  #loose = new Map<
+    string,
+    { array: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number; indices: number }
+  >();
   #skySteps: Array<() => void> = [];
   #skyTotal = 0;
 
@@ -728,11 +740,19 @@ class Painter {
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
         gl.vertexAttribDivisor(i, strides);
       }
-      if (name === "gravel" || name === "fallen") {
+      const faces =
+        name === "gravel"
+          ? STONE
+          : name === "fallen"
+            ? BLADE
+            : name === "puffs" && !this.#weak
+              ? FLECKS
+              : null;
+      if (faces) {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, name === "gravel" ? STONE : BLADE, gl.STATIC_DRAW);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW);
       }
-      this.#loose.set(name, { array, buffer, count: 0 });
+      this.#loose.set(name, { array, buffer, count: 0, indices: faces?.length ?? 0 });
     }
     gl.bindVertexArray(null);
   }
@@ -1358,13 +1378,23 @@ class Painter {
     this.#mounts.fill(0);
     this.#lampPairs.fill(0);
     this.#clearLens.fill(0);
+    this.#stopLens.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
       const lens = this.#lenses.get(words[i + 1]!);
       if (lens) {
         const car = words[i + 3]! / FRAMES_PER_CAR;
-        this.#lampPairs.set(lens.pair, 2 * car);
+        this.#lampPairs.set(lens.pair, 4 * car);
         this.#lightSize.set(lens.radii, 4 * car);
-        placeLamps(this.#mounts, car, lens, fleet, this.#condition, this.#reverse, this.#clearLens);
+        placeLamps(
+          this.#mounts,
+          car,
+          lens,
+          fleet,
+          this.#condition,
+          this.#reverse,
+          this.#clearLens,
+          this.#stopLens,
+        );
       }
       this.#draws.push({
         program: words[i] ?? 0,
@@ -2083,14 +2113,8 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (name === "gravel" || name === "fallen")
-      gl.drawElementsInstanced(
-        shape,
-        name === "gravel" ? STONE.length : BLADE.length,
-        gl.UNSIGNED_BYTE,
-        0,
-        kept.count,
-      );
+    if (kept.indices)
+      gl.drawElementsInstanced(gl.TRIANGLES, kept.indices, gl.UNSIGNED_BYTE, 0, kept.count);
     else if (copies)
       gl.drawArraysInstanced(
         shape,
@@ -2905,7 +2929,7 @@ class Painter {
     gl.uniform1f(lighting.at("cabin_weight"), this.#crew);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
-    gl.uniform2fv(lighting.at("lamp_pair[0]"), this.#lampPairs);
+    gl.uniform4fv(lighting.at("lamp_pair[0]"), this.#lampPairs);
     gl.uniform4fv(lighting.at("footprints[0]"), this.#footprints);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
@@ -2984,9 +3008,11 @@ class Painter {
     this.#drawLoose("puffs", puffs, gl.TRIANGLE_STRIP, true);
     const bulbs = this.#program("lamps", lampVertex, lampFragment);
     gl.useProgram(bulbs.program);
+    gl.uniform4fv(bulbs.at("light_size[0]"), this.#lightSize);
+    gl.uniform4fv(bulbs.at("lamp_pair[0]"), this.#lampPairs);
     gl.bindVertexArray(this.#empty);
     gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 6);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 8);
     gl.disable(gl.BLEND);
 
     if (photo) {

@@ -480,20 +480,49 @@ func liftback_print (left: Bool): #[(I32,I32)] =>
     (206,92),(198,92),(0,0),(210,83),(214,74),(217,83),(210,83),
   ]
 
+// The last 48-pixel cell holds the lettering behind the smoked
+// cover. Stack SPR, INT and ER, with the breaks between characters.
+func sprinter (): #[(I32,I32)] => #[
+  (31,7),(31,11),(13,11),(-11,11),(11,12),(-11,14),(13,14),(25,14),
+  (-31,14),(31,20),(-31,25),(25,25),(6,25),(6,21),(24,21),(-26,21),(26,20),
+  (-26,18),(24,18),(12,18),(-6,18),(6,13),(-6,7),(12,7),(31,7),(0,0),
+  (34,25),(34,13),(-34,7),(40,7),(53,7),(-59,7),(59,13),
+  (-59,19),(53,19),(41,19),(41,15),(52,15),(-54,15),(54,13),
+  (-54,11),(52,11),(41,11),(-39,11),(39,13),(39,25),(34,25),(0,0),
+  (62,25),(62,14),(-62,7),(69,7),(80,7),(-87,7),(87,13),(-87,16),(84,17),
+  (-87,18),(87,22),(87,25),(82,25),(82,22),(-82,19),(79,19),(69,19),
+  (69,15),(80,15),(-82,15),(82,13),(-82,11),(80,11),(69,11),(-67,11),
+  (67,14),(67,25),(62,25),(0,0),
+
+  (6,39),(10,39),(10,57),(6,57),(6,39),(0,0),
+  (13,57),(13,39),(17,39),(33,51),(33,39),(38,39),(38,57),(34,57),
+  (18,45),(18,57),(13,57),(0,0),
+  (41,39),(66,39),(66,43),(56,43),(56,57),(51,57),(51,43),(41,43),(41,39),(0,0),
+
+  (31,71),(31,75),(13,75),(-11,75),(11,78),(11,82),(-11,85),(13,85),
+  (31,85),(31,89),(13,89),(-6,89),(6,82),(6,78),(-6,71),(13,71),(31,71),(0,0),
+  (13,78),(30,78),(30,82),(13,82),(13,78),(0,0),
+  (34,89),(34,78),(-34,71),(41,71),(52,71),(-59,71),(59,77),(-59,80),(56,81),
+  (-59,82),(59,86),(59,89),(54,89),(54,86),(-54,83),(51,83),(41,83),
+  (41,79),(52,79),(-54,79),(54,77),(-54,75),(52,75),(41,75),(-39,75),
+  (39,78),(39,89),(34,89),
+]
+
 // The door numbers and event graphics use blue and alpha. The two
-// pairs of hatch transfers occupy empty cells in red and green.
+// pairs of hatch transfers and SPRINTER occupy spare cells in red and green.
 // For each scan line, intersect the closed outlines and test
 // distances only within four texels of an edge. Count one endpoint
 // at a vertex so a ray through it changes parity just once.
 func transfers (out: own #[U32]): #[U32] =>
-  for id in 0u32..14u32:
+  for id in 0u32..15u32:
     let hatch = id >= 12
-    let width = if hatch then 144u32 else if id < 10 then 96u32 else 288u32
+    let width = if id == 14 then 48u32 else if hatch then 144u32 else if id < 10 then 96u32 else 288u32
     let height = if hatch then 48u32 else 144u32
     let x0 = if hatch then 432 + (id-12)*144 else if id == 11 then 480u32 else (id % 8) * 96
     let y0 = if hatch then 240u32 else (id / 8) * 144
     let path =
-      if hatch then liftback_print (id == 12)
+      if id == 14 then sprinter ()
+      else if hatch then liftback_print (id == 12)
       else if id < 10 then competition (if id == 9 then 6 else id)
       else emblem id
     let scale = if hatch then 0.5 else 1.0

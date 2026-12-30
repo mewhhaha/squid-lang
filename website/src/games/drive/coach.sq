@@ -576,7 +576,12 @@ func station (car: Chassis) -> (i: U32): (F32,F32) =>
   if car.id == fleet.peugeot and i == apron+6: return (sideglass.gate_end,y)
   return (mid + (if front then axle + x else x - axle), y)
 
-func outline_station (j: U32): Bool =>
+// Hold the clipped return below the Trueno's rear quarter light.
+// The shoulder passes through the second row of the roll here.
+const hatch_corner = 8u32
+
+func outline_station (id: U32) -> (j: U32): Bool =>
+  if id == fleet.trueno and j == hatch_corner: return true
   let k = min j (count-j)
   if k >= apron and k <= apron+corners: return (k-apron)%2 == 0
   return k%5 == 0 or 2*j == count
@@ -588,7 +593,7 @@ pub func quarter_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
   let run: #[Vec3] = #[]
   for i in 1u32..16u32:
     let j = apron+6+i
-    if simple and not (outline_station j): continue
+    if simple and not (outline_station car.id j): continue
     let (z,_) = station car j
     run := self.push (sideglass.peugeot_belt z)
   return run
@@ -609,7 +614,7 @@ pub func window_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
     let high = if car.id == fleet.trabant then 0.815 else 0.617
     for j in 0..count+1:
       let i = count-j
-      if simple and not (outline_station i): continue
+      if simple and not (outline_station car.id i): continue
       let (z,_) = station car i
       if z < low or z > high: continue
       let (a,_) = deck car p d 1.0 z 0
@@ -619,7 +624,7 @@ pub func window_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
   let stop = centre_post simple
   for i in post+1..stop:
     let j = stop-(i-post)
-    if simple and not (outline_station j): continue
+    if simple and not (outline_station car.id j): continue
     let (z,_) = station car j
     run := self.push (sideglass.peugeot_belt z)
   return run
@@ -1822,7 +1827,7 @@ func hatch_outline (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die
     row := 0u32
     let before: #[U32] = #[]
     for j in 0..count+1:
-      if not (outline_station j): continue
+      if not (outline_station car.id j): continue
       let mid = row*section_size+10
       let at = (func (i: U32): U32 => if way < 0.0 then mid-i else mid+i)
       let after = #[at 3,at 3,at 2,at 2,at 1,mid,mid]
@@ -1870,7 +1875,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
   for j in 0..count+1:
     let k = min j (count-j)
     let housing = k >= apron and k <= apron+corners
-    if not (outline_station j): continue
+    if not (outline_station car.id j): continue
     let (z,y) = station car j
     let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
     let fold = housing and (car.id == fleet.escort or car.id == fleet.trueno or car.id == fleet.bmw or (car.id == fleet.trabant and z < 0.0))
@@ -1906,6 +1911,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
           out := corner self place normal 0.0 0.0 skin
       for (up,down) in #[(10u32,ranks-1),(middle+1,middle+1),(ranks-1,10)]:
         let row = if way < 0.0 then up else down
+        if car.id == fleet.trueno and j == hatch_corner and row == middle+1: row := middle+2
         // Keep one row on the E30 flare even in the mirror. The
         // painted lip sits below the inner wheelhouse at the rear.
         if car.id == fleet.bmw and housing and row == 10:

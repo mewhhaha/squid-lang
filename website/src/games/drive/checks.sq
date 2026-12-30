@@ -574,6 +574,22 @@ io test_dents (): test.Report => test.run check_dents
 
 io test_contact (): test.Report => test.run check_contact
 
+func check_road_profile (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  // At the survey seam, averaging opposite sides cancels camber
+  // and the small ripples. Compare the remaining cross section in
+  // metres, including both rut edges and the start of the outer bank.
+  let offsets: #[F32] = #[0.20, 0.425, 0.72, 1.015, 1.24, 3.65, 4.65, 6.775, 8.90]
+  let heights: #[F32] = #[-0.000152, -0.007686, -0.015970, -0.010915, -0.005843, -0.050626, -0.171586, 0.664374, 1.514374]
+  let centre = circuit.height road (circuit.offset road 0.0 0.0)
+  for i in 0..offsets.length:
+    let left = circuit.height road (circuit.offset road 0.0 offsets[i])
+    let right = circuit.height road (circuit.offset road 0.0 (0.0 - offsets[i]))
+    use test.near "wheel track, crown, ditch and bank" 0.00001 heights[i] ((left+right)*0.5 - centre)
+  return ()
+
+io test_road_profile (): test.Report => test.run check_road_profile
+
 func check_calls (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let finish = 2.0 * road.length
@@ -1580,6 +1596,23 @@ func check_gravel (): Unit ! { test.Test } =>
         use test.holds "glancing strike" (reflected.x > 11.0)
       let clear = spray.rebound reflected normal stone
       use test.near "clearing the bank" 0.00001 0.0 (clear - reflected).length
+  // A pair of loaded tyres leaves opposed fans. Neither a new
+  // steering input nor another display frame can rotate old spray.
+  for side in 2u32..4u32:
+    let fan = spray.wheel (spray.clear 20) car tyre side foot ahead left 0.1
+    (fan,let first,_) := spray.describe self foot 600.0 true
+    fan := spray.advance self road 0.017
+    (fan,let next,_) := spray.describe self foot 600.0 true
+    let count = 0u32
+    for i in 0..first.length/12:
+      let j = i*12
+      if j+7 < first.length and j+7 < next.length and first[j+4] < 2.5:
+        count := self + 1
+        let sign = if side == 2 then 1.0 else -1.0
+        use test.near "outboard" 0.00001 sign (cos first[j+6])
+        use test.eq "fixed launch bearing" first[j+6] next[j+6]
+        use test.near "spray flight seconds" 0.000001 (first[j+7] + 0.017) next[j+7]
+    use test.holds "fine grains" (count > 0)
   let wake = spray.wheel (spray.clear 20) car tyre 2 foot ahead left 0.1
   let total = wake.particles.length * 12
   (wake,let air,let close) := spray.describe self foot 600.0 true
