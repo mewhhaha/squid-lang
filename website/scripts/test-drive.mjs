@@ -1428,7 +1428,71 @@ function checkPeugeotLamps(points, indices) {
   }
 }
 
-// Retain the local geometry until the actual garage hinge arrives.
+// The glass surround and the sheet above the rear lamps meet at the
+// same positions with the same normals. Also trace the corners of the
+// shelf and the ends of the window trim against this curved panel.
+// The trim is edge-on from directly behind but visible at three quarters.
+function checkPeugeotHatch(points, indices, distant) {
+  const { traits, position } = meshNormals(points);
+  const ledge = new Map(),
+    surround = new Map(),
+    paint = [];
+  const inset = new Set();
+  const at = (i) => points.subarray(i, i + 3);
+  for (let j = 0; j < indices.length; j += 3) {
+    const a = 8 * indices[j],
+      b = 8 * indices[j + 1],
+      c = 8 * indices[j + 2];
+    if (Math.min(points[a + 2], points[b + 2], points[c + 2]) > -1.11) continue;
+    const kind = traits[a + 7] >>> 16;
+    if (kind === 3 || kind === 0xff03) {
+      paint.push([kind, at(a), at(b), at(c)]);
+      const row = kind === 3 ? surround : ledge;
+      for (const i of [a, b, c]) {
+        const y = points[i + 1];
+        if (y > 0.839 && y < 0.87 && points[i + 2] < -1.54) row.set(position(i), traits[i + 3]);
+      }
+    } else if (kind === 0xa300 || kind === 0xc911) {
+      for (const i of [a, b, c]) {
+        const y = points[i + 1];
+        if (y > 0.79 && y < 0.85 && points[i + 2] < -1.5) inset.add(i);
+      }
+    }
+  }
+  let shared = 0;
+  for (const [k, normal] of ledge) {
+    if (!surround.has(k)) continue;
+    assert.equal(surround.get(k), normal, "205 hatch crease at " + k);
+    shared++;
+  }
+  assert.equal(shared, distant ? 7 : 33, "205 hatch seam");
+  // Match the flank and the top of the pillar foot just either
+  // side of the joint. A test from the rear misses this narrow slit.
+  const side = paint.map(([kind, a, b, c]) => [kind, wingView(a), wingView(b), wingView(c)]);
+  for (const sign of [-1, 1]) {
+    for (const z of [1.552, 1.525, 1.494, 1.454, 1.41, 1.33, 1.236, 1.161]) {
+      const [below, x] = sampleFace(side, sign, z, 0.84798);
+      const [above, width] = sampleFace(side, sign, z, 0.84802);
+      assert.equal(below, 0xff03, "205 wing below post");
+      assert.equal(above, 3, "205 pillar above wing");
+      assert(Math.abs(x - width) < 0.00015, "205 quarter at " + z);
+    }
+  }
+  if (distant) return;
+  const corners = new Set();
+  for (const i of inset) {
+    const [x, y, z] = at(i);
+    const depth = sampleFace(paint, -1, x, y)[1];
+    const part = traits[i + 7] >>> 16 === 0xa300 ? "shelf" : "window trim";
+    assert(
+      depth + z > 0.002,
+      "205 " + part + " clearance at " + position(i) + " is " + (depth + z),
+    );
+    corners.add(part + Math.sign(x));
+  }
+  assert.equal(corners.size, 4, "205 shelf and trim on both sides");
+}
+
 // Sample the assembled tail at the centre of each band. Check the
 // change from red to amber on either side of the narrow divider.
 function checkTruenoHatch(points, indices, distant) {
@@ -1462,6 +1526,7 @@ function checkTruenoHatch(points, indices, distant) {
   assert(depth - seat > 0.009 && depth - seat < 0.015, "Trueno lock height " + (depth - seat));
 }
 
+// Retain the local geometry until the actual garage hinge arrives.
 const lightWells = new Map();
 function checkTruenoNose(points, indices, distant) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
@@ -2360,7 +2425,10 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkGolfGrille(points, indices, distant);
     checkGolfLamps(points, indices);
   }
-  if (car === 4) checkPeugeotLamps(points, indices);
+  if (car === 4) {
+    checkPeugeotLamps(points, indices);
+    checkPeugeotHatch(points, indices, distant);
+  }
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
     checkSaloonLenses(points, indices, distant);

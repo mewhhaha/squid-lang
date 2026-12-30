@@ -213,16 +213,23 @@ func lining (out: own Shape) -> (mid: F32) -> (p: coach.Profile) -> (way: F32) -
   let front = p.waist - sideglass.drop p.id 0.0
   let back = p.tail - sideglass.drop p.id 1.0
   let rise = (back-front)/(p.sill_z-p.hatch_z)
-  for z in #[p.hatch_z,p.sill_z]:
+  // Turn the vinyl inside the 205 quarter as the wing narrows
+  // behind the side glass. Keep the door itself full width.
+  let turn = -1.249
+  let run = if p.id == fleet.peugeot then #[p.hatch_z,turn,p.sill_z] else #[p.hatch_z,p.sill_z]
+  for z in run:
+    let taper = if p.id == fleet.peugeot and z == p.hatch_z then 0.027 else 0.0
+    let at = inner-taper
+    let slope = if taper > 0.0 then taper/(turn-p.hatch_z) else 0.0
     let belt = front + (p.sill_z-z)*rise
-    out := corner self (vec (way*inner) brow z) (vec (0.0-way) 0.0 0.0) z brow pad
+    out := corner self (vec (way*at) brow z) (vec (0.0-way) 0.0 slope) z brow pad
     for i in 0..roll.length:
       let (x,d) = roll[i]
       let (a,b) = roll[max 1 i - 1]
       let (c,e) = roll[min (roll.length-1) (i+1)]
-      let n = vec (way*(e-b)) (c-a) ((c-a)*rise)
-      out := corner self (vec (way*(inner+x)) (belt-d) z) n z (belt-d) (if i==0 then pad else vinyl)
-  out := weave self first 2 (roll.length+1) (way > 0.0)
+      let n = vec (way*(e-b)) (c-a) ((c-a)*rise-(e-b)*slope)
+      out := corner self (vec (way*(at+x)) (belt-d) z) n z (belt-d) (if i==0 then pad else vinyl)
+  out := weave self first run.length (roll.length+1) (way > 0.0)
   let a = vec (way*inner) 0.251 (mid - span * way)
   let b = vec a.x a.y (mid + span * way)
   out := shape.quad self a b (vec b.x brow b.z) (vec a.x brow a.z) pad

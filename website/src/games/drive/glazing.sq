@@ -262,21 +262,25 @@ func light (out: own Shape) -> (s: Screen): Shape =>
       out := corner self q.p q.n q.u q.v pane
   return shape.weave out first (rows+1) (cols+1) false
 
-// Both edges of the pressing below the 205 glass follow a single
-// bowed section. The middle curls under the spindle. It flattens
-// out towards the tail lamps. Use its tangents through the join.
-pub func tailgate (p: Vec3) -> (n: Vec3) -> (weight: F32) -> (tuck: F32): (Vec3,Vec3) =>
-  let fall = 0.905 - p.y
-  let slope = 1.093 + 0.80*p.x*p.x
-  let z = -1.661 + 0.16*p.x*p.x - fall*(slope - 1.835*fall)
-  let outward = vec (p.x*(0.32 - 1.60*fall)) (slope - 3.67*fall) (-1.0)
-  let w = weight*(1.0-smoothstep 0.642 0.715 (abs p.x))
-  let at = vec p.x p.y (lerp p.z (z+tuck) w)
-  let blend = weight * (1.0-smoothstep 0.669 0.713 (abs p.x))
-  return (at, n.normalized*(1.0-blend)+outward.normalized*blend)
+// The steel around the rear glass and the skin above the 205 lamps
+// meet on one curve. The outermost point turns onto the rear wing.
 
-func hatch_corner (p: Vec3) -> (n: Vec3): (Vec3,Vec3) =>
-  return tailgate p n 1.0 (0.005+0.013*smoothstep 0.594 0.691 (abs p.x))
+pub func tailgate (x: F32) -> (y: F32): (Vec3,Vec3) =>
+  let fall = 0.905 - y
+  let slope = 1.093 + 0.80*x*x
+  let z = -1.661 + 0.16*x*x - fall*(slope - 1.835*fall)
+  let outward = vec (x*(0.32 - 1.60*fall)) (slope - 3.67*fall) (-1.0)
+  return (vec x y z, outward.normalized)
+
+pub func gate_knot (way: F32) -> (k: U32): (Vec3,Vec3) =>
+  if k == 0:
+    let p = sideglass.peugeot_belt sideglass.gate_end
+    return (vec (way*p.x) p.y p.z, (vec way 0.64 (-0.38)).normalized)
+  let x = if k < 5 then 0.650 - (k-1).to_f32*0.016 else (16-k).to_f32*(0.586/11.0)
+  let (p,n) = tailgate (way*x) (0.854 - 0.027*x*x)
+  let bend = smoothstep 0.542 0.690 x
+  let v = vec (way*0.56) 0.70 (-0.46)
+  return (p + vec 0.0 0.0 (0.021*bend), n*(1.0-bend)+v*bend)
 
 func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   let u = 2.0*station i cols (s.cut.radius / (s.lower-s.cut.border+opening s)) - 1.0
@@ -337,6 +341,16 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
     let lift = 1.0 - smoothstep 0.0 0.97 v
     let bend = base*u*u
     end := self + vec 0.0 (-0.003*base - 0.015*bend) (0.084*bend + side*(0.092*lift-0.079*base) - 0.006*base)
+    // Leave room between the glass return and both quarters for
+    // the long curve into the tailgate. It ends under the roof lip.
+    end := self + (vec (end.x*(-0.066)) 0.0 (0.018*side))*(1.0-top)
+    if j <= arc:
+      let way = if i < cols/2 then 1.0 else -1.0
+      let (rim,_) = gate_knot way (min i (cols-i)+1)
+      if j == 0: return rim
+      let q = j.to_f32 / arc.to_f32
+      let straight = rim + vec 0.0 (0.031*q) (0.066*q)
+      end := straight*(1.0-q*q) + self*(q*q)
   if s.wrap:
     let bow = overhang x (s.upper+0.032) + 0.032*base*(1.0-u*u)
     let turn = side*(1.0 - 0.84*smoothstep 0.75 1.0 v)
@@ -428,9 +442,6 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
   for j in 0u32..rows+1:
     if simple and not (line j): continue
     let a = flange s i j
-    if s.peugeot and j == 0:
-      let (point,_) = hatch_corner a s.face
-      a := point
     let k = sideglass.span id front j
     let v = sideglass.jamb_point id foot head k
     let turn = smoothstep 0.81 1.0 k
@@ -455,13 +466,53 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
             4 => 0.591
             _ => 0.884
         return a + (v-a)*weight + (end-join-(head-join)*weight)
+      if s.peugeot and j == 0 and index == 5:
+        let toe = sideglass.peugeot_belt p.z
+        return vec (way*toe.x) toe.y p.z
+      if s.peugeot and index < 5:
+        // The hatch runs over the rolled part of the C pillar.
+        // Width and depth taper separately into the roof gutter.
+        let (spread,sweep) = case index of
+          1 => (0.260,0.063)
+          2 => (0.515,0.206)
+          3 => (0.759,0.445)
+          _ => (0.970,0.799)
+        let run = min 0.164 (v.z-a.z-0.016)
+        // Roll the upper corner into the roof. The join moves
+        // inboard and forward together above the quarter badge.
+        let curl = smoothstep 0.826 1.203 a.y
+        let bend = curl*(4.0*spread*(1.0-spread))
+        let back = a + (x*(abs (v.x-a.x)+0.005)+y*((v.y-a.y)*0.43))*spread - z*(run*sweep)
+        back := self - x*(0.017*bend) - z*(run*0.185*bend)
+        if j < arc:
+          let (heel,_) = gate_knot way 0
+          let (base,_) = gate_knot way 1
+          let rim = sideglass.peugeot_belt (if index == 3 then -1.523 else -1.454)
+          let toe = case index of
+            1 => (base+heel)*0.5
+            2 => heel
+            _ => vec (way*rim.x) rim.y rim.z
+          let f = j.to_f32/arc.to_f32
+          let lift = case index of
+            1 => vec (way*(-0.009)) 0.038 0.055
+            2 => vec (way*(-0.018)) 0.036 0.037
+            3 => vec (way*(-0.006)) 0.036 0.022
+            _ => vec (way*(-0.004)) 0.036 0.012
+          let along = toe + lift*f
+          return along + (back-along)*(f*f*f)
+        return back + (a-join+end-back)*turn
       return p + (a-join+end-p)*turn)
     let w = abs (v.x - a.x) + 0.006
     let drop = y*((v.y-a.y)*0.43)
     let roll = (func (side: F32) -> (run: F32): Vec3 =>
       return a + (x*w + drop)*side - z*(run*w))
     let lip = v + x*0.003 + z*0.011
-    let finish = sideglass.finish id way front k
+    let finish = (func (index: U32) -> (normal: Vec3): Vec3 =>
+      if s.peugeot and j == 0 and index <= 2:
+        let (_,inner) = gate_knot way 1
+        let (_,outer) = gate_knot way 0
+        return inner+(outer-inner)*(index.to_f32*0.5)
+      return sideglass.finish id way front k index normal)
     out := corner self a (finish 0 s.face) k 0.0 skin
     if not simple: out := corner self (tip 1 (roll 0.397 0.048)) (finish 1 (s.face+n*0.18)) k 0.0 skin
     out := corner self (tip 2 (roll 0.710 0.217)) (finish 2 (s.face+n*0.73)) k 0.0 skin
@@ -575,11 +626,10 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
     let middle = flat+roll
     if s.wrap and (i == 0 or i == cols): roll := pillar_roll (if end.x < 0.0 then -1.0 else 1.0) end roll
     if s.peugeot and j == 0:
-      let (_,a) = tailgate toe flat 1.0 0.0
-      let (bend,b) = tailgate turn middle 1.0 (-0.002)
-      let (edge,c) = hatch_corner end roll
-      turn := bend
-      end := edge
+      let (_,a) = tailgate toe.x toe.y
+      let (bend,b) = tailgate turn.x turn.y
+      let (_,c) = gate_knot (if end.x < 0.0 then -1.0 else 1.0) (min i (cols-i)+1)
+      turn := bend + vec 0.0 0.0 (0.011*smoothstep 0.542 0.661 (abs turn.x))
       flat := a
       middle := b
       roll := c

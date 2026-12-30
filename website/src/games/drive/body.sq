@@ -864,8 +864,9 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   out := cabin self car false
   let half = fleet.panel_width car * 0.5 - 0.088
   let shelf = p.tail - sideglass.drop car.id 1.0
-  // Stop the parcel shelf inside the return on each Golf rear lamp.
-  let trim_back = if car.id == fleet.golf then 0.046 else 0.0
+  // Keep the shelf inside the return on each Golf rear lamp and
+  // under the rounded join between the 205 hatch and quarters.
+  let trim_back = if car.id == fleet.golf then 0.046 else if car.id == fleet.peugeot then 0.017 else 0.0
   out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164 + trim_back)) (half-trim_back) 0.079 (0.203-trim_back) trim
   out := rear self car p
   out := front self car p

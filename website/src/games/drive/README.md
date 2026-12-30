@@ -1415,10 +1415,17 @@ rear arm from the [left](https://commons.wikimedia.org/wiki/File:1990_Peugeot_20
 and [right](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_rear.jpg).
 Two [further views](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTi_1.6_%2843165829770%29.jpg)
 of [the hatch](https://commons.wikimedia.org/wiki/File:1989_Peugeot_205_GTI_1.9_%2816556791566%29.jpg)
-help locate the spindle. Those later cars supply the shared hatch
-geometry only. The lamps, side lettering and wheels follow the earlier
-1.6. Proportions between identifiable landmarks are estimates. The
-rally plates and competition trim are fictional.
+help locate the spindle. Together with [this side view](https://commons.wikimedia.org/wiki/File:1988_Peugeot_205_1.9_GTI_%286273585178%29.jpg),
+they show how the hatch seam curves down each pillar to the outer
+corner of the indicator. The panel above the lamps rolls forward
+and narrows into that seam. Both meshes share a row of positions
+and normals with the metal below the window. Trace the rear corners
+of the parcel shelf and the ends of the window trim against the
+panel in [test-drive.mjs](../../../scripts/test-drive.mjs).
+Those later cars supply the shared hatch geometry only. The lamps,
+side lettering and wheels follow the earlier 1.6. Proportions
+between identifiable landmarks are estimates. The rally plates
+and competition trim are fictional.
 
 [mouldings.sq](mouldings.sq) records the positions and widths of the
 rear registration lights on the plate. On the Mk I Escort, two lights in

@@ -224,6 +224,19 @@ pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.034 + 0
 pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
   return point - vec 0.0 (drop id t) 0.0
 
+// The 205 wing and door turn in under the glass. Use one edge for
+// their upper row, both jambs and the apron of the C pillar. The
+// fixed window begins farther out than the bottom of the hatch.
+pub const gate_end: F32 = -1.578
+pub func peugeot_belt (at: F32): Vec3 =>
+  let gate = vec 0.7013 0.848 gate_end
+  let post = vec 0.714 0.848 (-1.102)
+  let centre = vec 0.728214 0.847519 (-0.508)
+  let door = vec 0.729 0.847 0.647
+  let (a,b) = if at < post.z then (gate,post) else if at < centre.z then (post,centre) else (centre,door)
+  let edge = a+(b-a)*((at-a.z)/(b.z-a.z))
+  return vec edge.x edge.y at
+
 // End of the Mk I pressing. Shared by the glass surround, the
 // pillar and the roof. From the screen, over the outer radius,
 // to the jamb at the door. The last point tops the centre post.
@@ -325,6 +338,9 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: 
   let offset = vec (way * 0.012) 0.0 0.0
   let a = if front then -0.042 else c.wide - 0.043
   let b = if front then -0.031 else c.thin - 0.027
+  if id == fleet.peugeot:
+    let edge = peugeot_belt (low.z+a)
+    return (vec (way*edge.x) edge.y edge.z, high + offset + z * b)
   if id == fleet.golf and front:
     return (low + vec (way*0.002) 0.0 (-0.079), high)
   if id == fleet.trabant and not front:
@@ -343,6 +359,9 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lo = between base back ((base.z - c.foot) / (base.z - back.z))
   let hi = between front end ((front.z - c.head) / (front.z - end.z))
   let foot = lo + x * 0.019
+  if id == fleet.peugeot:
+    let edge = peugeot_belt c.foot
+    foot := vec (way*edge.x) edge.y c.foot
   let head = if joined id then rim id way true 7 else hi + x * 0.018
   let (a,top_edge) = jamb base front id way true
   let (d,rear_datum) = jamb back end id way false

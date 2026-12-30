@@ -477,6 +477,19 @@ void liftback_joint(inout vec2 edge, vec3 q) {
   joint(edge,turn,0.0,0.0026*smoothstep(0.816,0.829,q.y));
 }
 
+// The 205 shuts along the rolled outer corner of each pillar.
+// Unroll in plan, then turn across the top at the roof hinge.
+void peugeot_joint(inout vec2 edge, vec3 q) {
+  float heel = clamp((0.882-q.y)/0.162,0.0,1.0);
+  float crown = smoothstep(1.115,1.305,q.y);
+  float rail = -1.084 + 0.851*(q.y-0.860) + 0.036*heel*heel*heel + 0.012*crown;
+  float wing = (0.68*abs(q.x) + q.z - rail)*0.82;
+  float hinge = q.z + 1.104 + 0.033*q.x*q.x;
+  vec2 d = vec2(wing,hinge) + 0.018;
+  float gap = min(max(d.x,d.y),0.0) + length(max(d,0.0)) - 0.018;
+  joint(edge,gap,0.0,0.0022);
+}
+
 // Enamel, mouldings, panel joints and printed vinyl.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -624,11 +637,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,q.y,0.937,0.003*step(sideCut,side));
       joint(edge,q.y,0.596,0.0025*step(side,0.754));
     }
-    if (french && q.z < -1.60 && q.y > 0.684) {
-      // The tailgate wraps inward to meet the inner edges of the lamps.
-      float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
-      joint(edge,side,shut,0.003);
-    }
+    if (french && q.z < -1.414 && q.y > 0.71) peugeot_joint(edge,q);
     if (m.y > 0.40 || (escort && q.z > 1.863 && q.y > 0.709 && side < 0.433)) {
       if (panda) {
         float seam = 0.687 - 0.010 * smoothstep(0.97,1.839,q.z);
@@ -723,6 +732,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.rough = mix(s.rough,0.34,mask);
     vec2 edge = vec2(1.0,0.0);
     joint(edge,side,0.728-0.138*h,0.003);
+    shut_line(s,edge);
+  } else if (french && q.y > 0.71 && q.z < -1.07) {
+    vec2 edge = vec2(1.0,0.0);
+    peugeot_joint(edge,q);
     shut_line(s,edge);
   } else if (panda && q.y > 0.816 && q.z < -0.75) {
     vec2 edge = vec2(1.0,0.0);
