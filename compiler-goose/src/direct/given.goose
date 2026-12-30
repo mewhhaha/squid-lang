@@ -563,18 +563,23 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
     f.is_waiting.resize(count, false);
     f.calls.clear();
     f.first_call.clear();
+    unused::resetSummaries(module, p);
     for index in 0..count {
         f.first_call.push(f.calls.len);
         if f.results[index] == f.results[index + 1] { continue; }
-        if module.functions[index].body.len == 0 || !unused::read(module, p, index) {
+        let readable = module.functions[index].body.len != 0 && unused::read(module, p, index);
+        unused::summarize(module, p, index, readable);
+        if !readable {
             forget(f, index);
             if f.is_closure[index] { leaveClosure(module, f, index); }
             continue;
         }
         f.is_waiting[index] = true;
-        for step in p.steps {
-            let called = calledBy(module, step);
-            if called >= 0 && step.pushes != 0 { f.calls.push(Call { called: called, caller: index }); }
+        let summary = p.summaries[index];
+        for target in p.called[summary.first..summary.end] {
+            if target < module.imports.len { continue; }
+            let called = target - module.imports.len;
+            if f.results[called] != f.results[called + 1] { f.calls.push(Call { called: called, caller: index }); }
         }
     }
     f.first_call.push(f.calls.len);
@@ -749,7 +754,11 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
         p.first_source.push(first);
     }
     for index in 0..count {
-        if module.functions[index].body.len == 0 || !unused::read(module, p, index) { continue; }
+        if module.functions[index].body.len == 0 { continue; }
+        let readable = unused::read(module, p, index);
+        // findSame skipped functions without results. Save their calls now.
+        if f.results[index] == f.results[index + 1] { unused::summarize(module, p, index, readable); }
+        if !readable { continue; }
         unused::findEnds(p, f.results[index + 1] - f.results[index]);
         let _ = follow(module, p, f, index);
         if !f.is_settled || !change(module, p, f) { continue; }

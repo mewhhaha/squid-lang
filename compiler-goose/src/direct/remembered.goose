@@ -644,6 +644,7 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
     let imports = module.imports.len;
+    unused::resetSummaries(module, p);
     var c = sure::Checker {};
     if !sure::findReleases(module, p, c) { return; }
     for releases, sig in c.table_releases_sig {

@@ -59,6 +59,54 @@ fn finishBody(m: wasm::Module&, f: u32, locals: const u8[:], code: const u8[:]) 
     m.setBody(f, body[..]);
 }
 
+// A cycle reaches a release only through its second member. Both kinds
+// of tail calls use the fallback reader. Replace one call with another
+// of the same size and check that invalidation can disappear and return.
+fn checkReleaseGraph() {
+    var m = wasm::Module {};
+    let sig = m.signature([], []);
+    let other = m.signature([wasm::VT_i32], []);
+    let a = m.addFunction(sig);
+    let b = m.addFunction(sig);
+    let release = m.addFunction(sig);
+    let safe = m.addFunction(sig);
+    let direct = m.addFunction(sig);
+    let indirect = m.addFunction(sig);
+    let unrelated = m.addFunction(other);
+    wasm::setName(m, release, "runtime.free_persistent");
+    let slot = wasm::tableSlot(m, a);
+    let _ = wasm::tableSlot(m, unrelated);
+    finishBody(m, release, [], []);
+    finishBody(m, safe, [], []);
+    finishBody(m, unrelated, [], []);
+    var c: u8[>..<] = [];
+    callf(c, b);
+    finishBody(m, a, [], c[..]);
+    c.clear();
+    wasm::byte(c, wasm::OP_return_call); wasm::uleb(c, b);
+    finishBody(m, direct, [], c[..]);
+    c.clear();
+    u32c(c, slot);
+    wasm::byte(c, wasm::OP_return_call_indirect); wasm::uleb(c, sig); wasm::uleb(c, 0);
+    finishBody(m, indirect, [], c[..]);
+
+    var reader = unused::Pass {};
+    for target in [release, safe, release] {
+        c.clear();
+        callf(c, a);
+        callf(c, target);
+        finishBody(m, b, [], c[..]);
+        var facts = sure::Checker {};
+        facts.arrays.resize(m.functions.len, 1);
+        let ok = sure::findReleases(m, reader, facts);
+        assert(ok);
+        for id in [a, b, direct, indirect] { assert(facts.invalidates_all[id] == (target == release)); }
+        assert(facts.table_invalidates_sig[sig] == (target == release));
+        assert(!facts.table_invalidates_sig[other]);
+        assert(facts.arrays[b] == 0 && facts.arrays[direct] == 0 && facts.arrays[indirect] == 0);
+    }
+}
+
 fn buildModule(run_passes: bool) -> u8[>..<] {
     wasm::setMemoryBudgets(134217728, rt::flat_owner_heap, 2097152);
     var m = wasm::Module {};
@@ -360,6 +408,7 @@ fn writeHex(bytes: const u8[:]) {
 }
 
 fn main() {
+    checkReleaseGraph();
     let before = buildModule(false);
     let after = buildModule(true);
     writeHex(before[..]);
