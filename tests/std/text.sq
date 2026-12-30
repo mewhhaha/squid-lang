@@ -13,9 +13,18 @@ func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "last two-digit number" "99" (text.from_u32 99)
   use test.eq_text "first three-digit number" "100" (text.from_u32 100)
   use test.eq_text "maximum U32" "4294967295" (text.from_u32 0xffff_ffff)
-  let out = text.builder () |> text.append "雪:" |> text.append_u32 0 |> text.append_u32 1 |> text.append_u32 9
-  out := self |> text.append_u32 10 |> text.append_u32 99 |> text.append_u32 100 |> text.append_u32 0xffff_ffff
-  use test.eq_text "decimal appends preserve the prefix and digit order" "雪:01910991004294967295" (text.finish out)
+  let out = text.builder ()
+    |> text.append "雪:"
+    |> text.append_u32 0
+    |> text.append_u32 1
+    |> text.append_u32 9
+  out := self
+    |> text.append_u32 10
+    |> text.append_u32 99
+    |> text.append_u32 100
+    |> text.append_u32 0xffff_ffff
+  use test.eq_text "decimal appends preserve the prefix and digit order" "雪:01910991004294967295"
+    (text.finish out)
   use test.eq_text "fraction" "0.5" (text.from_f32 0.5)
   use test.eq_text "two places" "3.25" (text.from_f32 3.25)
   use test.eq_text "negative fraction" "-2.75" (text.from_f32 (-2.75))
@@ -26,7 +35,8 @@ func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "positive infinity" "inf" (text.from_f32 (F32.div 1.0 0.0))
   use test.eq_text "negative infinity" "-inf" (text.from_f32 (F32.div (-1.0) 0.0))
   use test.eq_text "nan" "NaN" (text.from_f32 (F32.div 0.0 0.0))
-  let (negative_zero, tiny, huge, tricky) = simd.f32_from_bits (0x8000_0000, 1, 0x7f7f_ffff, 0x3fce_f042)
+  let (negative_zero, tiny, huge, tricky) = simd.f32_from_bits
+    (0x8000_0000, 1, 0x7f7f_ffff, 0x3fce_f042)
   use test.eq_text "negative zero" "-0.0" (text.from_f32 negative_zero)
   use test.eq_text "subnormal bits" "0x00000001" (text.from_f32 tiny)
   use test.eq_text "maximum finite bits" "0x7f7fffff" (text.from_f32 huge)
@@ -38,13 +48,20 @@ func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "upper decimal boundary" "0x4f800000" (text.from_f32 4294967296.0)
   use test.eq_text "F32.Format" "1.5" (text.format 1.5)
   use test.eq "fixed formatting" ($Just "2.50") (text.from_f32_fixed 2 2.5)
-  let (below_half, neg_below_half, below_cent_half, _) = simd.f32_from_bits (0x3eff_ffff, 0xbeff_ffff, 0x3ba3_d709, 0)
+  let (below_half, neg_below_half, below_cent_half, _) = simd.f32_from_bits
+    (0x3eff_ffff, 0xbeff_ffff, 0x3ba3_d709, 0)
   use test.eq "fixed below half rounds down" ($Just "0") (text.from_f32_fixed 0 below_half)
-  use test.eq "fixed negative below half rounds toward zero" ($Just "-0") (text.from_f32_fixed 0 neg_below_half)
+  use test.eq "fixed negative below half rounds toward zero"
+    ($Just "-0")
+    (text.from_f32_fixed 0 neg_below_half)
   use test.eq "fixed exact half rounds up" ($Just "1") (text.from_f32_fixed 0 0.5)
-  use test.eq "fixed negative exact half rounds away from zero" ($Just "-1") (text.from_f32_fixed 0 (-0.5))
+  use test.eq "fixed negative exact half rounds away from zero"
+    ($Just "-1")
+    (text.from_f32_fixed 0 (-0.5))
   use test.eq "fixed large odd integer exact" ($Just "8388609") (text.from_f32_fixed 0 8388609.0)
-  use test.eq "fixed scaled below half rounds down" ($Just "0.00") (text.from_f32_fixed 2 below_cent_half)
+  use test.eq "fixed scaled below half rounds down"
+    ($Just "0.00")
+    (text.from_f32_fixed 2 below_cent_half)
   use test.is_nothing "fixed scaled overflow" (text.from_f32_fixed 6 1e35)
   use test.is_nothing "invalid fixed precision" (text.from_f32_fixed 7 1.0)
   return ()
@@ -58,16 +75,20 @@ func format_checks (): Unit ! { test.Test } =>
   use test.eq_text "U64 zero" "0" (text.format 0u64)
   use test.eq_text "first U64 above U32" "4294967296" (text.format 4294967296u64)
   use test.eq_text "maximum U64" "18446744073709551615" (text.format 0xffff_ffff_ffff_ffffu64)
-  use test.eq_text "minimum I64" "-9223372036854775808" (text.format (U64.to_i64 0x8000_0000_0000_0000))
+  use test.eq_text "minimum I64" "-9223372036854775808"
+    (text.format (U64.to_i64 0x8000_0000_0000_0000))
   use test.eq_text "maximum I64" "9223372036854775807" (text.format 9223372036854775807i64)
   use test.eq_text "F64 fraction" "-0x1.8p+0" (text.format (-1.5f64))
-  use test.eq_text "F64 adjacent to one" "0x1.0000000000001p+0" (text.format (F64.from_bits 0x3ff0_0000_0000_0001))
+  use test.eq_text "F64 adjacent to one" "0x1.0000000000001p+0"
+    (text.format (F64.from_bits 0x3ff0_0000_0000_0001))
   use test.eq_text "smallest positive F64" "0x0.0000000000001p-1022" (text.format (F64.from_bits 1))
-  use test.eq_text "maximum finite F64" "0x1.fffffffffffffp+1023" (text.format (F64.from_bits 0x7fef_ffff_ffff_ffff))
+  use test.eq_text "maximum finite F64" "0x1.fffffffffffffp+1023"
+    (text.format (F64.from_bits 0x7fef_ffff_ffff_ffff))
   use test.eq_text "F64 negative zero" "-0.0" (text.format (F64.from_bits 0x8000_0000_0000_0000))
   use test.eq_text "F64 infinity" "-inf" (text.format (F64.from_bits 0xfff0_0000_0000_0000))
   use test.eq_text "F64 NaN" "NaN" (text.format (F64.from_bits 0x7ff8_0000_0000_0000))
-  use test.eq_text "escaped scalars" "\"世界🙂\\\\\\\"\\n\\r\\t\"" (text.quote "世界🙂\\\"\n\r\t")
+  use test.eq_text "escaped scalars" "\"世界🙂\\\\\\\"\\n\\r\\t\""
+    (text.quote "世界🙂\\\"\n\r\t")
   use test.eq_text "quoted empty" "\"\"" (text.quote "")
   use test.eq_text "nominal field order" "{ z: 7, value: 1.5, active: true }"
     (text.format_struct ($Item { z: 7, value: 1.5, active: true }))
@@ -133,7 +154,8 @@ func collection_checks (): Unit ! { test.Test } =>
   let repeated: Text = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪!雪"
   let needle: Text = "雪雪雪雪雪雪雪雪雪!雪"
   use test.eq "scalar offsets after partial matches" ($Just 11u32) (text.index_of needle repeated)
-  use test.eq_text "replace past partial matches" "雪雪雪雪雪雪雪雪雪雪雪?" (text.replace needle "?" repeated)
+  use test.eq_text "replace past partial matches" "雪雪雪雪雪雪雪雪雪雪雪?"
+    (text.replace needle "?" repeated)
   use test.eq "empty text search" ($Just 0u32) (text.index_of "" repeated)
   use test.is_nothing "suffix is outside template search" (case repeated of
     $"{a}雪雪雪雪雪雪雪雪雪!雪{b}雪" => $Just (a, b)
@@ -173,8 +195,12 @@ func token_checks (): Unit ! { test.Test } =>
     use test.eq "token i32" (bytes.parse_i32_view raw) (text.parse_i32 token)
     use test.eq "token u64" (bytes.parse_u64_view raw) (text.parse_u64 token)
     use test.eq "token i64" (bytes.parse_i64_view raw) (text.parse_i64 token)
-    use test.eq "token f64" (map_maybe F64.to_bits (bytes.parse_f64_view raw)) (map_maybe F64.to_bits (text.parse_f64 token))
-    use test.eq "token f32" (map_maybe F32.to_bits (bytes.parse_f32_view raw)) (map_maybe F32.to_bits (text.parse_f32 token))
+    use test.eq "token f64"
+      (map_maybe F64.to_bits (bytes.parse_f64_view raw))
+      (map_maybe F64.to_bits (text.parse_f64 token))
+    use test.eq "token f32"
+      (map_maybe F32.to_bits (bytes.parse_f32_view raw))
+      (map_maybe F32.to_bits (text.parse_f32 token))
   use test.eq "tokens" 49 tokens
   let none = &line[0..0]
   use test.is_nothing "empty u32" (text.parse_u32 none)
@@ -183,6 +209,29 @@ func token_checks (): Unit ! { test.Test } =>
   use test.is_nothing "empty i64" (text.parse_i64 none)
   use test.is_nothing "empty f64" (text.parse_f64 none)
   use test.is_nothing "empty f32" (text.parse_f32 none)
+  // Direct borrowed slices for special floats, subnormals, and surrounding whitespace.
+  let special: Text = "xNaN|Infinity|5e-324|1e-45| 42|42 x"
+  let nan_tok = &special[1..4]
+  let inf_tok = &special[5..13]
+  let sub64_tok = &special[14..20]
+  let sub32_tok = &special[21..26]
+  let lead_ws = &special[27..30]
+  let trail_ws = &special[31..34]
+  use test.is_nothing "slice NaN f64" (text.parse_f64 nan_tok)
+  use test.is_nothing "slice NaN f32" (text.parse_f32 nan_tok)
+  use test.is_nothing "slice Infinity f64" (text.parse_f64 inf_tok)
+  use test.is_nothing "slice Infinity f32" (text.parse_f32 inf_tok)
+  use test.eq "slice min subnormal f64"
+    ($Just 1u64)
+    (map_maybe F64.to_bits (text.parse_f64 sub64_tok))
+  use test.eq "slice underflow f32" ($Just 0u32) (map_maybe F32.to_bits (text.parse_f32 sub64_tok))
+  use test.eq "slice min subnormal f32"
+    ($Just 1u32)
+    (map_maybe F32.to_bits (text.parse_f32 sub32_tok))
+  use test.is_nothing "slice lead ws u32" (text.parse_u32 lead_ws)
+  use test.is_nothing "slice lead ws f64" (text.parse_f64 lead_ws)
+  use test.is_nothing "slice trail ws u32" (text.parse_u32 trail_ws)
+  use test.is_nothing "slice trail ws f32" (text.parse_f32 trail_ws)
   return ()
 
 func map_maybe (f: a -> b) -> (value: Maybe a): Maybe b => case value of

@@ -3348,7 +3348,11 @@ in a Text or borrowed text slice, returning `$Just number` (leading zeroes
 are allowed) or `$Nothing` for any other character, an empty sequence or U32
 overflow. It does not trim whitespace or accept signs.
 The other readers (`parse_i32`, `parse_u64`, `parse_i64`, `parse_f64` and
-`parse_f32`) take a Text or a borrowed slice too, so tokens need no copy.
+`parse_f32`) take a Text or a borrowed slice too, so callers can pass borrowed
+tokens directly (floating-point forms with exponents, long decimals or F32
+midpoints still allocate an internal copy). Point-free compositions whose
+input type is ambiguous, such as `collect >>> text.parse_u64`, need an
+explicit `Text` annotation.
 `std/string` has the same six as methods of a borrowed `StringView`.
 `text.is_whitespace` recognizes the Unicode White_Space property.
 `text.split_whitespace source` lazily yields borrowed, nonempty words separated
