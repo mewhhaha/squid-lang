@@ -81,43 +81,78 @@ io run (n: U32): U32 =>
         self.assertEqual(r1_codes, r8_codes)
 
     def test_check_exports_placeholders_streams_and_lambdas(self):
-        src = self.tmp / "sigs.sq"
-        src.write_text("""pub func ok_stream (xs: [U32]): U32 =>
+        deep_arrow = " -> ".join(["U32"] * 135)
+        source = f"""pub func ok_stream (xs: [U32]): U32 =>
   let total = 0u32
   for x in xs:
     total := self + x
   return total
 
-pub func ok_unit (): U32 => 1
+pub func ok_stream_pattern (xs: [U32]) -> ((a, b): (U32, U32)): U32 => a + b
+pub func ok_pattern_stream ((a, b): (U32, U32)) -> (xs: [U32]): U32 => a + b
+pub func ok_stream_pattern_stream (xs: [U32]) -> ((a, b): (U32, U32)) -> (ys: [U32]): U32 => a + b
+pub func ok_pattern_plain ((a, b): (U32, U32)) -> (x: U32): U32 => a + b + x
+pub func ok_unit (): U32 => unresolved_body_symbol
 pub const ok_typed: U32 = 1
 pub const ok_lambda = (func (x: U32): U32 => x)
+pub let ok_let_lambda = func (x: U32): U32 => x
 pub func bad_hole (xs: own _): U32 => xs.length
 pub func bad_stream_hole (xs: [_]): U32 => 0
+pub func bad_stream_pattern (xs: [_]) -> ((a, b): (U32, U32)): U32 => a
+pub func bad_pattern_stream ((a, b): (U32, U32)) -> (xs: [_]): U32 => a
+pub func bad_pattern_missing_res ((a, b): (U32, U32)) -> (x: U32) => a + b + x
+pub func bad_apply (xs: Array _): U32 => 0
+pub func bad_product (p: (U32, _)): U32 => 0
+pub func bad_record (r: {{ a: _ }}): U32 => 0
+pub func bad_effect (x: U32): U32 ! {{ State _ }} => x
+pub func bad_deep (f: {deep_arrow} -> _): U32 => 0
 pub func bad_result (x: U32): _ => x
 pub const bad_const: _ = 1
 pub const bad_plain = 1
 func private_missing x => x
-""")
+"""
+        src = self.tmp / "sigs.sq"
+        src.write_text(source)
+
         def run_check(*extra):
             proc = subprocess.run([COMPILER, "check-exports", *extra, src],
                                   capture_output=True, text=True, timeout=30)
             records = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()]
             return proc.returncode, records
 
+        def diag_lines(records):
+            lines = []
+            for r in records:
+                if r["kind"] == "diagnostic":
+                    self.assertEqual(r["code"], "missing_signature")
+                    line = source[:r["start"]].splitlines()[-1] + source[r["start"]:].splitlines()[0]
+                    lines.append(line.strip())
+            return lines
+
         code, recs = run_check()
         self.assertNotEqual(code, 0)
         summary = [r for r in recs if r["kind"] == "signatures"][0]
-        diags = [r for r in recs if r["kind"] == "diagnostic"]
-        self.assertEqual(summary["checked"], 9)
-        self.assertEqual(summary["missing"], 5)
-        self.assertEqual(len(diags), 5)
-        self.assertTrue(all(d["code"] == "missing_signature" for d in diags))
+        self.assertEqual(summary["checked"], 22)
+        self.assertEqual(summary["missing"], 13)
+        reported = diag_lines(recs)
+        for bad_name in (
+            "bad_hole", "bad_stream_hole", "bad_stream_pattern", "bad_pattern_stream",
+            "bad_pattern_missing_res", "bad_apply", "bad_product", "bad_record",
+            "bad_effect", "bad_deep", "bad_result", "bad_const", "bad_plain",
+        ):
+            self.assertTrue(any(bad_name in line for line in reported), (bad_name, reported))
+        for ok_name in (
+            "ok_stream ", "ok_stream_pattern ", "ok_pattern_stream", "ok_stream_pattern_stream",
+            "ok_pattern_plain", "ok_unit", "ok_typed", "ok_lambda", "ok_let_lambda", "private_missing",
+        ):
+            self.assertFalse(any(ok_name in line for line in reported), (ok_name, reported))
 
         code_all, recs_all = run_check("--all")
         self.assertNotEqual(code_all, 0)
         summary_all = [r for r in recs_all if r["kind"] == "signatures"][0]
-        self.assertEqual(summary_all["checked"], 10)
-        self.assertEqual(summary_all["missing"], 6)
+        self.assertEqual(summary_all["checked"], 23)
+        self.assertEqual(summary_all["missing"], 14)
+        self.assertTrue(any("private_missing" in line for line in diag_lines(recs_all)))
 
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):

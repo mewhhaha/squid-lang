@@ -82,43 +82,58 @@ struct Stats {
  emit_us:i64=0,
  checker:squid_check_check::Counters=squid_check_check::Counters{..},
 }
-recursive fn hasTypeHole(tree: const ast::Tree&, names: const squid_parse_symbols::Pool&, id: u32, depth: i64 = 0) -> bool {
- if id == 0 || depth >= 128 { return false; }
- let n = tree.node(id);
- if n.tag == ast::tag_type_name { return names.get(n.a) == "_"; }
- if n.tag == ast::tag_group { return hasTypeHole(tree, names, n.a, depth + 1); }
- if n.tag == ast::tag_type_usage || n.tag == ast::tag_type_binder { return hasTypeHole(tree, names, n.b, depth + 1); }
- if n.tag == ast::tag_type_apply || n.tag == ast::tag_type_effect {
-  return hasTypeHole(tree, names, n.a, depth + 1) || hasTypeHole(tree, names, n.b, depth + 1);
- }
- if n.tag == ast::tag_type_function {
-  return hasTypeHole(tree, names, n.a, depth + 1) || hasTypeHole(tree, names, n.b, depth + 1) || hasTypeHole(tree, names, n.c, depth + 1);
- }
- if n.tag == ast::tag_effect_row {
-  for label in tree.list(ast::List { n.a, n.b, .. }) {
-   if hasTypeHole(tree, names, label, depth + 1) { return true; }
+fn hasTypeHole(tree: const ast::Tree&, names: const squid_parse_symbols::Pool&, root: u32) -> bool {
+ if root == 0 { return false; }
+ var stack: u32[>..] = [];
+ stack.push(root);
+ while stack.len > 0 {
+  let id = stack[stack.len - 1];
+  stack.resize(stack.len - 1);
+  if id == 0 { continue; }
+  let n = tree.node(id);
+  if n.tag == ast::tag_type_name {
+   if names.get(n.a) == "_" { return true; }
+  } else if n.tag == ast::tag_group {
+   stack.push(n.a);
+  } else if n.tag == ast::tag_type_usage || n.tag == ast::tag_type_binder {
+   stack.push(n.b);
+  } else if n.tag == ast::tag_type_apply || n.tag == ast::tag_type_effect {
+   stack.push(n.a); stack.push(n.b);
+  } else if n.tag == ast::tag_type_function {
+   stack.push(n.a); stack.push(n.b); stack.push(n.c);
+  } else if n.tag == ast::tag_effect_row {
+   for label in tree.list(ast::List { n.a, n.b, .. }) { stack.push(label); }
+   stack.push(n.c);
+  } else if n.tag == ast::tag_type_product || n.tag == ast::tag_type_array || n.tag == ast::tag_type_union {
+   for child in tree.children(id) { stack.push(child); }
+  } else if n.tag == ast::tag_type_record {
+   for child in tree.children(id) {
+    let f = tree.node(child);
+    if f.b == 0 { return true; }
+    stack.push(f.b);
+   }
   }
-  return hasTypeHole(tree, names, n.c, depth + 1);
- }
- if n.tag == ast::tag_type_product || n.tag == ast::tag_type_array || n.tag == ast::tag_type_union {
-  for child in tree.children(id) {
-   if hasTypeHole(tree, names, child, depth + 1) { return true; }
-  }
-  return false;
- }
- if n.tag == ast::tag_type_record {
-  for child in tree.children(id) {
-   let f = tree.node(child);
-   if f.b == 0 || hasTypeHole(tree, names, f.b, depth + 1) { return true; }
-  }
-  return false;
  }
  return false;
 }
+fn unwrapPatternBlock(tree: const ast::Tree&, node: u32) -> u32 {
+ if node == 0 || tree.node(node).tag != ast::tag_block { return node; }
+ let children = tree.children(node);
+ if children.len == 2 && tree.node(children[0]).tag == ast::tag_let_stmt &&
+     tree.node(children[1]).tag == ast::tag_return_stmt {
+  return tree.node(children[1]).a;
+ }
+ return node;
+}
 fn streamParameterType(tree: const ast::Tree&, lambda_expr: u32, param_id: u32) -> u32 {
  var body = lambda_expr;
- while tree.node(body).tag == ast::tag_lambda { body = tree.node(body).b; }
- if tree.node(body).tag != ast::tag_block { return 0; }
+ while body != 0 && tree.node(body).tag == ast::tag_lambda {
+  let lambda = tree.node(body);
+  let parameter = tree.parameter(lambda.a);
+  body = lambda.b;
+  if parameter.pattern_bound { body = unwrapPatternBlock(tree, body); }
+ }
+ if body == 0 || tree.node(body).tag != ast::tag_block { return 0; }
  let point = tree.span(param_id).start;
  for child in tree.children(body) {
   let stmt = tree.node(child);
@@ -144,14 +159,13 @@ fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const
   var problem=id;
   if declaration.annotation==0 {
    while tree.node(expr).tag==ast::tag_group {expr=tree.node(expr).a;}
-   let outer=expr;
    while tree.node(expr).tag==ast::tag_lambda {
     let lambda=tree.node(expr);
     let parameter=tree.parameter(lambda.a);
     let is_stream=(tree.extra.items[tree.node(lambda.a).c] & ast::stream_parameter)!=0;
     if is_stream {
-     let stream_ty=streamParameterType(tree,outer,lambda.a);
-     if hasTypeHole(tree,names,stream_ty) {problem=lambda.a;break;}
+     let stream_ty=streamParameterType(tree,expr,lambda.a);
+     if stream_ty==0 || hasTypeHole(tree,names,stream_ty) {problem=lambda.a;break;}
     } else if !parameter.is_unit && (parameter.annotation==0 || hasTypeHole(tree,names,parameter.annotation)) {
      problem=lambda.a;break;
     }
@@ -160,6 +174,7 @@ fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const
      complete=true;break;
     }
     expr=lambda.b;
+    if parameter.pattern_bound {expr=unwrapPatternBlock(tree,expr);}
    }
   }
   if complete {continue;}
