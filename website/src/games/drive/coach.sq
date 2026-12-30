@@ -111,6 +111,14 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
     let f = clamp 0.0 1.0 ((z-p.sill_z)/(end-margin-p.sill_z))
     let tip = smoothstep 1.853 2.025 z
     return lerp belt (p.nose+0.024) (f*(0.39+0.61*f)) - 0.024*tip*tip
+  if p.id == fleet.trabant:
+    // The bright joint sits above the window frame's lower edge.
+    // Keep a little slope at the fins where it meets the taillights.
+    let c = smoothstep (-1.618) (-0.624) z
+    let crown = lerp 0.016 0.020 (smoothstep (-0.821) 0.483 z)
+    let aft = clamp 0.0 1.0 ((p.hatch_z-z)/(limit+p.hatch_z))
+    let shoulder = lerp p.waist p.tail t + crown*c - p.drop*aft*aft
+    return lerp shoulder p.nose (smoothstep 0.652 limit z)
   return lerp belt p.nose (sweep p.sill_z limit z)
 
 // Line of maximum breadth, radius of the rolled shoulder, tuck under
@@ -319,6 +327,9 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   // below the bright joint. There is no second horizontal swage.
   // Keep the chrome on the original lip. Bring the skin between
   // the wheels out to meet it in a shallow curve.
+  let sill = smoothstep (-1.586) (-0.948) z * (1.0-smoothstep 0.775 1.081 z)
+  let corner = lerp 0.15 0.287 (smoothstep (-0.861) 0.758 z)
+  width := self + corner*rolled*sill
   let arch_fill = 0.008*(1.0-relief)
   let ends = 1.0 - smoothstep 1.256 1.640 (abs z)
   let wrap = smoothstep 0.020 0.243 depth
@@ -344,12 +355,12 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   // back to the windscreen. The outside quarter of the ellipse shares
   // its apex with the inner turn on the edge of the bonnet.
   let sweep_to_lamp = smoothstep 0.82 1.674 z
-  let crest = lerp 0.670 0.5915 sweep_to_lamp
-  let semi = lerp 0.066 0.112 sweep_to_lamp
+  let crest = lerp 0.6927 0.5915 (smoothstep 0.729 1.678 z)
+  let semi = lerp 0.736 0.7035 sweep_to_lamp - crest
   let arc = clamp 0.0 1.0 (1.0 - depth/d.seam)
   let wing = crest + semi*sqrt (1.0-arc*arc)
   let wall = smoothstep 0.576 0.739 y
-  return lerp width wing (smoothstep 0.775 0.963 z * wall)
+  return lerp width wing (smoothstep 0.775 0.934 z * wall)
 
 pub func across (car: Chassis) -> (y: F32) -> (z: F32): F32 =>
   return height car (profile car.id) (die car.id) z y
@@ -589,14 +600,16 @@ func centre_post (simple: Bool): U32 =>
 
 pub func window_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
   let run: #[Vec3] = #[]
-  if car.id == fleet.trueno:
+  if car.id == fleet.trueno or car.id == fleet.trabant:
     let p = profile car.id
     let d = die car.id
+    let low = if car.id == fleet.trabant then -1.240 else -1.572
+    let high = if car.id == fleet.trabant then 0.815 else 0.617
     for j in 0..count+1:
       let i = count-j
       if simple and not (outline_station i): continue
       let (z,_) = station car i
-      if z < -1.572 or z > 0.617: continue
+      if z < low or z > high: continue
       let (a,_) = deck car p d 1.0 z 0
       run := self.push a
     return run
@@ -731,7 +744,9 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let s = front_roll end z
     let roll = s*s*s*s*s
     let run = clamp 0.0 1.0 ((z+bonnet_offset s 0.0-p.sill_z)/(end-margin+0.072-p.sill_z))
-    let rise = 0.70 * glazing.scuttle car.id
+    // The wing stands above the bottom of the A pillar. Only
+    // part of that rise continues to the middle of the scuttle.
+    let rise = 0.70 * glazing.scuttle car.id - 0.015
     let dome = lerp (0.007+rise) d.crown (smoothstep 0.0 0.46 f) - 0.056*roll
     let skin = dome * (1.0-t*t) - 0.082*run*run - 0.048*roll
     return lerp inside skin (smoothstep 0.042 0.132 x)
@@ -744,7 +759,8 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let top = 0.038 - arc*(0.010 + arc*(0.011+0.048*arc*arc))
     let shoulder = 0.020*(1.0-arc)*t*t*(2.0-t*t)
     let edge = 1.0 - smoothstep 0.822 0.985 t
-    return lerp (0.007*(1.0-t*t)) ((top-shoulder)*edge) join
+    // Return under the backlight before the boot lid rises.
+    return lerp (-0.002*(1.0-t*t)) ((top-shoulder)*edge) join
   if car.id == fleet.peugeot and z < 0.0:
     // The wings slope into the outer lenses. Across the middle of
     // the hatch the pressing turns down much later, under the seal.
@@ -933,13 +949,14 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
     return (at, normal*(1.0-w)+face*w)
   return (point, normal)
 
-// Actual height and normal at a bonnet pin. Use the same intermediate
-// crease as the bonnet instead of assuming a flat or conical surface.
+// Shared edge of the side skin and deck, before the trim is fitted.
 pub func wing_line (car: Chassis) -> (way: F32) -> (z: F32): Vec3 =>
   let p = profile car.id
   let y = shoulder p (car.length * 0.5) z
   return vec (way * height car p (die car.id) z y) y z
 
+// Actual height and normal at a bonnet pin. Use the same intermediate
+// crease as the bonnet instead of assuming a flat or conical surface.
 pub func bonnet (car: Chassis) -> (z: F32) -> (x: F32): (Vec3,Vec3) =>
   let d = die car.id
   let p = profile car.id

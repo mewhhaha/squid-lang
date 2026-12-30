@@ -27,6 +27,12 @@ func cushion (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
   let h = 0.836 + 0.151 * raise
   let z = 0.493 - 0.046 * raise
   let sill = low.y - 0.012
+  // The tall 601 scuttle steps down to the doors. The Escort has
+  // a shallower roll below the foot of its vent window. Turn the
+  // pad under the pressing beyond the demister slots on both cars.
+  if low.saloon or low.escort:
+    let drop = if low.saloon then 0.037 else 0.014
+    sill := self - drop*smoothstep 0.611 0.703 (abs x)
   // Follow the curved cowl at the sides of the 601. The centre
   // stays up against the screen and the knees keep their space.
   let t = x/0.65

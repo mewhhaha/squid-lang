@@ -301,7 +301,7 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   let mount = p + right*(way*19.0)
   let joint = mount - n*41.0
   let outer = vec way 0.0 0.0
-  let root = vec (way*672.0) 1009.0 707.0
+  let root = vec (way*673.0) 1009.0 711.0
   let seat = root + outer*7.0
   let place = (func (v: Vec3): Vec3 => origin + v*scale)
   if near:
@@ -313,13 +313,14 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
     out := shape.oriented self centre rail rise 74.0 78.0 10.0 14.0 0.72 7 cap
     out := shape.oriented self (centre-outer*8.0) rail rise 69.0 75.0 5.0 12.0 0.72 6 pad
   if simple:
-    out := rod self (place (root-outer*14.0)) (place (mount-n*20.0)) (scale*10.0) (scale*6.0) 6 cap
+    out := rod self (place (root-outer*14.0)) (place (mount-n*20.0)) (scale*10.0) (scale*6.0) 4 cap
   else:
     let panel = coach.profile fleet.trabant
     let slope = (vec ((panel.narrow-0.6835)*way) 0.442 (panel.screen_z-panel.sill_z)).normalized
     let across = (slope.cross outer).normalized
     let normal = across.cross slope
-    out := shape.oriented self (place (root-normal*3.0)) across slope (10.0*scale) (28.0*scale) (6.0*scale) (3.0*scale) 0.0 3 clip
+    // The oval plate is let into the curved return of the A post.
+    out := shape.oriented self (place (root-normal*6.0)) across slope (8.5*scale) (28.0*scale) (9.0*scale) (3.0*scale) 0.0 3 clip
     out := shape.oriented self (place (root+normal*3.0)) across slope (8.5*scale) (24.0*scale) (4.0*scale) (3.0*scale) 0.0 3 cap
     for side in #[-1.0,1.0]:
       let at = root + slope*(side*18.0) + normal*6.0

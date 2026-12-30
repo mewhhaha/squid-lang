@@ -75,6 +75,13 @@ pub func span (id: U32) -> (front: Bool) -> (i: U32): F32 =>
   return (at (i/2) + at ((i+1)/2))*0.5
 
 pub func jamb_point (id: U32) -> (foot: Vec3) -> (head: Vec3) -> (k: F32): Vec3 =>
+  if id == fleet.trabant and foot.z > 0.0:
+    // The bottom of the post tucks under the wing. Ease back to
+    // the straight outer face before the mirror bracket begins.
+    let t = clamp 0.0 1.0 (k/0.21)
+    let turn = t*(1.28-0.28*t) - k
+    let x = if foot.x > 0.0 then 0.018 else -0.018
+    return foot*(1.0-k) + head*k + vec (x*turn) 0.0 0.0
   if id == fleet.golf: return golf_window.post foot head k
   if id == fleet.bmw: return bmw_window.post foot head k
   return if id == fleet.trueno then liftback.post foot head k else foot*(1.0-k) + head*k
@@ -372,11 +379,40 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: 
     return (vec (way*at.x) at.y at.z, high + offset + z * b)
   if id == fleet.golf and front:
     return (low + vec (way*0.002) 0.0 (-0.079), high)
+  if id == fleet.trabant and front:
+    return (low - vec (way*0.006) 0.0 0.0 + z*a, high + offset + z*b)
   if id == fleet.trabant and not front:
     let at = (func (p: Vec3) -> (along: F32): Vec3 =>
       return vec (way*pillar p.y along) p.y along)
     return (at low (low.z+a), at high (high.z+b))
   return (low + offset + z * a, high + offset + z * b)
+
+// Between the A and C pillars the turn below the windows goes
+// over every one of the shoulder stations, including the closer
+// spacing above the rear wheel. Both rims run from nose to tail.
+func sill (out: own Shape) -> (way: F32) -> (rim: #[Vec3]) -> (stations: #[Vec3]): Shape =>
+  if stations.length < 2: return out
+  let outer = out.count
+  let n = vec (way*0.036) 1.0 0.0
+  for p in stations:
+    out := corner self (vec (way*p.x) p.y p.z) n 0.0 1.0 paint
+  let inner = out.count
+  for p in rim:
+    out := corner self p n 1.0 1.0 paint
+  let i = 0u32
+  let j = 0u32
+  while i+1 < stations.length or j+1 < rim.length:
+    let a = outer+i
+    let b = inner+j
+    let advance = j+1 == rim.length
+    if i >= stations.length or j >= rim.length: return out
+    if i+1 < stations.length and j+1 < rim.length:
+      advance := stations[i].z+stations[i+1].z > rim[j].z+rim[j+1].z
+    let c = if advance then a+1 else b+1
+    out := if way > 0.0 then triangle self a c b else triangle self a b c
+    if advance: i := self+1
+    else: j := self+1
+  return out
 
 pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool) -> (simple: Bool) -> (stations: #[Vec3]): Shape =>
   let c = cut id
@@ -420,6 +456,19 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       out := shape.beading self (post[i-1]+x*0.001) (post[i]+x*0.001) 0.002 0.002 5 seal
     return curved_glass.reveal out way false
   if id == fleet.trabant:
+    let lip = vec (way*0.676) 0.924 0.701
+    let heel_edge = vec (way*0.666) 0.917 (-0.710)
+    foot := vec (way*0.678) 0.924 c.foot
+    if not pane:
+      let lower = #[foot,lip]
+      for p in lead:
+        lower := self.push p
+      lead := lower
+      lower := #[foot,heel_edge]
+      for p in trail:
+        lower := self.push p
+      trail := lower
+      out := sill self way #[a,lip,foot,heel_edge,d,vec (way*0.606) 0.908 (-1.229)] stations
     out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple false
     // The short rear light uses the wide B pillar from 1984 onward.
     // Its rubber grips both ends and starts above the door scraper.

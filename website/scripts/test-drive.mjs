@@ -1199,6 +1199,83 @@ function checkPillars(points, indices, car, front, distant) {
   for (const reach of extent) assert(reach > 0.46 && reach < 0.49, "601 pillar height " + reach);
 }
 
+// The steel shelf under each side window turns out to meet the
+// Duroplast skin. Check that the shelf and the adjacent panels share
+// actual edges, including each short span above the rear wheel.
+function checkSaloonBelt(points, indices, distant) {
+  const { traits, position } = meshNormals(points);
+  const ledges = [
+    [new Set(), new Set()],
+    [new Set(), new Set()],
+  ];
+  const edges = new Set();
+  for (let k = 0; k < indices.length; k += 3) {
+    const first = indices[k] * 8;
+    if (((traits[first + 7] >>> 16) & 255) !== 3) continue;
+    for (let j = 0; j < 3; j++) {
+      const i = indices[k + j] * 8;
+      if (
+        points[i + 1] < 0.899 ||
+        points[i + 1] > 0.94 ||
+        Math.abs(points[i]) < 0.58 ||
+        points[i + 2] < -1.241 ||
+        points[i + 2] > 0.816
+      )
+        continue;
+      const next = indices[k + ((j + 1) % 3)] * 8;
+      edges.add(position(i) + "/" + position(next));
+      if (points[i + 5] === 1 && (points[i + 4] === 0 || points[i + 4] === 1))
+        ledges[Number(points[i] > 0)][points[i + 4]].add(i);
+    }
+  }
+  for (const rows of ledges) {
+    for (const [inner, row] of rows.entries()) {
+      const rim = [...row].toSorted((a, b) => points[b + 2] - points[a + 2]);
+      assert.equal(rim.length, inner ? 6 : distant ? 25 : 64, "601 folded sill");
+      // The last inboard section continues past the C pillar
+      // underneath the backlight.
+      for (let j = 1; j < rim.length - inner; j++) {
+        const a = position(rim[j - 1]),
+          b = position(rim[j]);
+        assert(edges.has(a + "/" + b) && edges.has(b + "/" + a), "601 open sill at " + a);
+      }
+    }
+  }
+
+  if (distant) return;
+
+  // Section through each dark insert and the two polished lips.
+  const stations = [new Set(), new Set()];
+  const step = 8 * 8;
+  for (let i = step; i + step < points.length; i += 8) {
+    if (
+      traits[i + 6] !== 0xff0d0c0b ||
+      points[i + 5] !== 0 ||
+      points[i + 4] !== points[i + 2] ||
+      Math.abs(points[i]) < 0.57 ||
+      points[i + 1] < 0.85 ||
+      points[i + 1] > 0.95
+    )
+      continue;
+    const a = i - step,
+      b = i + step;
+    assert.equal(traits[a + 6], 0xffd4d7d4, "601 outer lip");
+    assert.equal(traits[b + 6], 0xffd4d7d4, "601 inner lip");
+    const width = Math.hypot(points[b] - points[a], points[b + 1] - points[a + 1]);
+    assert(Math.abs(width - 0.02) < 0.00001, "601 20 mm aluminium strip");
+    const z = points[i + 2];
+    stations[Number(points[i] > 0)].add(Math.round(z * 1e4));
+    if (z > -0.16 && z < 0.65)
+      assert(points[i + 1] > 0.921 && points[i + 1] < 0.938, "601 door trim height");
+  }
+  for (const strip of stations) {
+    assert.equal(strip.size, 83, "601 wing and door strips");
+    // Three separate lengths per side, with 3 mm breaks at each door cut.
+    for (const z of [-16420, -1945, -1915, 7055, 7085, 16780])
+      assert(strip.has(z), "601 trim end at " + z / 10 + " mm");
+  }
+}
+
 // The aluminium strip goes around the windscreen, along the doors
 // and stops at both C pillars. Only the detailed model has sleeves.
 function checkChannels(points, indices, distant) {
@@ -1209,6 +1286,7 @@ function checkChannels(points, indices, distant) {
     post = new Map();
   let front = 0;
   const ends = new Set(),
+    eaves = new Set(),
     sleeves = new Set();
   for (const index of indices) {
     const i = index * 8;
@@ -1227,6 +1305,25 @@ function checkChannels(points, indices, distant) {
       z = points[i + 2],
       finish = traits[i + 6];
     if (finish === 0xffcec6bf) {
+      // The top edge is common to both meshes. Check the bend
+      // over each front pillar as well as the centre of the arch.
+      if (Math.abs(points[i + 5] - 0.0064) < 0.00001) {
+        const k = points[i + 4],
+          station = Math.abs(k - 2.5);
+        const y = points[i + 1];
+        if (station === 0 || station === 1 || station === 2) {
+          eaves.add(k);
+          if (station === 0) assert(Math.abs(y - 1.387) < 0.001, "601 gutter crown");
+          else {
+            assert(Math.abs(y - 1.347) < 0.001, "601 gutter above the door");
+            if (station === 1)
+              assert(
+                Math.abs(Math.abs(x) - 0.581) < 0.001 && Math.abs(z - 0.506) < 0.001,
+                "601 gutter bend",
+              );
+          }
+        }
+      }
       assert(Math.abs(x) < 0.595, "601 gutter inside the rolled roof edge");
       if (Math.abs(x) < 0.02) front = Math.max(front, z);
       if (z < -0.9) {
@@ -1244,6 +1341,7 @@ function checkChannels(points, indices, distant) {
   const joint = [...roll.keys()].filter((p) => post.has(p));
   assert.equal(joint.length, distant ? 2 : 4);
   for (const p of joint) assert.equal(roll.get(p), post.get(p), "601 pillar reflection " + p);
+  assert.equal(eaves.size, 5, "601 door, corners and arch");
   assert(front > 0.53 && front < 0.55, "601 front channel");
   assert.equal(ends.size, 2);
   assert.equal(sleeves.size, distant ? 0 : 2);
@@ -2786,6 +2884,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkSaloonFloor(points, indices, distant);
     checkSaloonIndicators(points, indices, distant);
     checkChannels(points, indices, distant);
+    checkSaloonBelt(points, indices, distant);
     if (!distant) {
       checkOutlets(points, indices);
       checkQuarterLights(points, indices);
@@ -3090,6 +3189,46 @@ function upperSeals(points, indices, car) {
 // inserts in the opaque mesh. Check both the seal and the winding.
 const windowFrames = new Map();
 const pointTag = (p, j) => [p[j], p[j + 1], p[j + 2]].join(",");
+// The outer ends of the dashboard run underneath the door pressings.
+// Project the vinyl sideways onto the actual paint. A dashboard can
+// clear the windscreen and still break through below a side window.
+function checkDashEnds(points, indices, traits, dash) {
+  const tips = dash.filter(([x, y]) => Math.abs(x) > 0.575 && y > 0.774);
+  const reach = new Float64Array(tips.length);
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = indices[k] * 8;
+    if (((traits[a + 7] >>> 16) & 255) !== 3) continue;
+    const b = indices[k + 1] * 8,
+      c = indices[k + 2] * 8;
+    const y = points[a + 1],
+      z = points[a + 2],
+      by = points[b + 1],
+      bz = points[b + 2],
+      cy = points[c + 1],
+      cz = points[c + 2];
+    const low = Math.min(y, by, cy),
+      high = Math.max(y, by, cy),
+      back = Math.min(z, bz, cz),
+      front = Math.max(z, bz, cz);
+    if (high < 0.774 || low > 1 || front < 0.315 || back > 1.03) continue;
+    const area = (by - y) * (cz - z) - (bz - z) * (cy - y);
+    if (Math.abs(area) < 1e-10) continue;
+    for (let j = 0; j < tips.length; j++) {
+      const [x, h, p] = tips[j];
+      if (h < low || h > high || p < back || p > front) continue;
+      const u = ((h - y) * (cz - z) - (p - z) * (cy - y)) / area;
+      const v = ((p - z) * (by - y) - (h - y) * (bz - z)) / area;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      const width = (1 - u - v) * points[a] + u * points[b] + v * points[c];
+      reach[j] = Math.max(reach[j], Math.sign(x) * width);
+    }
+  }
+  for (const sign of [-1, 1]) assert(tips.filter(([x]) => x * sign > 0).length > 150);
+  for (let i = 0; i < tips.length; i++) {
+    assert(reach[i] > Math.abs(tips[i][0]) + 0.002, "vinyl through door at " + tips[i]);
+  }
+}
+
 function frameEdges(points, indices) {
   const edges = new Set();
   const deck = [];
@@ -3099,6 +3238,7 @@ function frameEdges(points, indices) {
     if (traits[i + 6] === 0xff2c2727 && points[i + 5] === points[i + 1] && points[i + 2] > 0.315)
       dash.push([points[i], points[i + 1], points[i + 2]]);
   }
+  checkDashEnds(points, indices, traits, dash);
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k];
     if (

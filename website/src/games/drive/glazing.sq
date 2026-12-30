@@ -614,7 +614,7 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
     if simple and not (line j): continue
     let a = flange s i j
     let k = sideglass.span fleet.trabant front j
-    let v = foot*(1.0-k) + head*k
+    let v = sideglass.jamb_point fleet.trabant foot head k
     let u = (a.y-low.y)/(high.y-low.y)
     let run = a.z + 0.039
     let b = vec (way*sideglass.pillar a.y run) a.y run
@@ -623,7 +623,7 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
     let m = a*0.59 + b*0.41 + x*0.0016
     let edge = v + z*0.004 + x*0.002
     if front:
-      let stop = foot*(1.0-u) + head*u
+      let stop = sideglass.jamb_point fleet.trabant foot head u
       let sill = 1.0 - smoothstep 0.0 0.16 u
       b := vec (stop.x+way*(0.004-0.007*sill)) a.y (stop.z+0.010+0.007*sill)
       m := vec b.x a.y (a.z*0.79+b.z*0.21)

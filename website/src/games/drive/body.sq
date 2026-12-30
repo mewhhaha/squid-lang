@@ -372,7 +372,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := peugeot.gutter self way
       out := peugeot.inserts self way false
     if classic:
-      out := trabant.rail self car way base back
+      out := trabant.rail self car way
     // The top weatherstrip sits behind the pressed window frame.
     // Keep its round section inside the jamb, where it meets the
     // headliner instead of breaking through the painted return.
@@ -380,7 +380,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     if classic:
       // Stop at the rear jamb before the pillar rolls towards
       // the backlight. Keep the end of the seal behind the paint.
-      out := beading self (front - inset) (end - inset + z*0.174) 0.017 0.017 8 seal
+      out := beading self (front-inset-x*0.008-z*0.085) (end-inset+z*0.174) 0.017 0.017 8 seal
     else if car.id == fleet.trueno:
       out := beading self (front-inset-z*0.076-x*0.0035-vertical*0.006) (end-inset+z*0.103+x*0.005-vertical*0.006) 0.011 0.011 8 seal
     else if car.id == fleet.peugeot:

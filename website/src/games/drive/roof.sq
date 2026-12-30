@@ -165,28 +165,36 @@ func headliner (out: own Shape) -> (p: Crown): Shape =>
 func rail (p: Crown) -> (k: F32): (Vec3,Vec3) =>
   let way = if k > 2.5 then -1.0 else 1.0
   let t = if way > 0.0 then k else 5.0-k
-  let foot = p.waist+0.001
+  let foot = p.waist-0.008
   let half = p.half-0.012
-  let front = p.centre+p.span+0.024
-  let bend = 0.041
+  let front = p.centre+p.span+0.029
+  let bend = 0.033
+  let run = half-bend
   if t <= 1.0:
     let z = lerp (p.centre-p.span+0.004) (front-bend) t
     let u = (z-p.centre)/p.span
     let tail = smoothstep 0.917 1.0 (-u)
     let w = width p u - 0.012 - 0.004*tail
     let x = lerp w half (smoothstep 0.9 1.0 t)
-    let y = foot + 0.002*(1.0-u*u) - 0.002*tail + 0.006*smoothstep 0.91 1.0 t
-    return (vec (way*x) y z,(vec way 0.0 (-0.02-0.12*tail)).normalized)
+    let y = lerp (foot + 0.002*(1.0-u*u) - 0.002*tail) (foot+0.002) (smoothstep 0.91 1.0 t)
+    let skew = (-0.02-0.12*tail)*(1.0-smoothstep 0.9 1.0 t)
+    return (vec (way*x) y z,(vec way 0.0 skew).normalized)
   if t < 2.0:
     let (s,c) = sin_cos ((t-1.0)*1.57079633)
-    let n = vec (way*c) (0.32*s) s
-    return (vec (way*(half-bend+bend*c)) (foot+0.006+0.002*s) (front-bend+bend*s),n.normalized)
+    // Ease the bend into the front arch. The correction goes
+    // to zero at both ends and matches the two front slopes.
+    let slope = 0.092/run
+    let tip = bend*c*s*s
+    let y = foot+0.002+0.002*s*s-0.076*tip/run
+    let z = front-bend+bend*s-slope*tip
+    let n = vec (way*(c+slope*s*(s*s-2.0*c*c))) (0.32*s) s
+    return (vec (way*(half-bend+bend*c)) y z,n.normalized)
   let f = (2.5-k)*2.0
   let a = f*f
-  let z = front+0.023+0.004*a-0.027*a*a
-  let y = foot+0.039-0.031*a
-  let n = (vec (f*(0.19636*a-0.01455)) 0.32 1.0).normalized
-  return (vec (f*(half-bend)) y z,n)
+  let z = front+0.022+0.002*a-0.024*a*a
+  let y = foot+0.042-0.038*a
+  let n = (vec (f*(0.096*a-0.004)/run) 0.32 1.0).normalized
+  return (vec (f*run) y z,n)
 
 // A folded strip covers the joint between roof and frame. A
 // short sleeve straddles the butt joint above each front door.

@@ -912,6 +912,20 @@ of the rear sidewall at maximum camber. The flange above each screen
 curves up by 37 mm at the centre, following the domed roof. The lower
 windscreen frame sits 57 mm up the rake from the side window sill,
 leaving room for the curve of the bonnet between the headlamps.
+On the 601 and the Escort the outside corners of the dashboard turn
+inwards to clear the door skins. The mesh checks test each side of
+all six cars for exposed dashboard vinyl.
+
+The shoulder rises over the door and falls gently towards the fins.
+The curve follows 81 points marked on the dark trim in the
+[side view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg),
+the two three-quarter views and the 1986 car in motion. Each
+[set of six 20 mm aluminium strips](https://www.trabantwelt.de/Zierleisten-Satz-6-teilig-Aluminium-20mm-Trabant-601-1.1/28018)
+has one strip for each wing and one for each door. The model
+uses the [black insert](https://www.trabantwelt.de/Zierleisten-Komplett-Satz-Aluminium-20mm-mit-Keder-schwarz-Trabant-601-1.1/28017)
+between the polished lips, with an estimated 3 mm gap at each door cut.
+The shelf under the glass shares its outer edge with the wing and
+door panels, even in the simpler mesh used in the mirrors.
 
 The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
 and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
@@ -921,9 +935,11 @@ and the 1986 car in motion give six angles on the roof. The 1987
 lists a height of 1440 mm. The other dimensions here are
 estimates from those photographs. The top of the frame narrows from
 1142 mm at the windscreen to 1080 mm at the rear window. The rolled
-roof is about 1175 mm wide at its widest point. The gutter turns
-through a 41 mm radius above each door. At the centre of the rear
-window the lip extends about 19 mm beyond the curve of the header.
+roof is about 1175 mm wide at its widest point. The gutter follows
+a 33 mm bend above each door and rises 40 mm towards the centre of
+the windscreen. Its path follows an estimate from 69 points in four
+photographs. At the centre of the rear window the lip extends
+about 19 mm beyond the curve of the header.
 The headliner follows both curved headers inside. Each rear pillar
 carries a vent with two screws and eleven horizontal slots. The
 pressing and vent turn inwards together. The flat face of the vent
