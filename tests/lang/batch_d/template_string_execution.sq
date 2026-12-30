@@ -1,3 +1,4 @@
+import { PatternSource } from "std/string_pattern"
 import * as bytes from "std/bytes"
 import * as string from "std/string"
 import * as text from "std/text"
@@ -204,3 +205,473 @@ test "template interpolation produces String, Text, and #[U8] across types":
 
   // Infix `$` with space before string literal remains unaffected
   use test.eq_string "infix dollar preserved" "ok:!" (apply_dollar (func s => s.concat "!") "ignored")
+
+// One set of three operations serves every number of captures. This provider
+// matches in a slice of packed words and captures the position pair.
+type Words is data = $Words #[U32]
+
+func words_start (value: Words) -> (prefix: String) -> (suffix: String): Maybe (U32, U32) =>
+  let $Words items = value
+  if items.length < prefix.length + suffix.length:
+    return $Nothing
+  return $Just (prefix.length, items.length - suffix.length)
+
+func words_next (value: Words) -> (start: U32) -> (end: U32) -> (delim: String): Maybe (U32, U32) =>
+  let $Words items = value
+  for i in start..end:
+    if items.at i == 0:
+      return $Just (i, i + delim.length)
+  return $Nothing
+
+func words_capture (value: Words) -> (start: U32) -> (end: U32): (U32, U32) => (start, end)
+
+const Words.PatternSource: PatternSource Words { segment: String, capture: (U32, U32) } = {
+  match_start: words_start,
+  match_next: words_next,
+  match_capture: words_capture,
+}
+
+func words_1 (value: Words): Maybe (U32, U32) => case value of
+  $"<{a}>" => $Just a
+  _ => $Nothing
+
+func words_2 (value: Words): Maybe ((U32, U32), (U32, U32)) => case value of
+  $"<{a}|{b}>" => $Just (a, b)
+  _ => $Nothing
+
+func words_3 (value: Words): Maybe ((U32, U32), (U32, U32), (U32, U32)) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func words_4 (value: Words): Maybe ((U32, U32), (U32, U32), (U32, U32), (U32, U32)) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+func words_5 (value: Words): Maybe ((U32, U32), (U32, U32), (U32, U32), (U32, U32)) => case value of
+  $"<{a}|{b}|{_}|{d}|{e}>" => $Just (a, b, d, e)
+  _ => $Nothing
+
+@[test.suite]
+test "a provider needs no operation for a number of captures":
+  let words = $Words #[9, 1, 0, 2, 2, 0, 0, 3, 9]
+  use test.eq "one" ($Just (1u32, 8u32)) (words_1 words)
+  use test.eq "two" ($Just ((1u32, 2u32), (3u32, 8u32))) (words_2 words)
+  use test.eq "three" ($Just ((1u32, 2u32), (3u32, 5u32), (6u32, 8u32))) (words_3 words)
+  let $Just (a, b, c, d) = words_4 words else:
+    @panic "expected four captures"
+  use test.eq "four" #[(1u32, 2u32), (3u32, 5u32), (6u32, 6u32), (7u32, 8u32)] #[a, b, c, d]
+  use test.holds "five" (case words_5 words of
+    $Nothing => true
+    _ => false)
+
+func string_shape_3 (value: String): Maybe (String, String, String) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func string_shape_4 (value: String): Maybe (String, String, String, String) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for String":
+  let s0: String = "<α||ü>"
+  let v0 = s0
+  let $Just (a0, b0, c0) = string_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (a0)
+  use test.eq_string "b0" "" (b0)
+  use test.eq_string "c0" "ü" (c0)
+  let s1: String = "<a|b|c|d>"
+  let v1 = s1
+  let $Just (a1, b1, c1, d1) = string_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (a1)
+  use test.eq_string "b1" "b" (b1)
+  use test.eq_string "c1" "c" (c1)
+  use test.eq_string "d1" "d" (d1)
+  let s2: String = "<a|b|c|d>"
+  let v2 = s2
+  let $Just (a2, b2, c2) = string_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (a2)
+  use test.eq_string "b2" "b" (b2)
+  use test.eq_string "c2" "c|d" (c2)
+  let s3: String = "<|||>"
+  let v3 = s3
+  let $Just (a3, b3, c3, d3) = string_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (a3)
+  use test.eq_string "b3" "" (b3)
+  use test.eq_string "c3" "" (c3)
+  use test.eq_string "d3" "" (d3)
+  let s4: String = "<a|b>"
+  let v4 = s4
+  use test.is_nothing "miss 4" (string_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let v5 = s5
+  use test.holds "miss 5" (case string_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let v6 = s6
+  use test.holds "miss 6" (case string_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let v7 = s7
+  use test.holds "miss 7" (case string_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let v8 = s8
+  use test.is_nothing "miss 8" (string_shape_3 v8)
+  let s9: String = ""
+  let v9 = s9
+  use test.holds "miss 9" (case string_shape_4 v9 of
+    $Nothing => true
+    _ => false)
+
+func sv_shape_3 (value: string.StringView): Maybe (string.StringView, string.StringView, string.StringView) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func sv_shape_4 (value: string.StringView): Maybe (string.StringView, string.StringView, string.StringView, string.StringView) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for StringView":
+  let s0: String = "<α||ü>"
+  let v0 = string.view_from_string s0
+  let $Just (a0, b0, c0) = sv_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (a0.to_string)
+  use test.eq_string "b0" "" (b0.to_string)
+  use test.eq_string "c0" "ü" (c0.to_string)
+  let s1: String = "<a|b|c|d>"
+  let v1 = string.view_from_string s1
+  let $Just (a1, b1, c1, d1) = sv_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (a1.to_string)
+  use test.eq_string "b1" "b" (b1.to_string)
+  use test.eq_string "c1" "c" (c1.to_string)
+  use test.eq_string "d1" "d" (d1.to_string)
+  let s2: String = "<a|b|c|d>"
+  let v2 = string.view_from_string s2
+  let $Just (a2, b2, c2) = sv_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (a2.to_string)
+  use test.eq_string "b2" "b" (b2.to_string)
+  use test.eq_string "c2" "c|d" (c2.to_string)
+  let s3: String = "<|||>"
+  let v3 = string.view_from_string s3
+  let $Just (a3, b3, c3, d3) = sv_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (a3.to_string)
+  use test.eq_string "b3" "" (b3.to_string)
+  use test.eq_string "c3" "" (c3.to_string)
+  use test.eq_string "d3" "" (d3.to_string)
+  let s4: String = "<a|b>"
+  let v4 = string.view_from_string s4
+  use test.is_nothing "miss 4" (sv_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let v5 = string.view_from_string s5
+  use test.holds "miss 5" (case sv_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let v6 = string.view_from_string s6
+  use test.holds "miss 6" (case sv_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let v7 = string.view_from_string s7
+  use test.holds "miss 7" (case sv_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let v8 = string.view_from_string s8
+  use test.is_nothing "miss 8" (sv_shape_3 v8)
+  let s9: String = ""
+  let v9 = string.view_from_string s9
+  use test.holds "miss 9" (case sv_shape_4 v9 of
+    $Nothing => true
+    _ => false)
+
+func text_shape_3 (value: Text): Maybe (Text, Text, Text) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func text_shape_4 (value: Text): Maybe (Text, Text, Text, Text) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for Text":
+  let s0: String = "<α||ü>"
+  let v0 = string.to_text s0
+  let $Just (a0, b0, c0) = text_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (string.from_text a0)
+  use test.eq_string "b0" "" (string.from_text b0)
+  use test.eq_string "c0" "ü" (string.from_text c0)
+  let s1: String = "<a|b|c|d>"
+  let v1 = string.to_text s1
+  let $Just (a1, b1, c1, d1) = text_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (string.from_text a1)
+  use test.eq_string "b1" "b" (string.from_text b1)
+  use test.eq_string "c1" "c" (string.from_text c1)
+  use test.eq_string "d1" "d" (string.from_text d1)
+  let s2: String = "<a|b|c|d>"
+  let v2 = string.to_text s2
+  let $Just (a2, b2, c2) = text_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (string.from_text a2)
+  use test.eq_string "b2" "b" (string.from_text b2)
+  use test.eq_string "c2" "c|d" (string.from_text c2)
+  let s3: String = "<|||>"
+  let v3 = string.to_text s3
+  let $Just (a3, b3, c3, d3) = text_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (string.from_text a3)
+  use test.eq_string "b3" "" (string.from_text b3)
+  use test.eq_string "c3" "" (string.from_text c3)
+  use test.eq_string "d3" "" (string.from_text d3)
+  let s4: String = "<a|b>"
+  let v4 = string.to_text s4
+  use test.is_nothing "miss 4" (text_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let v5 = string.to_text s5
+  use test.holds "miss 5" (case text_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let v6 = string.to_text s6
+  use test.holds "miss 6" (case text_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let v7 = string.to_text s7
+  use test.holds "miss 7" (case text_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let v8 = string.to_text s8
+  use test.is_nothing "miss 8" (text_shape_3 v8)
+  let s9: String = ""
+  let v9 = string.to_text s9
+  use test.holds "miss 9" (case text_shape_4 v9 of
+    $Nothing => true
+    _ => false)
+
+func scalars_shape_3 (value: &[U32]): Maybe (&[U32], &[U32], &[U32]) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func scalars_shape_4 (value: &[U32]): Maybe (&[U32], &[U32], &[U32], &[U32]) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for &[U32]":
+  let s0: String = "<α||ü>"
+  let t0 = string.to_text s0
+  let v0 = &t0[..]
+  let $Just (a0, b0, c0) = scalars_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (string.from_text a0.to_array)
+  use test.eq_string "b0" "" (string.from_text b0.to_array)
+  use test.eq_string "c0" "ü" (string.from_text c0.to_array)
+  let s1: String = "<a|b|c|d>"
+  let t1 = string.to_text s1
+  let v1 = &t1[..]
+  let $Just (a1, b1, c1, d1) = scalars_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (string.from_text a1.to_array)
+  use test.eq_string "b1" "b" (string.from_text b1.to_array)
+  use test.eq_string "c1" "c" (string.from_text c1.to_array)
+  use test.eq_string "d1" "d" (string.from_text d1.to_array)
+  let s2: String = "<a|b|c|d>"
+  let t2 = string.to_text s2
+  let v2 = &t2[..]
+  let $Just (a2, b2, c2) = scalars_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (string.from_text a2.to_array)
+  use test.eq_string "b2" "b" (string.from_text b2.to_array)
+  use test.eq_string "c2" "c|d" (string.from_text c2.to_array)
+  let s3: String = "<|||>"
+  let t3 = string.to_text s3
+  let v3 = &t3[..]
+  let $Just (a3, b3, c3, d3) = scalars_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (string.from_text a3.to_array)
+  use test.eq_string "b3" "" (string.from_text b3.to_array)
+  use test.eq_string "c3" "" (string.from_text c3.to_array)
+  use test.eq_string "d3" "" (string.from_text d3.to_array)
+  let s4: String = "<a|b>"
+  let t4 = string.to_text s4
+  let v4 = &t4[..]
+  use test.is_nothing "miss 4" (scalars_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let t5 = string.to_text s5
+  let v5 = &t5[..]
+  use test.holds "miss 5" (case scalars_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let t6 = string.to_text s6
+  let v6 = &t6[..]
+  use test.holds "miss 6" (case scalars_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let t7 = string.to_text s7
+  let v7 = &t7[..]
+  use test.holds "miss 7" (case scalars_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let t8 = string.to_text s8
+  let v8 = &t8[..]
+  use test.is_nothing "miss 8" (scalars_shape_3 v8)
+  let s9: String = ""
+  let t9 = string.to_text s9
+  let v9 = &t9[..]
+  use test.holds "miss 9" (case scalars_shape_4 v9 of
+    $Nothing => true
+    _ => false)
+
+func bytes_shape_3 (value: #[U8]): Maybe (#[U8], #[U8], #[U8]) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func bytes_shape_4 (value: #[U8]): Maybe (#[U8], #[U8], #[U8], #[U8]) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for #[U8]":
+  let s0: String = "<α||ü>"
+  let v0 = s0.to_bytes
+  let $Just (a0, b0, c0) = bytes_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (Maybe.unwrap_or "?" (String.from_bytes a0))
+  use test.eq_string "b0" "" (Maybe.unwrap_or "?" (String.from_bytes b0))
+  use test.eq_string "c0" "ü" (Maybe.unwrap_or "?" (String.from_bytes c0))
+  let s1: String = "<a|b|c|d>"
+  let v1 = s1.to_bytes
+  let $Just (a1, b1, c1, d1) = bytes_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (Maybe.unwrap_or "?" (String.from_bytes a1))
+  use test.eq_string "b1" "b" (Maybe.unwrap_or "?" (String.from_bytes b1))
+  use test.eq_string "c1" "c" (Maybe.unwrap_or "?" (String.from_bytes c1))
+  use test.eq_string "d1" "d" (Maybe.unwrap_or "?" (String.from_bytes d1))
+  let s2: String = "<a|b|c|d>"
+  let v2 = s2.to_bytes
+  let $Just (a2, b2, c2) = bytes_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (Maybe.unwrap_or "?" (String.from_bytes a2))
+  use test.eq_string "b2" "b" (Maybe.unwrap_or "?" (String.from_bytes b2))
+  use test.eq_string "c2" "c|d" (Maybe.unwrap_or "?" (String.from_bytes c2))
+  let s3: String = "<|||>"
+  let v3 = s3.to_bytes
+  let $Just (a3, b3, c3, d3) = bytes_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (Maybe.unwrap_or "?" (String.from_bytes a3))
+  use test.eq_string "b3" "" (Maybe.unwrap_or "?" (String.from_bytes b3))
+  use test.eq_string "c3" "" (Maybe.unwrap_or "?" (String.from_bytes c3))
+  use test.eq_string "d3" "" (Maybe.unwrap_or "?" (String.from_bytes d3))
+  let s4: String = "<a|b>"
+  let v4 = s4.to_bytes
+  use test.is_nothing "miss 4" (bytes_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let v5 = s5.to_bytes
+  use test.holds "miss 5" (case bytes_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let v6 = s6.to_bytes
+  use test.holds "miss 6" (case bytes_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let v7 = s7.to_bytes
+  use test.holds "miss 7" (case bytes_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let v8 = s8.to_bytes
+  use test.is_nothing "miss 8" (bytes_shape_3 v8)
+  let s9: String = ""
+  let v9 = s9.to_bytes
+  use test.holds "miss 9" (case bytes_shape_4 v9 of
+    $Nothing => true
+    _ => false)
+
+func byte_view_shape_3 (value: &[U8]): Maybe (&[U8], &[U8], &[U8]) => case value of
+  $"<{a}|{b}|{c}>" => $Just (a, b, c)
+  _ => $Nothing
+
+func byte_view_shape_4 (value: &[U8]): Maybe (&[U8], &[U8], &[U8], &[U8]) => case value of
+  $"<{a}|{b}|{c}|{d}>" => $Just (a, b, c, d)
+  _ => $Nothing
+
+@[test.suite]
+test "captures across the counts for &[U8]":
+  let s0: String = "<α||ü>"
+  let v0 = s0.as_bytes
+  let $Just (a0, b0, c0) = byte_view_shape_3 v0 else:
+    @panic "expected a match"
+  use test.eq_string "a0" "α" (Maybe.unwrap_or "?" (String.from_bytes a0.to_array))
+  use test.eq_string "b0" "" (Maybe.unwrap_or "?" (String.from_bytes b0.to_array))
+  use test.eq_string "c0" "ü" (Maybe.unwrap_or "?" (String.from_bytes c0.to_array))
+  let s1: String = "<a|b|c|d>"
+  let v1 = s1.as_bytes
+  let $Just (a1, b1, c1, d1) = byte_view_shape_4 v1 else:
+    @panic "expected a match"
+  use test.eq_string "a1" "a" (Maybe.unwrap_or "?" (String.from_bytes a1.to_array))
+  use test.eq_string "b1" "b" (Maybe.unwrap_or "?" (String.from_bytes b1.to_array))
+  use test.eq_string "c1" "c" (Maybe.unwrap_or "?" (String.from_bytes c1.to_array))
+  use test.eq_string "d1" "d" (Maybe.unwrap_or "?" (String.from_bytes d1.to_array))
+  let s2: String = "<a|b|c|d>"
+  let v2 = s2.as_bytes
+  let $Just (a2, b2, c2) = byte_view_shape_3 v2 else:
+    @panic "expected a match"
+  use test.eq_string "a2" "a" (Maybe.unwrap_or "?" (String.from_bytes a2.to_array))
+  use test.eq_string "b2" "b" (Maybe.unwrap_or "?" (String.from_bytes b2.to_array))
+  use test.eq_string "c2" "c|d" (Maybe.unwrap_or "?" (String.from_bytes c2.to_array))
+  let s3: String = "<|||>"
+  let v3 = s3.as_bytes
+  let $Just (a3, b3, c3, d3) = byte_view_shape_4 v3 else:
+    @panic "expected a match"
+  use test.eq_string "a3" "" (Maybe.unwrap_or "?" (String.from_bytes a3.to_array))
+  use test.eq_string "b3" "" (Maybe.unwrap_or "?" (String.from_bytes b3.to_array))
+  use test.eq_string "c3" "" (Maybe.unwrap_or "?" (String.from_bytes c3.to_array))
+  use test.eq_string "d3" "" (Maybe.unwrap_or "?" (String.from_bytes d3.to_array))
+  let s4: String = "<a|b>"
+  let v4 = s4.as_bytes
+  use test.is_nothing "miss 4" (byte_view_shape_3 v4)
+  let s5: String = "<a|b|c>"
+  let v5 = s5.as_bytes
+  use test.holds "miss 5" (case byte_view_shape_4 v5 of
+    $Nothing => true
+    _ => false)
+  let s6: String = "<a|b|c|d"
+  let v6 = s6.as_bytes
+  use test.holds "miss 6" (case byte_view_shape_4 v6 of
+    $Nothing => true
+    _ => false)
+  let s7: String = "a|b|c|d>"
+  let v7 = s7.as_bytes
+  use test.holds "miss 7" (case byte_view_shape_4 v7 of
+    $Nothing => true
+    _ => false)
+  let s8: String = "<"
+  let v8 = s8.as_bytes
+  use test.is_nothing "miss 8" (byte_view_shape_3 v8)
+  let s9: String = ""
+  let v9 = s9.as_bytes
+  use test.holds "miss 9" (case byte_view_shape_4 v9 of
+    $Nothing => true
+    _ => false)

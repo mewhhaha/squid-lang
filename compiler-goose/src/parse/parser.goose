@@ -4049,7 +4049,7 @@ recursive fn template_expression(p: Parser&,source: const u8[:],tokens: const To
     let sym=intern(p,tokens,literal.items);
     tail_lit=add(p,tokens,a_string,sym,1,0,quoted.start);
    }
-   use_template_helper(p,16,quoted.start);
+   use_template_helper(p,2,quoted.start);
    let est_cap=total_lit_bytes+((exprs.len as u32)*16);
    let cap_node=add(p,tokens,a_integer,est_cap,0,0,quoted.start);
    let buf_fn=add(p,tokens,a_name,intern(p,tokens,"$sp_buf"),0,0,quoted.start);
@@ -4168,33 +4168,10 @@ fn string_pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,L
 }
 
 fn build_template_match_expr(p: Parser&,tokens: const Token[:],subject: Id,seg_list: List,point: u32) -> Id {
+ // Chain match_start and match_next through nested cases. The innermost body
+ // makes the captures, after every delimiter is found.
  let seg_count=seg_list.len as i64;
- if seg_count==2 {
-  use_template_helper(p,1,point);
-  let m=add(p,tokens,a_name,intern(p,tokens,"$sp_match_1"),0,0,point);
-  let a1=add(p,tokens,a_apply,m,subject,0,point);
-  let a2=add(p,tokens,a_apply,a1,p.tree.extra.items[seg_list.start],0,point);
-  return add(p,tokens,a_apply,a2,p.tree.extra.items[seg_list.start+1],0,point);
- }
- if seg_count==3 {
-  use_template_helper(p,2,point);
-  let m=add(p,tokens,a_name,intern(p,tokens,"$sp_match_2"),0,0,point);
-  let a1=add(p,tokens,a_apply,m,subject,0,point);
-  let a2=add(p,tokens,a_apply,a1,p.tree.extra.items[seg_list.start],0,point);
-  let a3=add(p,tokens,a_apply,a2,p.tree.extra.items[seg_list.start+1],0,point);
-  return add(p,tokens,a_apply,a3,p.tree.extra.items[seg_list.start+2],0,point);
- }
- if seg_count==4 {
-  use_template_helper(p,4,point);
-  let m=add(p,tokens,a_name,intern(p,tokens,"$sp_match_3"),0,0,point);
-  let a1=add(p,tokens,a_apply,m,subject,0,point);
-  let a2=add(p,tokens,a_apply,a1,p.tree.extra.items[seg_list.start],0,point);
-  let a3=add(p,tokens,a_apply,a2,p.tree.extra.items[seg_list.start+1],0,point);
-  let a4=add(p,tokens,a_apply,a3,p.tree.extra.items[seg_list.start+2],0,point);
-  return add(p,tokens,a_apply,a4,p.tree.extra.items[seg_list.start+3],0,point);
- }
- // 4 or more captures: chain match_start / match_next / match_end via nested cases.
- use_template_helper(p,8,point);
+ use_template_helper(p,1,point);
  let k=seg_count-1;
  let src_sym=collection_name(p,tokens,point);
  let end_sym=collection_name(p,tokens,point);
@@ -4203,24 +4180,34 @@ fn build_template_match_expr(p: Parser&,tokens: const Token[:],subject: Id,seg_l
  let wild_sym=intern(p,tokens,"_");
  let start_sym=intern(p,tokens,"$sp_match_start");
  let next_sym=intern(p,tokens,"$sp_match_next");
- let end_fn_sym=intern(p,tokens,"$sp_match_end");
+ let capture_sym=intern(p,tokens,"$sp_match_capture");
  var s_syms=ScratchIdBuffer {};
- var c_syms=ScratchIdBuffer {};
+ var e_syms=ScratchIdBuffer {};
  for idx in 0..k { s_syms.push(collection_name(p,tokens,point)); }
- for idx in 0..(k-1) { c_syms.push(collection_name(p,tokens,point)); }
- let src_end=add(p,tokens,a_name,src_sym,0,0,point);
- let end_fn=add(p,tokens,a_name,end_fn_sym,0,0,point);
- let last_s=add(p,tokens,a_name,s_syms.items[k-1],0,0,point);
- let end_val=add(p,tokens,a_name,end_sym,0,0,point);
- let e1=add(p,tokens,a_apply,end_fn,src_end,0,point);
- let e2=add(p,tokens,a_apply,e1,last_s,0,point);
- var tuple_expr=add(p,tokens,a_apply,e2,end_val,0,point);
- var ci=k-2;
- while ci>=0 {
-  let c_ref=add(p,tokens,a_name,c_syms.items[ci],0,0,point);
-  tuple_expr=list_node(p,tokens,a_product,[c_ref,tuple_expr],point);
-  ci--;
+ for idx in 0..(k-1) { e_syms.push(collection_name(p,tokens,point)); }
+ e_syms.push(end_sym);
+ var parts=ScratchIdBuffer {};
+ for idx in 0..k {
+  let capture_fn=add(p,tokens,a_name,capture_sym,0,0,point);
+  let source=add(p,tokens,a_name,src_sym,0,0,point);
+  let from=add(p,tokens,a_name,s_syms.items[idx],0,0,point);
+  let to=add(p,tokens,a_name,e_syms.items[idx],0,0,point);
+  let e1=add(p,tokens,a_apply,capture_fn,source,0,point);
+  let e2=add(p,tokens,a_apply,e1,from,0,point);
+  parts.push(add(p,tokens,a_apply,e2,to,0,point));
  }
+ // The same shape as the pattern built in string_pattern.
+ var tuple_expr=parts.items[k-1];
+ if k==2 || k==3 {
+  tuple_expr=list_node(p,tokens,a_product,parts.items,point);
+ } else {
+  var ci=k-2;
+  while ci>=0 {
+   tuple_expr=list_node(p,tokens,a_product,[parts.items[ci],tuple_expr],point);
+   ci--;
+  }
+ }
+ parts.deinit();
  let just_ctor=add(p,tokens,a_constructor_ref,just_sym,0,0,point);
  var body=add(p,tokens,a_apply,just_ctor,tuple_expr,0,point);
  var step=k-2;
@@ -4233,7 +4220,7 @@ fn build_template_match_expr(p: Parser&,tokens: const Token[:],subject: Id,seg_l
   let n2=add(p,tokens,a_apply,n1,s_cur,0,point);
   let n3=add(p,tokens,a_apply,n2,e_ref,0,point);
   let next_call=add(p,tokens,a_apply,n3,p.tree.extra.items[seg_list.start+(step as u32)+1],0,point);
-  let c_pat=add(p,tokens,a_pattern_name,c_syms.items[step],0,0,point);
+  let c_pat=add(p,tokens,a_pattern_name,e_syms.items[step],0,0,point);
   let s_next_pat=add(p,tokens,a_pattern_name,s_syms.items[step+1],0,0,point);
   let pair_pat=list_node(p,tokens,a_pattern_product,[c_pat,s_next_pat],point);
   let just_pat=add(p,tokens,a_pattern_constructor,just_sym,pair_pat,0,point);
@@ -4261,7 +4248,7 @@ fn build_template_match_expr(p: Parser&,tokens: const Token[:],subject: Id,seg_l
  let src_pat=add(p,tokens,a_pattern_name,src_sym,0,0,point);
  let outer_arm=make_case_arm(p,tokens,src_pat,matched,point);
  s_syms.deinit();
- c_syms.deinit();
+ e_syms.deinit();
  return make_case(p,tokens,[subject],[outer_arm],point);
 }
 
@@ -5300,20 +5287,11 @@ fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbo
   let first=tree.nodes.len as Id;
   var binding_ids=ScratchIdBuffer {};
   if (p.template_helpers&1)!=0 {
-   binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_1"),intern(p,tokens,"$sp_match_1"),0,point));
-  }
-  if (p.template_helpers&2)!=0 {
-   binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_2"),intern(p,tokens,"$sp_match_2"),0,point));
-  }
-  if (p.template_helpers&4)!=0 {
-   binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_3"),intern(p,tokens,"$sp_match_3"),0,point));
-  }
-  if (p.template_helpers&8)!=0 {
    binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_start"),intern(p,tokens,"$sp_match_start"),0,point));
    binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_next"),intern(p,tokens,"$sp_match_next"),0,point));
-   binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_end"),intern(p,tokens,"$sp_match_end"),0,point));
+   binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"match_capture"),intern(p,tokens,"$sp_match_capture"),0,point));
   }
-  if (p.template_helpers&16)!=0 {
+  if (p.template_helpers&2)!=0 {
    binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"interp_start"),intern(p,tokens,"$sp_buf"),0,point));
    binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"interp_lit"),intern(p,tokens,"$sp_lit"),0,point));
    binding_ids.push(add(p,tokens,a_import_binding,intern(p,tokens,"interp_val"),intern(p,tokens,"$sp_val"),0,point));

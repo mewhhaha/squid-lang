@@ -151,6 +151,10 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
   `std/string_pattern`), defaulting to `String` and adapting contextually to
   `Text` (`#[U32]`) or `#[U8]`. Space-separated `f $ "x"` and `return $ "x"`
   remain ordinary `$` application/forwarding.
+  A pattern reads its value through `PatternSource`, whose three operations
+  find the outer ends, find the next delimiter and make one capture. They
+  serve any number of captures, and captures are made only after every
+  delimiter is found.
 - `true` / `false` have type `Bool`; `()` has type `Unit`.
 
 ### 3.5 Punctuation Table
