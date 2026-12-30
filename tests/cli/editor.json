@@ -284,7 +284,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/rolling.sq": {
-    "fmt": "879f604d09f5afdbdb277a4d96a24f97dd369bc363d31e8be8f3d180d9948e6b",
+    "fmt": "0f039259a11c2b77cacf9dc9deabe2ec909242de017e88bf7b16e865c696fae5",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/runtime.sq": {
@@ -2388,7 +2388,7 @@
     "lint": "c8ae043e4578e991c4112f22d8777a2d15f346be11b56fd7565a775bed1655f9"
   },
   "tests/std/rolling.sq": {
-    "fmt": "b151cf8079d3182a534a2cc3255cce10aa3c860a1737d7330ab12fc5f50a5376",
+    "fmt": "13807d642bab856bdd77df180f38f2746defa49505022803351b9d40d2b7dc35",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/set.sq": {

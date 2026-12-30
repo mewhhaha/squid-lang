@@ -685,7 +685,7 @@ still apply.
 | [ring.sq](ring.sq) | Fixed-capacity power-of-two ring buffer (`push_front`/`back`, `pop_front`/`back`, `iter`, receiver methods) |
 | [pool.sq](pool.sq) | Generational arena `Pool a` with ABA-safe `Handle` (`Eq`/`Hash`/`Ord`/`Format`), `remove_value`, `clear`, `retain`, `iter`, `Default` |
 | [bitset.sq](bitset.sq) | Dense `BitSet` (O(popcount) `iter`/`ones`, set algebra, `toggle`, `invert`, `first_one`, `Eq`) and 2D `BitGrid` |
-| [rolling.sq](rolling.sq) | Sliding-window `fold`, persistent-monoid `monoid`, and invertible `group` reductions |
+| [rolling.sq](rolling.sq) | Sliding-window `fold`, persistent-monoid `monoid`, invertible `group` reductions, and `window_sums` of `U32` views |
 | [summary.sq](summary.sq) | Persistent O(log n) monoid-annotated `Summary s` sequence tree (`build`, `query`, `set`, `concat`) |
 | [memo.sq](memo.sq) | Effect-based `Memo [k, v]` memoization backed by `Map` or dense arrays |
 
