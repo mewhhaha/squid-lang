@@ -138,6 +138,51 @@ io run (n: U32): U32 =>
                     self.assertEqual(restored.wasm, baseline.wasm)
                     observe(restored, ordinary)
 
+    def test_importers_follow_written_and_inferred_signatures(self):
+        library = self.tmp / "library.sq"
+        library.write_text("func level (n: U32): U32 => n + 1\n\nfunc loose n => n * 2\n\n"
+                           "func bounds (n: U32) => { low: n, high: n + 1 }\n")
+        user = self.tmp / "user.sq"
+        user.write_text('import * as library from "./library"\n\n'
+                        "func total (n: U32): U32 => library.level n + library.loose n * (library.bounds n).high\n")
+        (self.tmp / "apart.sq").write_text("func apart (n: U32): U32 => n\n")
+        self.entry.write_text('import { apart } from "./apart"\nimport { total } from "./user"\n\n'
+                              "io run (n: U32): U32 => total n + apart 0\n")
+        source = library.read_text()
+        edits = [
+            # The written signature stays and only the value changes.
+            ("n + 1\n", "n + 2\n", "67", None),
+            ("n + 1\n", "n < 2\n", None, library),
+            # An inferred body can change its value, its type for some callers, or its type for this one.
+            ("n * 2", "n * 3", "96", None),
+            ("high: n + 1 }", "high: n + 1, extra: 5.0 }", "66", None),
+            ("high: n + 1 }", "high: n < 1 }", None, user),
+            ("high: n + 1 }", "top: n + 1 }", None, user),
+            # A written signature changes the importer as well.
+            ("level (n: U32): U32 => n + 1", "level (n: U32): Bool => n < 1", None, user),
+        ]
+        for workers in (1, 4):
+            with self.session(frontend_workers=workers, semantic_workers=workers) as retained:
+                baseline = retained.build()
+                self.assertTrue(baseline.success, baseline.diagnostics)
+                for before, after, expected, blamed in edits:
+                    with self.subTest(workers=workers, after=after):
+                        self.assertEqual(source.count(before), 1)
+                        sources = {library: source.replace(before, after)}
+                        edit = retained.build(sources=sources)
+                        with self.session(frontend_workers=1) as cold:
+                            fresh = cold.build(sources=sources)
+                        self.assertEqual((edit.success, edit.diagnostics, edit.wasm),
+                                         (fresh.success, fresh.diagnostics, fresh.wasm))
+                        self.assertEqual(edit.success, blamed is None, edit.diagnostics)
+                        if blamed:
+                            self.assertEqual({Path(item["filename"]).name for item in edit.diagnostics}, {blamed.name})
+                        else:
+                            self.assertGreater(edit.stats["cachedModules"], 0)
+                            self.wasm.write_bytes(edit.wasm)
+                            self.assertEqual(cli("run", self.wasm, "run", "5"), expected)
+                        self.assertEqual(retained.build().wasm, baseline.wasm)
+
     def test_large_builds_do_not_depend_on_workers_or_history(self):
         # Enough code that both checking and code generation use several processes.
         modules, functions = 24, 40
