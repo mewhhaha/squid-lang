@@ -80,9 +80,9 @@ def measure(args, folder):
         entry, leaf = game / "main.sq", game / "escort_grille.sq"
         source = leaf.read_text()
         before, after = {
-            "literal": ("U32.to_f32 i * 0.058", "U32.to_f32 i * 0.057"),
-            "operator": ("0.067 + 0.046", "0.067 - 0.046"),
-            "helper": ("U32.to_f32 i * 0.058", "U32.to_f32 i * (0.058 + t_adjust i)"),
+            "literal": ("U32.to_f32 i * 0.063", "U32.to_f32 i * 0.062"),
+            "operator": ("0.052 + 0.042 * c", "0.052 - 0.042 * c"),
+            "helper": ("U32.to_f32 i * 0.063", "U32.to_f32 i * (0.063 + t_adjust i)"),
         }[args.drive]
         if source.count(before) != 1:
             raise RuntimeError(f"Cannot identify the Drive {args.drive} edit")
