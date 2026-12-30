@@ -4104,6 +4104,13 @@ io run (v: U32): U32 =>
         # `trailing`'s Core spans having been shifted accurately by Edit 1 so the
         # literal-patch fast path succeeds with `body_elaborations == 0`.
         v2 = v1.replace("return n + 42u32", "return n + 99u32")
+        # Edit 2b: shrinking edit (`offset < 0`) in `middle` followed by a literal edit
+        # in `trailing` to verify negative shifts also stay monotonic across synthetic imports.
+        v2_shrink = v2.replace(
+            "  // padding comment to shift trailing by many bytes\n  return n + 200u32",
+            "  return n + 7u32",
+        )
+        v2_after_shrink = v2_shrink.replace("return n + 99u32", "return n + 55u32")
         # Edit 3: add template pattern matching so synthetic `std/string_pattern` gains
         # `$sp_match_*` bindings alongside `$sp_buf`/`$sp_lit`/`$sp_val`/`$sp_finish`.
         v3 = v2.replace(
@@ -4135,13 +4142,30 @@ io run (v: U32): U32 =>
             self.wasm.write_bytes(b2.wasm)
             self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 205 + 104 + 6 + 29))
 
+            b2s = server.build(sources={self.entry: v2_shrink})
+            self.assertTrue(b2s.success, b2s.diagnostics)
+            self.assertEqual(b2s.stats["cachedModules"], 18)
+            self.assertEqual(b2s.stats["freshModules"], 1)
+            self.assertEqual(b2s.stats["frontend"]["body_elaborations"], 1)
+            self.wasm.write_bytes(b2s.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 12 + 104 + 6 + 29))
+
+            b2as = server.build(sources={self.entry: v2_after_shrink})
+            self.assertTrue(b2as.success, b2as.diagnostics)
+            self.assertEqual(b2as.stats["cachedModules"], 18)
+            self.assertEqual(b2as.stats["freshModules"], 1)
+            self.assertEqual(b2as.stats["frontend"]["body_elaborations"], 0)
+            self.assertEqual(b2as.stats["analysis"]["inputs"], "literals")
+            self.wasm.write_bytes(b2as.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 12 + 60 + 6 + 29))
+
             b3 = server.build(sources={self.entry: v3})
             self.assertTrue(b3.success, b3.diagnostics)
             self.wasm.write_bytes(b3.wasm)
             self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 206 + 104 + 6 + 29))
 
-        # Verify retained session output matches fresh cold builds on v2 and v3.
-        for label, src, retained in (("v2", v2, b2), ("v3", v3, b3)):
+        # Verify retained session output matches fresh cold builds on v2, v2_after_shrink, and v3.
+        for label, src, retained in (("v2", v2, b2), ("v2_after_shrink", v2_after_shrink, b2as), ("v3", v3, b3)):
             with self.subTest(version=label):
                 self.entry.write_text(src)
                 with self.session(frontend_workers=1) as fresh_server:

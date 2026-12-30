@@ -102,6 +102,7 @@ test "bitpacked fork rollback restores non-zero byte index and preserves header 
   // Roll back a sequence that pops indices 9 and 8, then pushes false at
   // index 8 (byte_idx = 1, bshift = 0), which zeroes the entire byte 1.
   let rolled = fork bits:
+    bits := self.reserve 256u32
     (bits, let _p9) := self.pop
     (bits, let _p8) := self.pop
     bits := self.push false
@@ -152,13 +153,15 @@ test "bitpacked fork rollback restores non-zero byte index and preserves header 
 test "packed SoA and split-sum survive fork rollback and !mayFork <-> mayFork transitions":
   let soa = build_soa ()
   let soa_fork = fork soa:
+    soa := self.reserve 128u32
+    soa := @storage.extend self soa
     (soa, let _p) := self.pop
     let i = 0u32
     while i < 30u32:
       soa := self.push ($Pair { a: 99u32, b: 99u32 })
       i := self + 1u32
     return soa.length
-  use test.eq "soa fork len" 41u32 soa_fork
+  use test.eq "soa fork len" 53u32 soa_fork
   use test.eq "soa len restored" 12u32 soa.length
   let soa_copy = @copy soa
   use test.eq "soa copy len" 12u32 soa_copy.length
@@ -187,6 +190,8 @@ test "packed SoA and split-sum survive fork rollback and !mayFork <-> mayFork tr
       $Score v => evs_copy_acc := self + v
   use test.eq "split copy acc" (4u32 + 27u32 + 75u32) evs_copy_acc
   let ev_fork = fork evs:
+    evs := self.reserve 128u32
+    evs := @storage.extend self evs
     for $Score v := in evs:
       v := self + 1u32
     (evs, let _p) := self.pop
@@ -195,7 +200,7 @@ test "packed SoA and split-sum survive fork rollback and !mayFork <-> mayFork tr
       evs := self.push ($Move { dx: 50u32, dy: 50u32 })
       i := self + 1u32
     return evs.length
-  use test.eq "split fork len" 34u32 ev_fork
+  use test.eq "split fork len" 44u32 ev_fork
   use test.eq "split len restored" 10u32 evs.length
   evs := self.reserve 64u32
   evs := self.push ($Move { dx: 3u32, dy: 4u32 })
@@ -277,8 +282,14 @@ test "relocating self-extend reloads moved source base for arrays, views, nested
     pf_last := x
   use test.eq "pf last" 9u32 pf_last
 
-  // Split-sum packed `%[Maybe #[U32]]` relocating self-extend (nested owner + payload stream reserve).
+  // Split-sum packed `%[Maybe #[U32]]` relocating self-extend (including fork rollback).
   let pm: %[Maybe #[U32]] = %[$Nothing, $Just #[11u32, 22u32], $Just #[33u32]]
+  let pm_fork_len = fork pm:
+    pm := @storage.extend self pm
+    pm := @storage.extend self pm
+    return pm.length
+  use test.eq "packed nested split fork len" 12u32 pm_fork_len
+  use test.eq "packed nested split restored len" 3u32 pm.length
   let r5 = 0u32
   while r5 < 5u32:
     pm := @storage.extend self pm
