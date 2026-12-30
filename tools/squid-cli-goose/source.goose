@@ -144,17 +144,32 @@ fn fail(msg: Text, code: i32 = 1) -> i32 {
 
 extern fn path_kind(path: Text) -> i64 = "squid_path_kind";
 
+// Tools write their output to `build` or `target` in the directory they run
+// in or the project's own. Deeper directories with those names hold sources.
+fn output_root(path: Text, entries: Text, workspace_only: bool) -> bool {
+    for name in split(entries,'\n') {
+        if one_of(name,".git squid.json squid-workspace.yaml pen.json") { return true; }
+    }
+    var end = path.len;
+    while end > 1 && path[end-1] == '/' { end--; }
+    let dir = absolute(path[..end]);
+    return workspace_only || dir[..] == absolute(".")[..];
+}
+
 fn discover(paths: Text[>..]&, names: u8[>..]&, workspace_only: bool = false) -> bool {
     var count = 0;
     var index = 0;
+    let given = paths.len;
     while index < paths.len {
         let path = paths[index];
         index++;
         if is_dir(path) {
             var entries: u8[>..] = [];
             if path.len > 4096 || !list_dir(path,entries) { return false; }
+            let outputs = output_root(path,entries,workspace_only && index <= given);
             for name in split(entries,'\n') {
-                if name.len == 0 || starts_with(name,".") || one_of(name,"target build node_modules") { continue; }
+                if name.len == 0 || starts_with(name,".") || name == "node_modules" { continue; }
+                if outputs && one_of(name,"build target") { continue; }
                 let pos = names.len;
                 format(names,path,"/",name);
                 let child = names[pos..];

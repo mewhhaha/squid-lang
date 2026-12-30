@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "build/squid"
 
 
-def cli(*args, source="", status=0):
-    p = subprocess.run([CLI, *args], input=source, text=True, capture_output=True, timeout=30)
+def cli(*args, source="", status=0, cwd=None):
+    p = subprocess.run([CLI, *args], input=source, text=True, capture_output=True, timeout=30, cwd=cwd)
     if p.returncode != status:
         raise AssertionError((p.returncode, p.stdout, p.stderr))
     return p.stdout
@@ -2352,6 +2352,7 @@ class Editor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
             src.write_text("let x=2")
+            (Path(tmp) / "squid.json").write_text("{}")
             skip = Path(tmp) / "build"
             skip.mkdir()
             (skip / "bad.sq").write_text("let y=3")
@@ -2970,6 +2971,36 @@ io magnitude (x: F64): F64 => F64.abs x
             self.assertEqual(json.loads(cli("lint", src, "--simplify", "--json")), [])
             self.assertIn("@copy xs", src.read_text())
 
+
+    def test_directories_named_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            messy = 'import * as unused from "std/array"\n\npub func two (x:U32):U32=>return x\n'
+            for name in ("src/build/a.sq", "src/target/b.sq", "build/out.sq", "target/out.sq",
+                         "node_modules/dep/c.sq", "src/node_modules/d.sq"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(messy)
+
+            def linted(*args, **options):
+                issues = json.loads(cli("lint", *args, "--json", "--no-performance", **options))
+                return sorted({os.path.relpath(os.path.join(tmp, x["file"]), tmp).replace(os.sep, "/")
+                               for x in issues if x["code"] == "UNUSED_IMPORT"})
+
+            sources = ["src/build/a.sq", "src/target/b.sq"]
+            # The current directory is a project, with or without a manifest.
+            for args in ((), (".",), ("./",), ("src",), (tmp,)):
+                self.assertEqual(linted(*args, cwd=tmp), sources, args)
+            # An output directory passed by name is a source tree.
+            self.assertEqual(linted("build", cwd=tmp), ["build/out.sq"])
+            # From elsewhere, a manifest marks the project.
+            (root / "squid.json").write_text("{}\n")
+            self.assertEqual(linted(tmp), sources)
+            cli("fmt", "--check", "src", cwd=tmp, status=1)
+            cli("fmt", ".", cwd=tmp)
+            for name in sources:
+                self.assertNotEqual((root / name).read_text(), messy)
+            for name in ("build/out.sq", "target/out.sq", "src/node_modules/d.sq"):
+                self.assertEqual((root / name).read_text(), messy)
 
     def test_lint_declaration_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
