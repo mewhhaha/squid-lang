@@ -261,9 +261,10 @@ class Wave28Provenance(unittest.TestCase):
         cli("run", wasm, "borrowed", "#[3]", status=3)
         self.assertEqual(cli("run", wasm, "untrusted", "#[4]"), "20")
         cli("run", wasm, "untrusted", "#[]", status=3)
+        # `borrow_b` gets the record from a caller that still holds it, and no fork of this module reaches it.
+        self.assertEqual(generation_checks(named_body(wat, "borrow_b")), 0)
         # ABI 8 takes a single array here. Assemble the record inside
         # the export, keeping an immutable pool next to the host owner.
-        self.assertGreater(generation_checks(named_body(wat, "borrow_b")), 0)
         exported = named_body(wat, "untrusted")
         self.assertGreater(generation_checks(exported), 0, exported)
         self.assertRegex(exported, MUTABLE)
