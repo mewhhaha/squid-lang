@@ -735,8 +735,12 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
     }
     let where = if loop_allocations == 1 { " inside a loop" } else { "" };
     if p.kind == Pattern.Fill {
-        if allocations != 1 || copies != 0 || fills != 1 || loop_allocations != loop_fills ||
-           (loop_fills != 0 && loop_fills != 1) || loop_copies != 0 { return ""; }
+        let mem_fill = fills == 1 && loop_allocations == loop_fills &&
+            (loop_fills == 0 || loop_fills == 1);
+        let loop_fill = fills == 0 && loop_fills == 0 && before.loops == after.loops+1 &&
+            ((loop_allocations == 0 && before.nested_loops == after.nested_loops) ||
+             (loop_allocations == 1 && before.nested_loops == after.nested_loops+1));
+        if allocations != 1 || copies != 0 || loop_copies != 0 || (!mem_fill && !loop_fill) { return ""; }
         msg.append(str("Wasm allocates and fills an array",where,
                        " just to read its size. Consider `",replacement,
                        "` if changing size or allocation traps is acceptable"));
