@@ -66,8 +66,23 @@ func window_sums (): Unit ! { test.Test } =>
       use test.eq "same as summed windows" expected
         #[sum | sum <- iter.windows width view |> iter.map iter.sum]
   // A consumer may stop early.
-  use test.eq "first two" #[iter.sum (values.slice_clamped 0 3), iter.sum (values.slice_clamped 1 4)] #[sum | sum <- iter.take 2 (rolling.window_sums 3 (&values[..]))]
+  use test.eq "first two" #[
+    iter.sum (values.slice_clamped 0 3),
+    iter.sum (values.slice_clamped 1 4)
+  ] #[sum | sum <- iter.take 2 (rolling.window_sums 3 (&values[..]))]
   use test.eq "all of them" 68 (iter.count (rolling.window_sums 3 (&values[..])))
+  // Wide window (width 257) over an offset view compared against the nested-loop control.
+  let wide = #[i * 0x9e3779b9 + 13 | i <- 0u32..320]
+  let offset_view = wide.slice_clamped 19 310
+  let wide_expected = direct_sums 257 offset_view
+  let wide_actual = #[sum | sum <- rolling.window_sums 257 offset_view]
+  use test.eq "wide 257 count" wide_expected.length wide_actual.length
+  let expected_hash = 0u32
+  let actual_hash = 0u32
+  for i in 0u32..wide_expected.length:
+    expected_hash := self * 31 + wide_expected.at i
+    actual_hash := self * 31 + wide_actual.at i
+  use test.eq "wide 257 prefix hash" expected_hash actual_hash
   return ()
 
 io test_window_sums (): test.Report => test.run window_sums

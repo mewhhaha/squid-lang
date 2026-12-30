@@ -5,22 +5,27 @@ pub type Fold [i, a, s, f] is opaque = {
   initial: s,
   window: Maybe #[a],
 }
+
 func fold_window step -> initial -> (values: #[a]) =>
   let acc = initial
   for index in 0..values.length:
     use next <- step acc values[index]
     acc := next
   return acc
+
 pub func fold step -> initial -> (width: U32) -> values =>
   if @u32.eq width 0:
     return @panic "rolling requires a positive width"
   return $Fold { width, cursor: values.iter, step, initial, window: $Nothing }
+
 func copy_window (window: Maybe #[a]): Maybe #[a] => case window of
   $Just values => $Just (@array.slice values 0 values.length)
   $Nothing => $Nothing
+
 pub func Fold.iter (state: Fold [i, a, s, f]): Fold [i, a, s, f] =>
   let $Fold { width, cursor, step, initial, window } = state
   return $Fold { width, cursor, step, initial, window: copy_window window }
+
 pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
   $Nothing => do:
     let cursor = state.cursor
@@ -32,14 +37,32 @@ pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
       buf := @array.append self value
       cursor := rest
     use total <- fold_window state.step state.initial buf
-    return $Just (total, $Fold { width: state.width, cursor, step: state.step, initial: state.initial, window: $Just buf })
+    return $Just (
+      total,
+      $Fold {
+        width: state.width,
+        cursor,
+        step: state.step,
+        initial: state.initial,
+        window: $Just buf
+      }
+    )
   $Just previous => do:
     use step <- state.cursor.next
     let $Just (value, rest) = step else:
       return $Nothing
     let next_buf = @array.append (@array.slice previous 1 (@u32.sub state.width 1)) value
     use total <- fold_window state.step state.initial next_buf
-    return $Just (total, $Fold { width: state.width, cursor: rest, step: state.step, initial: state.initial, window: $Just next_buf })
+    return $Just (
+      total,
+      $Fold {
+        width: state.width,
+        cursor: rest,
+        step: state.step,
+        initial: state.initial,
+        window: $Just next_buf
+      }
+    )
 
 // Cursor copies share immutable stacks. Buffer a full first window in
 // reverse order before running any user reducer.
@@ -67,9 +90,11 @@ func reverse (back: Stack s) =>
 // preserves their order. The front stores the remaining runs in order,
 // together with the total from each run to the end of the front.
 type Run s is data = $Leaf s | $Pair (s, Run s, Run s)
+
 func run_total (run: Run s) => case run of
   $Leaf value => value
   $Pair (total, _, _) => total
+
 func push (combine: s -> s -> s) -> (run: Run s) -> (front: Stack (Run s, s)) =>
   let $Push ((_, right), _) = front else:
     return $Push ((run, @copy (run_total run)), $Empty)
@@ -111,11 +136,22 @@ pub type Monoid [i, s, f] is opaque = {
   count: U32,
   added: s,
 }
+
 pub func monoid (combine: s -> s -> s) -> (identity: s) -> (width: U32) -> values =>
   if @u32.eq width 0:
     return @panic "rolling requires a positive width"
-  return $Monoid { width, cursor: values.iter, combine, front: $Empty, back: $Empty, count: 0, added: identity }
+  return $Monoid {
+    width,
+    cursor: values.iter,
+    combine,
+    front: $Empty,
+    back: $Empty,
+    count: 0,
+    added: identity
+  }
+
 pub func Monoid.iter (state: Monoid [i, s, f]) => state
+
 pub func Monoid.next (state: Monoid [i, s, f]) =>
   let $Monoid { width, cursor, combine, front, back, count, added } = state
   if let $Push ((run, _), tail) = front:
@@ -174,11 +210,28 @@ pub type Group [i, s, f, g] is opaque = {
   back: Stack s,
   total: s,
 }
-pub func group (combine: s -> s -> s) -> (inverse: s -> s) -> (identity: s) -> (width: U32) -> values =>
-  if @u32.eq width 0:
-    return @panic "rolling requires a positive width"
-  return $Group { width, cursor: values.iter, combine, inverse, front: $Empty, middle: $Empty, ready: $Empty, back: $Empty, total: identity }
+
+pub func group (combine: s -> s -> s)
+  -> (inverse: s -> s)
+  -> (identity: s)
+  -> (width: U32)
+  -> values =>
+    if @u32.eq width 0:
+      return @panic "rolling requires a positive width"
+    return $Group {
+      width,
+      cursor: values.iter,
+      combine,
+      inverse,
+      front: $Empty,
+      middle: $Empty,
+      ready: $Empty,
+      back: $Empty,
+      total: identity
+    }
+
 pub func Group.iter (state: Group [i, s, f, g]) => state
+
 pub func Group.next (state: Group [i, s, f, g]) =>
   let $Group { width, cursor, combine, inverse, front, middle, ready, back, total } = state
   if let $Push (oldest, tail) = front:
@@ -215,14 +268,15 @@ pub func Group.next (state: Group [i, s, f, g]) =>
     cursor := rest
     front := reverse left
     middle := right
-  return $Just (@copy total, $Group { width, cursor, combine, inverse, front, middle, ready, back, total })
+  return $Just
+    (@copy total, $Group { width, cursor, combine, inverse, front, middle, ready, back, total })
 
 /// Yield the wrapping sum of every `width` neighboring values, as
 /// `iter.windows width xs |> iter.map iter.sum` does. A width of zero or more
 /// than the length yields nothing.
 ///
-/// Each step adds the arriving value and subtracts the leaving one, which it
-/// reads from `xs` again. The work does not grow with the width.
+/// The first window takes `width` additions. Each subsequent window takes one
+/// subtraction and one addition, reading the leaving value from `xs` again.
 @[inline]
 pub func window_sums (width: U32) -> (xs: &[U32]): [U32] => produce:
   if width == 0 or width > xs.length:
