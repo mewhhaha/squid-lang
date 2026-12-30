@@ -824,6 +824,28 @@ fn topOf(h: H&, chunk: u32) {
     op(h, wasm::OP_i32_shl);
 }
 
+// Keep the five leading bits of each nonzero, aligned share (at least one
+// owner block). This leaves less than 1/16 of it with the caller. Anchoring
+// at the upper limit lets successive sparks reuse the same physical pages
+// as the caller's arena grows, without moving the worker boundaries each time.
+fn anchorParts(h: H&, top: u32, first: u32, part: u32) {
+    get(h, part);
+    k(h, 0xffffffff);
+    k(h, 27);
+    get(h, part);
+    op(h, wasm::OP_i32_clz);
+    op(h, wasm::OP_i32_sub);
+    op(h, wasm::OP_i32_shl);
+    op(h, wasm::OP_i32_and);
+    set(h, part);
+    k(h, top);
+    get(h, 0);
+    get(h, part);
+    op(h, wasm::OP_i32_mul);
+    op(h, wasm::OP_i32_sub);
+    set(h, first);
+}
+
 // The helpers of a parallel spark whose workers create arrays.
 //
 // The host runs the workers on threads that share the memory, and each has its own copy of the globals. The slots and
@@ -902,20 +924,21 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         gset(h, r.par_host);
         op(h, wasm::OP_end);
         // The memory.
+        let mem_top = layout.total & 0xffffffc0;
         gget(h, r.arena_top);
         k(h, 63);
         op(h, wasm::OP_i32_add);
         k(h, 0xffffffc0);
         op(h, wasm::OP_i32_and);
         tee(h, first);
-        k(h, layout.total);
+        k(h, mem_top);
         op(h, wasm::OP_i32_ge_u);
         leaveIf(h, 1);
         k(h, 0);
         get(h, 1);
         op(h, wasm::OP_i32_ne);
         open(h, wasm::OP_if_);
-        k(h, layout.total);
+        k(h, mem_top);
         get(h, first);
         op(h, wasm::OP_i32_sub);
         k(h, 3);
@@ -926,7 +949,7 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         op(h, wasm::OP_i32_add);
         set(h, first);
         op(h, wasm::OP_end);
-        k(h, layout.total);
+        k(h, mem_top);
         get(h, first);
         op(h, wasm::OP_i32_sub);
         get(h, 0);
@@ -937,19 +960,21 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         k(h, par_least_memory);
         op(h, wasm::OP_i32_lt_u);
         leaveIf(h, 1);
+        anchorParts(h, mem_top, first, part);
         // The slots. A part starts with a block of its own.
+        let slot_top = layout.persistent_split & block_mask;
         gget(h, r.owner_top);
         k(h, owner_block_bytes - 1);
         op(h, wasm::OP_i32_add);
         k(h, block_mask);
         op(h, wasm::OP_i32_and);
         tee(h, slots);
-        k(h, layout.persistent_split);
+        k(h, slot_top);
         op(h, wasm::OP_i32_ge_u);
         leaveIf(h, 1);
         get(h, 1);
         open(h, wasm::OP_if_);
-        k(h, layout.persistent_split);
+        k(h, slot_top);
         get(h, slots);
         op(h, wasm::OP_i32_sub);
         k(h, 3);
@@ -960,7 +985,7 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         op(h, wasm::OP_i32_add);
         set(h, slots);
         op(h, wasm::OP_end);
-        k(h, layout.persistent_split);
+        k(h, slot_top);
         get(h, slots);
         op(h, wasm::OP_i32_sub);
         get(h, 0);
@@ -970,6 +995,7 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         tee(h, slot_part);
         op(h, wasm::OP_i32_eqz);
         leaveIf(h, 1);
+        anchorParts(h, slot_top, slots, slot_part);
         share(h, par_chunks, 0);
         k(h, 0);
         k(h, 0);

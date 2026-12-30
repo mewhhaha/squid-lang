@@ -46,7 +46,7 @@ fn resolveBoundLocal(g: Generator&, f: const Fn&, m: const Module&, node_id: u32
             owner = localRef(m, n.a);
         }
     } else {
-        owner = lengthReceiver(m, node_id);
+        owner = matchLengthReceiverNode(g, f, m, node_id);
     }
     if owner != 0 {
         let _, is_cell = withCellType(g, f, owner);
