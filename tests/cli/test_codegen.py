@@ -2129,6 +2129,25 @@ io run (n: U32): U32 =>
                 self.assertEqual(cli("run", *flags, module, "sum_slice", "18"), "42")
                 self.assertEqual(cli("run", *flags, module, "sequential"), "#[2, 4, 6]")
 
+    def test_arrays_replaced_under_an_if_fit_a_small_budget(self):
+        module, _ = self.build("guest/an_array_replaced_under_an_if_leaves_no_garbage", "--no-cache",
+                               "--stack-mb", "1", "--heap-mb", "1")
+        for name, expected in [("fill", 4095), ("comprehension", 5118), ("helper", 4093), ("lengths", 4194231),
+                               ("from_itself", 2389), ("record", 45046), ("kept_first", 65529)]:
+            with self.subTest(name):
+                self.assertEqual(cli("run", module, name, "4096"), str(expected))
+        # Retained history and nested loop controls.
+        hist_expected = 1 + 1 + sum((i + 10) + (1 + (i * 5) % 32) for i in range(0, 60, 3))
+        self.assertEqual(cli("run", module, "kept_replaced", "60"), str(hist_expected))
+        nested_expected = sum((i + 6) + (7 if i % 2 == 0 else 11) for i in range(32)) + 2
+        self.assertEqual(cli("run", module, "nested_if_replace", "32"), str(nested_expected))
+        # Asymmetric full-heap budget: 1 MiB heap filled by `full`, 4 MiB stack available.
+        # Optional compaction must decline heap promotion instead of trapping.
+        asym, _ = self.build("guest/an_array_replaced_under_an_if_leaves_no_garbage", "--no-cache",
+                             "--stack-mb", "4", "--heap-mb", "1")
+        self.assertEqual(cli("run", asym, "full_heap_no_trap", "20"), "22")
+        self.assertEqual(cli("run", asym, "oversize_stack_no_trap", "4"), "3")
+
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)

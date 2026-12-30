@@ -631,6 +631,8 @@ struct Fn {
     pending_dest_used: bool = false,
     // Terminal loop-carry binding eligible to write straight into its carry.iteration locals.
     inplace_carry_bind: u32 = 0,
+    // Whether the current loop's in-place `if` arm allocated a replacement value for its carry.
+    inplace_carry_replaced: bool = false,
     inplace_carry_val: Val = Val {},
     // Iterator loop pattern_bind eligible to write its updated cursor straight into carry.iteration locals.
     iter_carry_pat_bind: u32 = 0,
