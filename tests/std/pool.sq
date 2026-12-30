@@ -175,11 +175,13 @@ func interleaved_pool_changes (): Unit ! { test.Test } =>
   for h in dead:
     if kept.is_alive h or Maybe.is_some (kept.get h): retain_revived := self + 1
   use test.eq "retain drops stale handles" 0u32 retain_revived
+  let prior_slots = kept.slot_count
+  use test.holds "prior slots nonzero" (prior_slots > 0)
   let empty = kept.clear
+  use test.eq "clear retains slot count" prior_slots empty.slot_count
   use test.holds "columns match after clear" (consistent empty)
   use test.holds "clear leaves nothing" (holds_exactly empty #[] #[])
   // Reuse every previous slot after clear and verify no prior handle revives.
-  let prior_slots = empty.slot_count
   let reused = empty
   let fresh_handles: #[pool.Handle U32] = #[]
   let fresh_values: #[U32] = #[]
