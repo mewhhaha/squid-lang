@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-**[Download Squid 0.25.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.25.0)** · [Streams and consumers](#streams-and-consumers) · [Effects](#effects-that-compose) · [Interactive tour](https://mewhhaha/squid-lang/tour)
+**[Download Squid 0.26.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.26.0)** · [Streams and consumers](#streams-and-consumers) · [Effects](#effects-that-compose) · [Interactive tour](https://mewhhaha/squid-lang/tour)
 
 Squid compiled all 339 modules of Gdev to WebAssembly in **352 ms** and rebuilt a lighting change in **13 ms**. Including native x64 compilation took **506 ms** from scratch. These are medians from the [December 18 measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-18-squid-0.17/README.md) on a Ryzen 7 7800X3D.
 
@@ -398,11 +398,11 @@ squid test path/to/tests
 
 # Inspect diagnostics and browse built-in guides
 squid explain SPENT_VALUE
-squid guide                 # short tour on main
+squid guide                 # short tour
 squid guide --full          # complete reference (v0.25.0 uses squid guide)
 squid guide --cheatsheet
 squid guide --list
-squid idioms ownership      # a single pattern on main
+squid idioms ownership      # a single pattern
 squid guide --idioms        # all patterns, also available in v0.25.0
 ```
 

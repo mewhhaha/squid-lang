@@ -270,52 +270,37 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.24.0
+          ### What's new since 0.25.0
 
-          This release fixes range loops that skipped work, adds facts about a type's fields that the compiler checks and uses, and speeds up trees, line reading and swapping rows. It also refuses more programs in which two names shared one array. Most edits are one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. Find the places with `squid build` or `squid test`: `squid check` does not report most of these errors yet.
+          Squid 0.26.0 adds ordered collection spreads, more flexible effect bindings and representation proofs, and faster compilation and execution. Guest ABI 8 and session protocol 2 are unchanged.
 
           **Update your code**
 
-          - **Generic code can't leave one array in two places.** `func twice (own b: Box a) => (b.v, b.v)` still works when `v` is a number. When it is an array, it now reports `result_not_owned`. Before, a change through one name showed up under the other. Return `(b.v, @copy b.v)`. The same goes for `Array.create 3 row` and `grid.fill 2 2 row` with an array as `row`: write `#[row.copy | _ <- 0..3]`. An array that a handler keeps, or that it gives as an answer more than once, reports `kept_value` (#225).
-
-          - **Move rows with `swap`.** Generic code that closes a gap with `rows[to] := rows[from]` reports `result_not_owned`. Write `rows := self.swap to from`, which no longer copies the rows (#225).
-
-          - **A loop inside `do:` or `region:` can't change an array from outside the block** when the outer name is read afterwards. It reports `outer_update`. Build the array in the block and return it, or leave out the `do:`. A single write without a loop is still allowed, and loops over streams, such as `for x in iter.range 0 n`, are not checked yet (#231).
-
-          - **`ring.new`, `memo.get`, `memo.set` and `memo.memoize` take over what you give them.** A borrowed string or array reports `own_argument`, as in `memo.memoize key` where `key` is a parameter. Write `memo.memoize (@copy key)`. Numbers need no change.
-
-          - **`grid.dirs4` and `grid.dirs8` have a fixed length.** `let dirs: #[grid.Dir] = grid.dirs4` reports `type_mismatch`. Drop the type, or write `grid.dirs4.copy` for an array that can grow.
-
-          - **The fields of `std` collections have to agree.** Changing `cells`, `width` or `height` of a `Grid` by itself so that `cells.length` is no longer `width * height` now stops the program, and `@storage.pop g.cells` reports `aliased_update`. The same goes for `Ring`, `Deque`, `Dsu`, `Pool`, `BitGrid`, `BucketTable`, `JsonDoc`, `Regex` and `Pow2`. Take the value apart, change its fields and build it again. Code that uses the functions of these modules needs no change.
-
-          - **Two names in `std` changed.** `map.buckets_upsert_by` is gone: use `map.buckets_write_by` and wrap the update in `$Just`. `json.HEX_LOWER` is now a `#[16; U8]`, so drop the type in `let digits: #[U8] = json.HEX_LOWER`.
-
-          - **Some correct programs need a type.** With `func mk x => func k => x.all.push k`, where `all` returns a copy, giving `mk x 1` to a function that takes its array over now reports `own_argument`, or `lent_result_value` in other forms. Give the parameter its type: `func mk (x: Box) => ...`.
-
-          **Fixes**
-
-          - Range loops that end in a test such as `if values[i] != 0: ...` could skip whole blocks of turns. Sums and arrays that change before the test came out wrong, effects were not performed, and panics did not stop the program. A test on a converted element, such as `U32.to_u8 values[i] == 7`, compared the element before its conversion (#224, #227).
-          - `for i in 0..xs.length` used the old `xs` when its body pushed to `xs` or popped from it: a push could store an old length, and a write could get lost.
-          - `for x := in rows: x := #[7u32]` in a function that takes `rows` over stopped the program (#225).
+          - Bindings captured by a `let` initializer are read-only, including inside its blocks and loops. Mutating a captured field or element now reports `let_capture`; create a local `@copy` first (#238).
+          - Custom `PatternSource` implementations now provide `match_start`, `match_next` and `match_capture` instead of `match_1`, `match_2`, `match_3` and `match_end`. Pattern syntax is unchanged (#305).
+          - Use `squid guide --full` for the complete language guide; `squid guide` now prints the short tour. Use `squid idioms` for runnable examples (#236).
 
           **New**
 
-          - `@[invariant(cells.length == width * height)]` in front of a type states a fact about its fields. The compiler checks it when a value is built or one of those fields changes, and uses it as a proof: reading `board.cells[y * board.width + x]` needs no test of its own after `x < board.width and y < board.height`. To write there, take the board apart first. See the [guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md).
-          - `bytes.u32_lines` gives one `Maybe U32` per line, and `bytes.byte_offsets` the places of a byte.
-          - `@storage.swap` exchanges two items and `@storage.replace_at` takes one out for another, without copying. Both keep a fixed length, and so do `Array.swap` and `Array.reverse`.
-          - More calculated lengths work, such as `@array.fill (N * 2) 0` as a `#[N * 2; U32]`, with `const N = 4`.
-          - An array fits where a view is expected in more places: in a field of a record, and in one arm of an `if` whose other arm is a view.
-          - A row read from a temporary array is yours to edit, as in `let row = (#[#[1u32], #[2]]).at 0`. So is a row of an array that `@array.generate` made.
+          - Collection literals accept ordered spreads, such as `#[tag, ...header, ...payload]`. They evaluate inputs once in order and create an independent collection (#319).
+          - `use` can mark effectful conditions and case subjects; deferred `use <~` accepts patterns (#270, #306).
+          - Nominal records can prove finite or bounded F32 fields with `@[invariant(...)]`. Checks at construction, update and decoding preserve the specified floating-point semantics (#281).
+          - The standard library adds property/state exploration tests, epoch and revision caches, and helpers for bounded indices. `Maybe (Index n)` uses a four-byte representation (#278–280).
 
-          **Faster**
+          **Compiler and runtime**
 
-          Measured on x64 with `--aot`, against 0.24.0:
+          - The compiler reuses checked modules, bounds proofs and verified F32 edits in live sessions. An edit that leaves other imports unchanged need not recheck their modules (#297, #315, #318).
+          - Non-escaping plain-data record arrays can use aligned structure-of-arrays storage. Eligible single-use U32 maps and filtered counts fuse into one loop without intermediate arrays (#322, #325).
+          - Temporary arrays and scratch memory are reclaimed in more loops, forks and compiler traversals; exact-fill rows can use smaller allocations (#294, #296, #309, #311, #313, #316).
+          - Additional SIMD, direct-call, result-elision, bounds and Wasm call-summary optimizations reduce work in eligible programs. Deferred batches preserve operand and adapter order when parallel dispatch is unavailable (#234, #317, #321, #324, #326).
+          - Tooling now discovers more tests, protects formatting and lint fixes, reuses unchanged Linux CLI objects, and shortens failing test feedback (#243, #274–277, #301).
 
-          - Swapping rows takes the same short time however long the rows are. With rows of 64 numbers it was 40 times as fast.
-          - Walking a `BTreeMap` with `for` is 3.4 times as fast.
-          - `bytes.lines` is 2.5 times as fast and `bytes.fold_u32_lines` 1.7 times.
-          - `map.upsert` is 1.9 times as fast with `U32` keys and values. With pairs as keys it is up to 1.7 times as fast in small maps, and 1.15 times with 262,144 keys.
-          - `grid.set` with `grid.get` is about 1.5 times as fast.
+          **Selected measurements** (individual PR workloads, not a single release-to-release benchmark)
+
+          - Drive's tested warm F32 edit/undo median fell from 1,457 to 44 ms with identical Wasm (#297).
+          - A 34-module fixture rechecked one module rather than all 34 after an unrelated function signature edit (#318).
+          - A checked wtime x64 map-to-sum fixture reported a 3.66x median paired speedup and 9 to 1 Wasm pages (#325).
+          - Custom pattern providers are simpler, with a trade-off: short successful matches in the reported Node workload were 17–27% slower, while four-capture late misses were 31% faster (#305).
 
           ### Inside the archive
 
