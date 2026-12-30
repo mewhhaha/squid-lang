@@ -456,6 +456,10 @@ struct ParWorkerTask {
     captures: Tys = Tys {},
     cap_bindings_start: i64 = 0,
     cap_bindings_len: i64 = 0,
+    fused_consumer: u32 = 0,
+    fused_init_stmt: u32 = 0,
+    fused_row_binding: u32 = 0,
+    fused_stage2: bool = false,
 }
 
 // Outlined heterogeneous pure worker queued for a `<~` `Tag.use_batch`.

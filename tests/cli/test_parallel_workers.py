@@ -5,11 +5,12 @@ import ctypes
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tempfile
 import unittest
 
-from support import HERE, ROOT, cli
+from support import COMPILER, HERE, ROOT, ProjectClient, cli
 
 FIXTURE = HERE / "compiler/parallel_workers_make_arrays.sq"
 # What each entry returns for 6 and for 40.
@@ -142,6 +143,332 @@ class ParallelWorkers(unittest.TestCase):
                 self.assertIsNone(program.call("bad", 40))
                 self.assertEqual(program.call("bad", 4), 4)
                 self.assertIsNone(program.call("bad", 40))
+
+    def _compile_with_report(self, source, name, *extra):
+        src = self.work / f"{name}.sq"
+        wasm = self.work / f"{name}.wasm"
+        src.write_text(source)
+        proc = subprocess.run(
+            [COMPILER, "build-project", str(src), str(wasm),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--report-alloc", *extra],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('"success":true', proc.stdout, proc.stdout + proc.stderr)
+        reports = re.findall(r"par-row-fusion: unit=\d+ offset=(\d+) mode=(\S+) reason=(\S+)", proc.stderr)
+        return src, wasm, [(int(off), mode, reason) for off, mode, reason in reports]
+
+    def test_par_row_fusion_modes_and_oracles(self):
+        source = """
+func table (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(50u32 + g * 997u32 % 3000u32):
+    out := self.push (i * g + 1u32)
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31u32 + x
+  return sum
+
+io grid (n: U32): U32 =>
+  let all = @par_spark #[table (y * 10u32 + x) | y <- 0u32..n, x <- 0u32..7u32]
+  let sum = 0u32
+  for one in all:
+    sum := self * 7u32 + total one
+  return sum
+
+func filtered_row (i: U32) -> (m: U32): #[U32] =>
+  return #[(i * 17u32 + j * 31u32) + (i + j) | j <- 0u32..m, (i + j) % 2u32 == 0u32]
+
+func weighted_hash (xs: #[U32]) -> (mult: U32): U32 =>
+  let h = 2166136261u32
+  for x in xs:
+    h := (self + x * mult) * 16777619u32
+  return h
+
+io workload2 (n: U32): U32 =>
+  let mult = n % 8u32 + 3u32
+  let all = @par_spark #[filtered_row i 120u32 | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self * 131u32 + weighted_hash one mult
+  return acc
+
+io inline_consumer (n: U32): U32 =>
+  let all = @par_spark #[table (i + 3u32) | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    let h = 17u32
+    for x in one:
+      h := self * 31u32 + x
+    acc := self * 7u32 + h
+  return acc
+"""
+        src, wasm, reports = self._compile_with_report(source, "fusion_stage2")
+        self.assertEqual([mode for _, mode, _ in reports],
+                         ["fused-generator", "fused-generator", "fused-generator"], reports)
+        # Stage 2 drops parallel-storage runtime machinery when no other spark needs it.
+        self.assertLess(wasm.stat().st_size, 6500)
+
+        # Verify byte-identical output across 1 vs 2 frontend workers.
+        _, wasm_w2, _ = self._compile_with_report(source, "fusion_stage2_w2", "--frontend-workers", "2")
+        self.assertEqual(wasm.read_bytes(), wasm_w2.read_bytes())
+
+        # Independent wrapping-U32 Python reference oracles.
+        u32 = lambda v: v & 0xffffffff
+
+        def ref_table_hash(g, init=0):
+            s = init
+            for i in range(50 + (g * 997) % 3000):
+                s = u32(s * 31 + u32(i * g + 1))
+            return s
+
+        def ref_grid(n):
+            acc = 0
+            for y in range(n):
+                for x in range(7):
+                    acc = u32(acc * 7 + ref_table_hash(y * 10 + x))
+            return acc
+
+        def ref_workload2(n):
+            mult = (n % 8) + 3
+            acc = 0
+            for i in range(n):
+                h = 2166136261
+                for j in range(120):
+                    if (i + j) % 2 == 0:
+                        v = u32(u32(i * 17 + j * 31) + u32(i + j))
+                        h = u32(u32(h + u32(v * mult)) * 16777619)
+                acc = u32(acc * 131 + h)
+            return acc
+
+        def ref_inline(n):
+            acc = 0
+            for i in range(n):
+                acc = u32(acc * 7 + ref_table_hash(i + 3, init=17))
+            return acc
+
+        # Build sequential `--no-parallel-dispatch` variant via serve-project.
+        client = ProjectClient(
+            executable=COMPILER, entry=src, std_root=ROOT / "std",
+            prelude=ROOT / "std/prelude.sq", parallel_dispatch=False,
+        )
+        self.addCleanup(client.close)
+        seq_build = client.build()
+        self.assertTrue(seq_build.success, seq_build.diagnostics)
+        seq_wasm = self.work / "fusion_stage2_seq.wasm"
+        seq_wasm.write_bytes(seq_build.wasm)
+
+        cases = [
+            ("grid", 0, ref_grid(0)),
+            ("grid", 1, ref_grid(1)),
+            ("grid", 12, ref_grid(12)),
+            ("workload2", 0, ref_workload2(0)),
+            ("workload2", 1, ref_workload2(1)),
+            ("workload2", 25, ref_workload2(25)),
+            ("inline_consumer", 0, ref_inline(0)),
+            ("inline_consumer", 9, ref_inline(9)),
+        ]
+        # Compare in-place (`par_run`) and `--no-parallel-dispatch`.
+        for entry, arg, expected in cases:
+            with self.subTest(mode="in-place", entry=entry, arg=arg):
+                self.assertEqual(int(cli("run", wasm, entry, str(arg))), expected)
+            with self.subTest(mode="no-parallel-dispatch", entry=entry, arg=arg):
+                self.assertEqual(int(cli("run", seq_wasm, entry, str(arg))), expected)
+
+        # Compare actual multi-threaded native x64 dispatch (1T & 4T).
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            lib = wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", wasm, "-o", lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            for threads in (1, 4):
+                prog = Program(lib, threads)
+                self.addCleanup(prog.close)
+                for entry, arg, expected in cases:
+                    with self.subTest(mode=f"x64-{threads}T", entry=entry, arg=arg):
+                        before = prog.chunks
+                        self.assertEqual(prog.call(entry, arg), expected)
+                        if arg >= 2:
+                            self.assertGreater(prog.chunks, before)
+
+        # Check Stage 1 (`worker-consumer`) on the main fixture (`records`) and Stage 2 on `grid`.
+        proc = subprocess.run(
+            [COMPILER, "build-project", str(FIXTURE), str(self.work / "fix_report.wasm"),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--report-alloc"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        modes = re.findall(r"par-row-fusion:.*mode=(\S+)", proc.stderr)
+        self.assertIn("fused-generator", modes, proc.stderr)
+        self.assertIn("worker-consumer", modes, proc.stderr)
+
+    def test_par_row_fusion_declines_and_traps(self):
+        source = """
+@[invariant(v < 10u32)]
+type Bounded is data = $Bounded { v: U32 }
+
+func make_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(g + 3u32):
+    out := self.push (i + g)
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31u32 + x
+  return sum
+
+func apply_cb (f: #[U32] -> U32) -> (xs: #[U32]): U32 => return f xs
+
+io decline_callback (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self + apply_cb total one
+  return acc
+
+io decline_break (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    if one.length > 5u32:
+      break
+    acc := self + total one
+  return acc
+
+io decline_early_return (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    if one.length > 5u32:
+      return acc + 999u32
+    acc := self + total one
+  return acc
+
+io decline_observable_rows (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let count = all.length
+  let acc = count
+  for one in all:
+    acc := self + total one
+  return acc
+
+io decline_trapping_consumer (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    let h = 0u32
+    for x in one:
+      h := self + 100u32 / x
+    acc := self + h
+  return acc
+
+func bounded_len (xs: #[U32]): U32 =>
+  let b = $Bounded { v: xs.length }
+  return b.v
+
+io decline_invariant_consumer (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self + bounded_len one
+  return acc
+
+io decline_intervening_alloc (n: U32): U32 =>
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let extra = make_row n
+  let acc = total extra
+  for one in all:
+    acc := self + total one
+  return acc
+
+io decline_may_fork (n: U32): U32 =>
+  let buf = make_row 2u32
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self + total one
+  let probe = fork buf:
+    buf := self.push 99u32
+    return total buf
+  return acc + total buf + probe - probe
+"""
+        _, wasm, reports = self._compile_with_report(source, "fusion_declines")
+        self.assertEqual(len(reports), 8, reports)
+        for off, mode, reason in reports:
+            self.assertEqual(mode, "declined", (off, mode, reason))
+
+        # Verify exact runtime semantics for every declined case.
+        self.assertEqual(int(cli("run", wasm, "decline_callback", "4")),
+                         sum(self._ref_make_row_total(i) for i in range(4)) & 0xffffffff)
+        self.assertEqual(int(cli("run", wasm, "decline_break", "6")),
+                         sum(self._ref_make_row_total(i) for i in range(3)) & 0xffffffff)
+        self.assertEqual(int(cli("run", wasm, "decline_early_return", "6")),
+                         (sum(self._ref_make_row_total(i) for i in range(3)) + 999) & 0xffffffff)
+        self.assertEqual(int(cli("run", wasm, "decline_observable_rows", "4")),
+                         (4 + sum(self._ref_make_row_total(i) for i in range(4))) & 0xffffffff)
+        # n = 1 produces row [0, 1, 2] so 100 / 0 must trap.
+        cli("run", wasm, "decline_trapping_consumer", "1", status=3)
+        # n = 5 has lengths 3..7 (< 10, ok); n = 8 has length 10 (invariant trap!).
+        self.assertEqual(int(cli("run", wasm, "decline_invariant_consumer", "5")), 3 + 4 + 5 + 6 + 7)
+        cli("run", wasm, "decline_invariant_consumer", "8", status=3)
+        self.assertEqual(int(cli("run", wasm, "decline_intervening_alloc", "3")),
+                         (self._ref_make_row_total(3) + sum(self._ref_make_row_total(i) for i in range(3))) & 0xffffffff)
+        self.assertEqual(int(cli("run", wasm, "decline_may_fork", "3")),
+                         (sum(self._ref_make_row_total(i) for i in range(3)) + self._ref_make_row_total(2)) & 0xffffffff)
+
+        # Stage 2 resource-limit equivalence & with_capacity trap preservation.
+        trap_source = """
+func cap_row (cap: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity cap
+  for i in 0u32..0u32:
+    out := self.push i
+  return out
+
+func huge_row (len: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..len:
+    out := self.push i
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31u32 + x
+  return sum
+
+io stage2_cap_trap (cap: U32): U32 =>
+  let all = @par_spark #[cap_row cap | _ <- 0u32..2u32]
+  let acc = 0u32
+  for one in all:
+    acc := self + total one
+  return acc
+
+io stage2_len_trap (len: U32): U32 =>
+  let all = @par_spark #[huge_row len | _ <- 0u32..2u32]
+  let acc = 0u32
+  for one in all:
+    acc := self + total one
+  return acc
+"""
+        _, trap_wasm, trap_reports = self._compile_with_report(trap_source, "fusion_stage2_traps")
+        self.assertEqual([m for _, m, _ in trap_reports], ["fused-generator", "fused-generator"], trap_reports)
+        self.assertEqual(int(cli("run", trap_wasm, "stage2_cap_trap", "16")), 0)
+        cli("run", trap_wasm, "stage2_cap_trap", "1073741824", status=3)
+        self.assertEqual(int(cli("run", trap_wasm, "stage2_len_trap", "4")), 2 * ((1 * 31 + 2) * 31 + 3))
+        cli("run", trap_wasm, "stage2_len_trap", "1073741824", status=3)
+
+    @staticmethod
+    def _ref_make_row_total(g):
+        s = 0
+        for i in range(g + 3):
+            s = (s * 31 + i + g) & 0xffffffff
+        return s
 
 
 if __name__ == "__main__":
