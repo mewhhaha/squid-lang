@@ -45,7 +45,61 @@ struct Parser {
  returns: ReturnScope=ReturnScope {}, use_adapter: Symbol=0, producer: ProducerScope=ProducerScope {}, scoped_join: bool=false,
  template_helpers: u32=0, template_helper_point: u32=0,
  test_count: u32=0, test_line: u32=1, test_line_offset: u32=0,
+ fn_param_names: Symbol[128]=[0;128], fn_param_is_fn: bool[128]=[false;128], fn_param_count: i64=0,
  failure: Error=Error.none
+}
+fn is_written_function_type(p: const Parser&, id: Id) -> bool {
+ var cur = id;
+ for _ in 0..32 {
+  if cur == 0 { return false; }
+  let n = p.tree.node(cur);
+  if n.tag == a_group || n.tag == a_type_effect { cur = n.a; continue; }
+  if n.tag == a_type_usage { cur = n.b; continue; }
+  return n.tag == a_type_function;
+ }
+ return false;
+}
+fn push_scope_binding(p: Parser&, sym: Symbol, is_fn: bool) {
+ if sym == 0 || p.pool.get(sym) == "_" { return; }
+ if p.fn_param_count < 128 {
+  p.fn_param_names[p.fn_param_count] = sym;
+  p.fn_param_is_fn[p.fn_param_count] = is_fn;
+ }
+ p.fn_param_count++;
+}
+recursive fn record_pattern_shadows(p: Parser&, pat: Id, depth: i64 = 0) {
+ if pat == 0 || depth >= 64 { return; }
+ let n = p.tree.node(pat);
+ if n.tag == a_pattern_name { push_scope_binding(p, n.a, false); return; }
+ if n.tag == a_pattern_field {
+  if n.b != 0 { record_pattern_shadows(p, n.b, depth + 1); }
+  else { push_scope_binding(p, n.a, false); }
+  return;
+ }
+ if n.tag == a_pattern_constructor { record_pattern_shadows(p, n.b, depth + 1); return; }
+ if n.tag == a_pattern_rest { record_pattern_shadows(p, n.a, depth + 1); return; }
+ if n.tag == a_pattern_product || n.tag == a_pattern_record || n.tag == a_pattern_row || n.tag == a_pattern_array {
+  let count = p.tree.children(pat).len;
+  for i in 0..count {
+   let child = p.tree.children(pat)[i];
+   record_pattern_shadows(p, child, depth + 1);
+  }
+ }
+}
+fn record_stmt_shadows(p: Parser&, stmt_id: Id) {
+ if stmt_id == 0 { return; }
+ let n = p.tree.node(stmt_id);
+ if n.tag == a_let_stmt { record_pattern_shadows(p, n.a); }
+ else if n.tag == a_use_stmt || n.tag == a_lazy_use_stmt { push_scope_binding(p, n.a, false); }
+}
+fn is_function_parameter(p: const Parser&, sym: Symbol) -> bool {
+ if sym == 0 || p.fn_param_count > 128 { return false; }
+ var i = p.fn_param_count;
+ while i > 0 {
+  i--;
+  if p.fn_param_names[i] == sym { return p.fn_param_is_fn[i]; }
+ }
+ return false;
 }
 fn current(p: Parser&,tokens: const Token[:]) -> Token {
  if p.index>=p.expression_end { return Token {t_eof,tokens[p.index].start,tokens[p.index].start}; }
@@ -1165,7 +1219,16 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   parameters.push(LambdaParameter {parameter,pattern_parameter,name,point,stream}); if !eat(p,tokens,t_arrow) { break; } if parameters.len>=256 { let __cleanup_result_39_0: Id = fail(p,tokens,c_nesting_limit); parameters.deinit(); return __cleanup_result_39_0; }
  }
  var result: Id=0; if eat(p,tokens,t_colon) { result=type_expression(p,source,tokens); } if declaration { declaration_where=where_clause(p,source,tokens); } expect(p,tokens,t_fat_arrow);
+ let saved_fn_params=p.fn_param_count;
+ for parameter in parameters.items {
+  if parameter.pattern!=0 { record_pattern_shadows(p,parameter.pattern); }
+  else if parameter.name!=0 {
+   let ann=p.tree.node(parameter.node).b;
+   push_scope_binding(p,parameter.name,parameter.stream==0&&is_written_function_type(p,ann));
+  }
+ }
  var body,is_suite_body=lambda_body(p,source,tokens);
+ p.fn_param_count=saved_fn_params;
  if p.failure!=Error.none { let __cleanup_result_41_0: Id = 0; parameters.deinit(); return __cleanup_result_41_0; }
  // Bind the input once. Its driver is opened only on traversal.
  var prefix=ScratchIdBuffer {};
@@ -2708,6 +2771,7 @@ fn written_names(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,na
 // returned, named or unpacked. Leave aliases, layers and nontrivial
 // arguments alone.
 fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:const Id[:]) {
+ let saved_fn_params=p.fn_param_count;
  for i in 0..items.len-1 {
   let use_=p.tree.node(items[i+1]);
   var tail=false;
@@ -2718,7 +2782,9 @@ fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:c
    tail=ret.tag==a_function_return_stmt&&ret.b==0&&use_.a!=0&&p.tree.node(ret.a).tag==a_name&&p.tree.node(ret.a).a==use_.a;
   }
   immediate_handler(p,source,tokens,items[i],items[i+1],tail);
+  record_stmt_shadows(p,items[i]);
  }
+ p.fn_param_count=saved_fn_params;
 }
 // Whether the handler written between `start` and `end` can leave its
 // installation early. A `return` in its setup ends the installation, not
@@ -2811,36 +2877,9 @@ fn installed_parts(p:Parser&,source:const u8[:],tokens:const Token[:],value:Id,s
  let path=p.pool.get(p.tree.node(handled.a).a);
  if !path.ends_with(".handle") {return 0,0;}
  let name=path[..path.len-".handle".len];
- if !function_parameter(p,source,tokens,start,name) {return 0,0;}
- return p.tree.node(handled.b).a,add(p,tokens,a_name,intern(p,tokens,name),0,0,start);
-}
-// Whether the declaration that contains byte `end` has a parameter `(name: A -> B)`
-// and does not write the name again before `end`, so that it is still that function.
-fn function_parameter(p:Parser&,source:const u8[:],tokens:const Token[:],end:u32,name:const u8[:])->bool {
- var index=min(p.index,tokens.len);
- while index>0&&tokens[index-1].start>=end {index--;}
- while index>0 {
-  index--;
-  let token=tokens[index];
-  let spelling=text(source,token);
-  if token.tag==t_template_string {
-   for at in 0..spelling.len-name.len+1 {if spelling[at..at+name.len]==name {return false;}}
-  }
-  if spelling==name {
-   if index==0||tokens[index-1].tag!=t_l_paren||index+1>=tokens.len||tokens[index+1].tag!=t_colon {return false;}
-   var depth:i64=0;
-   for at in index+2..tokens.len {
-    let tag=tokens[at].tag;
-    if tag==t_l_paren||tag==t_l_brace||tag==t_l_bracket {depth++;}
-    else if tag==t_r_paren||tag==t_r_brace||tag==t_r_bracket {if depth==0 {return false;}depth--;}
-    else if tag==t_arrow&&depth==0 {return true;}
-   }
-   return false;
-  }
-  // A declaration starts in the first column.
-  if spelling.len>0&&token.tag!=t_newline&&(token.start==0||source[token.start-1]=='\n') {return false;}
- }
- return false;
+ let sym=intern(p,tokens,name);
+ if !is_function_parameter(p,sym) {return 0,0;}
+ return p.tree.node(handled.b).a,add(p,tokens,a_name,sym,0,0,start);
 }
 fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id,tail:bool) {
  let decl=p.tree.node(let_);
@@ -2883,24 +2922,28 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
 recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool,adapter_binding: Id=0) -> Id,bool {
  if !enter(p,tokens) { return 0,false; }
  let start=expect(p,tokens,t_newline).start; expect(p,tokens,t_indent); var statements=ScratchIdBuffer {};  newlines(p,tokens);
- if adapter_binding!=0 { statements.push(adapter_binding); }
+ let saved_fn_params=p.fn_param_count;
+ if adapter_binding!=0 { statements.push(adapter_binding); record_stmt_shadows(p,adapter_binding); }
  while p.failure==Error.none&&!at(p,tokens,t_dedent)&&!at(p,tokens,t_eof) {
   if at(p,tokens,t_kw_return) {
    let token=advance(p,tokens);
    let target=return_target(p,source,tokens,token.end,true);
    let binding,ret=return_parts(p,source,tokens,token.start,target);
-   if binding!=0 {statements.push(binding);}
+   if binding!=0 {statements.push(binding); record_stmt_shadows(p,binding);}
    statements.push(ret);
   } else if at(p,tokens,t_kw_use) {
    let first,second=use_parts(p,source,tokens);
    statements.push(first);
-   if second!=0 {statements.push(second);}
+   record_stmt_shadows(p,first);
+   if second!=0 {statements.push(second); record_stmt_shadows(p,second);}
   } else {
    let last=statement(p,source,tokens,statements);
    statements.push(last);
+   record_stmt_shadows(p,last);
   }
-  if p.failure!=Error.none { { p.depth--; } statements.deinit(); return 0,false; } if !at(p,tokens,t_newline)&&!at(p,tokens,t_dedent) { let err_id=fail(p,tokens,c_expected_token); { p.depth--; } statements.deinit(); return err_id,false; } newlines(p,tokens); }
+  if p.failure!=Error.none { p.fn_param_count=saved_fn_params; { p.depth--; } statements.deinit(); return 0,false; } if !at(p,tokens,t_newline)&&!at(p,tokens,t_dedent) { let err_id=fail(p,tokens,c_expected_token); p.fn_param_count=saved_fn_params; { p.depth--; } statements.deinit(); return err_id,false; } newlines(p,tokens); }
  expect(p,tokens,t_dedent);
+ p.fn_param_count=saved_fn_params;
  if unwrap_expr&&p.failure==Error.none&&statements.len==1 {
   let only=statements.items[0]; let only_tag=p.tree.node(only).tag;
   if !is_statement_tag(only_tag)&&(!keep_block||only_tag!=a_block) { { p.depth--; } statements.deinit(); return only,false; }
@@ -3691,7 +3734,7 @@ recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
   expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,else_start);
-  expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
+  expect(p,tokens,t_colon); let saved_fn_params=p.fn_param_count; record_pattern_shadows(p,pat); let body=inline_or_suite(p,source,tokens); p.fn_param_count=saved_fn_params; let fallback=trailing_else(p,source,tokens);
   let nested=add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),else_start);
   return list_node(p,tokens,a_block,[nested],else_start);
  }
@@ -3705,7 +3748,7 @@ recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:])
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
   expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
-  expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
+  expect(p,tokens,t_colon); let saved_fn_params=p.fn_param_count; record_pattern_shadows(p,pat); let body=inline_or_suite(p,source,tokens); p.fn_param_count=saved_fn_params; let fallback=trailing_else(p,source,tokens);
   return add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),start);
  }
  let marked=at(p,tokens,t_kw_use);
@@ -3754,7 +3797,7 @@ recursive fn for_statement(p: Parser&,source: const u8[:],tokens: const Token[:]
  if eat(p,tokens,t_kw_ever) { expect(p,tokens,t_colon); let body=suite(p,source,tokens); return add(p,tokens,a_forever_stmt,body,label,0,start); }
  let explicit=eat(p,tokens,t_kw_let); var has_in=explicit; var i=p.index; var nesting=0;
  while i<tokens.len { let t=tokens[i].tag; if nesting==0&&(t==t_colon||t==t_newline||t==t_eof) { break; } if nesting==0&&t==t_kw_in { has_in=true; break; } if t==t_l_paren||t==t_l_bracket||t==t_l_brace { nesting++; } if (t==t_r_paren||t==t_r_bracket||t==t_r_brace)&&nesting!=0 { nesting--; } i++; }
- if has_in { let pat=pattern(p,source,tokens); let in_place=eat(p,tokens,t_colon_equal); if in_place&&explicit { return fail(p,tokens,c_unexpected_token); } expect(p,tokens,t_kw_in); let value=if in_place&&is_place_before_colon(p,tokens) { place(p,source,tokens,current(p,tokens).start) } else { expression(p,source,tokens) }; var end: Id=0; if eat(p,tokens,t_dot_dot) { end=expression(p,source,tokens); } expect(p,tokens,t_colon); let body=if in_place { inline_or_suite(p,source,tokens) } else { suite(p,source,tokens) }; return collection_loop(p,tokens,pat,value,end,body,explicit,start,label,in_place); }
+ if has_in { let pat=pattern(p,source,tokens); let in_place=eat(p,tokens,t_colon_equal); if in_place&&explicit { return fail(p,tokens,c_unexpected_token); } expect(p,tokens,t_kw_in); let value=if in_place&&is_place_before_colon(p,tokens) { place(p,source,tokens,current(p,tokens).start) } else { expression(p,source,tokens) }; var end: Id=0; if eat(p,tokens,t_dot_dot) { end=expression(p,source,tokens); } expect(p,tokens,t_colon); let saved_fn_params=p.fn_param_count; record_pattern_shadows(p,pat); let body=if in_place { inline_or_suite(p,source,tokens) } else { suite(p,source,tokens) }; p.fn_param_count=saved_fn_params; return collection_loop(p,tokens,pat,value,end,body,explicit,start,label,in_place); }
  let first=expression(p,source,tokens); expect(p,tokens,t_dot_dot); let end=expression(p,source,tokens); expect(p,tokens,t_colon); let body=suite(p,source,tokens);
  if label!=0 {
   let wild=add(p,tokens,a_pattern_name,intern(p,tokens,"_"),0,0,start);
@@ -3772,7 +3815,9 @@ recursive fn while_statement(p: Parser&,source: const u8[:],tokens: const Token[
   else { pat=pattern(p,source,tokens); }
   expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
   expect(p,tokens,t_colon);
+  let saved_fn_params=p.fn_param_count; record_pattern_shadows(p,pat);
   let body=inline_or_suite(p,source,tokens);
+  p.fn_param_count=saved_fn_params;
   return add(p,tokens,a_while_let_stmt,pat,value,extra(p,tokens,[body,label]),start);
  }
  let cond=subject(p,source,tokens);
@@ -4399,6 +4444,8 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
     rows.push(pattern_row(p,source,tokens));
    }
   }
+  let saved_fn_params=p.fn_param_count;
+  for r in rows.items { record_pattern_shadows(p,r); }
   var guard_:Id=0;
   if eat(p,tokens,t_kw_if) { guard_=expression(p,source,tokens); }
   expect(p,tokens,t_fat_arrow);
@@ -4409,6 +4456,7 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
   } else if yield_ahead(p,source,tokens) || (statement_arm && assignment_operator(p,tokens)==t_colon_equal) {
    body=single_statement(p,source,tokens,current(p,tokens).start);
   } else { body=expression(p,source,tokens); }
+  p.fn_param_count=saved_fn_params;
   let range=list(p,tokens,rows.items);
   arms.push(add(p,tokens,a_case_arm,range.start,range.len,extra(p,tokens,[guard_,body]),point));
   rows.deinit();

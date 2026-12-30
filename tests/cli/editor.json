@@ -1200,7 +1200,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_owned_seed.sq": {
-    "fmt": "dc8751cee859a11da70461463ce83d4546d4d3d3093755a0e411b44ceb84213a",
+    "fmt": "06dffc23915b9d70bb38cf721d12b41edea701a96bf397336e89fac1fbd650a1",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_propagation.sq": {
@@ -1594,6 +1594,10 @@
   "tests/lang/batch_d/rejected/handler_owned_seed_chained_twice.sq": {
     "fmt": "931ff690604d4e33eec3c1a2a38e1351fbfa853f3cec1bf6f83ed05ad3130263",
     "lint": "ccd8e54fe6b004a751768c80022ff74eb8d3fc709ff2daf72031c16731459713"
+  },
+  "tests/lang/batch_d/rejected/handler_owned_seed_chained_use_after.sq": {
+    "fmt": "2c743651e7529241876de0b7ec55c55a46b13a56b78a15bbb1f4e15c9fb7981b",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/handler_owned_seed_reuse.sq": {
     "fmt": "81323c618c7522568a8c6bc255e00227ead2b4519b1ff915944d5345a4eb76a9",

@@ -63,6 +63,40 @@ func grouped (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) 
   use (answer, entries) <- (body.handle log).run ()
   return (answer + 1, entries.push 4)
 
+func grouped_type (seed: own #[U32]) -> (body: (Unit -> U32 ! { Log })): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
+func prior_reference (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let _label = $"body={seed.length}"
+  let _fn = func () => body
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
+func nested_shadowing (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let helper = func (body: U32): U32 => body + 1
+  let _ = helper 1
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
 func work (): U32 ! { Log } =>
   use Log.write 2
   use Log.write 3
@@ -94,3 +128,12 @@ test "a chain on a function parameter installs the handler in the same way":
   let (next, more) = grouped #[1u32] work
   use test.eq "grouped answer" 43u32 next
   use test.eq "grouped entries" #[1u32, 2u32, 3u32, 4u32] more
+  let (ga, ge) = grouped_type #[1u32] work
+  use test.eq "grouped type answer" 42u32 ga
+  use test.eq "grouped type entries" #[1u32, 2u32, 3u32] ge
+  let (pa, pe) = prior_reference #[1u32] work
+  use test.eq "prior reference answer" 42u32 pa
+  use test.eq "prior reference entries" #[1u32, 2u32, 3u32] pe
+  let (na, ne) = nested_shadowing #[1u32] work
+  use test.eq "nested shadowing answer" 42u32 na
+  use test.eq "nested shadowing entries" #[1u32, 2u32, 3u32] ne

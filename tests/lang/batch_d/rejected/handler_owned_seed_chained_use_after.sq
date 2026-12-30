@@ -1,0 +1,13 @@
+// rejects: own_argument
+type Log is effect = { write: U32 -> Unit }
+
+func reuse_seed (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return answer + entries.length
+  use total <- body.handle log
+    .run ()
+  return total + seed.length
