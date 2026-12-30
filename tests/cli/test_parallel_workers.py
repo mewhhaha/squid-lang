@@ -46,6 +46,7 @@ class Program:
         self.library.wtime_aot_new.restype = ctypes.c_void_p
         self.threads = ThreadPoolExecutor(threads)
         self.chunks = 0
+        self.parts = []
         self.dispatch = HOST(self.run_chunks)
         self.instance = ctypes.c_void_p(self.library.wtime_aot_new(
             None, self.dispatch, ctypes.c_uint64(0), ctypes.byref(ctypes.c_uint8())))
@@ -57,6 +58,9 @@ class Program:
         packet &= 0xffffffff
         worker, total, chunks = memory[packet // 4:packet // 4 + 3]
         self.chunks += chunks
+        if chunks > 1:
+            # par_slots through par_memory_bytes in direct/runtime.goose.
+            self.parts.append((chunks, *memory[784 // 4:800 // 4]))
 
         def run(chunk):
             args = (ctypes.c_uint64 * 4)(chunk, chunk * total // chunks, (chunk + 1) * total // chunks, packet)
@@ -123,6 +127,17 @@ class ParallelWorkers(unittest.TestCase):
                         before = program.chunks
                         self.assertEqual((program.call(name, 6), program.call(name, 40)), results)
                         self.assertGreaterEqual(program.chunks - before, 8)
+                # The caller retains arrays between the twenty sparks. Each
+                # worker should usually land on the same pages anyway.
+                program.parts.clear()
+                self.assertEqual(program.call("again", 40), RESULTS["again"][1])
+                self.assertEqual(len(program.parts), 20)
+                self.assertLess(len(set(program.parts)), 4)
+                for chunks, slots, block, first, size in program.parts:
+                    self.assertEqual((slots | block) % 4096, 0)
+                    self.assertGreaterEqual(block, 4096)
+                    self.assertGreaterEqual(size, 16 << 20)
+                    self.assertEqual(first + chunks * size, 0xffff0000)
                 # A worker that fails ends the call. The next call has all the memory again.
                 self.assertIsNone(program.call("bad", 40))
                 self.assertEqual(program.call("bad", 4), 4)

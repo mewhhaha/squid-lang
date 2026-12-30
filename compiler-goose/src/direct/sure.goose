@@ -35,15 +35,16 @@ struct Write { local: u32, before: u32 }
 enum After { nothing, forget, keep_slot, compare }
 struct Note { after: After = After.nothing, local: u32 = 0 }
 // A call with arguments that come from one step together: its arguments from `start` on wait in locals.
-struct Spill { at: i64, start: i64 }
+// `need` marks the array argument positions that still need a generation check.
+struct Spill { at: i64, start: i64, need: u64 }
 
 root struct Checker {
     // For each function: the first words of the arrays among its parameters, if its callers check them.
     arrays: u64[>..<] = [],
     release: bool[>..<] = [],
     invalidates_all: bool[>..<] = [],
-    table_invalidates_all: bool = false,
-    table_releases: bool = false,
+    table_invalidates_sig: bool[>..<] = [],
+    table_releases_sig: bool[>..<] = [],
     opens: bool[>..<] = [],
     rt_release: u32 = no_local,
     check: u32 = no_local,
@@ -86,7 +87,7 @@ fn forgetOwn(c: Checker&) { for &fact in c.facts { if !fact.is_given { fact.is_o
 fn forgetAll(c: Checker&) { for &fact in c.facts { fact.is_over = true; } }
 fn cutFacts(c: Checker&, count: i64) {
     if c.facts.len > count { c.facts.resize(count); }
-    for &frame in c.frames { if frame.held > count { frame.held = count; } }
+    for &frame in c.frames { if frame.is_left && frame.held > count { frame.held = count; } }
 }
 
 fn isWrite(step: unused::Step) -> bool { return step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee; }
@@ -165,6 +166,21 @@ fn isLocalWritten(p: const unused::Pass&, local: u32, first: i64, last: i64) -> 
     return false;
 }
 
+// All remaining arguments must be saved together, but only check handles
+// that have not already been proved live at the call.
+fn spillArguments(c: Checker&, at: i64, base: i64, start: i64, arrays: u64) {
+    var need: u64 = 0;
+    for i in start..c.stack.len - base {
+        if !hasArray(arrays, i) { continue; }
+        let slot = c.stack[base + i].number;
+        let generation = c.stack[base + i + 1].number;
+        if isShown(c, slot, generation) { continue; }
+        need |= (1 as u64) << (i as u32);
+        show(c, slot, generation);
+    }
+    c.spills.push(Spill { at, start, need });
+}
+
 // Decides about the arrays that a call passes on.
 fn pass(p: const unused::Pass&, c: Checker&, at: i64, arrays: u64, self_arrays: u64) {
     let count = p.steps[at].pops as i64;
@@ -174,8 +190,7 @@ fn pass(p: const unused::Pass&, c: Checker&, at: i64, arrays: u64, self_arrays: 
         let slot = c.stack[base + param];
         let generation = c.stack[base + param + 1];
         if slot.at == none || generation.at == none {
-            c.spills.push(Spill { at, param });
-            for later in param..count { if hasArray(arrays, later) { show(c, c.stack[base + later].number, c.stack[base + later + 1].number); } }
+            spillArguments(c, at, base, param, arrays);
             break;
         }
         if isShown(c, slot.number, generation.number) {
@@ -184,8 +199,7 @@ fn pass(p: const unused::Pass&, c: Checker&, at: i64, arrays: u64, self_arrays: 
             continue;
         }
         if !isSafeCompareWindow(p, generation.at + 1, at) {
-            c.spills.push(Spill { at, param });
-            for later in param..count { if hasArray(arrays, later) { show(c, c.stack[base + later].number, c.stack[base + later + 1].number); } }
+            spillArguments(c, at, base, param, arrays);
             break;
         }
         var local = p.steps[slot.at].operand;
@@ -245,11 +259,12 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
                         }
                         if c.release[inner.operand] { forgetOwn(c); }
                     } else if inner.opcode == wasm::OP_call_indirect {
-                        if c.table_invalidates_all {
+                        let sig = inner.operand as i64;
+                        if c.table_invalidates_sig[sig] {
                             forgetAll(c);
                             break;
                         }
-                        if c.table_releases { forgetOwn(c); }
+                        if c.table_releases_sig[sig] { forgetOwn(c); }
                     }
                 }
             }
@@ -311,8 +326,9 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
                 } else { show(c, slot.number, generation.number); }
             }
         } else if opcode == wasm::OP_call_indirect {
-            if c.table_invalidates_all { forgetAll(c); }
-            else if c.table_releases { forgetOwn(c); }
+            let sig = step.operand as i64;
+            if c.table_invalidates_sig[sig] { forgetAll(c); }
+            else if c.table_releases_sig[sig] { forgetOwn(c); }
         }
         c.stack.resize(c.stack.len - step.pops as i64);
         for _ in 0..step.pushes {
@@ -362,8 +378,10 @@ fn callSpilled(module: const wasm::Module&, p: const unused::Pass&, c: Checker&,
     while i < kinds.len {
         wasm::localOp(c.code, wasm::OP_local_get, placeOf(c, places[i]));
         if hasArray(arrays, i) {
-            wasm::localOp(c.code, wasm::OP_local_get, placeOf(c, places[i + 1]));
-            compare(c.code, placeOf(c, places[i]));
+            if hasArray(spill.need, i) {
+                wasm::localOp(c.code, wasm::OP_local_get, placeOf(c, places[i + 1]));
+                compare(c.code, placeOf(c, places[i]));
+            }
             i += 1;
         }
         i += 1;
@@ -391,7 +409,7 @@ fn change(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
     }
     var spill: i64 = 0;
     for step, at in p.steps {
-        if c.is_removed[at] {
+        if c.is_removed[at] || (step.opcode == wasm::OP_nop && c.notes[at].after == After.nothing) {
             continue;
         }
         if step.opcode == wasm::OP_call && c.is_known[at] {
@@ -526,7 +544,8 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
             continue;
         }
         if opcode == wasm::OP_call_indirect {
-            if c.table_invalidates_all { return true; }
+            let sig = step.operand as i64;
+            if c.table_invalidates_sig[sig] { return true; }
             continue;
         }
         if opcode != wasm::OP_call { continue; }
@@ -611,13 +630,21 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             if called >= imports { c.arrays[called - imports] = 0; }
         }
     }
+    // Wasm signatures are interned. An indirect call can only reach table
+    // entries with its signature, even when other entries can reenter the host.
+    c.table_invalidates_sig.resize(module.signatures.len, false);
+    c.table_releases_sig.resize(module.signatures.len, false);
     // Propagate cross-frame / persistent / host-reentrant invalidation to a fixed point.
     var changed = true;
     while changed {
         changed = false;
         for called in module.table {
-            if c.invalidates_all[called] && !c.table_invalidates_all { c.table_invalidates_all = true; changed = true; }
-            if c.release[called] && !c.table_releases { c.table_releases = true; changed = true; }
+            let sig = if called < imports { module.imports[called].signature as i64 } else { module.functions[called - imports].signature as i64 };
+            if c.release[called] { c.table_releases_sig[sig] = true; }
+            if c.invalidates_all[called] && !c.table_invalidates_sig[sig] {
+                c.table_invalidates_sig[sig] = true;
+                changed = true;
+            }
         }
         for function, index in module.functions {
             let fn_id = imports + index;
@@ -642,7 +669,14 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
                 let operand_at = at;
                 if !wasm::skipCodeOperand(code, at, opcode) { return false; }
                 if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
-                    if c.table_invalidates_all { c.invalidates_all[fn_id] = true; changed = true; break; }
+                    var place = operand_at;
+                    let sig, valid = wasm::codeU32(code, place);
+                    if !valid || sig >= c.table_invalidates_sig.len { return false; }
+                    if c.table_invalidates_sig[sig] {
+                        c.invalidates_all[fn_id] = true;
+                        changed = true;
+                        break;
+                    }
                     continue;
                 }
                 if opcode != wasm::OP_call && opcode != wasm::OP_return_call { continue; }

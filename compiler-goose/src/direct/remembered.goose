@@ -79,7 +79,7 @@ root struct Memory {
     is_pure: bool[>..<] = [],
     // What may change generations: these functions, and calls through the table.
     release: bool[>..<] = [],
-    table_releases: bool = false,
+    table_releases: bool[>..<] = [],
     check: u32 = no_local,
     push: u32 = no_local,
     push_grow: u32 = no_local,
@@ -430,7 +430,7 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
             if m.release[step.operand] { keeps_generations = false; }
             if !m.is_pure[step.operand] { writes = true; }
         } else if step.opcode == wasm::OP_call_indirect {
-            if m.table_releases { keeps_generations = false; }
+            if m.table_releases[step.operand] { keeps_generations = false; }
             writes = true;
         } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
         else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
@@ -600,7 +600,7 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
         } else if opcode == wasm::OP_call || opcode == wasm::OP_call_indirect {
             if opcode == wasm::OP_call_indirect || (!m.is_pure[step.operand] && !callNamed(p, m, facts, step)) {
-                forgetAll(facts, if opcode == wasm::OP_call_indirect { !m.table_releases } else { !m.release[step.operand] });
+                forgetAll(facts, if opcode == wasm::OP_call_indirect { !m.table_releases[step.operand] } else { !m.release[step.operand] });
                 m.round += 1;
             }
             if opcode == wasm::OP_call && step.operand == m.check { result = plus(m, m.stack[base].number, rt::flat_owner_base); }
@@ -646,7 +646,9 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     let imports = module.imports.len;
     var c = sure::Checker {};
     if !sure::findReleases(module, p, c) { return; }
-    m.table_releases = c.table_releases || c.table_invalidates_all;
+    for releases, sig in c.table_releases_sig {
+        m.table_releases.push(releases || c.table_invalidates_sig[sig]);
+    }
     unused::findPure(module, p);
     for i in 0..imports + module.functions.len {
         m.is_pure.push(i >= imports && p.known[i - imports].is_pure);

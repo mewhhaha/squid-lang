@@ -318,6 +318,27 @@ fn buildModule(run_passes: bool) -> u8[>..<] {
     }
     m.exportItem("t11_unused_nested_flat_check_live", wasm::EXPORT_function, t11);
 
+    // A table entry with another signature can release everything. This
+    // call cannot, and the handle from open is live even after spilling.
+    let identity = m.addFunction(sig_i32_u32);
+    {
+        var c: u8[>..<] = [];
+        lget(c, 0);
+        finishBody(m, identity, [], c[..]);
+    }
+    let t12 = m.addFunction(sig_u32);
+    wasm::setName(m, t12, "test_live_spill");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, 16); u32c(c, 12); u32c(c, rt::state_stack); callf(c, r.open);
+        wasm::byte(c, wasm::OP_nop);
+        u32c(c, 30); u32c(c, wasm::tableSlot(m, identity));
+        wasm::byte(c, wasm::OP_call_indirect); wasm::uleb(c, sig_i32_u32); wasm::uleb(c, 0);
+        callf(c, read_arr2);
+        finishBody(m, t12, [], c[..]);
+    }
+    m.exportItem("t12_live_spill", wasm::EXPORT_function, t12);
+
     if run_passes {
         var reader = unused::Pass { next_array: r.owner_top, .. };
         given::run(m, reader);
@@ -401,6 +422,9 @@ class SureAndFlatOwnerRegressions(unittest.TestCase):
         self.assertEqual(live_fn.count("unreachable"), 1)
         nested_fn, = re.findall(r"^  \(func \$test_unused_nested_flat_check_live .*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(nested_fn.count("unreachable"), 1)
+        spill, = re.findall(r"^  \(func \$test_live_spill .*?(?=^  \()", wat, re.M | re.S)
+        self.assertNotIn("unreachable", spill)
+        self.assertNotIn("nop", spill)
 
         subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
@@ -420,6 +444,7 @@ const cases = [
   ["t9_unused_flat_check_live", [], "TRAP"],
   ["t10_unused_flat_check_dead", [], "RET(99)"],
   ["t11_unused_nested_flat_check_live", [], "TRAP"],
+  ["t12_live_spill", [], "RET(42)"],
 ];
 const run = (exp, name, args) => {
   try { return "RET(" + exp[name](...args) + ")"; }
@@ -432,6 +457,23 @@ for (const [name, args, expected] of cases) {
   assert.equal(a, b, `${name} AFTER ${a} diverged from BEFORE ${b}`);
 }
 """, before, after], check=True, timeout=30)
+
+    def test_array_and_view_get_use_their_own_guard(self):
+        source = """
+@[noinline]
+func reads (a: #[U32]) -> (i: U32): U32 =>
+  let x = a.get i |> Maybe.unwrap_or 3
+  let y = View.get (&a[..]) i |> Maybe.unwrap_or 4
+  return x + y
+
+io run (i: U32): U32 =>
+  return reads #[10u32, 20] i
+"""
+        wasm, wat = self.build_sq("guarded_get", source, "--heap-mb", "512")
+        reads, = re.findall(r"^  \(func \$worker\.reads .*?(?=^  \()", wat, re.M | re.S)
+        self.assertNotRegex(reads, r"i32\.ge_u\s+if[^\n]*\n\s+unreachable")
+        for index, value in ((0, 20), (1, 40), (2, 7), (0xffffffff, 7)):
+            self.assertEqual(cli("run", wasm, "run", str(index)), str(value))
 
     def test_nested_array_keeps_generation_check_with_flat_table(self):
         source = """
