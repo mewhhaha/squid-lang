@@ -9,19 +9,19 @@ type Velocity is data = $Velocity { x: F32, y: F32 }
 type Ghost is data = $Ghost { remaining: F32 }
 type Time is data = $Time { seconds: F32 }
 type Column component is data = $Column #[Maybe component]
+
 type World is data = $World {
   time: Time,
   positions: Column Position,
   velocities: Column Velocity,
   ghosts: Column Ghost,
 }
+
+// The handler owns the world. Its operations update a column in place, so no
+// column is copied out of the scene or back into it.
 type Scene is effect = {
-  time: Unit -> Time,
-  positions: Unit -> Column Position,
-  velocities: Unit -> Column Velocity,
-  ghosts: Unit -> Column Ghost,
-  set_positions: Column Position -> Unit,
-  set_ghosts: Column Ghost -> Unit,
+  advance: Unit -> Unit,
+  refresh_ghosts: Unit -> Unit,
 }
 
 func Column.copy (value: Column component): Column component =>
@@ -37,16 +37,35 @@ func World.copy (world: World): World =>
     ghosts: ghosts.copy,
   }
 
+func move_position position -> velocity -> seconds => case position, velocity of
+  $Just ($Position { x, y }), $Just ($Velocity { x: vx, y: vy }) =>
+    $Just ($Position { x: x + vx * seconds, y: y + vy * seconds })
+  _, _ => position
+
+func integrate (positions: own Column Position)
+  -> (velocities: Column Velocity)
+  -> (time: Time): Column Position =>
+    let $Column next = positions
+    let $Column speeds = velocities
+    if speeds.length >= next.length:
+      for index in 0..next.length:
+        next[index] := move_position self speeds[index] time.seconds
+    return $Column next
+
+func refresh (ghosts: own Column Ghost): Column Ghost =>
+  let $Column next = ghosts
+  for ghost := in next:
+    ghost := $Just ($Ghost { remaining: 1.0 })
+  return $Column next
+
 func run_scoped (world: own World) -> (action: Unit -> a ! { Scene }): (World, a) =>
   let scene: Scene = handler run:
     let current = world
 
-    func time () => current.time
-    func positions () => current.positions.copy
-    func velocities () => current.velocities.copy
-    func ghosts () => current.ghosts.copy
-    func set_positions value => current.positions := value.copy
-    func set_ghosts value => current.ghosts := value.copy
+    func advance () =>
+      current.positions := integrate self current.velocities current.time
+    func refresh_ghosts () =>
+      current.ghosts := refresh self
 
     try:
       use result <- run ()
@@ -70,35 +89,9 @@ func create (): World => $World {
   ghosts: $Column (array.generate 4 (func index: Maybe Ghost => $Nothing)),
 }
 
-func move_position position -> velocity -> seconds => case position, velocity of
-  $Just ($Position { x, y }), $Just ($Velocity { x: vx, y: vy }) =>
-    $Just ($Position { x: x + vx * seconds, y: y + vy * seconds })
-  _, _ => position
-
-func move () =>
-  use stored_positions <- Scene.positions ()
-  use stored_velocities <- Scene.velocities ()
-  use time <- Scene.time ()
-  let $Column positions = stored_positions
-  let $Column velocities = stored_velocities
-  let $Time { seconds } = time
-  let next = positions.copy
-  if next.length >= positions.length and velocities.length >= positions.length:
-    for index in 0..positions.length:
-      next[index] := move_position positions[index] velocities[index] seconds
-  return use Scene.set_positions ($Column next)
-
-func add_ghost () =>
-  use stored <- Scene.ghosts ()
-  let $Column ghosts = stored
-  let next = ghosts.copy
-  for index in 0..next.length:
-    next[index] := $Just ($Ghost { remaining: 1.0 })
-  return use Scene.set_ghosts ($Column next)
-
 func update () =>
-  use move ()
-  use add_ghost ()
+  use Scene.advance ()
+  use Scene.refresh_ghosts ()
   return ()
 
 func simulate (ticks: U32) -> (world: own World): World =>
@@ -108,33 +101,38 @@ func simulate (ticks: U32) -> (world: own World): World =>
     next := updated
   return next
 
-func checksum_scoped () =>
-  use stored <- Scene.positions ()
-  let $Column positions = stored
+// Queries borrow the world.
+func checksum (world: World): F32 =>
+  let $Column positions = world.positions
   let total = 0.0
   for position in positions:
     if let $Just ($Position { x, y }) = position:
       total := self + x + y
   return total
 
-func checksum (world: World): F32 =>
-  let (_, total) = run_scoped world.copy checksum_scoped
-  return total
-
 func count_ghosts (world: World): U32 =>
-  let (_, count) = run_scoped world.copy (func () =>
-    use stored <- Scene.ghosts ()
-    let $Column ghosts = stored
-    let count = 0
-    for ghost in ghosts:
-      if let $Just _ = ghost:
-        count := self + 1
-    return count)
+  let $Column ghosts = world.ghosts
+  let count = 0
+  for ghost in ghosts:
+    if let $Just _ = ghost:
+      count := self + 1
   return count
 
 io run (ticks: U32): F32 => checksum (simulate ticks (create ()))
 io ghost_count (ticks: U32): U32 => count_ghosts (simulate ticks (create ()))
+
+// The copy is deliberate: the simulation must leave `original` alone.
 io snapshot (): F32 =>
   let original = create ()
   let next = simulate 1 original.copy
   return checksum next - checksum original
+
+// Entity 1 has no velocity and entity 2 has no position. Neither changes.
+io incomplete_unchanged (ticks: U32): Bool =>
+  let world = simulate ticks (create ())
+  let $Column positions = world.positions
+  if positions.length < 3:
+    return false
+  return case positions[1], positions[2] of
+    $Just ($Position { x, y }), $Nothing => x == 10.0 and y == 20.0
+    _, _ => false
