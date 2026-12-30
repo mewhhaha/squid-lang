@@ -1,0 +1,11 @@
+// rejects: dependent_lazy_use
+type Point is data = $Point { x: U32, y: U32 }
+
+func call (f: Unit -> U32): U32 => f ()
+
+func bad (x: U32): U32 =>
+  use $Point { x: a, y } <~ $Point { x, y: x }
+  use b <~ call (func () => y + 1)
+  return a + b
+
+io main (): U32 => bad 5

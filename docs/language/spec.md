@@ -1899,7 +1899,7 @@ AbortStmt      = "abort" Expression
 
 ```
 UseStmt     = "use" (Pattern (":" Type)? "<-")? Expression
-LazyUseStmt = "use" (LowerName (":" Type)?)? "<~" Expression
+LazyUseStmt = "use" (Pattern (":" Type)?)? "<~" Expression
 ```
 
 #### Effect visibility and strict evaluation
@@ -1972,13 +1972,16 @@ with `case` or with `let … else` must allow the same transfer.
 
 #### Deferred independent batches
 
+- **Patterns.** A deferred binding accepts the patterns of a strict one,
+  which cannot fail. All of its names stay pending. The batch resolves and
+  adapts every result before it takes any of them apart.
 - **Independence.** A deferred operand must not reference another pending
-  result in its batch, even in a nested block, branch or closure
+  result in its batch or a part of one, even in a nested block, branch or closure
   (`dependent_lazy_use`). Ownership applies across the batch. Two operands
   cannot both move the same owner.
 - **Demand.** Pending items resolve together before the first read of a
   pending result, strict `use`, rebind, branch, loop, handler, return or
-  block exit. A `let` that destructures a pending result is a read. An
+  block exit. A separate `let` that destructures a pending result is a read. An
   independent pure `let` may run before resolution if it preserves ownership,
   effects and traps. Later deferred operands can use that binding and join
   the batch. A `let` containing a control-flow barrier ends the batch.
@@ -1988,18 +1991,14 @@ with `case` or with `let … else` must allow the same transfer.
   finished first. An adapter exit skips the remaining adaptations and
   subsequent statements. It cannot undo work already performed by the batch.
 
-For example, both calls to `pair` below belong to the same batch. Moving
-the first destructuring `let` above the second call would force the first
-result before scheduling the second.
+For example, both calls to `pair` below belong to the same batch.
 
 ```squid
 func pair (n: U32): Maybe (U32, U32) => if n == 0 then $Nothing else $Just (n, n + 1)
 
 func both (n: U32): Maybe U32 => do try:
-  use first <~ pair n
-  use second <~ pair (n + 10)
-  let (x, y) = first
-  let (u, v) = second
+  use (x, y) <~ pair n
+  use (u, v) <~ pair (n + 10)
   return $Just (x + y + u + v)
 ```
 

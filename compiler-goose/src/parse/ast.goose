@@ -1184,45 +1184,69 @@ fn lazySymPush(sym: u32, out: u32[64]&, out_len: i64&, overflow: bool&) {
  out_len += 1;
 }
 
-recursive fn lazyCollectExprSyms(tree: const Tree&, id: Id, out: u32[64]&, out_len: i64&, overflow: bool&, depth: i64) {
+fn lazyHasDot(pool: const squid_parse_symbols::Pool&, sym: u32) -> bool {
+ if sym == 0 { return false; }
+ let text = pool.get(sym);
+ for ch in text {
+  if ch == '.' { return true; }
+ }
+ return false;
+}
+
+fn lazyPushRootSym(pool: const squid_parse_symbols::Pool&, sym: u32, out: u32[64]&, out_len: i64&, overflow: bool&) {
+ if sym == 0 { return; }
+ lazySymPush(sym, out, out_len, overflow);
+ let text = pool.get(sym);
+ for i in 0..text.len {
+  if text[i] == '.' {
+   let root, known = pool.lookup(text[..i]);
+   if known { lazySymPush(root, out, out_len, overflow); }
+   else { overflow = true; }
+   return;
+  }
+ }
+}
+
+recursive fn lazyCollectExprSyms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, id: Id, out: u32[64]&, out_len: i64&, overflow: bool&, depth: i64) {
  if id == 0 || overflow { return; }
  if depth >= 64 { overflow = true; return; }
  let n = node(tree, id);
  match n.tag {
-  20 => { lazySymPush(n.a, out, out_len, overflow); }, // tag_name
-  110 => { lazyCollectExprSyms(tree, n.a, out, out_len, overflow, depth + 1); }, // tag_adapted_use
+  20 => { lazyPushRootSym(pool, n.a, out, out_len, overflow); }, // tag_name
+  110 => { lazyCollectExprSyms(tree, pool, n.a, out, out_len, overflow, depth + 1); }, // tag_adapted_use
   39 => { // tag_field
    if n.b == 0 { lazySymPush(n.a, out, out_len, overflow); }
-   else { lazyCollectExprSyms(tree, n.b, out, out_len, overflow, depth + 1); }
+   else { lazyCollectExprSyms(tree, pool, n.b, out, out_len, overflow, depth + 1); }
   },
   29, 44 => { // tag_apply, tag_index_access
-   lazyCollectExprSyms(tree, n.a, out, out_len, overflow, depth + 1);
-   lazyCollectExprSyms(tree, n.b, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.a, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.b, out, out_len, overflow, depth + 1);
   },
   30, 42, 43, 99 => { // tag_group, tag_type_witness, tag_field_access, tag_comptime_project
-   lazyCollectExprSyms(tree, n.a, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.a, out, out_len, overflow, depth + 1);
   },
   31, 34 => { // tag_unary, tag_operator_tail
-   lazyCollectExprSyms(tree, n.b, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.b, out, out_len, overflow, depth + 1);
   },
   32 => { // tag_binary
-   lazyCollectExprSyms(tree, n.b, out, out_len, overflow, depth + 1);
-   lazyCollectExprSyms(tree, n.c, out, out_len, overflow, depth + 1);
+   lazySymPush(n.a, out, out_len, overflow);
+   lazyCollectExprSyms(tree, pool, n.b, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.c, out, out_len, overflow, depth + 1);
   },
   33 => { // tag_infix_chain
-   lazyCollectExprSyms(tree, n.a, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.a, out, out_len, overflow, depth + 1);
    for tail in list(tree, List { n.b, n.c }) {
-    lazyCollectExprSyms(tree, tail, out, out_len, overflow, depth + 1);
+    lazyCollectExprSyms(tree, pool, tail, out, out_len, overflow, depth + 1);
    }
   },
   55 => { // tag_if_expr
-   lazyCollectExprSyms(tree, n.a, out, out_len, overflow, depth + 1);
-   lazyCollectExprSyms(tree, n.b, out, out_len, overflow, depth + 1);
-   lazyCollectExprSyms(tree, n.c, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.a, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.b, out, out_len, overflow, depth + 1);
+   lazyCollectExprSyms(tree, pool, n.c, out, out_len, overflow, depth + 1);
   },
   35, 36, 38 => { // tag_product, tag_array, tag_record
    for child in children(tree, id) {
-    lazyCollectExprSyms(tree, child, out, out_len, overflow, depth + 1);
+    lazyCollectExprSyms(tree, pool, child, out, out_len, overflow, depth + 1);
    }
   },
   21, 22, 23, 24, 25, 26, 40, 41 => {}, // literals, intrinsic, selector, ctor
@@ -1230,61 +1254,57 @@ recursive fn lazyCollectExprSyms(tree: const Tree&, id: Id, out: u32[64]&, out_l
  }
 }
 
-recursive fn lazyExprBlocksBatch(tree: const Tree&, id: Id, pending_names: const u32[:], pending_reads: const u32[:], depth: i64) -> bool {
+recursive fn lazyExprBlocksBatch(tree: const Tree&, pool: const squid_parse_symbols::Pool&, id: Id, pending_names: const u32[:], depth: i64) -> bool {
  if id == 0 { return false; }
  if depth >= 64 { return true; }
  let n = node(tree, id);
  match n.tag {
-  20 => { return lazySymIn(n.a, pending_names) || lazySymIn(n.a, pending_reads); }, // tag_name
-  110 => { return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1); }, // tag_adapted_use
+  20 => { return lazyHasDot(pool, n.a) || lazySymIn(n.a, pending_names); }, // tag_name
   39 => { // tag_field
-   if n.b == 0 { return lazySymIn(n.a, pending_names) || lazySymIn(n.a, pending_reads); }
-   return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
+   if n.b == 0 { return lazySymIn(n.a, pending_names); }
+   return lazyExprBlocksBatch(tree, pool, n.b, pending_names, depth + 1);
   },
-  29, 44 => { // tag_apply, tag_index_access
-   return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) ||
-    lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
+  30, 42 => { // tag_group, tag_type_witness
+   return lazyExprBlocksBatch(tree, pool, n.a, pending_names, depth + 1);
   },
-  30, 42, 43, 99 => { // tag_group, tag_type_witness, tag_field_access, tag_comptime_project
-   return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1);
+  31 => { // tag_unary (operator safety verified after checking)
+   return lazyExprBlocksBatch(tree, pool, n.b, pending_names, depth + 1);
   },
-  31, 34 => { // tag_unary, tag_operator_tail
-   return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
-  },
-  32 => { // tag_binary
-   return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1) ||
-    lazyExprBlocksBatch(tree, n.c, pending_names, pending_reads, depth + 1);
-  },
-  33 => { // tag_infix_chain
-   if lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) { return true; }
-   for tail in list(tree, List { n.b, n.c }) {
-    if lazyExprBlocksBatch(tree, tail, pending_names, pending_reads, depth + 1) { return true; }
-   }
-   return false;
+  32 => { // tag_binary (operator safety verified after checking)
+   return lazyExprBlocksBatch(tree, pool, n.b, pending_names, depth + 1) ||
+    lazyExprBlocksBatch(tree, pool, n.c, pending_names, depth + 1);
   },
   55 => { // tag_if_expr
-   return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) ||
-    lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1) ||
-    lazyExprBlocksBatch(tree, n.c, pending_names, pending_reads, depth + 1);
+   return lazyExprBlocksBatch(tree, pool, n.a, pending_names, depth + 1) ||
+    lazyExprBlocksBatch(tree, pool, n.b, pending_names, depth + 1) ||
+    lazyExprBlocksBatch(tree, pool, n.c, pending_names, depth + 1);
   },
-  35, 36, 38 => { // tag_product, tag_array, tag_record
+  35 => { // tag_product
    for child in children(tree, id) {
-    if lazyExprBlocksBatch(tree, child, pending_names, pending_reads, depth + 1) { return true; }
+    if lazyExprBlocksBatch(tree, pool, child, pending_names, depth + 1) { return true; }
    }
    return false;
   },
-  21, 22, 23, 24, 25, 26, 40, 41 => { return false; },
+  38 => { // tag_record (anonymous only; nominal constructors may enforce invariants)
+   if n.a != 0 { return true; }
+   for child in children(tree, id) {
+    if lazyExprBlocksBatch(tree, pool, child, pending_names, depth + 1) { return true; }
+   }
+   return false;
+  },
+  22, 23, 24, 25, 26, 41 => { return false; }, // literals and zero-arg ctor ref
   _ => { return true; },
  }
 }
 
 recursive fn lazyPatternBindsAny(tree: const Tree&, pat_id: Id, syms: const u32[:], depth: i64) -> bool {
- if pat_id == 0 || depth >= 64 { return false; }
+ if pat_id == 0 { return false; }
+ if depth >= 64 { return true; }
  let n = node(tree, pat_id);
  match n.tag {
   66 => { return lazySymIn(n.a, syms); }, // tag_pattern_name
   65 => { return lazySymIn(n.a, syms); }, // tag_pattern_rest
-  64, 69, 71 => { // array, product, record
+  63, 64, 69, 71 => { // row, array, product, record
    for child in children(tree, pat_id) {
     if lazyPatternBindsAny(tree, child, syms, depth + 1) { return true; }
    }
@@ -1299,10 +1319,60 @@ recursive fn lazyPatternBindsAny(tree: const Tree&, pat_id: Id, syms: const u32[
  }
 }
 
-fn lazyLetBlocksBatch(tree: const Tree&, let_id: Id, pending_names: const u32[:], pending_reads: const u32[:], reads_overflow: bool) -> bool {
+recursive fn lazyPatternIsPlain(tree: const Tree&, pat_id: Id, depth: i64) -> bool {
+ if pat_id == 0 || depth >= 64 { return false; }
+ let n = node(tree, pat_id);
+ match n.tag {
+  66, 67, 68 => { return true; }, // name, wildcard, unit
+  69, 71 => { // product, record
+   for child in children(tree, pat_id) {
+    if !lazyPatternIsPlain(tree, child, depth + 1) { return false; }
+   }
+   return true;
+  },
+  72 => { // pattern_field
+   if n.b == 0 { return true; }
+   return lazyPatternIsPlain(tree, n.b, depth + 1);
+  },
+  _ => { return false; },
+ }
+}
+
+// The names a pattern binds. Each occurrence takes a place, so the names
+// that fit are never fewer than the bindings a checker has to track.
+recursive fn lazyPatternNames(tree: const Tree&, id: Id, out: u32[64]&, out_len: i64&, overflow: bool&) {
+ if id == 0 || overflow { return; }
+ let n = node(tree, id);
+ match n.tag {
+  tag_pattern_name, tag_pattern_rest, tag_pattern_field => {
+   if n.tag == tag_pattern_field && n.b != 0 { lazyPatternNames(tree, n.b, out, out_len, overflow); return; }
+   if n.a == 0 { return; }
+   if out_len >= 64 { overflow = true; return; }
+   out[out_len] = n.a;
+   out_len += 1;
+  },
+  tag_pattern_constructor => { lazyPatternNames(tree, n.b, out, out_len, overflow); },
+  tag_pattern_product, tag_pattern_record, tag_pattern_row, tag_pattern_array => {
+   for child in children(tree, id) { lazyPatternNames(tree, child, out, out_len, overflow); }
+  },
+  _ => {},
+ }
+}
+// `use pattern <~ value` parses as a deferred hidden name and the `let` that
+// takes it apart. Only the parser gives both the same source start. That
+// `let` belongs to its batch and runs after every item of it.
+fn lazyUnpacks(tree: const Tree&, use_: Id, let_: Id) -> bool {
+ let item = node(tree, use_);
+ if item.tag != tag_lazy_use_stmt || node(tree, let_).tag != tag_let_stmt { return false; }
+ let value = binding(tree, let_).value;
+ let name = node(tree, value);
+ return name.tag == tag_name && name.a == item.a && span(tree, value).start == span(tree, use_).start;
+}
+fn lazyLetBlocksBatch(tree: const Tree&, pool: const squid_parse_symbols::Pool&, let_id: Id, pending_names: const u32[:], pending_reads: const u32[:], reads_overflow: bool) -> bool {
  if reads_overflow { return true; }
  let b = binding(tree, let_id);
  if b.fallback != 0 { return true; }
+ if !lazyPatternIsPlain(tree, b.pattern, 0) { return true; }
  if lazyPatternBindsAny(tree, b.pattern, pending_names, 0) || lazyPatternBindsAny(tree, b.pattern, pending_reads, 0) { return true; }
- return lazyExprBlocksBatch(tree, b.value, pending_names, pending_reads, 0);
+ return lazyExprBlocksBatch(tree, pool, b.value, pending_names, 0);
 }

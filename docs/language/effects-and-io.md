@@ -63,6 +63,7 @@ and can be resolved together at the first demand barrier (first read of a
 pending `<~` binding, a strict `use <-`, a rebind `:=`, or a control-flow
 boundary):
 
+- `use (x, y) <~ expr` binds a pattern. Its names stay pending with the batch.
 - Sibling `<~` bindings are statically checked for independence
   (`DEPENDENT_LAZY_USE`), and intervening independent pure `let` statements stay
   ahead of the batch.

@@ -78,7 +78,7 @@ io main (): U32 =>  // 6
   `if use call:`, `while use call:` and `case use call of` test one directly.
   Install a handler to supply operations. See `squid idioms effects`.
 - `use x <~ call` defers independent work. The first demand resolves the
-  batch. Sequential execution is allowed. See `squid idioms batches`.
+  batch. `use (x, y) <~ call` takes a result apart. Sequential execution is allowed. See `squid idioms batches`.
 - `@spark` maps in order. `@par_spark` and `@par_reduce` require pure work
   and shareable captures. See `squid idioms parallel`.
 

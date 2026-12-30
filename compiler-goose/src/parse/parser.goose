@@ -3040,7 +3040,6 @@ recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  let start=expect(p,tokens,t_kw_use).start;
  let use_kind=use_binding_kind(p,tokens);
  if at(p,tokens,t_type_identifier)&&use_kind!=0 { return identifier_syntax(p,tokens),0; }
- if (at(p,tokens,t_kw_true)||at(p,tokens,t_kw_false))&&use_kind==2 { return identifier_syntax(p,tokens),0; }
  if at(p,tokens,t_identifier)&&use_kind!=0 {
   let name=lower_identifier(p,source,tokens);
   var annotation: Id=0;
@@ -3056,11 +3055,12 @@ recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   let pat=pattern(p,source,tokens);
   var annotation: Id=0;
   if eat(p,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
-  expect(p,tokens,t_left_arrow);
+  let deferred=eat(p,tokens,t_left_tilde);
+  if !deferred { expect(p,tokens,t_left_arrow); }
   let value=expression(p,source,tokens);
   if p.failure!=Error.none { return 0,0; }
   let tmp=collection_name(p,tokens,start);
-  let use_node=add(p,tokens,a_use_stmt,tmp,adapted_use(p,tokens,value,start),annotation,start);
+  let use_node=add(p,tokens,if deferred {a_lazy_use_stmt} else {a_use_stmt},tmp,adapted_use(p,tokens,value,start),annotation,start);
   let tmp_ref=add(p,tokens,a_name,tmp,0,0,start);
   let let_node=add(p,tokens,a_let_stmt,pat,tmp_ref,extra(p,tokens,[0 as Id,0 as u32,0 as u32,0 as Id,0 as Id]),pat_start);
   return use_node,let_node;
@@ -3410,7 +3410,7 @@ fn use_pattern_arrow_ahead(p: Parser&,tokens: const Token[:]) -> bool {
  while i<tokens.len {
   let tag=tokens[i].tag;
   if nesting==0 {
-   if tag==t_left_arrow { return true; }
+   if tag==t_left_arrow||tag==t_left_tilde { return true; }
    if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_fat_arrow||tag==t_equal||tag==t_colon_equal||tag==t_kw_use||tag==t_kw_let||tag==t_kw_func||tag==t_kw_do||tag==t_kw_produce||tag==t_kw_case||tag==t_kw_if||tag==t_kw_for||tag==t_kw_while { return false; }
   }
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;

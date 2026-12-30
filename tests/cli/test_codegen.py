@@ -2148,6 +2148,17 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", asym, "full_heap_no_trap", "20"), "22")
         self.assertEqual(cli("run", asym, "oversize_stack_no_trap", "4"), "3")
 
+    def test_deferred_patterns_keep_their_batch(self):
+        module, wat = self.build("compiler/deferred_patterns", "--no-cache")
+        dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
+        for name in ("tried", "tried_names", "plain", "plain_names", "plain_with_pure_let"):
+            self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), 1, name)
+            for flags in ((), ("--aot",)):
+                for n, total in ((0, 0), (1, 26), (2, 30), (7, 50)):
+                    if n == 0 and name.startswith("plain"):
+                        total = 22
+                    self.assertEqual(cli("run", *flags, module, name, str(n)), str(total), (name, flags))
+
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)

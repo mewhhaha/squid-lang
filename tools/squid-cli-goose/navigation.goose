@@ -285,8 +285,8 @@ fn references(server: Session, method: Text, params: json::Node?, uri: Text, s: 
                 while scope_end < words.len && (words[scope_end].indent > 0 || words[scope_end].line == words[target].line) { scope_end++; }
             }
             for t,i in words {
-                if t.text != new_name || t.text == name || symbol_kind(words,i) == 0 { continue; }
-                if global || (i >= scope_start && i < scope_end && ids[i] == i) {
+                if t.text != new_name || t.text == name || ids[i] != i { continue; }
+                if global || (i >= scope_start && i < scope_end) {
                     return str("null");
                 }
             }

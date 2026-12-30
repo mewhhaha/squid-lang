@@ -1,0 +1,37 @@
+func pair (n: U32): Maybe (U32, U32) => if n == 0 then $Nothing else $Just (n, n + 1)
+
+func steps (n: U32): (U32, U32) =>
+  let count = 0
+  for i in 0..n:
+    count := self + 1
+  return (count, count + 1)
+
+io tried (n: U32): U32 => Maybe.unwrap_or 0 (do try:
+  use (x, y) <~ pair n
+  use (u, v) <~ pair (n + 10)
+  return $Just (x + y + u + v))
+
+io tried_names (n: U32): U32 => Maybe.unwrap_or 0 (do try:
+  use first <~ pair n
+  use second <~ pair (n + 10)
+  let (x, y) = first
+  let (u, v) = second
+  return $Just (x + y + u + v))
+
+io plain (n: U32): U32 =>
+  use (x, y) <~ steps n
+  use (u, v) <~ steps (n + 10)
+  return x + y + u + v
+
+io plain_names (n: U32): U32 =>
+  use first <~ steps n
+  use second <~ steps (n + 10)
+  let (x, y) = first
+  let (u, v) = second
+  return x + y + u + v
+
+io plain_with_pure_let (n: U32): U32 =>
+  use (x, y) <~ steps n
+  let offset = n + 10
+  use (u, v) <~ steps offset
+  return x + y + u + v
