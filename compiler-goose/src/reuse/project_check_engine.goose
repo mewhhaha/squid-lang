@@ -22,6 +22,8 @@ enum Editor {none,query{value:EditorQuery}}
 
 struct DiagnosticBuffer {storage:Diagnostic[:]=default<Diagnostic[:]>(),items:Diagnostic[:]=default<Diagnostic[:]>()}
 struct Engine {
+ // The diagnostic that used up the shared budget, and the modules after it.
+ budget_issue:i64=-1,budget_modules:i64=0,budget_blocked:bool=false,
  source:Project=Project{..},result:CheckedProject=CheckedProject{..},diagnostics:DiagnosticBuffer=DiagnosticBuffer{..},
  retained:const CheckedProject?=null,
  persistent_cache:u32=0,

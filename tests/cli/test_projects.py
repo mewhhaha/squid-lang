@@ -2553,6 +2553,36 @@ io answer (n: U32): U32 => return do:
                 self.assertEqual((error["filename"], error["stage"], error["code"]), (str(entry), stage, code))
                 self.assertEqual(entry.read_bytes()[error["start"]:error["end"]], span.encode())
 
+    def test_shared_budget_exhaustion_is_reported_once(self):
+        def check(count, budget):
+            for i in range(count):
+                imports = f'import * as prev from "./m{i-1}.sq"\n' if i else ""
+                body = "prev.f x and " if i else ""
+                (self.tmp / f"m{i}.sq").write_text(
+                    f'{imports}import {{ Ord }} from "std/ord"\n\n'
+                    f"pub func f (x: U32): Bool => return {body}x < 9\n")
+            (self.tmp / "lone.sq").write_text('pub func g (x: U32): U32 => x + "a"\n')
+            entry = self.tmp / "main.sq"
+            entry.write_text(f'import * as last from "./m{count-1}.sq"\nimport * as lone from "./lone.sq"\n\n'
+                             "pub func both (x: U32): Bool => last.f (lone.g x)\n")
+            proc = subprocess.run([ROOT / "build/squid", "check", entry, "--inference-budget", str(budget)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1)
+            rows = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
+            return [row for row in rows if row["kind"] == "diagnostic"]
+
+        for count in (120, 135):
+            with self.subTest(count=count):
+                limit, own = sorted(check(count, 20000), key=lambda row: row["code"])
+                self.assertEqual((limit["code"], own["code"]), ("associated_limit", "type_mismatch"))
+                self.assertIn("shared budget of 20000 steps", limit["message"])
+                self.assertIn("settings.inferenceBudget", limit["message"])
+                # Every module after the reported one, and the entry, is counted.
+                failed = int(Path(limit["filename"]).stem[1:])
+                self.assertIn(f"{count - failed} later modules", limit["message"])
+        # An ordinary failure still names the modules that depend on it.
+        self.assertEqual([row["code"] for row in check(2, 1000000)][:2], ["type_mismatch", "dependency_failed"])
+
     def test_empty_guard_invalidated_by_helper_edit(self):
         helper = self.tmp / "guard.sq"
         source = "pub func empty (xs: #[U32]): Bool => xs.length == 0\n"

@@ -16,7 +16,7 @@ fn checkProjectToFirstDiagnosticTracked(source:Project,debits:ModuleDebit[:],com
  var executor=Workers{..};
  return checkProjectMode(executor,source,Editor.none,true,debits,ModuleDebit{},compact_associated,allow_embedded_prelude);
 }
-fn finishProject(engine:Engine&)->CheckedProject {engine.result.diagnostics=copyDiagnostics(engine.diagnostics);engine.diagnostics.items=engine.diagnostics.storage[..0];let result=canonicalOwnedResult(engine.result);engine.result=CheckedProject{..};return result;}
+fn finishProject(engine:Engine&)->CheckedProject {engine.reportBlockedModules();engine.result.diagnostics=copyDiagnostics(engine.diagnostics);engine.diagnostics.items=engine.diagnostics.storage[..0];let result=canonicalOwnedResult(engine.result);engine.result=CheckedProject{..};return result;}
 fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:],spent:ModuleDebit=ModuleDebit{},compact_associated:bool=false,allow_embedded_prelude:bool=false)->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=Error.none {timing.exit();return CheckedProject{..},error;}
  engine.compact_associated=compact_associated;

@@ -19,7 +19,12 @@ fn importExport(self_:Engine&,imports:check::ImportedBinding[>..]&,headers:check
  return self_.appendCatalog(catalogs,source_catalogs,producer,name,namespace_,kind,exported.catalog,origin);
 }
 fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const check::Diagnostic[:])->Error {
- for source in diagnostics {var origin=unit;if source.origin_unit!=0 {origin=source.origin_unit;}var item=Diagnostic{unit:origin,span:source.span,code:Code.semantic,semantic:opt::some(source.code),type_application:source.type_application,symbol:source.symbol,implicit_type_witness:source.implicit_type_witness,source_terminator:source.source_terminator,numeric_literal:source.numeric_literal,contexts:source.contexts,context_len:source.context_len, ..};
+ let starved=self_.budget_issue>=0 && self_.associated_remaining==0;
+ for source in diagnostics {
+ // Without shared work left, every later module that needs some fails here.
+ // The first report counts them.
+ if starved && source.code==check::Code.associated_limit {self_.budget_blocked=true;continue;}
+ var origin=unit;if source.origin_unit!=0 {origin=source.origin_unit;}var item=Diagnostic{unit:origin,span:source.span,code:Code.semantic,semantic:opt::some(source.code),type_application:source.type_application,symbol:source.symbol,implicit_type_witness:source.implicit_type_witness,source_terminator:source.source_terminator,numeric_literal:source.numeric_literal,contexts:source.contexts,context_len:source.context_len, ..};
  if source.purity.present {var witness=source.purity.value;if witness.operation_name.present {witness.operation_name=opt::some<const u8[:]>(copyOwned(witness.operation_name.value));}item.purity=opt::Option<check::PurityWitness>{true,witness};}
  if source.detail.present {item.detail=opt::some<const u8[:]>(copyOwned(source.detail.value));}
  if source.case_completion.present {
@@ -29,7 +34,26 @@ fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const check::Diagnostic[
  if source.hole.present {let hole,error=source.hole.value.clone();if error!=Error.none {item.deinit();return error;}item.hole=opt::Option<squid_reuse_hole_diagnostics::Snapshot>{true,hole};}
  if source.explanation.present {let explanation,error=source.explanation.value.clone();if error!=Error.none {item.deinit();return error;}item.explanation=opt::Option<squid_reuse_dispatch_explanation::Explanation>{true,explanation};}
  let error=self_.diagnostics.push(item);if error!=Error.none {item.deinit();return error;}
+ if self_.budget_issue<0 && self_.associated_remaining==0 && source.code==check::Code.associated_limit && source.detail.present {self_.budget_issue=self_.diagnostics.items.len-1;}
  }return Error.none;
+}
+// A module without a diagnostic of its own is invalid only because the
+// shared budget ran out before it. Its importers stay unchecked, since
+// errors about the missing names would say nothing about their source.
+fn blockedByBudget(self_:const Engine&,unit:u32)->bool {
+ if self_.budget_issue<0 {return false;}
+ for item,index in self_.diagnostics.items {if item.unit==unit && index!=self_.budget_issue {return false;}}
+ return true;
+}
+fn reportBlockedModules(self_:Engine&) {
+ if self_.budget_modules==0 {return;}
+ var item=self_.diagnostics.items[self_.budget_issue];
+ let old=item.detail.value;
+ let plural=if self_.budget_modules==1 {" later module was"} else {" later modules were"};
+ item.detail=opt::some<const u8[:]>(copyOwned(str(old,". ",self_.budget_modules,plural," left unchecked")));
+ releaseOwned(old);
+ self_.diagnostics.items[self_.budget_issue]=canonicalOwnedDiagnostic(item);
+ self_.budget_modules=0;
 }
 fn moduleExports<D>(self_:Engine&,unit:u32,catalog:check::DeclarationCatalog,declarations:const D[:],diagnostics:const check::Diagnostic[:],forwarded:const Export[:])->Export[:],Error {
  let error=self_.appendDiagnostics(unit,diagnostics);
@@ -47,6 +71,12 @@ fn exportedDeclarations<D>(unit:u32,catalog:check::DeclarationCatalog,declaratio
 }
 fn checkModule(self_:Engine&,unit:u32)->Error {let source=self_.source.unit(unit);squid_phase_profile::traceModule(unit,self_.source.symbols.get(source.filename),source.source.len);let region=squid_phase_profile::region("check.module",unit,0,source.source.len as u32);let error=checkModuleBody(self_,unit);region.exit();return error;}
 fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::Module?=null,skip_root:const bool[:]=default<const bool[:]>(),selective:check::Checked?=null)->Error {
+ self_.budget_blocked=false;
+ let error=checkModuleSource(self_,unit,options_core,skip_root,selective);
+ if self_.budget_blocked {self_.budget_modules+=1;}
+ return error;
+}
+fn checkModuleSource(self_:Engine&,unit:u32,options_core:const squid_check_core::Module?,skip_root:const bool[:],selective:check::Checked?)->Error {
  let before=self_.diagnostics.items.len;let source=self_.source.unit(unit);let tree:const ast::Tree& =source.tree;
  var namespaces:NamespaceImport[>..]=[];
  var occupied=dictionary<u32,bool>{};var occupied_ctors=dictionary<u32,bool>{};var forwarded:Export[>..]=[];var imports:check::ImportedBinding[>..]=[];var headers:check::SourceHeader[>..]=[];var catalogs:check::ImportedCatalog[>..]=[];var source_catalogs:check::SourceCatalog[>..]=[];
@@ -55,7 +85,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  for imported in self_.source.unitImports(unit) {
  let info=tree.import_decl(imported.declaration.node);let forwarding=tree.node(imported.declaration.node).tag==ast::tag_export_decl;
  if info.namespace_!=0 {let present=occupied.contains(info.namespace_) || occupied_ctors.contains(info.namespace_);if !present {occupied.insert(info.namespace_,true);}if present {{ let propagated_error = self_.diagnostic(unit,info.namespace_span,Code.duplicate_name); if propagated_error != Error.none { return propagated_error; } }continue;}}
- let found=self_.catalogModule(imported.target);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,imported.span,Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }continue;}let producer=found.value;
+ let found=self_.catalogModule(imported.target);if !found.present || !found.value.valid {if self_.blockedByBudget(imported.target) {self_.budget_blocked=true;return Error.none;}{ let propagated_error = self_.diagnostic(unit,imported.span,Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }continue;}let producer=found.value;
  { let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,imported.declaration.node); if propagated_error != Error.none { return propagated_error; } }
  if info.namespace_!=0 {
   let values .= producer.values;
@@ -98,7 +128,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  }}
  }
  if source.implicit_prelude {
- let prelude=self_.source.prelude_unit;let found=self_.catalogModule(prelude);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,Span{0,0, ..},Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }}
+ let prelude=self_.source.prelude_unit;let found=self_.catalogModule(prelude);if !found.present || !found.value.valid {if self_.blockedByBudget(prelude) {self_.budget_blocked=true;return Error.none;}{ let propagated_error = self_.diagnostic(unit,Span{0,0, ..},Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }}
  else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }
  // Generated producer references must keep the defining identity even
  // when a module binds its own Step type, constructor or control helpers.
@@ -150,7 +180,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  if self_.source_validation {
  let value,error=check::validateModuleSource(tree,self_.source.symbols,headers[..],source_catalogs[..],unit,options);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }var validation=value;
  if check::hasNumericFailure(tree) && validation.diagnostics.len==0 {validation.deinit();return Error.numeric_validation_incomplete;}
- let exports,error=self_.moduleExports(unit,check::declarationCatalog(validation),validation.declarations,validation.diagnostics,forwarded[..]);if error!=Error.none {validation.deinit();return error;}self_.source_modules[unit-1]=opt::Option<SourceModule>{true,SourceModule{validation,exports,self_.diagnostics.items.len==before, ..}};return Error.none;
+ let exports,error=self_.moduleExports(unit,check::declarationCatalog(validation),validation.declarations,validation.diagnostics,forwarded[..]);if error!=Error.none {validation.deinit();return error;}self_.source_modules[unit-1]=opt::Option<SourceModule>{true,SourceModule{validation,exports,self_.diagnostics.items.len==before && !self_.budget_blocked, ..}};return Error.none;
  }
  options.retained_core .= options_core;
  options.skip_root=skip_root;
@@ -169,8 +199,8 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
   releaseOwned(exports);
   return Error.invalid_artifact;
  }
- publishModule(self_.result,unit,Module{checked,exports,self_.diagnostics.items.len==before, ..});
- if unit<=self_.typed_values.len && self_.diagnostics.items.len==before {
+ publishModule(self_.result,unit,Module{checked,exports,self_.diagnostics.items.len==before && !self_.budget_blocked, ..});
+ if unit<=self_.typed_values.len && self_.diagnostics.items.len==before && !self_.budget_blocked {
   releaseOwned(self_.typed_values[unit-1].slots);
   self_.typed_values[unit-1]=indexValues(unit,canonicalExports(self_.result.modules[unit-1].value.exports));
  }
