@@ -2587,6 +2587,26 @@ function checkPanelRims(points, indices, car, distant = false) {
     lining = 0;
   const edges = new Map();
   const { traits, position, component, checkFacing } = meshNormals(points);
+  // The return behind each bumper closes the same body as the outer
+  // paint. Check that the floor keeps its own rough, nonmetallic coat.
+  const floor = [0, 0];
+  const underseal = (k) => {
+    const a = indices[k] * 8;
+    if (traits[a + 6] !== 0xff242122) return false;
+    const sign = Math.sign(points[a + 2]);
+    for (let j = 0; j < 3; j++) {
+      const row = indices[k + j] * 8;
+      assert.equal(traits[row + 6], 0xff242122, "floor colour");
+      assert.equal(traits[row + 7], 0x520000cf, "floor finish");
+      const reach = (points[row + 2] - axleOffsets[car]) * sign - wheelbases[car] * 0.5;
+      assert(
+        points[row + 1] < 0.36 && reach > outerRadii[car],
+        "floor overlaps tyre on car " + car,
+      );
+    }
+    floor[Number(sign > 0)]++;
+    return true;
+  };
   if (distant) {
     // The single closed shell precedes the applied trim, glazing and
     // running gear. Count directed edges by exact position, including
@@ -2597,6 +2617,7 @@ function checkPanelRims(points, indices, car, distant = false) {
       rear = 0;
     for (let k = 0; k < indices.length; k += 3) {
       checkFacing(indices[k] * 8, indices[k + 1] * 8, indices[k + 2] * 8);
+      underseal(k);
       for (let j = 0; j < 3; j++) {
         const a = indices[k + j] * 8;
         const b = indices[k + ((j + 1) % 3)] * 8;
@@ -2612,6 +2633,7 @@ function checkPanelRims(points, indices, car, distant = false) {
       }
       if (!edges.size) {
         assert(front - rear > length - 0.16);
+        assert.deepEqual(floor, [9, 9], "distant floor returns");
         // A connected skin with no handles has Euler characteristic two.
         assert.equal(corners.size - pairs.size / 2 + k / 3 + 1, 2);
         return;
@@ -2669,7 +2691,7 @@ function checkPanelRims(points, indices, car, distant = false) {
       Math.abs(points[a]) < 0.46 &&
       low > 0.379 &&
       top < 0.459;
-    if (!inset && coat !== 0xff03) continue;
+    if (!inset && coat !== 0xff03 && !underseal(k)) continue;
     if (!paintedFrame && traits[b + 7] >>> 16 === coat && traits[c + 7] >>> 16 === coat)
       checkFacing(a, b, c);
     for (let j = 0; j < 3; j++) {
@@ -2720,6 +2742,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   }
   assert(Math.abs(high - heights[car]) < 0.0001);
   if (car === 4) assert(mast > 1.49 && mast < 1.508, "205 aerial " + mast);
+  assert.deepEqual(floor, [62, 62], "floor returns");
   assert(lining * 0.5 > 0.72, "lining area " + car);
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);

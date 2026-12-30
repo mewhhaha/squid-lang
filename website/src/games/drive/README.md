@@ -1758,6 +1758,12 @@ back. Each opening allows for the swept shoulder of the wider of the
 two tyre meshes and the outside diameter at full extension. The door
 lining, floor and mudguard mount follow the same opening.
 
+The painted front and rear aprons turn in under the car. The panels
+behind them use a rough protective coating, so the floor stays dark
+in a low rear view. Both meshes close against the same painted edge.
+The tests check the seam and the distance from each axle to the coated
+panels against the outer radius of the tyre.
+
 Each tyre casts a contact shadow along its own steering direction. Its
 footprint follows the bottom of the tilted tread, the loaded radius and
 the sideways flex of the belt. The shadow widens and softens when the suspension lifts a wheel.

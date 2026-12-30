@@ -14,6 +14,9 @@ import * as sideglass from "./sideglass"
 import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
 
 pub const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
+// The return behind each painted apron faces the road. Use a
+// rough protective coat under the floor, including in the mirrors.
+const underseal = stuff 0x222124 0.81 0.0 shape.plain 0.32
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const dark = stuff 0x050506 0.85 0.0 shape.plain 0.12
 const trim = stuff 0x1c1c1e 0.45 0.0 shape.plain 0.72
@@ -1121,14 +1124,14 @@ func underside (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let inner = car.wheelbase * 0.5 + arch car + 0.029
   let z = last_station car sign * sign
   let at_axle = fleet.axle_mid car + inner * sign
-  out := corner self (vec 0.0 (valance car at_axle) at_axle) down 0.0 0.0 skin
+  out := corner self (vec 0.0 (valance car at_axle) at_axle) down 0.0 0.0 underseal
   for i in 0..apron + width:
     if i < apron:
       let (at,y) = station car (if sign < 0.0 then apron - i else count - apron + i)
       let (a,_) = jamb car p d way at y 0
-      out := corner self a down 0.0 0.0 skin
+      out := corner self a down 0.0 0.0 underseal
     else:
-      out := corner self (end_point car p d way z (i - apron) 0) down 0.0 0.0 skin
+      out := corner self (end_point car p d way z (i - apron) 0) down 0.0 0.0 underseal
     if i != 0:
       let a = centre + i
       out := if way * sign > 0.0 then triangle self centre a (a + 1) else triangle self centre (a + 1) a
@@ -1412,13 +1415,13 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let floor = vec lip.x bottom.y bottom.z
   let tip = at 0 0
   let wall = (lip-floor).cross (tip-floor) * (way*sign)
-  out := corner self floor down 0.0 0.0 dark
-  out := corner self lip wall 0.0 0.0 dark
+  out := corner self floor down 0.0 0.0 underseal
+  out := corner self lip wall 0.0 0.0 underseal
   for a in #[tip,at 5 0,at 9 0,end]:
-    out := corner self a down 0.0 0.0 dark
+    out := corner self a down 0.0 0.0 underseal
   // One centre triangle spans the whole floor between the returns.
   let extra = way > 0.0
-  if extra: out := corner self (vec (0.0-lip.x) bottom.y bottom.z) down 0.0 0.0 dark
+  if extra: out := corner self (vec (0.0-lip.x) bottom.y bottom.z) down 0.0 0.0 underseal
   let count = if extra then 6u32 else 5u32
   for i in 1u32..count:
     let k = edge+i
