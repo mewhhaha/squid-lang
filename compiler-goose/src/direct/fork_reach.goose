@@ -35,6 +35,7 @@ struct Edge { from: u32, to: u32 }
 root struct Graph {
     vertices: map::U64Map = map::U64Map {},
     members: map::U64Map = map::U64Map {},
+    member_arity: map::U64Map = map::U64Map {},
     called: map::U64Map = map::U64Map {},
     edges: Edge[>..] = [],
     has_fork: u8[>..] = [],
@@ -76,43 +77,100 @@ fn memberVertex(graph: Graph&, name: const u8[:]) -> u32 {
     graph.members.put(spelling, vertex);
     return vertex;
 }
+fn bodyArity(units: const Module[:], unit: u32, target: BindingRef) -> u32, bool {
+    let found, known = resolve(units, unit, target);
+    if !known { return 0, false; }
+    let body .= units[found.unit - 1].body(found.binding);
+    if !body || body.root == 0 || !body.is_function { return 0, false; }
+    return body.parameters.len, true;
+}
+fn recordMemberArity(graph: Graph&, units: const Module[:], unit: u32, mv: u32, target: BindingRef) {
+    let arity, ok = bodyArity(units, unit, target);
+    let effective = if ok { arity } else { 0 };
+    let prev, has = graph.member_arity.get(mv as u64);
+    if !has || effective < prev { graph.member_arity.put(mv as u64, effective); }
+}
 fn linkMember(graph: Graph&, m: const Module&, from: u32, field: u32) {
     let name = m.fieldSpelling(field);
-    if name.present { link(graph, from, memberVertex(graph, name.value)); }
+    if name.present {
+        link(graph, from, memberVertex(graph, name.value));
+        // Default iterable dispatch in `emit.goose` can resolve `drive_steps`
+        // through `drive_suffix` / `stream_from` / `iter` and `stream_from`
+        // through `drive_steps` / `iter`.
+        if name.value == "drive_steps" {
+            link(graph, from, memberVertex(graph, "drive_suffix"));
+            link(graph, from, memberVertex(graph, "stream_from"));
+            link(graph, from, memberVertex(graph, "iter"));
+        } else if name.value == "stream_from" {
+            link(graph, from, memberVertex(graph, "drive_steps"));
+            link(graph, from, memberVertex(graph, "iter"));
+        }
+    }
     else { link(graph, from, unknown); }
 }
 
 fn holdsFunction(m: const Module&, id: u32) -> bool { return m.types.node(m.typeOf(id)).tag == types::Tag.function; }
 
-// Whether the scan links the function an application starts from.
-fn namedCallee(m: const Module&, callee: u32) -> bool {
+fn memberMinArity(graph: const Graph&, m: const Module&, field: u32) -> u32, bool {
+    let name = m.fieldSpelling(field);
+    if !name.present { return 0, false; }
+    if name.value == "drive_steps" || name.value == "stream_from" { return 0, false; }
+    let mv, has_mv = graph.members.get(spellingKey(name.value));
+    if !has_mv { return 0, false; }
+    return graph.member_arity.get(mv as u64);
+}
+
+// Whether the scan links every function that applying one more argument to
+// `callee` can invoke. Extra arguments beyond the head's declared parameters
+// invoke a returned function and must keep the `unknown` edge.
+fn namedCallee(graph: const Graph&, units: const Module[:], m: const Module&, callee: u32) -> bool {
+    var args: u32 = 1;
     var id = callee;
-    while m.node(id).tag == core::Tag.apply { id = m.node(id).a; }
+    while m.node(id).tag == core::Tag.apply { args += 1; id = m.node(id).a; }
     let n = m.node(id);
     match n.tag {
-        closure, primitive_function, constructor_function => { return true; },
+        closure => {
+            var cap: u32 = 1;
+            var cur = m.closure(id).body;
+            while cur != 0 && m.node(cur).tag == core::Tag.closure { cap += 1; cur = m.closure(cur).body; }
+            return args <= cap;
+        },
+        primitive_function, constructor_function => { return true; },
         reference => {
             let ref = m.reference(id);
-            // The binding of an imported function is an index in its own module.
-            if ref.unit != 0 { return true; }
-            let kind = m.binding(ref.binding).kind;
-            return kind != iface::Kind.local && kind != iface::Kind.parameter;
+            if ref.unit == 0 {
+                let kind = m.binding(ref.binding).kind;
+                if kind == iface::Kind.local || kind == iface::Kind.parameter { return false; }
+            }
+            let arity, ok = bodyArity(units, m.unit, ref);
+            return ok && args <= arity;
         },
         // Without a dispatch signature this reads a field that holds a function.
-        project => { return m.dispatchSignature(id) != 0; },
-        associated => { return true; },
+        project => {
+            if m.dispatchSignature(id) == 0 || receivers::selected(m, id) != receivers::Selection.method { return false; }
+            let arity, ok = memberMinArity(graph, m, m.projection(n.b).field);
+            return ok && (1 + args) <= arity;
+        },
+        associated => {
+            if n.c == 0 { return false; }
+            let arity, ok = memberMinArity(graph, m, n.c);
+            return ok && args <= arity;
+        },
         _ => { return false; },
     }
 }
 
-// The member that an application calls, when its receiver has no field with
-// that name. Every associated member with the name is behind its vertex, so
-// calling it at once leads nowhere else.
-fn calledMember(m: const Module&, callee: u32) -> u32 {
+// The member that an application calls within its declared parameters, when
+// its receiver has no field with that name. Every associated and trait member
+// with the name is behind its vertex, so calling it directly leads nowhere else.
+fn calledMember(graph: const Graph&, m: const Module&, callee: u32) -> u32 {
+    var args: u32 = 1;
     var id = callee;
-    while m.node(id).tag == core::Tag.apply { id = m.node(id).a; }
-    let method = m.node(id).tag == core::Tag.project && receivers::selected(m, id) == receivers::Selection.method;
-    return if method { id } else { 0 };
+    while m.node(id).tag == core::Tag.apply { args += 1; id = m.node(id).a; }
+    let n = m.node(id);
+    if n.tag != core::Tag.project || m.dispatchSignature(id) == 0 || receivers::selected(m, id) != receivers::Selection.method { return 0; }
+    let arity, ok = memberMinArity(graph, m, m.projection(n.b).field);
+    return if ok && (1 + args) <= arity { id } else { 0 };
 }
 
 fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, vertex: u32, pending: u32[>..<]&) {
@@ -153,8 +211,8 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
             array_op => { if holdsFunction(m, id) { link(graph, vertex, unknown); } },
             associated => { if n.c != 0 { linkMember(graph, m, vertex, n.c); } },
             apply => {
-                if !namedCallee(m, n.a) { link(graph, vertex, unknown); }
-                let member = calledMember(m, n.a);
+                if !namedCallee(graph, units, m, n.a) { link(graph, vertex, unknown); }
+                let member = calledMember(graph, m, n.a);
                 if member != 0 { graph.called.put(key(m.unit, member), 1); }
             },
             closure => {
@@ -210,6 +268,41 @@ fn analyze(units: const Module[:], free: map::U64Map&) -> u64 {
     }
     let bodies = graph.count;
     graph.has_fork.resize(bodies, 0);
+    // Index every associated method and trait value implementation before
+    // scanning bodies so arity bounds are complete for every member spelling.
+    for m in units {
+        for method in m.associated {
+            let target, known = vertexOf(graph, units, m.unit, method.target);
+            if method.member != 0 {
+                let name = m.fieldSpelling(method.member);
+                if name.present {
+                    let mv = memberVertex(graph, name.value);
+                    recordMemberArity(graph, units, m.unit, mv, method.target);
+                    if known { link(graph, mv, target); }
+                }
+            }
+            if !known { continue; }
+            link(graph, unknown, target);
+            if method.operator != types::Operator.none || method.member == 0 { link(graph, operators, target); }
+        }
+        for impl_ in m.implementations {
+            for member in m.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {
+                if member.kind != iface::ImplementationMemberKind.value { continue; }
+                let target_ref = BindingRef { if member.target.unit == 0 { m.unit } else { member.target.unit }, member.target.binding };
+                let target, known = vertexOf(graph, units, m.unit, target_ref);
+                if member.name != 0 {
+                    let name = m.fieldSpelling(member.name);
+                    if name.present {
+                        let mv = memberVertex(graph, name.value);
+                        recordMemberArity(graph, units, m.unit, mv, target_ref);
+                        if known { link(graph, mv, target); }
+                    }
+                }
+                if !known { continue; }
+                link(graph, unknown, target);
+            }
+        }
+    }
     var pending: u32[>..<] = [];
     for m in units {
         for body in m.bodies {
@@ -219,16 +312,6 @@ fn analyze(units: const Module[:], free: map::U64Map&) -> u64 {
             // The host can call an export while it runs an import.
             if body.exported { link(graph, unknown, vertex); }
             scanBody(graph, units, m, body.root, vertex, pending);
-        }
-        for method in m.associated {
-            let target, known = vertexOf(graph, units, m.unit, method.target);
-            if !known { continue; }
-            link(graph, unknown, target);
-            if method.operator != types::Operator.none || method.member == 0 { link(graph, operators, target); }
-            if method.member != 0 {
-                let name = m.fieldSpelling(method.member);
-                if name.present { link(graph, memberVertex(graph, name.value), target); }
-            }
         }
     }
     let count = graph.count;

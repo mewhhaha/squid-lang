@@ -2,7 +2,6 @@
 // function. Each fork below reaches a writer by another kind of member, and
 // the array has its old contents when the fork ends.
 
-
 type Cell is data = $Cell { xs: #[U32] }
 type Wide is data = $Wide { ys: #[U32], extra: U32 }
 type Row is data = $Row { key: U32, hits: U32 }
@@ -136,3 +135,52 @@ io nested (n: U32): U32 =>
     return inner * 10 + cell.total
   cell := self.grow 3
   return outer * 10 + cell.total
+
+type Box a is data = $Box { item: a }
+
+@[noinline]
+func Box.pick (box: Box a) -> (_ignored: U32): a => box.item
+
+@[noinline]
+func invoke_picked (box: Box (own #[U32] -> #[U32])) -> (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let score = fork ys:
+    ys := box.pick 0 self
+    return (ys.at 0) * 100 + (ys.at 1) + ys.length
+  return score * 1000 + ys.length * 100 + (ys.at 0) * 10 + (ys.at 1)
+
+// A generic member returning a callback supplied outside the fork must still
+// keep the unknown reachability edge for the extra application.
+io returned_callback (n: U32): U32 =>
+  let box = $Box { item: func (xs: own #[U32]): #[U32] => poke_all xs 10 }
+  return invoke_picked box n
+
+type Mutator a is trait = { mutate: own a -> U32 -> a }
+type Vault is data = $Vault { items: #[U32] }
+
+@[noinline]
+func vault_mutate (v: own Vault) -> (by: U32): Vault =>
+  for i in 0..v.items.length:
+    v.items[i] := self + by
+  v.items := self.push by
+  return v
+
+const Vault.Mutator: Mutator Vault = { mutate: vault_mutate }
+
+@[noinline]
+func mutate_generic (v: own a) -> (by: U32): a where { Mutator a } => Mutator.mutate v by
+
+func Vault.total (v: Vault): U32 =>
+  let sum = v.items.length * 1000
+  for x in v.items:
+    sum := self + x
+  return sum
+
+// Trait implementation bodies reached through a contract call under fork must
+// journal writes and restore the original aggregate contents.
+io trait_writer (n: U32): U32 =>
+  let vault = $Vault { items: #[n, n + 1] }
+  let score = fork vault:
+    vault := mutate_generic self 40
+    return vault.total
+  return score * 10000 + vault.total
