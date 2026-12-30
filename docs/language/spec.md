@@ -262,8 +262,11 @@ Body      = Expression | ReturnStmt | Rebind | UseStmt | LazyUseStmt
           | AbortStmt | Suite
 ```
 
-- Parameter and result types may be inferred. An omitted annotation does
-  not grant permission to consume the argument (Section 9.3).
+- Parameter and result types may be inferred, also for `pub` declarations
+  and for names that other modules import. The parsed declaration then
+  gives the name and arity, and checking the body gives the type and
+  effects. `squidc check-exports` reports omitted types without checking.
+  An omitted annotation does not grant permission to consume the argument (Section 9.3).
 - Each parameter binds one argument. Function application associates to
   the left and arrow types to the right. `step n 2` supplies two arguments.
   Both `pair(n, 2)` and `pair (n, 2)` supply one tuple. There is no implicit

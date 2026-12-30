@@ -37,7 +37,7 @@ type Policy=squid_execution_policy::Policy;
 type Options=project::Options;
 var require_index_proofs = true;
 enum Command {lex,parse,check_exports,check,build,dependencies,parse_project,check_project,build_project,doc_project}
-let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--all] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --explain-proofs (check, build) explains the first missing strict bounds proof.\n       --runtime-index-checks selects runtime index checks for serve-project or dependency bundles.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --all (check-exports) checks signatures on all module declarations.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --no-parallel-dispatch (serve-project) emits local batches and sparks for hosts without squid:par.dispatch.\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
+let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--all] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --explain-proofs (check, build) explains the first missing strict bounds proof.\n       --runtime-index-checks selects runtime index checks for serve-project or dependency bundles.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       check-exports parses each SOURCE and reports pub values without a complete written type; a build infers those types.\n       --all (check-exports) also reports module-level values without pub, which other modules can import too.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --no-parallel-dispatch (serve-project) emits local batches and sparks for hosts without squid:par.dispatch.\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
 type Argument=const u8[:];
 struct Arguments {items:Argument[:]=default<Argument[:]>(),bytes:u8[:]=default<u8[:]>()}
 reusable[] var argument_bytes:u8[>..]=[];
@@ -82,6 +82,67 @@ struct Stats {
  emit_us:i64=0,
  checker:squid_check_check::Counters=squid_check_check::Counters{..},
 }
+fn hasTypeHole(tree: const ast::Tree&, names: const squid_parse_symbols::Pool&, root: u32) -> bool {
+ if root == 0 { return false; }
+ var stack: u32[>..] = [];
+ stack.push(root);
+ while stack.len > 0 {
+  let id = stack[stack.len - 1];
+  stack.resize(stack.len - 1);
+  if id == 0 { continue; }
+  let n = tree.node(id);
+  if n.tag == ast::tag_type_name {
+   if names.get(n.a) == "_" { return true; }
+  } else if n.tag == ast::tag_group {
+   stack.push(n.a);
+  } else if n.tag == ast::tag_type_usage || n.tag == ast::tag_type_binder {
+   stack.push(n.b);
+  } else if n.tag == ast::tag_type_apply || n.tag == ast::tag_type_effect {
+   stack.push(n.a); stack.push(n.b);
+  } else if n.tag == ast::tag_type_function {
+   stack.push(n.a); stack.push(n.b); stack.push(n.c);
+  } else if n.tag == ast::tag_effect_row {
+   for label in tree.list(ast::List { n.a, n.b, .. }) { stack.push(label); }
+   stack.push(n.c);
+  } else if n.tag == ast::tag_type_product || n.tag == ast::tag_type_array || n.tag == ast::tag_type_union {
+   for child in tree.children(id) { stack.push(child); }
+  } else if n.tag == ast::tag_type_record {
+   for child in tree.children(id) {
+    let f = tree.node(child);
+    if f.b == 0 { return true; }
+    stack.push(f.b);
+   }
+  }
+ }
+ return false;
+}
+fn unwrapPatternBlock(tree: const ast::Tree&, node: u32) -> u32 {
+ if node == 0 || tree.node(node).tag != ast::tag_block { return node; }
+ let children = tree.children(node);
+ if children.len == 2 && tree.node(children[0]).tag == ast::tag_let_stmt &&
+     tree.node(children[1]).tag == ast::tag_return_stmt {
+  return tree.node(children[1]).a;
+ }
+ return node;
+}
+fn streamParameterType(tree: const ast::Tree&, lambda_expr: u32, param_id: u32) -> u32 {
+ var body = lambda_expr;
+ while body != 0 && tree.node(body).tag == ast::tag_lambda {
+  let lambda = tree.node(body);
+  let parameter = tree.parameter(lambda.a);
+  body = lambda.b;
+  if parameter.pattern_bound { body = unwrapPatternBlock(tree, body); }
+ }
+ if body == 0 || tree.node(body).tag != ast::tag_block { return 0; }
+ let point = tree.span(param_id).start;
+ for child in tree.children(body) {
+  let stmt = tree.node(child);
+  if stmt.tag != ast::tag_let_stmt { break; }
+  let ann = tree.binding(child).annotation;
+  if ann != 0 && tree.span(child).start == point { return ann; }
+ }
+ return 0;
+}
 // Compare public-only and whole-module signature policies without executing
 // initializers, resolving imports or inferring types from function bodies.
 fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,all:bool)->bool,Error {
@@ -92,17 +153,29 @@ fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const
   if tree.testMeta(id).present || (!all && !ast::declaration_traits(tree,id).published) {continue;}
   checked++;
   let declaration=tree.value_decl(id);
-  if declaration.annotation!=0 {continue;}
+  if declaration.annotation!=0 && !hasTypeHole(tree,names,declaration.annotation) {continue;}
   var expr=declaration.body;
   var complete=false;
   var problem=id;
-  while tree.node(expr).tag==ast::tag_group {expr=tree.node(expr).a;}
-  while tree.node(expr).tag==ast::tag_lambda {
-   let lambda=tree.node(expr);
-   let parameter=tree.parameter(lambda.a);
-   if !parameter.is_unit && parameter.annotation==0 {problem=lambda.a;break;}
-   if lambda.c!=0 {complete=true;break;}
-   expr=lambda.b;
+  if declaration.annotation==0 {
+   while tree.node(expr).tag==ast::tag_group {expr=tree.node(expr).a;}
+   while tree.node(expr).tag==ast::tag_lambda {
+    let lambda=tree.node(expr);
+    let parameter=tree.parameter(lambda.a);
+    let is_stream=(tree.extra.items[tree.node(lambda.a).c] & ast::stream_parameter)!=0;
+    if is_stream {
+     let stream_ty=streamParameterType(tree,expr,lambda.a);
+     if stream_ty==0 || hasTypeHole(tree,names,stream_ty) {problem=lambda.a;break;}
+    } else if !parameter.is_unit && (parameter.annotation==0 || hasTypeHole(tree,names,parameter.annotation)) {
+     problem=lambda.a;break;
+    }
+    if lambda.c!=0 {
+     if hasTypeHole(tree,names,lambda.c) {problem=lambda.c;break;}
+     complete=true;break;
+    }
+    expr=lambda.b;
+    if parameter.pattern_bound {expr=unwrapPatternBlock(tree,expr);}
+   }
   }
   if complete {continue;}
   missing++;

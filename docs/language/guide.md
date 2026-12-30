@@ -3940,13 +3940,28 @@ receive `unsupported_attribute`.
 
 ## Modules, constants, current limits
 
-Use `squidc check-exports FILE...` to check that a module writes the types of
-its public values. Named functions may annotate their parameters and result;
-`const` and `let` may annotate the whole declaration. A unit parameter spells
-its own type. Local functions keep ordinary inference. The command parses the
-file and reports missing signatures even when an implementation contains an
-unresolved name. `--all` also checks unmarked module-level values.
-An ordinary build still checks bodies and infers omitted signatures.
+Parsing a module gives its names, the arity of each function, the modes and
+types that are written, and which names `export { ... }` forwards. The rest
+needs checking: an omitted parameter, result or effect set, the type of
+`const twice = double`, and what an alias in a written type stands for.
+No declaration has to write its type, with or without `pub`.
+
+An inferred type follows the body. A body edit can change it, and the error
+then appears in the importing module. A written type keeps such an error in
+the module with the edit. Effects are still inferred when the signature has no
+`!` clause, so write `! {}` to promise that calls stay pure. Ownership and
+index proofs can also follow the body of an imported function.
+
+`squidc check-exports FILE...` reports each `pub` value without a complete
+written type (including any `_` inference placeholder). A named function
+writes its parameters (including stream inputs such as `(xs: [U32])`) and
+result. `const` and `let` either write the type of the whole declaration or
+initialize with an annotated lambda (including a grouped lambda). A unit
+parameter spells its own type. `--all` also checks module-level values without
+`pub`, which other modules can import too. The command parses the file
+(including bodies for syntax) without typechecking bodies or resolving imports.
+It accepts forwarded names and local functions, and an ordinary build does not
+require any of this.
 
 `#run expression` evaluates a pure expression during compilation. Parentheses
 delimit it inside a larger expression. Scalar results become Wasm constants. A staged function can build

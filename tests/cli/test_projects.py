@@ -80,6 +80,80 @@ io run (n: U32): U32 =>
         self.assertIsNone(rej8)
         self.assertEqual(r1_codes, r8_codes)
 
+    def test_check_exports_placeholders_streams_and_lambdas(self):
+        deep_arrow = " -> ".join(["U32"] * 135)
+        source = f"""pub func ok_stream (xs: [U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+
+pub func ok_stream_pattern (xs: [U32]) -> ((a, b): (U32, U32)): U32 => a + b
+pub func ok_pattern_stream ((a, b): (U32, U32)) -> (xs: [U32]): U32 => a + b
+pub func ok_stream_pattern_stream (xs: [U32]) -> ((a, b): (U32, U32)) -> (ys: [U32]): U32 => a + b
+pub func ok_pattern_plain ((a, b): (U32, U32)) -> (x: U32): U32 => a + b + x
+pub func ok_unit (): U32 => unresolved_body_symbol
+pub const ok_typed: U32 = 1
+pub const ok_lambda = (func (x: U32): U32 => x)
+pub let ok_let_lambda = func (x: U32): U32 => x
+pub func bad_hole (xs: own _): U32 => xs.length
+pub func bad_stream_hole (xs: [_]): U32 => 0
+pub func bad_stream_pattern (xs: [_]) -> ((a, b): (U32, U32)): U32 => a
+pub func bad_pattern_stream ((a, b): (U32, U32)) -> (xs: [_]): U32 => a
+pub func bad_pattern_missing_res ((a, b): (U32, U32)) -> (x: U32) => a + b + x
+pub func bad_apply (xs: Array _): U32 => 0
+pub func bad_product (p: (U32, _)): U32 => 0
+pub func bad_record (r: {{ a: _ }}): U32 => 0
+pub func bad_effect (x: U32): U32 ! {{ State _ }} => x
+pub func bad_deep (f: {deep_arrow} -> _): U32 => 0
+pub func bad_result (x: U32): _ => x
+pub const bad_const: _ = 1
+pub const bad_plain = 1
+func private_missing x => x
+"""
+        src = self.tmp / "sigs.sq"
+        src.write_text(source)
+
+        def run_check(*extra):
+            proc = subprocess.run([COMPILER, "check-exports", *extra, src],
+                                  capture_output=True, text=True, timeout=30)
+            records = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()]
+            return proc.returncode, records
+
+        def diag_lines(records):
+            lines = []
+            for r in records:
+                if r["kind"] == "diagnostic":
+                    self.assertEqual(r["code"], "missing_signature")
+                    line = source[:r["start"]].splitlines()[-1] + source[r["start"]:].splitlines()[0]
+                    lines.append(line.strip())
+            return lines
+
+        code, recs = run_check()
+        self.assertNotEqual(code, 0)
+        summary = [r for r in recs if r["kind"] == "signatures"][0]
+        self.assertEqual(summary["checked"], 22)
+        self.assertEqual(summary["missing"], 13)
+        reported = diag_lines(recs)
+        for bad_name in (
+            "bad_hole", "bad_stream_hole", "bad_stream_pattern", "bad_pattern_stream",
+            "bad_pattern_missing_res", "bad_apply", "bad_product", "bad_record",
+            "bad_effect", "bad_deep", "bad_result", "bad_const", "bad_plain",
+        ):
+            self.assertTrue(any(bad_name in line for line in reported), (bad_name, reported))
+        for ok_name in (
+            "ok_stream ", "ok_stream_pattern ", "ok_pattern_stream", "ok_stream_pattern_stream",
+            "ok_pattern_plain", "ok_unit", "ok_typed", "ok_lambda", "ok_let_lambda", "private_missing",
+        ):
+            self.assertFalse(any(ok_name in line for line in reported), (ok_name, reported))
+
+        code_all, recs_all = run_check("--all")
+        self.assertNotEqual(code_all, 0)
+        summary_all = [r for r in recs_all if r["kind"] == "signatures"][0]
+        self.assertEqual(summary_all["checked"], 23)
+        self.assertEqual(summary_all["missing"], 14)
+        self.assertTrue(any("private_missing" in line for line in diag_lines(recs_all)))
+
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
@@ -137,6 +211,51 @@ io run (n: U32): U32 =>
                     restored = retained.build()
                     self.assertEqual(restored.wasm, baseline.wasm)
                     observe(restored, ordinary)
+
+    def test_importers_follow_written_and_inferred_signatures(self):
+        library = self.tmp / "library.sq"
+        library.write_text("func level (n: U32): U32 => n + 1\n\nfunc loose n => n * 2\n\n"
+                           "func bounds (n: U32) => { low: n, high: n + 1 }\n")
+        user = self.tmp / "user.sq"
+        user.write_text('import * as library from "./library"\n\n'
+                        "func total (n: U32): U32 => library.level n + library.loose n * (library.bounds n).high\n")
+        (self.tmp / "apart.sq").write_text("func apart (n: U32): U32 => n\n")
+        self.entry.write_text('import { apart } from "./apart"\nimport { total } from "./user"\n\n'
+                              "io run (n: U32): U32 => total n + apart 0\n")
+        source = library.read_text()
+        edits = [
+            # The written signature stays and only the value changes.
+            ("n + 1\n", "n + 2\n", "67", None),
+            ("n + 1\n", "n < 2\n", None, library),
+            # An inferred body can change its value, its type for some callers, or its type for this one.
+            ("n * 2", "n * 3", "96", None),
+            ("high: n + 1 }", "high: n + 1, extra: 5.0 }", "66", None),
+            ("high: n + 1 }", "high: n < 1 }", None, user),
+            ("high: n + 1 }", "top: n + 1 }", None, user),
+            # A written signature changes the importer as well.
+            ("level (n: U32): U32 => n + 1", "level (n: U32): Bool => n < 1", None, user),
+        ]
+        for workers in (1, 4):
+            with self.session(frontend_workers=workers, semantic_workers=workers) as retained:
+                baseline = retained.build()
+                self.assertTrue(baseline.success, baseline.diagnostics)
+                for before, after, expected, blamed in edits:
+                    with self.subTest(workers=workers, after=after):
+                        self.assertEqual(source.count(before), 1)
+                        sources = {library: source.replace(before, after)}
+                        edit = retained.build(sources=sources)
+                        with self.session(frontend_workers=1) as cold:
+                            fresh = cold.build(sources=sources)
+                        self.assertEqual((edit.success, edit.diagnostics, edit.wasm),
+                                         (fresh.success, fresh.diagnostics, fresh.wasm))
+                        self.assertEqual(edit.success, blamed is None, edit.diagnostics)
+                        if blamed:
+                            self.assertEqual({Path(item["filename"]).name for item in edit.diagnostics}, {blamed.name})
+                        else:
+                            self.assertGreater(edit.stats["cachedModules"], 0)
+                            self.wasm.write_bytes(edit.wasm)
+                            self.assertEqual(cli("run", self.wasm, "run", "5"), expected)
+                        self.assertEqual(retained.build().wasm, baseline.wasm)
 
     def test_large_builds_do_not_depend_on_workers_or_history(self):
         # Enough code that both checking and code generation use several processes.
