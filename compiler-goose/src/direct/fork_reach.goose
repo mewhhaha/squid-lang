@@ -13,7 +13,9 @@ namespace core = squid_check_core;
 namespace types = squid_check_types;
 namespace map = squid_direct_map;
 namespace iface = squid_reuse_principal_interface;
+namespace receivers = squid_check_borrowed_receivers;
 import std;
+import check.borrowed_receivers;
 import check.core;
 import check.types;
 import check.uniqueness;
@@ -33,6 +35,7 @@ struct Edge { from: u32, to: u32 }
 root struct Graph {
     vertices: map::U64Map = map::U64Map {},
     members: map::U64Map = map::U64Map {},
+    called: map::U64Map = map::U64Map {},
     edges: Edge[>..] = [],
     has_fork: u8[>..] = [],
     count: u32 = 2
@@ -102,6 +105,16 @@ fn namedCallee(m: const Module&, callee: u32) -> bool {
     }
 }
 
+// The member that an application calls, when its receiver has no field with
+// that name. Every associated member with the name is behind its vertex, so
+// calling it at once leads nowhere else.
+fn calledMember(m: const Module&, callee: u32) -> u32 {
+    var id = callee;
+    while m.node(id).tag == core::Tag.apply { id = m.node(id).a; }
+    let method = m.node(id).tag == core::Tag.project && receivers::selected(m, id) == receivers::Selection.method;
+    return if method { id } else { 0 };
+}
+
 fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, vertex: u32, pending: u32[>..<]&) {
     pending.clear();
     pending.push(root);
@@ -133,11 +146,17 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
             project => {
                 let receiver = m.types.node(m.typeOf(n.a)).tag;
                 if receiver != types::Tag.record && receiver != types::Tag.product { linkMember(graph, m, vertex, m.projection(n.b).field); }
-                if holdsFunction(m, id) { link(graph, vertex, unknown); }
+                // The application of a called member was scanned before it.
+                if map::contains(graph.called, key(m.unit, id)) { linkMember(graph, m, vertex, m.projection(n.b).field); }
+                else if holdsFunction(m, id) { link(graph, vertex, unknown); }
             },
             array_op => { if holdsFunction(m, id) { link(graph, vertex, unknown); } },
             associated => { if n.c != 0 { linkMember(graph, m, vertex, n.c); } },
-            apply => { if !namedCallee(m, n.a) { link(graph, vertex, unknown); } },
+            apply => {
+                if !namedCallee(m, n.a) { link(graph, vertex, unknown); }
+                let member = calledMember(m, n.a);
+                if member != 0 { graph.called.put(key(m.unit, member), 1); }
+            },
             closure => {
                 link(graph, unknown, vertex);
                 pending.push(m.closure(id).body);
