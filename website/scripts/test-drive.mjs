@@ -1245,7 +1245,13 @@ function checkSaloonBelt(points, indices, distant) {
   if (distant) return;
 
   // Section through each dark insert and the two polished lips.
-  const stations = [new Set(), new Set()];
+  const stations = [new Map(), new Map()];
+  // Ends in tenths of a millimetre and original IFA lengths in metres.
+  const stripLengths = [
+    [-16420, -2085, 1.435],
+    [-2055, 7095, 0.915],
+    [7125, 16990, 0.995],
+  ];
   const step = 8 * 8;
   for (let i = step; i + step < points.length; i += 8) {
     if (
@@ -1264,15 +1270,34 @@ function checkSaloonBelt(points, indices, distant) {
     const width = Math.hypot(points[b] - points[a], points[b + 1] - points[a + 1]);
     assert(Math.abs(width - 0.02) < 0.00001, "601 20 mm aluminium strip");
     const z = points[i + 2];
-    stations[Number(points[i] > 0)].add(Math.round(z * 1e4));
+    const key = Math.round(z * 1e4);
+    // Offset the insert back to its mounting line along the normal
+    // to the two lips. The last millimetre at each end folds under.
+    const tip = stripLengths.some(([start, end]) => key === start || key === end);
+    const scale = (Math.sign(points[i]) * (tip ? -0.004636 : 0.0064)) / width;
+    stations[Number(points[i] > 0)].set(key, [
+      points[i] + scale * (points[b + 1] - points[a + 1]),
+      points[i + 1] - scale * (points[b] - points[a]),
+      z,
+    ]);
     if (z > -0.16 && z < 0.65)
       assert(points[i + 1] > 0.921 && points[i + 1] < 0.938, "601 door trim height");
   }
   for (const strip of stations) {
     assert.equal(strip.size, 83, "601 wing and door strips");
-    // Three separate lengths per side, with 3 mm breaks at each door cut.
-    for (const z of [-16420, -1945, -1915, 7055, 7085, 16780])
-      assert(strip.has(z), "601 trim end at " + z / 10 + " mm");
+    // Measure along the shoulder between the returns. The front
+    // strip bends in over the lamp, so a straight chord is too short.
+    for (const [start, end, size] of stripLengths) {
+      assert(strip.has(start) && strip.has(end), "601 trim ends with 3 mm door gaps");
+      let last;
+      let length = 0;
+      for (const [key, p] of strip) {
+        if (key < start || key > end) continue;
+        if (last) length += Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]);
+        last = p;
+      }
+      assert(Math.abs(length - size) < 0.0005, "601 strip length " + size + " m");
+    }
   }
 }
 
@@ -1445,6 +1470,53 @@ function checkQuarterLights(points, indices) {
       radius.every((r) => r > 0.01) && rise.every((h) => h > 0.006),
       "601 two hinges and latch",
     );
+  }
+}
+
+// The moulded pull bridges two separate pads. Check the air gap
+// against the curved door and look straight at the exposed lock.
+function checkSaloonHandles(points, indices) {
+  const { traits, checkFacing } = meshNormals(points);
+  const skin = [];
+  const pulls = [];
+  const at = (index) => wingView(points.subarray(8 * index, 8 * index + 3));
+  for (let k = 0; k < indices.length; k += 3) {
+    const i = indices[k] * 8;
+    if (
+      Math.abs(points[i]) < 0.69 ||
+      points[i + 1] < 0.72 ||
+      points[i + 1] > 0.92 ||
+      points[i + 2] < -0.29 ||
+      points[i + 2] > 0.12
+    )
+      continue;
+    const type = (traits[i + 7] >>> 16) & 255;
+    const face = [traits[i + 6] & 0xffffff, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])];
+    if (type === 3) skin.push(face);
+    else if (type === 0 && points[i + 1] > 0.81 && points[i + 1] < 0.88) {
+      checkFacing(i, indices[k + 1] * 8, indices[k + 2] * 8);
+      pulls.push(face);
+    }
+  }
+  for (const sign of [-1, 1]) {
+    const outside = pulls.filter(([, p]) => sign * p[2] > 0);
+    const door = (z, y) => sampleFace(skin, sign, -z, y)[1];
+    const inside = (z, y) => -sampleFace(outside, -sign, -z, y)[1];
+    const face = (z, y) => sampleFace(outside, sign, -z, y);
+    for (const z of [-0.149, 0.015]) {
+      const wall = door(z, 0.847);
+      assert(inside(z, 0.847) < wall && wall < face(z, 0.847)[1], "601 handle pad off the skin");
+    }
+    for (const z of [-0.11, -0.095, -0.07, -0.045, -0.02]) {
+      const underside = inside(z, 0.847);
+      const gap = underside - door(z, 0.847);
+      const thickness = face(z, 0.847)[1] - underside;
+      assert(gap > 0.02 && gap < 0.026, "601 finger clearance");
+      assert(thickness > 0.008 && thickness < 0.012, "601 grip section");
+    }
+    assert.equal(face(-0.149, 0.848)[0], 0x0d0c0b, "601 key slot");
+    for (const z of [-0.155, -0.143])
+      assert.equal(face(z, 0.848)[0], 0xbbbdb9, "601 grip covers the lock");
   }
 }
 
@@ -2931,6 +3003,7 @@ function checkPanelRims(points, indices, car, distant = false) {
       checkOutlets(points, indices);
       checkQuarterLights(points, indices);
       checkSaloonBadges(points, indices);
+      checkSaloonHandles(points, indices);
     }
   }
   const length = lengths[car];

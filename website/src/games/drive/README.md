@@ -926,6 +926,23 @@ uses the [black insert](https://www.trabantwelt.de/Zierleisten-Komplett-Satz-Alu
 between the polished lips, with an estimated 3 mm gap at each door cut.
 The shelf under the glass shares its outer edge with the wing and
 door panels, even in the simpler mesh used in the mirrors.
+The individual IFA rails measure [995 mm on the front wing](https://www.trabantwelt.de/Zierleiste-Aluminium-20mm-Kotfluegel-vorn-Trabant-601-1.1/24017),
+[915 mm on the door](https://www.trabantwelt.de/Zierleiste-Aluminium-20mm-Tuer-Trabant-601-1.1/24019)
+and [1435 mm on the rear wing](https://www.trabantwelt.de/Zierleiste-Aluminium-20mm-Kotfluegel-hinten-Trabant-601-1.1/24018).
+Measure along the mounting line, including the last turn over the
+headlamp. The bright joints locate the upper corners of the door.
+
+The curve down to the black sill and the nearly square lower corners
+are estimates from the two side views, the two cream three-quarter
+views, the car in motion and the blue saloon from above. The
+[driver’s handle](https://www.trabantwelt.de/Tuergriff-links-Kunststoff-mit-Schloss-IFA-Original-Trabant-601-1.1/10168)
+and [passenger handle](https://www.trabantwelt.de/Tuergriff-rechts-Kunststoff-mit-Schloss-IFA-Original-Trabant-601-1.1/24645)
+have a round button in the broad rear foot. The
+[bare moulding](https://www.trabantwelt.de/Tuergriff-Kunststoff-IFA-Original-Trabant-601-1.1/25033)
+shows how the grip tapers into the front pad. The photos put the
+button about 58 mm forward of the seam and the forward pad about
+164 mm from the button. The mesh checks probe the pads, the exposed
+lock face and the gap between the grip and the curved door.
 
 The bonnet rises towards the wiper spindles. Seen
 [from above](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_IV.jpg),

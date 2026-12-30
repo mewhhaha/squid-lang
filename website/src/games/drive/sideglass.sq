@@ -35,7 +35,7 @@ pub func cut (id: U32): Cut => case id of
     door: $Radii (0.007,0.020,0.007,0.069), quarter: $Radii (0.047,0.046,0.107,0.011) }
   3 => $Cut { foot: -0.232, head: -0.229, wide: 0.394, thin: 0.299, door: $Setback 0.035, quarter: $Setback 0.079 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.558, thin: 0.076, door: $Radii (0.024,0.010,0.009,0.184), quarter: $Radii (0.010,0.091,0.106,0.011) }
-  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.269, thin: 0.192, door: $Radii (0.006,0.006,0.065,0.255), quarter: $Radii (0.070,0.049,0.127,0.062) }
+  5 => $Cut { foot: -0.207, head: -0.183, wide: 0.269, thin: 0.192, door: $Radii (0.006,0.006,0.065,0.255), quarter: $Radii (0.070,0.049,0.127,0.062) }
   _ => $Cut { foot: -0.523, head: -0.447, wide: 0.066, thin: 0.108, door: $Setback 0.048, quarter: $Setback 0.042 }
 
 // The vent and jamb have to meet at exactly the same stations.
@@ -472,10 +472,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple false
     // The short rear light uses the wide B pillar from 1984 onward.
     // Its rubber grips both ends and starts above the door scraper.
-    let lower = 0.067 / (hi.y - lo.y)
-    let upper_edge = 1.0 - 0.035 / (hi.y - lo.y)
-    let upright = saloon_glass.rebate (between lo hi lower - z * 0.044) way
-    let arch = saloon_glass.rebate (between lo hi upper_edge - z * 0.048) way
+    // The hinges follow the window frame. Its foot is 14 mm
+    // forward of the cut between the door and the rear wing.
+    let post = between base back ((base.z - (c.foot+0.014)) / (base.z - back.z))
+    let lower = 0.067 / (hi.y - post.y)
+    let upper_edge = 1.0 - 0.035 / (hi.y - post.y)
+    let upright = saloon_glass.rebate (between post hi lower - z * 0.044) way
+    let arch = saloon_glass.rebate (between post hi upper_edge - z * 0.048) way
     let heel = saloon_glass.rebate (between back end lower + z * 0.250) way
     let peak = saloon_glass.rebate (between back end upper_edge + z * 0.205) way
     if not pane and not simple:

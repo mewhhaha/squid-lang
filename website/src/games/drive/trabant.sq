@@ -151,8 +151,11 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
   for i in 0u32..8u32:
     let y = (U32.to_f32 i-3.5)*0.016
     let begin = out.count
-    for j in 0u32..25u32:
-      let x = (U32.to_f32 j-12.0)*0.0361*(1.0-0.369*y)
+    // Share stations with the uprights and run 48.2 mm beyond each
+    // outer post. The chord misses the parabola by at most 0.25 mm.
+    for j in 0u32..17u32:
+      let along = clamp (-0.4332) 0.4332 ((j.to_f32-8.0)*0.055)
+      let x = along*(1.0-0.369*y)
       let at = grille x y 0.004 end
       let n = vec (0.63*x) 0.0 1.0
       out := corner self (at-front*0.009-up*0.0035) (n*0.38-up) x y chrome
@@ -161,7 +164,7 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
       out := corner self (at+up*0.0025) n x y aluminium
       out := corner self (at-front*0.0009+up*0.0032) (n+up*0.53) x y aluminium
       out := corner self (at-front*0.009+up*0.0035) (n*0.24+up) x y chrome
-    out := weave self begin 25 6 true
+    out := weave self begin 17 6 true
   return out
 
 // A dark folded return beneath the painted bumper. Roll the outer
@@ -403,11 +406,16 @@ func bead (out: own Shape) -> (car: Chassis) -> (way: F32) -> (rear: F32) -> (no
     (0.010,-0.008,1.0,0.0),
   ]
   let first = out.count
-  // The strip sits a little lower as it meets the headlight bezel.
-  let path = (func (z: F32): Vec3 => coach.wing_line car way z - up*(0.0023*smoothstep 1.143 1.658 z))
+  // The last 21 mm follow the growing radius of the headlamp pod.
+  let pod = car.length*0.5 - 0.077
+  let path = (func (z: F32): Vec3 =>
+    let w = coach.wing_line car way (min z pod)
+    let reach = max 0.0 (z-pod)
+    return w + front*reach + up*(reach*(0.004/0.030) - 0.0023*smoothstep 1.143 1.658 z))
   for i in 0..spans+3:
     let at = if i == 0 then rear else if i == spans+2 then nose
       else lerp (rear+0.001) (nose-0.001) ((i-1).to_f32/spans.to_f32)
+    if nose > pod and i == spans: at := pod
     let p = path at
     let along = (path (at+0.001)-path (at-0.001))*500.0
     let end = if i == 0 then -1.0 else if i == spans+2 then 1.0 else 0.0
@@ -430,7 +438,7 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32): Shape =>
   let end = car.length*0.5
   out := bead self car way (0.113-end) (rear_edge-half) 29
   out := bead self car way (rear_edge+half) (front_edge-half) 11
-  out := bead self car way (front_edge+half) (end-0.077) 34
+  out := bead self car way (front_edge+half) (end-0.056) 34
   return outlet out way
 
 // The steel shelf below the lock also shades the two plate lamps.
@@ -539,22 +547,76 @@ pub func boot (out: own Shape) -> (end: F32): Shape =>
   out := lettering self end
   return registration out (vec 0.0 0.626 (end + 0.025)) (-1.0)
 
-// A narrow pull with a circular push button. Cast the mounts separately
-// so daylight can be seen through the gap behind the grip.
+// The wide foot surrounds the push button. Turn the outer corners
+// back into a round well, leaving a gap around the lock cylinder.
+func button (out: own Shape) -> (p: Vec3) -> (right: Vec3) -> (rise: Vec3) -> (x: Vec3): Shape =>
+  out := shape.oriented self p right rise 0.026 0.0195 0.0025 0.008 0.0 3 seal
+  let first = out.count
+  for i in 0u32..17u32:
+    let k = i%16
+    let j = k/4
+    let (a,b) = sin_cos ((j.to_f32+(k%4).to_f32/3.0)*1.57079633)
+    let n = right*b+rise*a
+    let r = right*(if j == 0 or j == 3 then 0.016 else -0.016) + rise*(if j < 2 then 0.0105 else -0.0105)
+    let wall = r+n*0.0075
+    let lip = p+wall*0.955
+    let (s,c) = sin_cos ((k.to_f32+0.5)*0.39269908)
+    let radial = right*c+rise*s
+    out := corner self (p+wall+x*0.001) n 0.0 0.0 black
+    out := corner self (lip+x*0.029) (n+x*0.06) 0.0 0.0 black
+    out := corner self (lip-n*0.0007+x*0.031) (n+x) 0.0 0.0 black
+    out := corner self (lip-n*0.002+x*0.032) (n*0.17+x) 0.0 0.0 black
+    out := corner self (p+radial*0.0134+x*0.032) (x-radial*0.14) 0.0 0.0 black
+    out := corner self (p+radial*0.0126+x*0.031) (x*0.15-radial) 0.0 0.0 black
+    out := corner self (p+radial*0.0126+x*0.019) (radial*(-1.0)) 0.0 0.0 seal
+  out := weave self first 17 7 true
+  let pin = p+x*0.035
+  out := rod self (p+x*0.019) (p+x*0.020) 0.013 0.0 12 seal
+  out := rod self (p+x*0.018) (pin-x*0.001) 0.0113 0.011 16 black
+  out := rod self (pin-x*0.001) pin 0.011 0.0097 16 silver
+  out := rod self pin (pin+x*0.0007) 0.0097 0.0 16 zinc
+  return box out (pin+x*0.00045) (right*0.0011) (rise*0.0065) (x*0.0004) seal
+
+// The moulded grip has a thin, almost flat face. It tapers to the
+// small forward foot. Section dimensions are in mm, measured from
+// the centre of the button along the length of the door.
 pub func handle (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
-  let x = left * way
-  let stem = p - front * 0.073
-  let pin = stem + x * 0.043
-  let grip = p + x * 0.044
-  out := rod self (stem - x * 0.007) (stem + x * 0.014) 0.028 0.026 18 seal
-  out := rod self (stem + x * 0.014) pin 0.023 0.017 18 black
-  out := rod self pin (pin + x * 0.010) 0.016 0.014 18 silver
-  out := rod self (pin + x * 0.010) (pin + x * 0.012) 0.014 0.0 18 zinc
-  out := block self (pin + x * 0.012) 0.001 0.008 0.0017 seal
-  let tip = p + front * 0.077
-  out := beading self (tip - x * 0.008) (tip + x * 0.024) 0.014 0.012 9 black
-  out := beading self (tip + x * 0.024) (grip + front * 0.058) 0.012 0.011 9 black
-  return beading out (grip + front * 0.058) pin 0.011 0.014 10 black
+  let x = (left*way+up*0.18).normalized
+  let rise = (up-left*(way*0.18)).normalized
+  let right = front*(0.0-way)
+  let stem = p-front*0.082
+  let tip = p+front*0.082
+  out := button self stem right rise x
+  out := shape.oriented self tip right rise 0.013 0.0118 0.0025 0.003 0.0 3 seal
+  out := shape.oriented self (tip+x*0.006) right rise 0.0118 0.0105 0.005 0.0028 0.0 3 black
+  // Distance along the door, inside face, outside face, half height.
+  let cuts = #[
+    (14.0,12.0,31.0,15.2), (21.0,13.0,32.4,15.1),
+    (26.0,18.3,32.7,14.7), (31.0,21.4,32.9,14.1),
+    (38.0,22.9,33.0,13.5), (53.0,23.5,33.1,12.6),
+    (86.0,23.4,32.8,11.1), (119.0,22.2,31.4,9.7),
+    (137.0,21.0,29.8,9.2), (145.0,19.5,28.6,9.0),
+    (151.0,14.5,26.8,9.0), (154.0,7.0,25.4,9.1),
+    (160.0,5.0,22.2,9.2), (166.0,4.0,17.6,9.5),
+    (172.0,4.0,10.0,9.4),
+  ]
+  let start = out.count
+  for i in 0u32..cuts.length:
+    let (z,a,b,h) = cuts[i]
+    let (z0,a0,b0,h0) = if i == 0 then cuts[0] else cuts[i-1]
+    let (z1,a1,b1,h1) = if i+1 < cuts.length then cuts[i+1] else cuts[i]
+    for j in 0u32..13u32:
+      let k = j%12
+      let q = k/3
+      let (s,c) = sin_cos ((q.to_f32+(k%3).to_f32*0.5)*1.57079633)
+      let outer = q == 0 or q == 3
+      let side = if q < 2 then 1.0 else -1.0
+      let d = if outer then b-2.7 else a+2.7
+      let v = (h-2.7)*side
+      let at = stem+(front*z+x*(d+2.7*c)+rise*(v+2.7*s))*0.001
+      let slope = (c*(if outer then b1-b0 else a1-a0)+s*side*(h1-h0))/(z1-z0)
+      out := corner self at (x*c+rise*s-front*slope) 0.0 0.0 black
+  return weave out start cuts.length 13 (way<0.0)
 
 // The 35 mm tailpipe exits the corner of a wide, shallow pressed
 // case. A folded seam joins its halves. The inlet crosses inboard

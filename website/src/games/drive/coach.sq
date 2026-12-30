@@ -346,9 +346,11 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     // inward towards the rubber tip on the bumper.
     let rim = smoothstep 0.401 0.493 y * (1.0-smoothstep 0.493 0.645 y)
     return width + 0.0075*rim*smoothstep 1.31 1.676 (0.0-z)
-  // The door skin rolls in under the lower tip of the front wing.
-  // Leave the glazing and the bonnet shoulder on the original die.
-  let foot = (1.0-smoothstep 0.280 0.565 y)*smoothstep 0.353 0.795 z
+  // Carry the door out to the sill before the skin turns back in
+  // under the front wing. Keep the return clear of the arch lip.
+  let slab = smoothstep (-0.437) (-0.225) z*(1.0-smoothstep 0.377 0.730 z)
+  width := self + 0.0035*slab*(1.0-smoothstep 0.348 0.675 y)
+  let foot = (1.0-smoothstep 0.280 0.565 y)*smoothstep 0.690 0.813 z
   width := self - 0.034*foot*(1.0-smoothstep 0.918 1.257 z)
   if z <= 0.775: return width
   // The Duroplast wing rolls over the headlamp and continues right
@@ -1596,6 +1598,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
 
 pub func hinge_line (car: Chassis) -> (p: Profile): F32 =>
+  if car.id == fleet.trabant: return 0.711
   if car.id == fleet.bmw: return 0.850
   return if car.id == fleet.escort then 0.812 else if car.id == fleet.trueno then 0.739 else if car.id == fleet.peugeot then 0.768 else p.sill_z - 0.116
 
@@ -1948,7 +1951,7 @@ pub func latch (car: Chassis) -> (p: Profile): (F32,F32) =>
     1 => (0.108,0.100)
     2 => (0.161,0.095)
     4 => (0.107,0.094)
-    _ => (0.108,0.066)
+    _ => (0.140,0.082)
   let z = (sideglass.cut car.id).foot + reach
   return (z,shoulder p (car.length * 0.5) z - drop)
 

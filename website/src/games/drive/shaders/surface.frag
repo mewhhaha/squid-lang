@@ -528,8 +528,15 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (flank > 0.30) {
       if (skin.x > 0.0 && skin.y < 0.0) {
         // The shut line runs into the same B pillar as the door handle.
-        float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
+        float front = skin.x - (escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
+        if (trabi) {
+          // The Duroplast skin flares slightly below the aluminium
+          // strips, then drops straight down to the black sill.
+          float flare = 1.0-smoothstep(0.474,0.916,q.y);
+          front = skin.x+0.011*flare;
+          rear = skin.y-0.003*flare;
+        }
         if (panda) {
           // Carry the shuts over the side strip at the two angles
           // shown on BO-23, then curl in at the sill.
@@ -552,8 +559,19 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
           front = skin.x - 0.056 - 0.053*smoothstep(0.69,0.841,q.y) - 0.018*bottom;
         }
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.283 : escort ? 0.296 : panda ? 0.259 : munich ? 0.311 : golf ? 0.284 : 0.307)-q.y) + 0.036;
-        float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
+        float bottom = trabi ? 0.298 : escort ? 0.296 : panda ? 0.259 : munich ? 0.311 : golf ? 0.284 : 0.307;
+        float radius = trabi ? 0.004 : 0.036;
+        float jamb = max(rear-q.z,q.z-front);
+        if (trabi) {
+          float sill = max(jamb,q.y-bottom);
+          float aa = max(0.0002,0.5*fwidth(sill));
+          float mask = 1.0-smoothstep(-aa,aa,sill);
+          s.tint = mix(s.tint,vec3(0.012,0.011,0.010),mask);
+          s.rough = mix(s.rough,0.45,mask);
+          s.stuff = mix(s.stuff,0.1,mask);
+        }
+        vec2 corner = vec2(jamb,bottom-q.y) + radius;
+        float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - radius;
         joint(edge,seam,0.0,0.003);
       }
       if (munich) {
