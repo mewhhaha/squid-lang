@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "f3ebe4c879a77227bcd6355ff7a334a13497ebe556a31c641b63067f5fa45af6",
+  "digest": "9c3128cb4ec94ae493d329199c0ba0d29871ba7f8f08d3e9a2892f6493eda28e",
   "goose": "/home/jacobt/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -650,9 +650,9 @@
       "sha256": "1504d1da1ff68aa75c98ca67fefbb0bf6043b19f5cb6e931e31203c819017ccd"
     },
     {
-      "bytes": 43045,
+      "bytes": 44256,
       "path": "src/driver/prelude_image.goose",
-      "sha256": "cd7b7b51a61ac4c0da192bfe4359225160461ddb79d853a6c2ecd76251287269"
+      "sha256": "45b3829fa6d542e08026e434a3ff5d9c396d62bb2d04dcf50457a6ef656d7731"
     },
     {
       "bytes": 420,
