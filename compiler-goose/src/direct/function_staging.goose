@@ -1523,6 +1523,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                     return StageValue { 0, types::unit, 0 };
                 }
                 if st == ops::Op.length { operation = collections::Op.length; }
+                else if st == ops::Op.extend { operation = collections::Op.concat; }
                 else if st == ops::Op.push { operation = collections::Op.append; }
                 else if st != ops::Op.read { return stopStage(s, "#run requires a supported collection operation"); }
             }
@@ -1551,17 +1552,38 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             if value.ty != stage_aggregate || s.aggregates.items[value.bits].kind != core::Tag.array { return stopStage(s, "#run requires an array"); }
             let a = s.aggregates.items[value.bits];
             if operation == collections::Op.length { return StageValue {a.len, types::u32_type, 0}; }
-            if operation == collections::Op.append {
+            if operation == collections::Op.append || operation == collections::Op.concat {
                 let item = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
                 if s.failure.len != 0 || item.returning_to != 0 { return item; }
                 if a.tag != 0 { return stopStage(s, "#run cannot push to build input snapshot"); }
-                if (a.len as i64) + 1 > s.remaining { return stopStage(s, "#run exceeded its evaluation budget"); }
-                s.remaining -= (a.len as i64) + 1;
+                let spread = operation == collections::Op.concat;
+                var more = StageAggregate { core::Tag.array, 0, 1, 0 };
+                if spread {
+                    if item.ty != stage_aggregate || s.aggregates.items[item.bits].kind != core::Tag.array {
+                        return stopStage(s, "#run requires an array");
+                    }
+                    more = s.aggregates.items[item.bits];
+                    // Stage aggregates are immutable. Reuse an existing span
+                    // for the first segment without charging for a copy.
+                    if more.len == 0 { return value; }
+                    if a.len == 0 && more.tag == 0 { return item; }
+                }
+                let count = (a.len as i64) + (more.len as i64);
+                if count > s.remaining { return stopStage(s, "#run exceeded its evaluation budget"); }
+                s.remaining -= count;
                 let start = s.parts.items.len as u32;
                 for at in 0..(a.len as i64) { buffers::push(s.parts, s.parts.items[a.start + at], part_runs); }
-                buffers::push(s.parts, StagePart { 0, item }, part_runs);
+                if !spread {
+                    buffers::push(s.parts, StagePart { 0, item }, part_runs);
+                } else if more.tag != 0 {
+                    let bytes, found = squid_backend_native_assets::readBuildInput(g.build_inputs, more.tag);
+                    if !found { return stopStage(s, "#run input snapshot missing"); }
+                    for byte in bytes { buffers::push(s.parts, StagePart { 0, StageValue {byte as u32, types::u32_type, 0} }, part_runs); }
+                } else {
+                    for at in 0..(more.len as i64) { buffers::push(s.parts, s.parts.items[more.start + at], part_runs); }
+                }
                 let index = s.aggregates.items.len as u32;
-                buffers::push(s.aggregates, StageAggregate {core::Tag.array, start, a.len + 1, 0, 0, 0}, aggregate_runs);
+                buffers::push(s.aggregates, StageAggregate {core::Tag.array, start, count as u32, 0, 0, 0}, aggregate_runs);
                 return StageValue {index, stage_aggregate, 0};
             }
             if operation == collections::Op.set {

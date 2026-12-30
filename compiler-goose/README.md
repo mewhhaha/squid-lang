@@ -49,6 +49,19 @@ For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md
 can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 with the shipped standard library and no previously compiled application.
 
+## Building collections
+
+A spread literal binds each input in order and constructs one destination.
+The prefix seeds the chosen layout. Each later item lowers to a push or an
+extend. This keeps copying, view offsets and rollback in the storage operations.
+
+When an extend takes a nonempty scalar array literal, the direct backend can
+keep the elements in Wasm locals. It evaluates them against the old state,
+reserves space once, reloads the destination after growth and writes the new
+length last. Direct calls and methods qualify only when their bodies forward
+both operands unchanged. Nested owners and functions that can fork follow
+the ordinary literal path. See the [game replays](../benchmarks/array-extend/).
+
 ## Scheduling scalar lets
 
 Core lowering can move an independent definition next to its first

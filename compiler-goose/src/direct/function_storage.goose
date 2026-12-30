@@ -3458,7 +3458,48 @@ fn fillFreshArray(g: Generator&, f: Fn&, entry: u32, length: u32, step: u32) {
     storeI32(g, rt::entry_capacity);
 }
 
-fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::RodataEntry, id: u32) -> Val, Error {
+// A plain array can consume a literal's scalar values without ever giving
+// the source a handle. Decide before emitting either argument. In particular
+// a rejected wrapper must still evaluate both arguments exactly once.
+recursive fn tryFixedExtend(g: Generator&, f: Fn&, receiver: u32, source: u32, id: u32, prepared: Val) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    let literal = m.node(source).tag == core::Tag.array;
+    if literal && (mayFork(g, f) || m.children(source).len == 0) { return neverVal(), false, Error.none; }
+    let rd, constant = tryResolveRodata(g, f, source);
+    if !literal && !constant { return neverVal(), false, Error.none; }
+    let ty, ok = lowerInEnv(g, m, m.typeOf(receiver), f.env);
+    if !ok || tagOf(g, ty) != wasmty::Tag.array || g.types.arrayFrozen(ty) { return neverVal(), false, Error.none; }
+    let element = g.types.node(ty).a;
+    if literal {
+        // Only primitive scalars. A nested owner requires a deep copy,
+        // and a packed or sequence literal has its own representation.
+        if element <= wasmty::unit || element >= wasmty::never { return neverVal(), false, Error.none; }
+        let src_ty, known = lowerInEnv(g, m, m.typeOf(source), f.env);
+        if !known || src_ty != ty { return neverVal(), false, Error.none; }
+    } else if element != rd.elem_ty { return neverVal(), false, Error.none; }
+    let direct = localRef(m, receiver) != 0;
+    var dst = prepared;
+    if dst.ty == wasmty::never {
+        let value, derr = expr(g, f, receiver);
+        if derr != Error.none { return value, true, derr; }
+        dst = value;
+    }
+    var items = Vals {};
+    if literal {
+        // Run every expression before growing the destination. They can
+        // read its old length or contents, trap, or exit the enclosing body.
+        let values, err = literalValues(g, f, source);
+        if err != Error.none { return neverVal(), true, err; }
+        items = values;
+    }
+    let result, err = emitFixedExtend(g, f, dst, direct, rd, items, id);
+    return result, true, err;
+}
+
+// Both sources have a known count. Reserve once and reload the base after
+// possible relocation. Publish the new length only after all stores.
+fn emitFixedExtend(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::RodataEntry, items: Vals, id: u32) -> Val, Error {
+    let count = if items.len != 0 { items.len } else { rd.count };
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
     let step, sterr = stride(g, f, element, id);
@@ -3478,16 +3519,16 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         dst_len = dl;
     }
     var next_len = dst_len;
-    if rd.count > 0 {
+    if count > 0 {
         next_len = local32(g, f);
         lget(g, dst_len);
-        i32Const(g, rd.count);
+        i32Const(g, count);
         op(g, OP_i32_add);
         let dst_max = storageLengthUpper(g, f, dst, dst_len, step);
-        if rd.count <= 0xffffffff - dst_max {
+        if count <= 0xffffffff - dst_max {
             useScalarUpper(f, dst_len, dst_max);
             lset(g, next_len);
-            recordTighterConstMask(f, next_len, dst_max + rd.count);
+            recordTighterConstMask(f, next_len, dst_max + count);
         } else {
             ltee(g, next_len);
             lget(g, dst_len);
@@ -3496,7 +3537,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         }
     }
     reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
-    if rd.count > 0 {
+    if count > 0 {
         if !fast_eligible {
             dst_entry = ensureCheckedGrow(g, f, dst);
         }
@@ -3508,70 +3549,11 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         if mayFork(g, f) {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
-        // The small-copy path embeds actual bytes. Workers can emit it directly
-        // whenever the entry's bytes are present in their data segment or local small buffer.
-        let use_par_small = rd.data_start != 0xffffffff && (rd.data_start & 0x80000000) != 0;
-        let small_off = if use_par_small { (rd.data_start & 0x7fffffff) as i64 } else { rd.data_start as i64 };
-        let small_avail = if use_par_small {
-            small_off + (rd.byte_len as i64) <= emit::par_small_rodata.len
+        if items.len != 0 {
+            let error = storeLiteralValues(g, f, dst_ptr, step, items, id);
+            if error != Error.none { return neverVal(), error; }
         } else {
-            rd.data_start != 0xffffffff && small_off + (rd.byte_len as i64) <= g.module.data.len
-        };
-        if rd.byte_len <= 16 && g.s.parallel_readonly && !small_avail {
-            emit::abortParallel(g, 6);
-        }
-        if rd.byte_len <= 16 && small_avail {
-            let src_bytes = if use_par_small {
-                emit::par_small_rodata[small_off..small_off + (rd.byte_len as i64)]
-            } else {
-                g.module.data[small_off..small_off + (rd.byte_len as i64)]
-            };
-            var off: u32 = 0;
-            while off < rd.byte_len {
-                let rem = rd.byte_len - off;
-                let di = off as i64;
-                if rem >= 8 {
-                    let v64: u64 =
-                        (src_bytes[di] as u64) |
-                        ((src_bytes[di + 1] as u64) << 8) |
-                        ((src_bytes[di + 2] as u64) << 16) |
-                        ((src_bytes[di + 3] as u64) << 24) |
-                        ((src_bytes[di + 4] as u64) << 32) |
-                        ((src_bytes[di + 5] as u64) << 40) |
-                        ((src_bytes[di + 6] as u64) << 48) |
-                        ((src_bytes[di + 7] as u64) << 56);
-                    lget(g, dst_ptr);
-                    i64Const(g, v64 as! i64);
-                    memOp(g, OP_i64_store, 0, off);
-                    off += 8;
-                } else if rem >= 4 {
-                    let v32: u32 =
-                        (src_bytes[di] as u32) |
-                        ((src_bytes[di + 1] as u32) << 8) |
-                        ((src_bytes[di + 2] as u32) << 16) |
-                        ((src_bytes[di + 3] as u32) << 24);
-                    lget(g, dst_ptr);
-                    i32Const(g, v32);
-                    memOp(g, OP_i32_store, 0, off);
-                    off += 4;
-                } else if rem >= 2 {
-                    let v16: u32 = (src_bytes[di] as u32) | ((src_bytes[di + 1] as u32) << 8);
-                    lget(g, dst_ptr);
-                    i32Const(g, v16);
-                    memOp(g, OP_i32_store16, 0, off);
-                    off += 2;
-                } else {
-                    lget(g, dst_ptr);
-                    i32Const(g, src_bytes[di] as u32);
-                    memOp(g, OP_i32_store8, 0, off);
-                    off += 1;
-                }
-            }
-        } else {
-            lget(g, dst_ptr);
-            i32Const(g, rd.addr);
-            i32Const(g, rd.byte_len);
-            memoryCopyOp(g);
+            storeRodata(g, dst_ptr, rd);
         }
         lget(g, dst_entry);
         lget(g, next_len);
@@ -3583,6 +3565,74 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         invalidateCheckedArrayState(f, true);
     }
     return dst, Error.none;
+}
+
+fn storeRodata(g: Generator&, dst_ptr: u32, rd: emit::RodataEntry) {
+    // The small-copy path embeds actual bytes. Workers can emit it directly
+    // whenever the entry's bytes are present in their data segment or local small buffer.
+    let use_par_small = rd.data_start != 0xffffffff && (rd.data_start & 0x80000000) != 0;
+    let small_off = if use_par_small { (rd.data_start & 0x7fffffff) as i64 } else { rd.data_start as i64 };
+    let small_avail = if use_par_small {
+        small_off + (rd.byte_len as i64) <= emit::par_small_rodata.len
+    } else {
+        rd.data_start != 0xffffffff && small_off + (rd.byte_len as i64) <= g.module.data.len
+    };
+    if rd.byte_len <= 16 && g.s.parallel_readonly && !small_avail {
+        emit::abortParallel(g, 6);
+    }
+    if rd.byte_len <= 16 && small_avail {
+        let src_bytes = if use_par_small {
+            emit::par_small_rodata[small_off..small_off + (rd.byte_len as i64)]
+        } else {
+            g.module.data[small_off..small_off + (rd.byte_len as i64)]
+        };
+        var off: u32 = 0;
+        while off < rd.byte_len {
+            let rem = rd.byte_len - off;
+            let di = off as i64;
+            if rem >= 8 {
+                let v64: u64 =
+                    (src_bytes[di] as u64) |
+                    ((src_bytes[di + 1] as u64) << 8) |
+                    ((src_bytes[di + 2] as u64) << 16) |
+                    ((src_bytes[di + 3] as u64) << 24) |
+                    ((src_bytes[di + 4] as u64) << 32) |
+                    ((src_bytes[di + 5] as u64) << 40) |
+                    ((src_bytes[di + 6] as u64) << 48) |
+                    ((src_bytes[di + 7] as u64) << 56);
+                lget(g, dst_ptr);
+                i64Const(g, v64 as! i64);
+                memOp(g, OP_i64_store, 0, off);
+                off += 8;
+            } else if rem >= 4 {
+                let v32: u32 =
+                    (src_bytes[di] as u32) |
+                    ((src_bytes[di + 1] as u32) << 8) |
+                    ((src_bytes[di + 2] as u32) << 16) |
+                    ((src_bytes[di + 3] as u32) << 24);
+                lget(g, dst_ptr);
+                i32Const(g, v32);
+                memOp(g, OP_i32_store, 0, off);
+                off += 4;
+            } else if rem >= 2 {
+                let v16: u32 = (src_bytes[di] as u32) | ((src_bytes[di + 1] as u32) << 8);
+                lget(g, dst_ptr);
+                i32Const(g, v16);
+                memOp(g, OP_i32_store16, 0, off);
+                off += 2;
+            } else {
+                lget(g, dst_ptr);
+                i32Const(g, src_bytes[di] as u32);
+                memOp(g, OP_i32_store8, 0, off);
+                off += 1;
+            }
+        }
+    } else {
+        lget(g, dst_ptr);
+        i32Const(g, rd.addr);
+        i32Const(g, rd.byte_len);
+        memoryCopyOp(g);
+    }
 }
 
 fn coreSizedLengthConst(m: const Module&, ty: TId) -> u32, bool {
@@ -4215,7 +4265,6 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
 
 recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
-    let children = m.children(id);
     // An empty literal whose element type no use can fix holds no element:
     // its unused variables are Unit.
     var ty, error = g.types.lower(m, m.typeOf(id), f.env);
@@ -4226,10 +4275,17 @@ recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return neverVal(), error; }
         ty = defaulted;
     }
+    let values, verr = literalValues(g, f, id);
+    if verr != Error.none { return neverVal(), verr; }
+    return arrayFromValues(g, f, ty, values, id);
+}
+
+recursive fn literalValues(g: Generator&, f: Fn&, id: u32) -> Vals, Error {
+    let children = g.units[f.unit - 1].children(id);
     let values = g.reserveVals(children.len);
     for child, at in children {
         let value, error = expr(g, f, child);
-        if error != Error.none { return value, error; }
+        if error != Error.none { return Vals {}, error; }
         g.s.vals[values.start + at] = value;
     }
     if f.scratch_cut.target == id {
@@ -4237,7 +4293,7 @@ recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         invalidateOwnerLifetime(f);
         f.scratch_cut = ScratchCut {};
     }
-    return arrayFromValues(g, f, ty, values, id);
+    return values, Error.none;
 }
 
 recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Val, Error {
@@ -4267,11 +4323,17 @@ recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u3
     if error != Error.none { return neverVal(), error; }
     let step, error = stride(g, f, element, id);
     if error != Error.none { return neverVal(), error; }
+    let written = storeLiteralValues(g, f, base, step, values, id);
+    if written != Error.none { return neverVal(), written; }
+    return handle, Error.none;
+}
+
+fn storeLiteralValues(g: Generator&, f: Fn&, base: u32, step: u32, values: Vals, id: u32) -> Error {
     for index in 0..(values.len as i64) {
         let written = writeElement(g, f, base, (index as u32) * step, g.s.vals[values.start + index], id);
-        if written != Error.none { return neverVal(), written; }
+        if written != Error.none { return written; }
     }
-    return handle, Error.none;
+    return Error.none;
 }
 
 recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
@@ -6708,13 +6770,11 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return container, Error.none;
         },
         extend => {
+            let result, handled, err = tryFixedExtend(g, f, children[0], children[1], id, neverVal());
+            if handled { return result, err; }
             let is_direct = localRef(m, children[0]) != 0;
             let dst, error = expr(g, f, children[0]);
             if error != Error.none { return dst, error; }
-            let rd, is_rd = tryResolveRodata(g, f, children[1]);
-            if is_rd && tagOf(g, dst.ty) == wasmty::Tag.array && g.types.node(dst.ty).a == rd.elem_ty {
-                return emitExtendFromRodata(g, f, dst, is_direct, rd, id);
-            }
             let src, serr = expr(g, f, children[1]);
             if serr != Error.none { return src, serr; }
             if tagOf(g, dst.ty) == wasmty::Tag.seq || tagOf(g, src.ty) == wasmty::Tag.seq {

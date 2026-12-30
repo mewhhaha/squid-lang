@@ -478,6 +478,23 @@ fn namedHead(g: Generator&, f: Fn&, id: u32, count: i64) -> BindingRef, Ty, bool
     return target, ty, known && g.types.concrete(ty, 0);
 }
 
+// Direct calls and methods may use the same path only when the resolved
+// body forwards both arguments unchanged. A method has evaluated its receiver.
+recursive fn tryExtendForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32, second: u32, id: u32, prepared: Val) -> Val, bool, Error {
+    if !g.hasUnit(target.unit) { return neverVal(), false, Error.none; }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return neverVal(), false, Error.none; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !forwardsStorageOp(tm, body, ops::Op.extend, 2) { return neverVal(), false, Error.none; }
+    let value, handled, err = tryFixedExtend(g, f, first, second, id, prepared);
+    if handled {
+        if resolved != target { let _ = recordAliasChain(g, target); }
+        g.recordInlined(resolved.unit, resolved.binding);
+    }
+    return value, handled, err;
+}
+
 recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_nan: bool = false) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
@@ -538,6 +555,10 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_n
         let field_val, target, is_method, error = projectFieldOrMethod(g, f, cursor, receiver);
         if error != Error.none { return neverVal(), error; }
         if is_method {
+            if chain_len == 1 && m.node(chain_args[0]).tag == core::Tag.array && !isColdBindingTarget(g, target) {
+                let value, handled, err = tryExtendForwarder(g, f, target, proj.a, chain_args[0], id, receiver);
+                if handled { return value, err; }
+            }
             let all_args = g.reserveVals(1 + chain_len);
             g.s.vals[all_args.start] = receiver;
             for step in 0..chain_len {
@@ -2950,47 +2971,10 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         g.recordInlined(gen_resolved.unit, gen_resolved.binding);
         return emitFillOrGenerate(g, f, false, count_loc, src_val, gen_out_ty, id);
     }
-    // Fast path: intercept 2-arg `@storage.extend` forwarders (e.g. `Array.extend`)
-    // when arg 1 is a .rodata constant array so we never materialize `pool.*`.
-    if !cold_target && arguments.len == 2 && m.node(arguments[1]).tag == core::Tag.reference && g.hasUnit(target.unit) {
-        let resolved_ext = followAliasTarget(g, target);
-        if g.hasUnit(resolved_ext.unit) {
-            let tm .= g.units[resolved_ext.unit - 1];
-            let tbody .= tm.body(resolved_ext.binding);
-            if tbody && tbody.is_function {
-                let tparams = tm.bodyParameters(tbody);
-                if tparams.len == 2 {
-                    let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
-                    if inner != 0 && tm.node(inner).tag == core::Tag.storage {
-                        let sop, sok = ops::opFromCode(tm.node(inner).c);
-                        if sok == squid_error::Error.none && sop == ops::Op.extend {
-                            let ch = tm.children(inner);
-                            if ch.len == 2 && localRef(tm, ch[0]) == tparams[0].binding && localRef(tm, ch[1]) == tparams[1].binding {
-                                let rd, is_rd = tryResolveRodata(g, f, arguments[1]);
-                                if is_rd {
-                                    let is_direct = localRef(m, arguments[0]) != 0;
-                                    let dst, derr = expr(g, f, arguments[0]);
-                                    if derr != Error.none { return dst, derr; }
-                                    if tagOf(g, dst.ty) == wasmty::Tag.array && g.types.node(dst.ty).a == rd.elem_ty {
-                                        g.recordInlined(resolved_ext.unit, resolved_ext.binding);
-                                        return emitExtendFromRodata(g, f, dst, is_direct, rd, id);
-                                    }
-                                    // Type mismatch fallback (unreachable for well-typed programs).
-                                    let src_val, serr = expr(g, f, arguments[1]);
-                                    if serr != Error.none { return src_val, serr; }
-                                    let vals2 = g.saveVals([dst, src_val]);
-                                    let cty, cerr = calleeOf(g, f, target, vals2, id);
-                                    if cerr != Error.none { return neverVal(), cerr; }
-                                    let rty, rerr = restType(g, f, cty, 2, id);
-                                    if rerr != Error.none { return neverVal(), rerr; }
-                                    return callTarget(g, f, target, vals2, cty, rty, id, elide_nan);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if !cold_target && arguments.len == 2 &&
+        (m.node(arguments[1]).tag == core::Tag.reference || m.node(arguments[1]).tag == core::Tag.array) {
+        let value, handled, err = tryExtendForwarder(g, f, target, arguments[0], arguments[1], id, neverVal());
+        if handled { return value, err; }
     }
     var elide_args = false;
     var elide_vector_args = false;
