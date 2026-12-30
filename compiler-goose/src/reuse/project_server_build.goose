@@ -108,8 +108,12 @@ fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 opened.core.deinit();opened.checked.deinit();
                 opened.checked=candidate;candidate=Retained{..};
                 opened.core=payload.value;preparation=squid_reuse_partial_dependency::Preparation.inactive;
-                if replay.valid { replay.types.units=opened.core.catalog_owner.mutable(opened.core.units); }
             },_=>{abort("committed revision requires prepared Core");}}
+        }
+        // Re-root replay's Core slice onto the retained catalog even on a
+        // zero-edit commit (candidate.source.lease == 0) before preparation.deinit().
+        if committed && replay.valid && opened.core.catalog_owner.lease!=0 {
+            replay.types.units=opened.core.catalog_owner.mutable(opened.core.units);
         }
         preparation.deinit();candidate.deinit();
         if !retry {return committed,failure;}
@@ -389,7 +393,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 }
                 if !replay.valid && replay.used { replay.needs_reset=true; }
             } else {
-                if operands<0 && replay.used { replay.valid=false; replay.needs_reset=true; }
+                if (operands<0 || !replay.valid) && replay.used { replay.valid=false; replay.needs_reset=true; }
             }
             pending.deinit();result.deinit();return committed,error;
         }
