@@ -327,7 +327,7 @@ fn checkEngineBody(engine:Engine&,checked_owner:CheckedOwner&,imports:const Impo
  let ignored,error=engine.addBinding(Binding{name:0,declaration:0,owner:0,kind:iface::Kind.local,ty:0, ..});if error!=Error.none {return default<Checked>(),error;}let ast_walk_3_count=engine.tree.diagnostics.items.len;for ast_walk_3_index in 0..ast_walk_3_count {let diagnostic=engine.tree.diagnostics.items[ast_walk_3_index];engine.diagnostics.push(Diagnostic{code:Code.syntax,span:ast::Span{diagnostic.start,diagnostic.end, ..},node:0, ..});}
  let checked,error=checkEngineSemantic(engine,checked_owner,imports,headers,catalogs,source_catalogs,allow_imports,options,source_validation);var steps=engine.completed_projection_steps;var limit=engine.completed_projection_limit;var exhausted=engine.completed_projection_exhausted;if engine.types.lease!=0 {steps=engine.types.projection_steps;limit=engine.types.projection_limit;exhausted=engine.types.projection_exhausted;}let remaining .= options.associated_remaining;if remaining {remaining-=min(remaining,steps);}if exhausted {engine.exhaustBudget();exhaustion.associated=true;exhaustion.associated_limit=limit;}return checked,error;
 }
-fn checkEngineSemantic(engine:Engine&,checked_owner:CheckedOwner&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],allow_imports:bool,options:ModuleOptions,source_validation:bool)->Checked,Error {let error=engine.collectModuleHeaders(imports,headers,catalogs,source_catalogs,allow_imports);if error!=Error.none {return default<Checked>(),error;}let retained .= options.retained_core;
+fn checkEngineSemantic(engine:Engine&,checked_owner:CheckedOwner&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],allow_imports:bool,options:ModuleOptions,source_validation:bool)->Checked,Error {let error=engine.collectModuleHeaders(imports,headers,catalogs,source_catalogs,allow_imports);if error!=Error.none {return default<Checked>(),error;}if engine.shared_associated_budget && engine.types.projection_exhausted {return publishChecked(engine,checked_owner);}let retained .= options.retained_core;
 if retained {
  let start=engine.types.nodes.len;
  let error=engine.seedRetainedGlobals(retained,options.skip_root);
@@ -337,6 +337,7 @@ if retained {
 }
 let error=engine.validateModuleBodies(options.skip_root);
 if error!=Error.none {return default<Checked>(),error;}
+if engine.shared_associated_budget && engine.types.projection_exhausted {return publishChecked(engine,checked_owner);}
 let lit_changed,lit_err=engine.resolvePendingLiterals([],true);
 if lit_err!=Error.none {return default<Checked>(),lit_err;}
 if lit_changed {
