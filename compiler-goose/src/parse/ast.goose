@@ -1299,6 +1299,36 @@ recursive fn lazyPatternBindsAny(tree: const Tree&, pat_id: Id, syms: const u32[
  }
 }
 
+// The names a pattern binds. Each occurrence takes a place, so the names
+// that fit are never fewer than the bindings a checker has to track.
+recursive fn lazyPatternNames(tree: const Tree&, id: Id, out: u32[64]&, out_len: i64&, overflow: bool&) {
+ if id == 0 || overflow { return; }
+ let n = node(tree, id);
+ match n.tag {
+  tag_pattern_name, tag_pattern_rest, tag_pattern_field => {
+   if n.tag == tag_pattern_field && n.b != 0 { lazyPatternNames(tree, n.b, out, out_len, overflow); return; }
+   if n.a == 0 { return; }
+   if out_len >= 64 { overflow = true; return; }
+   out[out_len] = n.a;
+   out_len += 1;
+  },
+  tag_pattern_constructor => { lazyPatternNames(tree, n.b, out, out_len, overflow); },
+  tag_pattern_product, tag_pattern_record, tag_pattern_row, tag_pattern_array => {
+   for child in children(tree, id) { lazyPatternNames(tree, child, out, out_len, overflow); }
+  },
+  _ => {},
+ }
+}
+// `use pattern <~ value` parses as a deferred hidden name and the `let` that
+// takes it apart. Only the parser gives both the same source start. That
+// `let` belongs to its batch and runs after every item of it.
+fn lazyUnpacks(tree: const Tree&, use_: Id, let_: Id) -> bool {
+ let item = node(tree, use_);
+ if item.tag != tag_lazy_use_stmt || node(tree, let_).tag != tag_let_stmt { return false; }
+ let value = binding(tree, let_).value;
+ let name = node(tree, value);
+ return name.tag == tag_name && name.a == item.a && span(tree, value).start == span(tree, use_).start;
+}
 fn lazyLetBlocksBatch(tree: const Tree&, let_id: Id, pending_names: const u32[:], pending_reads: const u32[:], reads_overflow: bool) -> bool {
  if reads_overflow { return true; }
  let b = binding(tree, let_id);

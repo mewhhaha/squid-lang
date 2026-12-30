@@ -663,7 +663,7 @@ struct Engine {
     flow_narrowing_len: i64 = 0,
     flow_scrutinees: FlowNarrow[256] = [FlowNarrow {}; 256],
     flow_scrutinee_len: i64 = 0,
-    lazy_pending_bindings: u32[64] = [0; 64],
+    lazy_pending_bindings: u32[256] = [0; 256],
     lazy_pending_len: i64 = 0,
     in_lazy_rhs: bool = false,
     computed_variables: types::Id[>..<]&,
@@ -14852,6 +14852,8 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
  var pending_reads:u32[64]=[0;64];
  var pending_reads_len:i64=0;
  var reads_overflow=false;
+ var names_overflow=false;
+ var pending_uses:i64=0;
  var result=Flow{..};
  var direct_exit=false;
  let syntax_source_46=id;
@@ -14865,32 +14867,49 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
   let cnode=self_.tree.node(child);
   let tag=cnode.tag;
   if tag==ast::tag_lazy_use_stmt {
-   if self_.lazy_pending_len>=64 {
+   // Resolve the batch where the lowering does.
+   if pending_uses>=64 || names_overflow {
     self_.lazy_pending_len=saved_lazy_len;
     pending_names_len=0;
     pending_reads_len=0;
     reads_overflow=false;
+    names_overflow=false;
+    pending_uses=0;
    }
+   pending_uses+=1;
    let saved_in_lazy=self_.in_lazy_rhs;
    self_.in_lazy_rhs=true;
    let flow,err=self_.useStatement(child);
    self_.in_lazy_rhs=saved_in_lazy;
    if err!=Error.none {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return Flow{..},err;}
-   if self_.resolved[child]!=0 && self_.lazy_pending_len<64 {
+   if self_.resolved[child]!=0 {
+    if self_.lazy_pending_len==self_.lazy_pending_bindings.len {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return Flow{..},Error.type_limit;}
     self_.lazy_pending_bindings[self_.lazy_pending_len]=self_.resolved[child];
     self_.lazy_pending_len+=1;
    }
    if cnode.a!=0 {
-    var name_ov=false;
-    ast::lazySymPush(cnode.a,pending_names,pending_names_len,name_ov);
-    if name_ov {reads_overflow=true;}
+    ast::lazySymPush(cnode.a,pending_names,pending_names_len,names_overflow);
+    if names_overflow {reads_overflow=true;}
    }
    ast::lazyCollectExprSyms(self_.tree,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
    if !result.exits {result.returns=result.returns || flow.returns;result.breaks=result.breaks || flow.breaks;}
    result.exits=result.exits || flow.exits;
    continue;
   }
-  if self_.lazy_pending_len>saved_lazy_len {
+  if syntax_index_46!=0 && ast::lazyUnpacks(self_.tree,self_.tree.children(syntax_source_46)[syntax_index_46-1],child) {
+   let known=self_.env.len;
+   let flow,err=self_.statement(child);
+   if err!=Error.none {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return flow,err;}
+   ast::lazyPatternNames(self_.tree,cnode.a,pending_names,pending_names_len,names_overflow);
+   if names_overflow {reads_overflow=true;}
+   for at in known..self_.env.len {
+    if self_.lazy_pending_len==self_.lazy_pending_bindings.len {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return Flow{..},Error.type_limit;}
+    self_.lazy_pending_bindings[self_.lazy_pending_len]=self_.env[at].binding;
+    self_.lazy_pending_len+=1;
+   }
+   continue;
+  }
+  if pending_uses>0 {
    var must_flush=true;
    if tag==ast::tag_let_stmt {
     must_flush=ast::lazyLetBlocksBatch(self_.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow);
@@ -14900,6 +14919,8 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
     pending_names_len=0;
     pending_reads_len=0;
     reads_overflow=false;
+    names_overflow=false;
+    pending_uses=0;
    }
   }
   let flow,err=self_.statement(child);

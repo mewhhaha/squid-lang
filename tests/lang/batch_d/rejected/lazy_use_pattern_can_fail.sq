@@ -1,0 +1,6 @@
+// rejects: non_exhaustive_match
+func bad (x: Maybe U32): U32 =>
+  use $Just a <~ x
+  return a
+
+io main (): U32 => bad ($Just 5)

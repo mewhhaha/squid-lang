@@ -1,0 +1,9 @@
+// rejects: spent_value
+func take (xs: own #[U32]): (U32, U32) => (xs.length, 1)
+
+func bad (xs: own #[U32]): U32 =>
+  use (a, b) <~ take xs
+  use (c, d) <~ take xs
+  return a + b + c + d
+
+io main (): U32 => bad #[1, 2]

@@ -178,6 +178,7 @@ io main (): U32 =>  // 25
   return a + b
 ```
 
+A pattern such as `use (x, y) <~ call` keeps the whole batch together.
 Execution may be sequential. Use `use x <- call` for a strict dependency.
 In `do try:` the raw calls resolve before adaptation in binding order.
 An early failure cannot undo work already performed.

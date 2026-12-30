@@ -1,0 +1,75 @@
+import * as test from "std/test"
+
+type Point is data = $Point { x: U32, y: U32 }
+
+func fib (n: U32): U32 =>
+  if n <= 1:
+    return n
+  return fib (n - 1) + fib (n - 2)
+
+func pair (n: U32): Maybe (U32, U32) => if n == 0 then $Nothing else $Just (n, n + 1)
+
+func both (n: U32): Maybe U32 => do try:
+  use (x, y) <~ pair n
+  use (u, v) <~ pair (n + 10)
+  return $Just (x + y + u + v)
+
+func plain (n: U32): U32 =>
+  use (a, b) <~ (fib n, n)
+  use $Point { x, y: height } <~ $Point { x: fib (n + 1), y: n + 2 }
+  use ((c, _), d): ((U32, U32), U32) <~ ((fib 3, 0), n + 3)
+  use e <~ fib 4
+  return a * 10000 + b * 1000 + x * 100 + height * 10 + c + d + e
+
+func mixed (n: U32): (U32, U32) =>
+  let seen = n
+  use (a, b) <~ (seen, seen * 2)
+  // A `let` that reads nothing pending stays ahead of the batch.
+  let k = n + 5
+  use c <~ fib k
+  // This write ends the batch, so the pair above has the old value.
+  seen := self + 100
+  use (d, e) <~ (seen, c)
+  return (a + b + c, d + e)
+
+func earliest (x: U32) -> (y: U32): Result [U32, U32] => do try:
+  use (a, b) <~ (if x == 0 then $Err 10 else $Ok (x, x))
+  use (c, d) <~ (if y == 0 then $Err 20 else $Ok (y, y))
+  return $Ok (a + b + c + d)
+
+func owned (n: U32): U32 =>
+  use (xs, total) <~ (#[n, n + 1], n)
+  use (ys, more) <~ (#[n + 2], n * 2)
+  let all = xs.push (ys[0])
+  return all[0] + all[1] + all[2] + total + more
+
+func only (n: U32): U32 =>
+  let result = n
+  if n > 3:
+    use (_, _) <~ (n, n)
+    result := self + 1
+  return result
+
+func many (n: U32): U32 =>
+  use (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31) <~ (n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
+  use (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31) <~ (n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
+  // The batch above is full, so this item starts another and may read it.
+  use (c, d) <~ (a31 + b31, a0)
+  return c + d + b0
+
+io patterns_match_ordinary_bindings () =>
+  use test.eq (both 0) $Nothing
+  use test.eq (both 1) ($Just 26)
+  use test.eq (both 2) ($Just 28)
+  use test.eq (both 7) ($Just 38)
+  use test.eq (plain 5) (5 * 10000 + 5 * 1000 + 8 * 100 + 70 + 2 + 8 + 3)
+  use test.eq (mixed 2) (2 + 4 + 13, 102 + 13)
+  use test.eq (owned 4) (4 + 5 + 6 + 4 + 8)
+  use test.eq (only 2, only 4) (2, 5)
+  use test.eq (many 3) 12
+
+io the_earliest_failure_wins () =>
+  use test.eq (earliest 0 0) ($Err 10)
+  use test.eq (earliest 1 0) ($Err 20)
+  use test.eq (earliest 0 1) ($Err 10)
+  use test.eq (earliest 1 2) ($Ok 6)

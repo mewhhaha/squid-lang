@@ -1639,18 +1639,29 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:ast:
 }
 
 fn sequenceValue(self_:Builder&,source:u32,prefix:const u32[:],value:u32)->u32,Error {if prefix.len==0 {return value,Error.none;}let id,error=self_.reserve(source);if error!=Error.none {return 0,error;}var children=WordBuffer{..};let error=builder::appendSlice(children,prefix);if error!=Error.none {builder::deinit(children);return 0,error;}let returned,error=self_.make(source,core::Node{tag:core::Tag.return_,ty:types::never,a:value,b:id, ..});if error!=Error.none {builder::deinit(children);return 0,error;}let error=builder::append(children,returned);if error!=Error.none {builder::deinit(children);return 0,error;}let range,error=self_.save(children.items);builder::deinit(children);if error!=Error.none {return 0,error;}self_.tables.nodes[id]=core::Node{tag:core::Tag.block_,ty:self_.tables.nodes[value].ty,a:range.start,b:range.len, ..};return id,Error.none;}
-recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],depth:i64)->u32,Error {
+// Emit the batch, then take its results apart in source order.
+recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],unpacks:const u32[:],children:WordBuffer&,depth:i64)->Error {
  var items=WordBuffer{..};
  for child in pending {
   let lowered,err=self_.statement(child,depth+1);
-  if err!=Error.none {builder::deinit(items);return 0,err;}
+  if err!=Error.none {builder::deinit(items);return err;}
   let aerr=builder::append(items,lowered);
-  if aerr!=Error.none {builder::deinit(items);return 0,aerr;}
+  if aerr!=Error.none {builder::deinit(items);return aerr;}
  }
  let range,rerr=self_.save(items.items);
  builder::deinit(items);
- if rerr!=Error.none {return 0,rerr;}
- return self_.make(pending[0],core::Node{tag:core::Tag.use_batch,ty:types::unit,a:range.start,b:range.len, ..});
+ if rerr!=Error.none {return rerr;}
+ let batch,berr=self_.make(pending[0],core::Node{tag:core::Tag.use_batch,ty:types::unit,a:range.start,b:range.len, ..});
+ if berr!=Error.none {return berr;}
+ let appended=builder::append(children,batch);
+ if appended!=Error.none {return appended;}
+ for child in unpacks {
+  let lowered,err=self_.statement(child,depth+1);
+  if err!=Error.none {return err;}
+  let aerr=builder::append(children,lowered);
+  if aerr!=Error.none {return aerr;}
+ }
+ return Error.none;
 }
 // A scalar expression may be crossed only if it cannot trap, call user
 // code or read the producer we want to delay. Charge the whole search to
@@ -1750,25 +1761,32 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
  var pending_reads:u32[64]=[0;64];
  var pending_reads_len:i64=0;
  var reads_overflow=false;
+ var names_overflow=false;
+ var unpacks:u32[64]=[0;64];
+ var unpacks_len:i64=0;
  for idx in 0..ast_walk_14_count {
   let child=syntax_children[idx];
   let cnode=self_.source.tree.node(child);
   if cnode.tag==ast::tag_lazy_use_stmt {
-   if pending_len>=64 {
-    let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
-    if berr!=Error.none {builder::deinit(children);return List{..},berr;}
-    let aerr=builder::append(children,batch);
+   if pending_len>=64 || names_overflow {
+    let aerr=self_.flushLazyUseBatch(pending_ast[..pending_len],unpacks[..unpacks_len],children,depth);
     if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
-    pending_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;
+    pending_len=0;unpacks_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;names_overflow=false;
    }
    pending_ast[pending_len]=child;
    pending_len+=1;
    if cnode.a!=0 {
-    var name_ov=false;
-    ast::lazySymPush(cnode.a,pending_names,pending_names_len,name_ov);
-    if name_ov {reads_overflow=true;}
+    ast::lazySymPush(cnode.a,pending_names,pending_names_len,names_overflow);
+    if names_overflow {reads_overflow=true;}
    }
    ast::lazyCollectExprSyms(self_.source.tree,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
+   continue;
+  }
+  if idx!=0 && ast::lazyUnpacks(self_.source.tree,syntax_children[idx-1],child) {
+   unpacks[unpacks_len]=child;
+   unpacks_len+=1;
+   ast::lazyPatternNames(self_.source.tree,cnode.a,pending_names,pending_names_len,names_overflow);
+   if names_overflow {reads_overflow=true;}
    continue;
   }
   if pending_len>0 {
@@ -1780,11 +1798,9 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
     }
    }
    if must_flush {
-    let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
-    if berr!=Error.none {builder::deinit(children);return List{..},berr;}
-    let aerr=builder::append(children,batch);
+    let aerr=self_.flushLazyUseBatch(pending_ast[..pending_len],unpacks[..unpacks_len],children,depth);
     if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
-    pending_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;
+    pending_len=0;unpacks_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;names_overflow=false;
    }
   }
   let value,error=self_.statement(child,depth+1);
@@ -1793,9 +1809,7 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
   if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
  }
  if pending_len>0 {
-  let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
-  if berr!=Error.none {builder::deinit(children);return List{..},berr;}
-  let aerr=builder::append(children,batch);
+  let aerr=self_.flushLazyUseBatch(pending_ast[..pending_len],unpacks[..unpacks_len],children,depth);
   if aerr!=Error.none {builder::deinit(children);return List{..},aerr;}
  }
  let result,error=self_.save(children.items);builder::deinit(children);return result,error;
