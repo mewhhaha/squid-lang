@@ -36,15 +36,18 @@ io run (n: U32): U32 =>
 """)
         std = self.tmp / "std"
 
-        def build(*edits):
+        def build(*edits, workers=None):
             shutil.rmtree(std, ignore_errors=True)
             shutil.copytree(ROOT / "std", std)
             for name, text in edits:
                 with (std / name).open("a") as file:
                     file.write(text)
             self.wasm.unlink(missing_ok=True)
-            proc = subprocess.run([COMPILER, "build-project", self.entry, self.wasm, "--std-root", std,
-                                   "--prelude", std / "prelude.sq"], capture_output=True, text=True, timeout=60)
+            cmd = [COMPILER, "build-project", self.entry, self.wasm, "--std-root", std,
+                   "--prelude", std / "prelude.sq"]
+            if workers is not None:
+                cmd += ["--frontend-workers", str(workers)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             records = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()]
             steps = records[-1]["checker"]["inference_steps"]
             codes = [record["code"] for record in records if record["kind"] == "diagnostic"]
@@ -62,9 +65,20 @@ io run (n: U32): U32 =>
                 self.assertEqual(same, wasm)
                 self.assertLess(none_checked, steps)
                 self.assertLess(steps, all_checked / 2)
+        w1, _, w1_codes = build(("path.sq", "\npub func unused_here (x: U32): U32 => x + 1\n"), workers=1)
+        w8, _, w8_codes = build(("path.sq", "\npub func unused_here (x: U32): U32 => x + 1\n"), workers=8)
+        self.assertEqual(w1, wasm)
+        self.assertEqual(w8, w1)
+        self.assertEqual(w1_codes, w8_codes)
+        self.assertEqual(cli("run", self.wasm, "run", "10"), "5")
         rejected, _, codes = build(("path.sq", "\npub func broken (x: U32): U32 => missing_value\n"))
         self.assertIsNone(rejected)
         self.assertIn("unknown_value", codes)
+        rej1, _, r1_codes = build(("path.sq", "\npub func broken (x: U32): U32 => missing_value\n"), workers=1)
+        rej8, _, r8_codes = build(("path.sq", "\npub func broken (x: U32): U32 => missing_value\n"), workers=8)
+        self.assertIsNone(rej1)
+        self.assertIsNone(rej8)
+        self.assertEqual(r1_codes, r8_codes)
 
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):
