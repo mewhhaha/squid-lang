@@ -1043,7 +1043,7 @@ fn bindProducerNames(self_:Engine&) {
 }
 
 fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],allow_imports:bool)->Error {
-    let tree .= self_.tree;let pool .= self_.pool;let unit=self_.unit;let err=self_.dataHeaders();if err!=Error.none {return err;}let err=self_.contractHeaders();if err!=Error.none {return err;}if self_.shared_associated_budget && self_.types.projection_exhausted {return Error.none;}
+    let tree .= self_.tree;let pool .= self_.pool;let unit=self_.unit;let err=self_.dataHeaders();if err!=Error.none {return err;}let err=self_.contractHeaders();if err!=Error.none {return err;}
     let ast_walk_4_count=tree.roots.items.len;for ast_walk_4_index in 0..ast_walk_4_count {let id=tree.roots.items[ast_walk_4_index];let tag=tree.node(id).tag;if tag==ast::tag_data_decl || tag==ast::tag_type_alias_decl || tag==ast::tag_contract_decl || tag==ast::tag_effect_decl || tag==ast::tag_effect_type_decl {continue;}if allow_imports && (tag==ast::tag_import_decl || tag==ast::tag_export_decl) {continue;}
         if tag==ast::tag_entry_kernel_decl {
             let declaration=tree.entry_kernel_decl(id);
@@ -1070,6 +1070,7 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
         if tag!=ast::tag_value_decl {let err=self_.diagnostic(Code.unsupported,id);if err!=Error.none {return err;}continue;}let declaration=tree.value_decl(id);if self_.hasGlobal(declaration.name) {let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}continue;}
         let named=tree.node(declaration.body).tag==ast::tag_lambda && !ast::hasNonHintAttributes(tree,pool,declaration.attributes);let fresh,err=self_.types.fresh();if err!=Error.none {return err;}let binding,err=self_.addBinding(Binding{ private:ast::declaration_traits(tree,id).private, name:declaration.name, declaration:id, owner:id, kind:iface::Kind.global, named_function:named, ty:fresh, .. });if err!=Error.none {return err;}self_.catalogs.globals.insert(declaration.name,binding);intmap::put(self_.source_orders,self_.global_order,declaration.name,0);self_.global_states.insert(binding,Global{..});self_.resolved[id]=binding;
     }
+    if self_.shared_associated_budget && self_.types.projection_exhausted {return Error.none;}
     // Catalogs repeat the members they import; each copy is recorded once.
     var assoc_slots:u32[>..<]=[];
     let assoc_start=self_.associated.len;
