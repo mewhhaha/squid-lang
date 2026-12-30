@@ -2364,8 +2364,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/pool.sq": {
-    "fmt": "ba237de1b73afc8516ff36f7d9144d46001ee305e9ff180edab64cb9e8945b77",
-    "lint": "c26b3a01c5ea8659054e47f0f19497361cf3fc8e3625b8fa23e56f72ba589c2d"
+    "fmt": "f58d869e13d68900c749deb2b1018cca8c856308abce9a054808634b383a4ec3",
+    "lint": "75fd7484c7c30fa55aec147307d06c38960fbe7922da28a3a191527a56cb40fb"
   },
   "tests/std/rand.sq": {
     "fmt": "49fd0b8a35ebb99cbb5640ca1d8c3778f7c76a69b1e919a3f59d027c6cee2384",

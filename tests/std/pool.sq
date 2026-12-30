@@ -88,4 +88,119 @@ func generational_pool (): Unit ! { test.Test } =>
   use test.holds_not "Pool.clear invalidates hc" (slots6.is_alive hc)
   return ()
 
+// Both pairs of columns have equal lengths, every live value and its slot
+// point at each other, and every other slot appears exactly once in `free`.
+func consistent (p: pool.Pool U32): Bool =>
+  if p.values.length != p.dense_slot.length or p.sparse_dense.length != p.gens.length: return false
+  if p.free.length + p.values.length != p.gens.length: return false
+  let seen = Array.create p.sparse_dense.length false
+  for i in 0..p.dense_slot.length:
+    let slot = p.dense_slot[i]
+    if slot >= p.sparse_dense.length or slot >= seen.length: return false
+    if p.sparse_dense[slot] != i + 1: return false
+    if seen[slot]: return false
+    seen[slot] := true
+  for slot in p.free:
+    if slot >= p.sparse_dense.length or slot >= seen.length: return false
+    if p.sparse_dense[slot] != 0: return false
+    if seen[slot]: return false
+    seen[slot] := true
+  for visited in seen:
+    if not visited: return false
+  return true
+
+// Whether the pool holds exactly `handles`, each with its value, and
+// `fold_live` visits each `(handle, value)` pair once.
+func holds_exactly (p: pool.Pool U32) -> (handles: #[pool.Handle U32]) -> (values: #[U32]): Bool =>
+  if p.length != handles.length or handles.length != values.length: return false
+  for i in 0..handles.length:
+    let same = case p.get handles[i] of
+      $Just v => v == values[i]
+      $Nothing => false
+    if not same: return false
+  if p.fold_live 0u32 (func total -> _ -> _ => total + 1) != handles.length: return false
+  for i in 0..handles.length:
+    let h = handles[i]
+    let v = values[i]
+    if p.fold_live 0u32 (func times -> seen -> val => if seen == h and val == v then times + 1 else times) != 1: return false
+  return true
+
+func interleaved_pool_changes (): Unit ! { test.Test } =>
+  let p: pool.Pool U32 = pool.new ()
+  let handles: #[pool.Handle U32] = #[]
+  let values: #[U32] = #[]
+  let dead: #[pool.Handle U32] = #[]
+  let seed = 7u32
+  let bad_columns = 0u32
+  let bad_contents = 0u32
+  let revived = 0u32
+  for step in 0u32..240:
+    seed := self * 1664525 + 1013904223
+    let choice = seed >> 24
+    if handles.length == 0 or choice % 5 < 3:
+      let (next, h) = p.alloc step
+      p := next
+      handles := self.push h
+      values := self.push step
+    else:
+      // The last entry, or any other one.
+      let last = handles.length - 1
+      let at = if choice % 2 == 0 then last else (seed >> 8) % handles.length
+      if at < handles.length and at < values.length:
+        let h = handles[at]
+        let (next, removed) = p.remove h
+        p := next
+        if not removed: bad_contents := self + 1
+        dead := self.push h
+        handles := #[other | other <- handles, other != h]
+        values := #[v | v <- values, v != values[at]]
+    if not (consistent p): bad_columns := self + 1
+    if not (holds_exactly p handles values): bad_contents := self + 1
+    for h in dead:
+      if p.is_alive h: revived := self + 1
+  use test.eq "columns match after each step" 0u32 bad_columns
+  use test.eq "contents match after each step" 0u32 bad_contents
+  use test.eq "removed handles stay dead" 0u32 revived
+  use test.holds "slots were used again" (p.slot_count < 240 - dead.length)
+
+  let kept = p.retain (func _ -> v => v % 3 == 0)
+  let kept_handles = #[h | (h, v) <- zip (handles, values), v % 3 == 0]
+  let kept_values = #[v | v <- values, v % 3 == 0]
+  let dropped_handles = #[h | (h, v) <- zip (handles, values), v % 3 != 0]
+  use test.holds "columns match after retain" (consistent kept)
+  use test.holds "retain keeps the chosen values" (holds_exactly kept kept_handles kept_values)
+  let retain_revived = 0u32
+  for h in dropped_handles:
+    if kept.is_alive h or Maybe.is_some (kept.get h): retain_revived := self + 1
+  for h in dead:
+    if kept.is_alive h or Maybe.is_some (kept.get h): retain_revived := self + 1
+  use test.eq "retain drops stale handles" 0u32 retain_revived
+  let prior_slots = kept.slot_count
+  use test.holds "prior slots nonzero" (prior_slots > 0)
+  let empty = kept.clear
+  use test.eq "clear retains slot count" prior_slots empty.slot_count
+  use test.holds "columns match after clear" (consistent empty)
+  use test.holds "clear leaves nothing" (holds_exactly empty #[] #[])
+  // Reuse every previous slot after clear and verify no prior handle revives.
+  let reused = empty
+  let fresh_handles: #[pool.Handle U32] = #[]
+  let fresh_values: #[U32] = #[]
+  for i in 0u32..prior_slots:
+    let (next, h) = reused.alloc (1000u32 + i)
+    reused := next
+    fresh_handles := self.push h
+    fresh_values := self.push (1000u32 + i)
+  use test.eq "reused all cleared slots without growing" prior_slots reused.slot_count
+  use test.holds "columns match after full reuse" (consistent reused)
+  use test.holds "a cleared pool can be refilled across every slot"
+    (holds_exactly reused fresh_handles fresh_values)
+  let clear_revived = 0u32
+  for h in handles:
+    if reused.is_alive h or Maybe.is_some (reused.get h): clear_revived := self + 1
+  for h in dead:
+    if reused.is_alive h or Maybe.is_some (reused.get h): clear_revived := self + 1
+  use test.eq "prior handles stay dead after clear and slot reuse" 0u32 clear_revived
+  return ()
+
 io test_pool (): test.Report => test.run generational_pool
+io test_interleaved_changes (): test.Report => test.run interleaved_pool_changes
