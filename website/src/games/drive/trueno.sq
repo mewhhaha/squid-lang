@@ -277,7 +277,7 @@ func name (out: own Shape) -> (p: Vec3): Shape =>
     (54,59,58),(55,57,56),(55,58,57)
   ]
   let at = p - x*0.0935 + y*0.0175
-  return mouldings.inscription out at (x*0.001) (y*(-0.001)) script #[8,10,4,8,12,10,4,4] faces badge chrome trim
+  return shape.inscription out at (x*0.001) (y*(-0.001)) script #[8,10,4,8,12,10,4,4] faces badge chrome trim
 
 // Two shallow openings straddle the top blade. The upper one has
 // long horizontal slats. A row of deeper fins supports the nameplate.

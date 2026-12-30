@@ -1688,9 +1688,8 @@ column lever. The **Escort** spokes are drilled through, with light falling
 on the bevels as they turn.
 
 [wheels.sq](wheels.sq) builds a separate brake assembly for each axle.
-The disc or drum is rotationally symmetric. Its support follows the hub
-and steering without rotating the caliper with the rim. The model uses
-these disc diameters and drum bores, in millimetres.
+The calipers stay on the steering knuckles as the rims turn. The model
+uses these disc diameters and drum bores, in millimetres.
 
 | Car                                                                                         |      Front |       Rear |
 | ------------------------------------------------------------------------------------------- | ---------: | ---------: |
@@ -1728,6 +1727,28 @@ The [front wheel of a 1986 325i](https://commons.wikimedia.org/wiki/File:1986_BM
 and BMW's archive photograph give two angles on the ribs and cap. The
 15 mm setback from the rim to the face, pocket depths and rib profiles
 are estimates. The chassis track sets the wheel centres in the game.
+
+The [601 steel wheel](ifa_rim.sq) uses the 4 J × 13 drop centre and the
+145 SR 13 tyre option from [page 64 of the handbook](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65).
+The [four-slot TW1 replacement](https://www.trabantwelt.de/Felge-Version-4-Schlitz-TW1-Trabant-601/21445)
+provides the 33 mm offset and four studs on a 160 mm circle. The mounting
+face sits 33 mm outboard of the rim centre. Four flats on the pressed
+disc leave gaps against the barrel, midway between pairs of studs.
+The [1986 saloon](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG)
+has a black [bearing cap](https://www.trabantwelt.de/Radkappe-schwarz-IFA-fuer-Nabe-Kunststoff-Trabant-601/22152)
+and [nut covers](https://www.trabantwelt.de/Radkappe-fuer-Radmutter-Kunststoff-IFA/20389).
+Fitting both wheels in that photograph puts the cap about 26 mm proud
+of the outer lip and the nuts about 8 mm behind it. The stamped profile,
+110 mm centre opening and 153 mm valve radius are photo estimates.
+
+Section 1.4 and the drum fitting instructions beside figure F 46 of the
+601 repair manual specify 200 mm drums with slots permitted only at the
+front. The [front and rear set](https://www.trabantwelt.de/Bremstrommel-Satz-vorn-hinten-TW1-Trabant-601/26245)
+shows the two castings. The four openings are modelled through the front
+wall, aligned with the studs. Their 4 mm height and 42° span are estimated
+from the [loose front drum](https://www.trabantwelt.de/Bremstrommel-geschlitzt-Trabant-601/10035).
+The race and replay rotate both drums with the wheels. Tyre contact still
+uses the steering knuckle, which stays upright as the drum turns.
 
 Each vent opens through the metal. Below a projected radius of 14 pixels
 in a 720-line view, a second rotating mesh keeps those holes but leaves

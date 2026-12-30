@@ -583,7 +583,7 @@ function rimVents(id, points, indices, distant) {
     checkFacing(indices[i] * 8, indices[i + 1] * 8, indices[i + 2] * 8);
 
   const count = [4, 18, 14, 4, 12, 4][id];
-  const radius = [0.126, 0.129, 0.125, 0.104, 0.116, 0.122][id];
+  const radius = [0.126, 0.129, 0.125, 0.104, 0.116, 0.14][id];
   const clear = (angle, r = radius, depth = 0.025) => {
     const y = Math.cos(angle) * r,
       z = Math.sin(angle) * r;
@@ -631,6 +631,29 @@ function rimVents(id, points, indices, distant) {
       assert(!clear(t, 0.185, 0.079) && clear(t, 0.185, 0.083));
     }
   }
+  if (id === 5) {
+    // The stamped disc has four short flats across the corners of
+    // the 601's drop centre. Each slot bisects two covered studs.
+    for (let i = 0; i < 4; i++) {
+      const t = (i * Math.PI) / 2;
+      for (const sign of [-1, 1]) {
+        assert(clear(t + sign * 0.125, 0.14));
+        assert(!clear(t + sign * 0.36, 0.14));
+      }
+      assert(!clear(t, 0.132));
+      assert(!clear(t, 0.149));
+      assert(!clear(t, 0.025, 0.085) && clear(t, 0.025, 0.09));
+      assert(!clear(t, 0.177, 0.057) && clear(t, 0.177, 0.064));
+      if (distant) continue;
+      const stud = t + Math.PI / 4;
+      for (const r of [0.072, 0.08, 0.088]) {
+        assert(!clear(stud, r, 0.052) && clear(stud, r, 0.056));
+        assert(clear(t, r, 0.048));
+      }
+      assert(!clear(t, 0.085, 0.044));
+      assert(clear(stud + 0.24, 0.08, 0.039));
+    }
+  }
   if (id === 1 && !distant) {
     // The E30's dish used to hide most of the slots. Keep the spokes
     // within 2 cm of the flange and recess the bolts below the face.
@@ -642,6 +665,36 @@ function rimVents(id, points, indices, distant) {
       assert(!clear(t, r, 0.045));
       assert(!clear(t, 0.072, 0.073));
       assert(!clear(t, 0.186, 0.087));
+    }
+  }
+}
+
+// The front drum has an opening over each of the 601's four studs.
+// Sight along the radius from outside the casting. A cap, sealed slot
+// or reversed inner wall should not pass this test.
+function checkDrum(points, indices, front) {
+  const { checkFacing } = meshNormals(points);
+  for (let i = 0; i < indices.length; i += 3)
+    checkFacing(indices[i] * 8, indices[i + 1] * 8, indices[i + 2] * 8);
+  for (let i = 0; i < 4; i++) {
+    for (const degrees of [-23, -19, 0, 19, 23]) {
+      const t = Math.PI * ((2 * i + 1) / 4 + degrees / 180);
+      const c = Math.cos(t),
+        s = Math.sin(t);
+      const project = (v) => {
+        const a = 8 * v,
+          y = points[a + 1],
+          z = points[a + 2];
+        return [points[a], y * s - z * c, y * c + z * s];
+      };
+      const side = [];
+      for (let j = 0; j < indices.length; j += 3)
+        side.push([1, project(indices[j]), project(indices[j + 1]), project(indices[j + 2])]);
+      const open = (x) => sampleFace(side, 1, x, 0)[1] < 0.099;
+      assert(!open(0.014) && !open(0.019));
+      for (const x of [0.015, 0.0165, 0.018]) {
+        assert.equal(open(x), front && Math.abs(degrees) < 21, "601 drum slot");
+      }
     }
   }
 }
@@ -4820,8 +4873,8 @@ for (let batch = 0; batch < 64; batch++) {
           }
           assert.deepEqual(glass, new Set([14, 15]));
         }
+        const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         if ((name >= 278 && name < 284) || (name >= 564 && name < 570)) {
-          const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
           rimVents(name - (name < 284 ? 278 : 564), points, indices, name >= 564);
           if (name >= 564) assert(indices.length / 3 < 800);
         }
@@ -4831,6 +4884,7 @@ for (let batch = 0; batch < 64; batch++) {
           const index = words[i + 2] - 552;
           const diameter = [234, 231, 260, 258, 239, 226, 244.5, 203.2, 247, 180, 200, 200][index];
           const drum = [7, 9, 10, 11].includes(index);
+          if (index >= 10) checkDrum(points, indices, index === 10);
           let ring = 0,
             extent = 0;
           for (let j = 0; j < points.length; j += 8) {
@@ -5088,7 +5142,6 @@ for (let batch = 0; batch < 64; batch++) {
             }
           }
         }
-        const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
         if (name === 270) {
@@ -5910,8 +5963,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             }
             if (mesh >= 552 && mesh < 564) {
               const model = reply[i + 5 + j];
-              const wheel = (model % FRAMES_PER_CAR) - 5;
               const slot = Math.floor(model / FRAMES_PER_CAR);
+              const first = skins.get(slot) === 5 ? 1 : 5;
+              const wheel = (model % FRAMES_PER_CAR) - first;
               assert(wheel >= 0 && wheel < 4);
               assert.equal(mesh, 552 + 2 * skins.get(slot) + Math.floor(wheel / 2));
             }

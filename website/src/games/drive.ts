@@ -199,6 +199,7 @@ const STEERING = 269;
 const PANEL = 270;
 const CLUSTER = 540;
 const HUB = 546;
+const TRABANT_DRUM = 562;
 const BOLLARDS = 583;
 const MIRRORS = 571;
 const SURROUND = 585;
@@ -2489,8 +2490,11 @@ class Painter {
     if (record[6]) part(this.#meshes.get(record[6]), 0);
     part(wheels, 1, 4);
     if (record[7] && record[8]) {
-      part(this.#meshes.get(record[7]), 5, 2);
-      part(this.#meshes.get(record[8]), 7, 2);
+      // Match the live draw. The slotted 601 drums spin on the rim
+      // frames, leaving the steering knuckles available to the tyres.
+      const first = record[7] === TRABANT_DRUM ? 1 : 5;
+      part(this.#meshes.get(record[7]), first, 2);
+      part(this.#meshes.get(record[8]), first + 2, 2);
     }
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);

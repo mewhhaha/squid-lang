@@ -1454,7 +1454,10 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
       if close:
         for n in 0u32..4u32:
           let brake_id = brake_mesh + 2 * car.chassis.id + n / 2
-          out := draw self solid brake_id no_herd (first + 5 + n) shows 0 0 0.0
+          // The 601 castings have open slots and studs. Turn them with
+          // the rim. Keep the knuckle frame for the contact patch.
+          let hub = if car.chassis.id == fleet.trabant then 1u32 else 5u32
+          out := draw self solid brake_id no_herd (first + hub + n) shows 0 0 0.0
   if state.trial.id > 0:
     let passes = seen | near_shadow | mid_shadow | far_shadow | mirrored | headlight
     out := draw self solid (markers+state.trial.id-1) no_herd no_model passes 0 0 0.0

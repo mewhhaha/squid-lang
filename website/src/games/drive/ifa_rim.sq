@@ -1,0 +1,304 @@
+// The 601 saloon's 4 J x 13 wheel. The well, stamped disc, covered nuts
+// and black bearing cap turn together. +x faces out of the wheel arch.
+// Sections below use millimetres from the rim mid-plane and axle.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, rod, stuff, turned, weave } from "./shape"
+
+const axis: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+const silver = stuff 0xd5d6d3 0.31 0.26 shape.plain 0.97
+const lip = stuff 0xdadbd9 0.26 0.34 shape.plain 0.97
+const recess = stuff 0xb5b6b5 0.34 0.26 shape.plain 0.63
+const fold = stuff 0x929293 0.39 0.24 shape.plain 0.48
+const shadow = stuff 0x686b6b 0.48 0.27 shape.plain 0.59
+const back = stuff 0x383939 0.58 0.23 shape.plain 0.42
+const black = stuff 0x202124 0.30 0.04 shape.plain 0.92
+const well = stuff 0x111215 0.48 0.02 shape.plain 0.72
+
+func spoke (i: U32) -> (n: U32): Vec3 =>
+  let (s,c) = sin_cos (U32.to_f32 (i%n) * 6.2831853 / U32.to_f32 n)
+  return vec 0.0 c s
+
+// One continuous normal through each bend of the rolled steel.
+// A fresh run starts where the section folds back to a sharp edge.
+func spun (out: own Shape) -> (n: U32) -> (made: Stuff) -> (path: #[(F32,F32)]): Shape =>
+  let first = out.count
+  for i in 0..n+1:
+    let r = spoke i n
+    for j in 0..path.length:
+      let (x,y) = path[j]
+      let (px,py) = if j > 0 then path[j-1] else path[j]
+      let (qx,qy) = if j+1 < path.length then path[j+1] else path[j]
+      let normal = axis*(py-qy)+r*(qx-px)
+      out := corner self ((axis*x+r*y)*0.001) normal x y made
+  return weave out first (n+1) path.length true
+
+// The rolled rim is 101.6 mm wide between the bead seats. The valve
+// sits on the slope between the outer shoulder and the drop centre.
+func barrel (out: own Shape) -> (n: U32): Shape =>
+  out := spun self n lip #[
+    (48.0,172.0), (51.0,178.5), (54.0,181.6), (57.5,182.5),
+    (60.0,182.0), (61.8,180.7), (62.0,178.3), (61.3,176.8),
+    (58.0,176.0), (56.2,174.8), (54.8,172.4), (54.6,168.3),
+    (53.7,165.7), (51.4,163.5), (48.5,162.2), (43.0,161.5),
+  ]
+  out := spun self n silver #[
+    (43.0,161.5), (38.2,160.8), (36.0,159.6), (34.6,157.5),
+    (32.0,149.5), (30.4,146.5), (28.2,144.6), (25.5,144.0),
+  ]
+  return spun out n shadow #[
+    (25.5,144.0), (10.0,144.0), (-6.5,144.1), (-10.0,145.8),
+    (-17.0,152.0), (-22.0,153.1), (-48.5,153.1),
+  ]
+
+func valve (out: own Shape): Shape =>
+  let mount = vec 0.0327 (-0.153) 0.0
+  let rise = vec 0.99144 0.13053 0.0
+  let base = mount + rise*0.003
+  let tip = mount + rise*0.025
+  let cap = tip + rise*0.010
+  out := rod self (mount-rise*0.002) base 0.0078 0.0076 16 well
+  out := rod self base (base+rise*0.0014) 0.0076 0.0061 16 black
+  out := rod self (base+rise*0.0014) tip 0.0061 0.0040 16 well
+  out := rod self tip cap 0.0050 0.0050 12 black
+  out := rod self cap (cap+rise*0.001) 0.0050 0.0042 12 black
+  return rod out (cap+rise*0.001) (cap+rise*0.0012) 0.0042 0.0 12 black
+
+// Four flats on the outside of the pressing make crescent openings
+// where it meets the circular barrel. The studs are on the diagonals,
+// midway between the flats. Close the gap fully over each stud.
+func relief (r: Vec3): F32 =>
+  let direction = max (abs r.y) (abs r.z)
+  return max 0.0 (144.6 - 135.5 / direction)
+
+// During the draw the corners of each flat fade out before the crown.
+// Include this circumferential slope in the normal around the vents.
+func disc (out: own Shape) -> (n: U32) -> (simple: Bool): Shape =>
+  let section = if simple then #[
+    (27.0,144.6,1.0), (50.0,133.0,0.2), (60.0,114.0,0.0),
+    (38.0,98.0,0.0), (38.0,54.8,0.0),
+  ] else #[
+    (17.0,144.6,1.0), (21.5,144.6,1.0), (26.0,144.2,0.98),
+    (31.0,142.8,0.93), (38.0,140.0,0.80), (46.0,136.4,0.61),
+    (52.0,132.5,0.40), (56.0,128.6,0.16), (59.6,123.0,0.0),
+    (61.4,117.8,0.0), (61.5,113.5,0.0), (60.3,109.6,0.0),
+    (58.2,106.7,0.0), (54.2,104.0,0.0), (49.0,102.4,0.0),
+    (42.5,100.9,0.0), (39.5,99.8,0.0), (37.5,97.5,0.0),
+  ]
+  let first = out.count
+  let step = 12.5663706 / U32.to_f32 n
+  for i in 0..n+1:
+    let r = spoke i n
+    let along = vec 0.0 (0.0-r.z) r.y
+    let cut = relief r
+    let rate = (relief (spoke (i+1) n) - relief (spoke (i+n-1) n)) / step
+    for j in 0..section.length:
+      let (x,y,w) = section[j]
+      let (px,py,pw) = if j > 0 then section[j-1] else section[j]
+      let (qx,qy,qw) = if j+1 < section.length then section[j+1] else section[j]
+      let h = y-w*cut
+      let normal = axis*(py-qy+(qw-pw)*cut) + (r+along*(w*rate/h))*(qx-px)
+      let finish = if simple then silver else if x < 29.0 then fold else if x < 38.1 or h < 101.0 then recess else silver
+      out := corner self ((axis*x+r*h)*0.001) normal x y finish
+  out := weave self first (n+1) section.length true
+  if simple: return out
+  let edge = out.count
+  for i in 0..n+1:
+    let r = spoke i n
+    let h = (144.6-relief r)*0.001
+    out := corner self (axis*0.017 + r*(h-0.0032)) (axis*(-1.0)) h 0.0 shadow
+    out := corner self (axis*0.017 + r*h) (axis*(-1.0)) h 1.0 shadow
+  return weave out edge (n+1) 2 true
+
+// The four trapezoidal stiffening beads broaden towards the shoulder.
+// The diagonal flats remain at x = 33 mm offset + 4.5 mm of steel.
+func crest (r: Vec3) -> (limit: F32): F32 =>
+  let t = clamp 0.0 1.0 ((limit-min (abs r.y) (abs r.z))*9.5+0.5)
+  return t*t*(3.0-2.0*t)
+
+func centre (out: own Shape) -> (n: U32): Shape =>
+  let rings = #[
+    (97.5,37.5,0.0,0.396), (96.2,37.5,2.1,0.388),
+    (93.0,37.5,6.6,0.364), (90.0,37.5,8.0,0.349),
+    (84.0,37.5,8.0,0.307), (79.5,37.5,8.0,0.270),
+    (76.0,37.5,7.4,0.239), (73.0,37.5,4.0,0.212),
+    (70.0,37.5,0.7,0.180), (68.5,37.5,0.0,0.165),
+    (65.5,37.6,0.0,0.0), (63.2,38.2,0.0,0.0),
+    (61.8,39.6,0.0,0.0), (60.7,41.7,0.0,0.0),
+    (59.6,42.4,0.0,0.0), (57.0,42.4,0.0,0.0),
+    (55.7,41.7,0.0,0.0), (54.8,40.5,0.0,0.0),
+  ]
+  let first = out.count
+  let step = 12.5663706 / U32.to_f32 n
+  for i in 0..n+1:
+    let r = spoke i n
+    let along = vec 0.0 (0.0-r.z) r.y
+    let a = spoke (i+n-1) n
+    let b = spoke (i+1) n
+    for j in 0..rings.length:
+      let (y,x,d,t) = rings[j]
+      let (py,px,pd,pt) = rings[max 1 j-1]
+      let (qy,qx,qd,qt) = rings[min (j+1) (rings.length-1)]
+      let h = x+crest r t*d
+      let tilt = (qx+crest r qt*qd - px-crest r pt*pd)/(py-qy)
+      let slope = (crest b t-crest a t)*d/(step*y)
+      let normal = axis+r*tilt-along*slope
+      let finish = if y > 96.6 then fold else if y > 95.0 or y < 57.1 then recess else silver
+      out := corner self ((r*y+axis*h)*0.001) normal h y finish
+  out := weave self first (n+1) rings.length true
+  // The reverse of the stud seats rests on the drum at ET33.
+  return turned out #[0.0405,0.0548, 0.033,0.0548, 0.033,0.0975] 64 shadow
+
+// Four separate hexagonal plastic covers with a round, recessed top.
+// Their thin skirts seat against the annular swages around the nuts.
+func cover (out: own Shape) -> (r: Vec3): Shape =>
+  let hub = r*0.080 + axis*0.037
+  let base = hub + axis*0.003
+  let end = hub + axis*0.0157
+  out := rod self (hub-axis*0.002) base 0.016 0.0147 20 lip
+  out := rod self base (base+axis*0.0007) 0.0147 0.0129 20 shadow
+  out := rod self (base+axis*0.0006) (base+axis*0.0021) 0.0135 0.0131 20 well
+  out := rod self (base+axis*0.0021) (base+axis*0.0023) 0.0131 0.011 20 black
+  for i in 0u32..6u32:
+    let u = spoke i 6
+    let v = spoke (i+1) 6
+    let a = base+u*0.0128
+    let b = base+v*0.0128
+    let c = end+v*0.0126
+    let d = end+u*0.0126
+    let e = end+axis*0.0014+u*0.0105
+    let f = end+axis*0.0014+v*0.0105
+    out := shape.quad self a b c d black
+    out := shape.quad self d c f e black
+    out := shape.quad self e f (f-v*0.0030) (e-u*0.0030) black
+  let ring = end+axis*0.0014
+  let floor = end+axis*0.0006
+  out := rod self ring (ring+axis*0.0002) 0.0087 0.0071 16 black
+  for i in 0u32..16u32:
+    let a = spoke i 16
+    let b = spoke (i+1) 16
+    let x = ring+axis*0.0002
+    out := shape.quad self (x+a*0.0071) (x+b*0.0071) (floor+b*0.0065) (floor+a*0.0065) well
+  return rod out floor (floor+axis*0.0001) 0.0065 0.0 16 well
+
+// Two raised lands leave the Sachsenring S recessed between them.
+// Trace one side in tenths of a millimetre and turn it half a turn.
+func stamp (out: own Shape): Shape =>
+  let contour = #[
+    (-162,69),(-171,43),(-175,16),(-176,-12),(-172,-39),(-163,-65),(-151,-90),
+    (-136,-112),(-116,-132),(-94,-148),(-70,-161),(-44,-170),(-17,-175),(10,-176),
+    (37,-172),(64,-164),(88,-152),(111,-137),(131,-118),(148,-96),(144,-87),
+    (138,-83),(-88,-56),(-104,-53),(-114,-45),(-121,-34),(-121,-25),(-116,-14),
+    (-106,-8),(-95,-4),(-31,14),(-18,20),(-11,27),(-10,36),(-16,44),
+    (-27,48),(-145,71),(-155,71),
+  ]
+  let faces = #[
+    (20,19,18),(34,33,32),(34,32,31),(35,34,31),(35,31,30),(35,30,29),
+    (36,35,29),(21,20,18),(1,0,37),(1,37,36),(1,36,29),(2,1,29),
+    (3,2,29),(22,21,18),(22,18,17),(22,17,16),(22,16,15),(22,15,14),
+    (22,14,13),(22,13,12),(22,12,11),(22,11,10),(22,10,9),(22,9,8),
+    (22,8,7),(22,7,6),(22,6,5),(23,22,5),(23,5,4),(23,4,3),
+    (3,29,28),(3,28,27),(3,27,26),(3,26,25),(3,25,24),(23,3,24),
+  ]
+  for scale in #[-0.0001,0.0001]:
+    out := shape.inscription self (axis*0.0847) (vec 0.0 0.0 scale) (vec 0.0 scale 0.0)
+      contour #[38] faces black black well
+  return out
+
+// The retaining lip curls into the centre bore. The flared skirt and
+// the small flat face project further out than the nut covers.
+func cap (out: own Shape): Shape =>
+  out := spun self 64 black #[
+    (38.4,54.1), (42.5,54.1), (43.8,56.9), (45.3,57.4), (47.5,56.9),
+    (49.0,55.0), (50.2,51.2), (51.7,46.6), (54.0,43.0), (57.4,40.5),
+    (63.0,38.2), (77.0,33.1), (83.5,30.2), (86.2,27.7), (87.8,25.1),
+    (88.3,22.0), (88.3,20.0),
+  ]
+  out := turned self #[0.0883,0.020,0.0878,0.0192,0.0878,0.0] 48 well
+  return stamp out
+
+pub func build (out: own Shape): Shape =>
+  out := barrel self 96
+  out := disc self 96 false
+  out := centre self 96
+  for i in 0u32..4u32:
+    out := cover self (spoke (2*i+1) 8)
+  out := valve self
+  return cap out
+
+// Keep the same stud phase, vent chord and hub silhouette at a distance.
+pub func distant (out: own Shape): Shape =>
+  out := turned self #[
+    0.051,0.174, 0.058,0.1825, 0.062,0.178, 0.050,0.163,
+    0.027,0.144,
+  ] 24 silver
+  out := turned self #[0.027,0.144,0.004,0.144,0.004,0.0] 24 back
+  out := disc self 24 true
+  return turned out #[
+    0.037,0.057,0.047,0.057,0.058,0.040,0.087,0.028,0.088,0.0,
+  ] 16 black
+
+// Mounting face 33 mm outboard of the rim centre. Both castings have
+// a 200 mm bore. Only the front has slots through the cylindrical wall.
+const iron = stuff 0x767370 0.44 0.66 shape.plain 0.69
+const machined = stuff 0xa39e92 0.31 0.76 shape.plain 0.85
+
+func slots (out: own Shape) -> (n: U32): Shape =>
+  // Four openings, each seven six-degree spans wide and 4 mm high.
+  // Include both cut ends so a low sightline sees the wall thickness.
+  let lo = axis*0.0145
+  let hi = axis*0.0185
+  for i in 0..n:
+    let a = spoke i n
+    let b = spoke (i+1) n
+    let p = a*0.100
+    let q = b*0.100
+    let u = a*0.106
+    let v = b*0.106
+    let step = i%15
+    if step >= 4 and step < 11:
+      out := shape.quad self (lo+u) (lo+v) (lo+q) (lo+p) back
+      out := shape.quad self (hi+p) (hi+q) (hi+v) (hi+u) back
+      if step == 4: out := shape.quad self (lo+p) (hi+p) (hi+u) (lo+u) iron
+      if step == 10: out := shape.quad self (lo+v) (hi+v) (hi+q) (lo+q) iron
+    else:
+      out := shape.quad self (lo+u) (lo+v) (hi+v) (hi+u) iron
+      out := shape.quad self (lo+q) (lo+p) (hi+p) (hi+q) machined
+  return out
+
+pub func drum (front: Bool): Shape =>
+  let n = if front then 60u32 else 32u32
+  let out = turned (shape.blank ()) #[
+    0.029,0.056, 0.029,0.095, 0.027,0.099, 0.024,0.100,
+    (if front then 0.0185 else -0.011),0.100,
+  ] n machined
+  out := turned self #[-0.011,0.100, -0.011,0.110] n iron
+  out := spun self n iron #[
+    (-11.0,110.0), (-9.0,110.0), (-7.0,109.0), (-4.0,106.0),
+    (if front then 14.5 else 18.5,106.0),
+  ]
+  if front:
+    out := turned self #[0.0145,0.100,-0.011,0.100] n machined
+    out := slots self n
+  out := spun self n iron #[
+    (18.5,106.0), (23.0,106.0), (26.5,105.5), (30.0,103.7),
+    (32.7,100.0),
+  ]
+  out := turned self #[
+    0.0327,0.100, 0.033,0.0996, 0.033,0.056, 0.029,0.056,
+  ] n machined
+  // Bearing housing and the four bolts passing through the disc.
+  out := turned self #[
+    -0.009,0.0, -0.009,0.055, 0.029,0.055,
+    0.029,0.057, 0.0328,0.055, 0.0328,0.0,
+  ] 24 back
+  for i in 0u32..4u32:
+    let bolt = spoke (2*i+1) 8 * 0.080
+    let p = bolt+axis*0.033
+    let end = bolt+axis*0.044
+    out := rod self (p-axis*0.0007) (p+axis*0.0004) 0.0084 0.0079 10 iron
+    out := rod self (p+axis*0.0004) (p+axis*0.0005) 0.0079 0.0059 10 back
+    out := rod self p end 0.0060 0.0060 10 machined
+    out := rod self end (end+axis*0.0006) 0.0060 0.0 10 iron
+  return out

@@ -16,51 +16,6 @@ const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const red = stuff 0xc42219 0.31 0.08 shape.trim 0.82
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
-// Extrude a set of letter outlines. Points run clockwise in local
-// millimetres with the upper left as origin. Counter-clockwise loops
-// cut holes. Index the tops separately to keep the counters open.
-pub func inscription (out: own Shape) -> (origin: Vec3) -> (across: Vec3) -> (down: Vec3) -> (path: #[(I32,I32)]) -> (loops: #[U32]) -> (faces: #[(U32,U32,U32)]) -> (finish: Stuff) -> (polished: Stuff) -> (edge_material: Stuff): Shape =>
-  let normal = (down.cross across).normalized
-  let first = out.count
-  let points: #[Vec3] = #[]
-  for i in 0..path.length:
-    let (u,v) = path[i]
-    let p = origin + across * u.to_f32 + down * v.to_f32
-    points := self.push p
-    out := corner self (p + normal * 0.0036) normal u.to_f32 v.to_f32 finish
-  for i in 0..faces.length:
-    let (a,b,c) = faces[i]
-    out := triangle self (first+a) (first+b) (first+c)
-
-  // Mitre the 0.32 mm highlight around each rim. Split the normals
-  // at changes of direction to keep the very thin strokes legible.
-  let start = 0
-  for loop in 0..loops.length:
-    let count = loops[loop]
-    let at = (func (j: U32): Vec3 =>
-      let k = start + j%count
-      return if k < points.length then points[k] else origin
-    )
-    for i in 0..count:
-      let edge = out.count
-      let a = at i
-      let b = at (i+1)
-      let wall = (normal.cross (b-a)).normalized
-      for j in 0..2:
-        let k = i+j
-        let p = at k
-        let prev = at (k+count-1)
-        let next = at (k+1)
-        let near = (normal.cross (p-prev)).normalized
-        let far = (normal.cross (next-p)).normalized
-        let lip = p + (near+far) * (0.00032 / max 0.21 (1.0 + near.dot far))
-        out := corner self (lip - normal * 0.002) wall 0.0 0.0 edge_material
-        out := corner self (lip + normal * 0.00323) (wall + normal*0.41) 0.0 0.0 polished
-        out := corner self (p + normal * 0.0036) (normal + wall*0.41) 0.0 0.0 polished
-      out := weave self edge 2 3 false
-    start := self+count
-  return out
-
 // Small stamped faces used across the distance models. Keep their
 // local axes, clipped corners and normals even on a six-triangle face.
 pub func plate (out: own Shape) -> (p: Vec3) -> (x: Vec3) -> (y: Vec3) -> (half: F32) -> (tall: F32) -> (r: F32) -> (material: Stuff): Shape =>
