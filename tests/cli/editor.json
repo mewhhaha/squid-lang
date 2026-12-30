@@ -184,12 +184,12 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/graph.sq": {
-    "fmt": "73741bd210963f73caa8eaa73654d66b7b4a496d62f9882c04171f561ee5558e",
-    "lint": "9aafa35bbcc15ea7ebfec53bd817309c0c31b20639da6c45b901ead6fee03857"
+    "fmt": "52a21016da8ff6627781fd2230295c5d9d7fcbea466db69535544adfc419183f",
+    "lint": "16c96f9efd036fae61c8120ee93b86ab47690439d60c5eaf4cb0e29db5d3fe86"
   },
   "std/grid.sq": {
-    "fmt": "12534317c8e67c39b6e5bf4b8c1e746e74213c480412ea121e5c5a8eb205f4d3",
-    "lint": "b6dd42ee02541e440cf90c55bc5902d3c02075a172694bfa0af82eb847fb40da"
+    "fmt": "5ec6db00f46fbc0689d8f8b5aecde1b3e0af4ce3a2deb21e2242171e40f15b97",
+    "lint": "daa278a9648c4c5f8af68c1a4f72a6073c77839bd7de94aa11a078d698599c10"
   },
   "std/hash.sq": {
     "fmt": "0e42367a62126e5ba4cbe94390e8d50517d8bea1341ec3858a3d5cfea9aceacb",
@@ -2300,8 +2300,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/graph.sq": {
-    "fmt": "2bbd8a64339ecb4af0b8d0e25476f3eeeb6ccc71db4c5516425a0acf77bf1fc6",
-    "lint": "2828531cd45b313f467b56b487840ec77724fed694bdaac88265fe2632566fb2"
+    "fmt": "e3d2d545b96a2db3d075bac581918abd762ea822956e312c8a85b8707d3f19c3",
+    "lint": "d1c0007dc2257db0ac41bd75edd5e8bc39bbe09dd8ed2fde0b71dc91c84a97a3"
   },
   "tests/std/grid.sq": {
     "fmt": "2d3b13a61bf4d912f0d1f5c41482a8d34536bb8c82e770cee97c9619ae3cc5a3",

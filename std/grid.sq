@@ -307,6 +307,18 @@ pub func neighbors4 (row: U32) -> (col: U32) -> (g: Grid a): #[(U32, U32)] =>
     out := self.push (row, col - 1)
   return out
 
+/// Yield what `neighbors4` returns, in the same order, without building an array.
+@[inline]
+pub func each_neighbor4 (row: U32) -> (col: U32) -> (g: Grid a): [(U32, U32)] => produce:
+  if row > 0:
+    yield (row - 1, col)
+  if col + 1 < g.width:
+    yield (row, col + 1)
+  if row + 1 < g.height:
+    yield (row + 1, col)
+  if col > 0:
+    yield (row, col - 1)
+
 /// Return in-bounds 8-connected `(row, col)` neighbors of `(row, col)`.
 pub func neighbors8 (row: U32) -> (col: U32) -> (g: Grid a): #[(U32, U32)] =>
   let out: #[(U32, U32)] = Array.with_capacity 8
@@ -464,7 +476,7 @@ pub func flood_fill (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Boo
     let $Just (r, c) = popped else:
       return out
     out := @storage.push self (r, c)
-    for (nr, nc) in neighbors4 r c g:
+    for (nr, nc) in each_neighbor4 r c g:
       let nidx = nr * g.width + nc
       if nidx < seen.length and not seen[nidx]:
         if can_enter g.cells[nidx]:
@@ -548,6 +560,8 @@ pub func Grid.at (g: Grid a) -> (row: U32) -> (col: U32): a => at row col g
 pub func Grid.set (g: own Grid a) -> (row: U32) -> (col: U32) -> (value: a): Grid a => set row col value g
 pub func Grid.set_point (g: own Grid a) -> (p: Point) -> (value: a): Grid a => set_point p value g
 pub func Grid.neighbors4 (g: Grid a) -> (row: U32) -> (col: U32): #[(U32, U32)] => neighbors4 row col g
+@[inline]
+pub func Grid.each_neighbor4 (g: Grid a) -> (row: U32) -> (col: U32): [(U32, U32)] => each_neighbor4 row col g
 pub func Grid.neighbors8 (g: Grid a) -> (row: U32) -> (col: U32): #[(U32, U32)] => neighbors8 row col g
 pub func Grid.find (g: Grid a) -> (target: a): Maybe (U32, U32) where { Eq a } => find target g
 pub func Grid.find_all (g: Grid a) -> (target: a): #[(U32, U32)] where { Eq a } => find_all target g
