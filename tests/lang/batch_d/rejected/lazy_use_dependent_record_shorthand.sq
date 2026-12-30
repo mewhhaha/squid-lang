@@ -1,0 +1,21 @@
+// rejects: dependent_lazy_use
+type Point is data = $Point { x: U32, y: U32 }
+
+func bad_record (n: U32): U32 =>
+  use (x, y) <~ (n, n + 1)
+  use r <~ { x }
+  return r.x + y
+
+func bad_ctor (n: U32): U32 =>
+  use (x, y) <~ (n, n + 1)
+  use p <~ $Point { x, y: n }
+  return p.x + y
+
+func call (f: Unit -> { x: U32 }): { x: U32 } => f ()
+
+func bad_closure (n: U32): U32 =>
+  use (x, y) <~ (n, n + 1)
+  use r <~ call (func () => { x })
+  return r.x + y
+
+io main (): U32 => bad_record 1 + bad_ctor 2 + bad_closure 3

@@ -3040,7 +3040,6 @@ recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  let start=expect(p,tokens,t_kw_use).start;
  let use_kind=use_binding_kind(p,tokens);
  if at(p,tokens,t_type_identifier)&&use_kind!=0 { return identifier_syntax(p,tokens),0; }
- if (at(p,tokens,t_kw_true)||at(p,tokens,t_kw_false))&&use_kind==2 { return identifier_syntax(p,tokens),0; }
  if at(p,tokens,t_identifier)&&use_kind!=0 {
   let name=lower_identifier(p,source,tokens);
   var annotation: Id=0;

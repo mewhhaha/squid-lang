@@ -1,0 +1,6 @@
+// rejects: non_exhaustive_match
+func bad (b: Bool): U32 =>
+  use true <~ b
+  return 1
+
+io main (): U32 => bad true

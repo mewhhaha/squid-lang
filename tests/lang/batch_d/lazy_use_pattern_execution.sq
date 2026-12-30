@@ -40,8 +40,17 @@ func earliest (x: U32) -> (y: U32): Result [U32, U32] => do try:
 func owned (n: U32): U32 =>
   use (xs, total) <~ (#[n, n + 1], n)
   use (ys, more) <~ (#[n + 2], n * 2)
-  let all = xs.push (ys[0])
-  return all[0] + all[1] + all[2] + total + more
+  let all = xs.extend ys
+  let sum = 0u32
+  for x in all:
+    sum := self + x
+  return sum + total + more
+
+func borrowed_then_moved (own xs: #[U32]): U32 =>
+  use (v, bonus) <~ (&xs[..], 3u32)
+  let len = v.length
+  let moved = xs.push 9u32
+  return len + bonus + moved.length
 
 func only (n: U32): U32 =>
   let result = n
@@ -57,19 +66,42 @@ func many (n: U32): U32 =>
   use (c, d) <~ (a31 + b31, a0)
   return c + d + b0
 
-io patterns_match_ordinary_bindings () =>
-  use test.eq (both 0) $Nothing
-  use test.eq (both 1) ($Just 26)
-  use test.eq (both 2) ($Just 28)
-  use test.eq (both 7) ($Just 38)
-  use test.eq (plain 5) (5 * 10000 + 5 * 1000 + 8 * 100 + 70 + 2 + 8 + 3)
-  use test.eq (mixed 2) (2 + 4 + 13, 102 + 13)
-  use test.eq (owned 4) (4 + 5 + 6 + 4 + 8)
-  use test.eq (only 2, only 4) (2, 5)
-  use test.eq (many 3) 12
+func nested_deferred (n: U32): U32 =>
+  use (x, y) <~ (do:
+    use (p, q) <~ (n, n + 1)
+    return (p + 1, q + 2))
+  use (u, v) <~ (do:
+    use $Point { x: px, y: py } <~ $Point { x: n + 3, y: n + 4 }
+    return (px, py))
+  return x + y + u + v
 
-io the_earliest_failure_wins () =>
-  use test.eq (earliest 0 0) ($Err 10)
-  use test.eq (earliest 1 0) ($Err 20)
-  use test.eq (earliest 0 1) ($Err 10)
-  use test.eq (earliest 1 2) ($Ok 6)
+func adapter_trapping_let (n: U32) -> (d: U32): Maybe U32 => do try:
+  use (x, y) <~ pair n
+  let q = 100u32 / d
+  use (u, v) <~ pair (n + 10)
+  return $Just (x + y + q + u + v)
+
+@[test.suite]
+test "patterns match ordinary bindings":
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "both 0" no_u32 (both 0)
+  use test.eq "both 1" ($Just 26u32) (both 1)
+  use test.eq "both 2" ($Just 30u32) (both 2)
+  use test.eq "both 7" ($Just 50u32) (both 7)
+  use test.eq "plain 5" (5u32 * 10000 + 5 * 1000 + 8 * 100 + 70 + 2 + 8 + 3) (plain 5)
+  use test.eq "mixed 2" (2u32 + 4 + 13, 102u32 + 13) (mixed 2)
+  use test.eq "owned 4" (4u32 + 5 + 6 + 4 + 8) (owned 4)
+  use test.eq "borrowed then moved" (2u32 + 3 + 3) (borrowed_then_moved #[10u32, 20])
+  use test.eq "only 2 and 4" (2u32, 5u32) (only 2, only 4)
+  use test.eq "many 3" 12u32 (many 3)
+  use test.eq "nested deferred 4" (5u32 + 7 + 7 + 8) (nested_deferred 4)
+
+@[test.suite]
+test "the earliest failure wins and traps do not hoist":
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "earliest 0 0" ($Err 10u32) (earliest 0 0)
+  use test.eq "earliest 1 0" ($Err 20u32) (earliest 1 0)
+  use test.eq "earliest 0 1" ($Err 10u32) (earliest 0 1)
+  use test.eq "earliest 1 2" ($Ok 6u32) (earliest 1 2)
+  use test.eq "adapter exit skips div by zero" no_u32 (adapter_trapping_let 0 0)
+  use test.eq "adapter success runs div" ($Just (26u32 + 20)) (adapter_trapping_let 1 5)

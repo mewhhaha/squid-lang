@@ -165,14 +165,59 @@ fn field_label(w: const Word[:], i: i64) -> bool {
     return at(w,i+1) == ":" && one_of(at(w,i-1),"{ ,");
 }
 
+fn mark_pattern_bindings(w: const Word[:], decl: bool[>..]&, rhs_line: bool[>..]&) {
+    decl.resize(w.len,false);
+    rhs_line.resize(w.len,false);
+    var start = 0;
+    while start < w.len {
+        let end = row_end(w,start);
+        let row = w[start..end];
+        let first = row[0].text;
+        if first == "use" || first == "let" {
+            var sep = -1;
+            var depth = 0;
+            for t,k in row {
+                if one_of(t.text,"( [ {") { depth++; }
+                if one_of(t.text,") ] }") { depth--; }
+                if depth == 0 && ((first == "use" && one_of(t.text,"<- <~")) || (first == "let" && t.text == "=")) {
+                    sep = k;
+                    break;
+                }
+            }
+            if sep > 1 {
+                var pdepth = 0;
+                var annotation = -1;
+                for k in 1..sep {
+                    let t = row[k];
+                    if one_of(t.text,"( [ {") { pdepth++; }
+                    if one_of(t.text,") ] }") { pdepth--; }
+                    if annotation >= 0 {
+                        if pdepth < annotation || (pdepth == annotation && t.text == ",") { annotation = -1; }
+                        continue;
+                    }
+                    if t.text == ":" && !field_label(row,k-1) { annotation = pdepth; continue; }
+                    if t.tag != tok::identifier || t.text == "_" || one_of(at(row,k-1),"^ $ .") { continue; }
+                    if field_label(row,k) { continue; }
+                    decl[start+k] = true;
+                    rhs_line[start+k] = true;
+                }
+            }
+        }
+        start = end;
+    }
+}
+
 // Resolve names against visible declarations. Top-level functions can be
 // called before their definition. Parameters end with their function body.
 fn bindings(w: const Word[:]) -> i64[>..] {
     var globals: i64[>..] = [];
     var locals: i64[>..] = [];
     var result: i64[>..] = [];
+    var pat_decl: bool[>..] = [];
+    var pat_rhs_line: bool[>..] = [];
+    mark_pattern_bindings(w,pat_decl,pat_rhs_line);
     for t,i in w {
-        if t.indent == 0 && symbol_kind(w,i) != 0 && at(w,i-1) != "(" { globals.push(i); }
+        if t.indent == 0 && ((symbol_kind(w,i) != 0 && at(w,i-1) != "(") || pat_decl[i]) { globals.push(i); }
     }
     for t,i in w {
         result.push(-1);
@@ -187,7 +232,7 @@ fn bindings(w: const Word[:]) -> i64[>..] {
         }
         if t.tag != tok::identifier && t.tag != tok::type_identifier { continue; }
         if at(w,i-1) == "." || field_label(w,i) { continue; }
-        if symbol_kind(w,i) != 0 {
+        if symbol_kind(w,i) != 0 || pat_decl[i] {
             if t.indent > 0 || at(w,i-1) == "(" { locals.push(i); }
             result[i] = i;
             continue;
@@ -197,7 +242,7 @@ fn bindings(w: const Word[:]) -> i64[>..] {
             if w[idx].text != t.text { continue; }
             // Initializers and loop iterables see the previous binding.
             if w[idx].line == t.line {
-                if at(w,idx-1) == "let" { continue; }
+                if at(w,idx-1) == "let" || pat_rhs_line[idx] { continue; }
                 if at(w,idx-1) == "for" {
                     var colon = idx+1;
                     while colon < i && w[colon].text != ":" { colon++; }
@@ -231,7 +276,7 @@ fn semantic_kind(w: const Word[:], i: i64, decl: i64) -> i64,i64 {
         let before = at(w,decl-1);
         if before == "as" { return 0,flags; }
         if one_of(before,"func io") { return 7,flags; }
-        if before == "(" {
+        if before == "(" && at(w,decl+1) == ":" {
             if at(w,decl+2) != "own" { flags |= 2; }
             return 3,flags;
         }

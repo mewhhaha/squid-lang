@@ -3447,6 +3447,42 @@ class LanguageServer(unittest.TestCase):
         self.assertEqual(r["conflict"]["code"], -32602)
         self.assertEqual(len(r["nested"]["changes"][uri]), 3)
 
+    def test_deferred_pattern_references_and_rename(self):
+        uri = "untitled:deferred_pat"
+        source = (
+            'type Point is data = $Point { x: U32, y: U32 }\n'
+            'const x: U32 = 99\n'
+            'func run (n: U32): U32 =>\n'
+            '  use (x, y) <~ (x + n, n + 1)\n'
+            '  use $Point { x: px, y: height } <~ $Point { x, y }\n'
+            '  return x + y + px + height\n'
+            'func shorthand_rec (n: U32): U32 =>\n'
+            '  use $Point { x, y: h } <~ $Point { x: n, y: n + 1 }\n'
+            '  return x + h\n'
+        )
+        r = editor_session({uri: source}, {
+            "global_refs": ("references", 1, 6, {"context": {"includeDeclaration": True}}),
+            "inner_refs": ("references", 3, 7, {"context": {"includeDeclaration": True}}),
+            "inner_rename": ("rename", 3, 7, {"newName": "a"}),
+            "inner_conflict": ("rename", 3, 7, {"newName": "y"}),
+            "rec_rename": ("rename", 7, 15, {"newName": "rx"}),
+            "label_refs": ("references", 4, 22, {"context": {"includeDeclaration": True}}),
+        })
+        # Global `x` is referenced on line 1 (decl) and RHS of line 3 (`(x + n, ...)`),
+        # NOT the shadowing pattern `x` on line 3 or line 5 or line 7/8.
+        self.assertEqual([(loc["range"]["start"]["line"], loc["range"]["start"]["character"])
+                          for loc in r["global_refs"]], [(1, 6), (3, 17)])
+        # Shadowing deferred tuple binder `x` hits decl (3,7), shorthand field (4,46), and return (5,9).
+        self.assertEqual([(loc["range"]["start"]["line"], loc["range"]["start"]["character"])
+                          for loc in r["inner_refs"]], [(3, 7), (4, 46), (5, 9)])
+        self.assertEqual([e["newText"] for e in r["inner_rename"]["changes"][uri]], ["a", "x: a", "a"])
+        # Renaming `x` to sibling deferred pattern binder `y` is rejected as a conflict.
+        self.assertEqual(r["inner_conflict"]["code"], -32602)
+        # Renaming shorthand record pattern binder `x` preserves field label (`x: rx`).
+        self.assertEqual([e["newText"] for e in r["rec_rename"]["changes"][uri]], ["x: rx", "rx"])
+        # Record field label `y:` in pattern is not a binding reference.
+        self.assertEqual(r["label_refs"], [])
+
     def test_requests(self):
         uri = "untitled:streams"
         src = 'func pair (x: U32) => produce:\n  yield x+1\n  yield @copy 2\n'

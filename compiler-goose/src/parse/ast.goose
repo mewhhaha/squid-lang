@@ -1236,44 +1236,39 @@ recursive fn lazyExprBlocksBatch(tree: const Tree&, id: Id, pending_names: const
  let n = node(tree, id);
  match n.tag {
   20 => { return lazySymIn(n.a, pending_names) || lazySymIn(n.a, pending_reads); }, // tag_name
-  110 => { return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1); }, // tag_adapted_use
   39 => { // tag_field
    if n.b == 0 { return lazySymIn(n.a, pending_names) || lazySymIn(n.a, pending_reads); }
    return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
   },
-  29, 44 => { // tag_apply, tag_index_access
-   return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) ||
-    lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
-  },
-  30, 42, 43, 99 => { // tag_group, tag_type_witness, tag_field_access, tag_comptime_project
+  30, 42 => { // tag_group, tag_type_witness
    return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1);
   },
-  31, 34 => { // tag_unary, tag_operator_tail
+  31 => { // tag_unary (operator safety verified after checking)
    return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1);
   },
-  32 => { // tag_binary
+  32 => { // tag_binary (operator safety verified after checking)
    return lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1) ||
     lazyExprBlocksBatch(tree, n.c, pending_names, pending_reads, depth + 1);
-  },
-  33 => { // tag_infix_chain
-   if lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) { return true; }
-   for tail in list(tree, List { n.b, n.c }) {
-    if lazyExprBlocksBatch(tree, tail, pending_names, pending_reads, depth + 1) { return true; }
-   }
-   return false;
   },
   55 => { // tag_if_expr
    return lazyExprBlocksBatch(tree, n.a, pending_names, pending_reads, depth + 1) ||
     lazyExprBlocksBatch(tree, n.b, pending_names, pending_reads, depth + 1) ||
     lazyExprBlocksBatch(tree, n.c, pending_names, pending_reads, depth + 1);
   },
-  35, 36, 38 => { // tag_product, tag_array, tag_record
+  35 => { // tag_product
    for child in children(tree, id) {
     if lazyExprBlocksBatch(tree, child, pending_names, pending_reads, depth + 1) { return true; }
    }
    return false;
   },
-  21, 22, 23, 24, 25, 26, 40, 41 => { return false; },
+  38 => { // tag_record (anonymous only; nominal constructors may enforce invariants)
+   if n.a != 0 { return true; }
+   for child in children(tree, id) {
+    if lazyExprBlocksBatch(tree, child, pending_names, pending_reads, depth + 1) { return true; }
+   }
+   return false;
+  },
+  22, 23, 24, 25, 26, 41 => { return false; }, // literals and zero-arg ctor ref
   _ => { return true; },
  }
 }

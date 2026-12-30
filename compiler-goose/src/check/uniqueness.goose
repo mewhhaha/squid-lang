@@ -8750,9 +8750,10 @@ fn disjointColumnRead(self_: const Analyzer&, m: const Module&, stmts: const u32
 // place where the loans of names it read for the last time end, and the
 // result of a call that stands as a statement is gone with it.
 recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exit: bool = false) -> bool {
+    let is_batch = m.node(id).tag == core::Tag.use_batch;
     let guards = self_.index_guards.len;
     var exits = false;
-    let mark = self_.loans.len;
+    let mark = if is_batch && self_.statement_mark >= 0 { self_.statement_mark } else { self_.loans.len };
     let outer_mark = self_.statement_mark;
     let outer_loops = self_.statement_loops;
     let outer_roots = self_.statement_roots;
@@ -8811,11 +8812,13 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     }
     self_.returned = stmts.len != 0 && m.node(stmts[stmts.len - 1]).tag == core::Tag.return_ && m.node(stmts[stmts.len - 1]).b != id;
     self_.index_guards.resize(guards);
-    giveBackLoans(self_, mark, LoanEnd.block_end);
-    self_.statement_mark = outer_mark;
-    self_.statement_loops = outer_loops;
-    self_.statement_roots = outer_roots;
-    self_.statement_tentative = outer_tentative;
+    if !is_batch {
+        giveBackLoans(self_, mark, LoanEnd.block_end);
+        self_.statement_mark = outer_mark;
+        self_.statement_loops = outer_loops;
+        self_.statement_roots = outer_roots;
+        self_.statement_tentative = outer_tentative;
+    }
     return exits;
 }
 recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, brief: bool) -> Value {

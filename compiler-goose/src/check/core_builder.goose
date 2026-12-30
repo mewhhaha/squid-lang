@@ -1792,9 +1792,8 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
   if pending_len>0 {
    var must_flush=true;
    if cnode.tag==ast::tag_let_stmt {
-    let is_handle_comp=child<self_.source.checked.projections.len && self_.source.checked.projections[child]==check::handle_composite_let_tag;
-    if !is_handle_comp {
-     must_flush=ast::lazyLetBlocksBatch(self_.source.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow);
+    if child<self_.source.checked.projections.len && self_.source.checked.projections[child]==check::lazy_float_let_tag {
+     must_flush=false;
     }
    }
    if must_flush {

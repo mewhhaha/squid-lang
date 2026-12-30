@@ -1,0 +1,9 @@
+// rejects: own_argument
+func take (own xs: #[U32]): U32 => xs.length
+
+func bad (own xs: #[U32]): U32 =>
+  use (v, _) <~ (&xs[..], 1u32)
+  let moved = take xs
+  return v.length + moved
+
+io main (): U32 => bad #[1u32, 2]

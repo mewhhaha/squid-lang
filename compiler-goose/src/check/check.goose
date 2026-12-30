@@ -4285,6 +4285,7 @@ var comptime_field_var_len:i64=0;
 let comptime_meta_tag_base:u32=0x40000000;
 let handle_site_tag_base:u32=0x80000000;
 let handle_composite_let_tag:u32=0x80000001;
+let lazy_float_let_tag:u32=0x80000002;
 let handle_materialized_tag:u32=0x80000002;
 let pipe_binary_tag:u32=0x80000003;
 let pipe_flipped_binary_tag:u32=0x80000004;
@@ -5397,6 +5398,7 @@ recursive fn resolveDottedPrefix(self_:Engine&,id:u32,dot_pos:i64)->u32,Error {
  if found.present {
   let binding=found.value;
   if isWithLocked(binding) { return self_.diagnosticFresh(Code.borrow_conflict,id); }
+  if self_.in_lazy_rhs && isPendingLazy(self_,binding) { return self_.diagnosticFresh(Code.dependent_lazy_use,id); }
   let rej,lerr=self_.checkLocalHandlerOrCompositeUse(binding,id);
   if lerr!=Error.none { return 0,lerr; }
   if rej { return self_.types.fresh(); }
@@ -6212,6 +6214,7 @@ recursive fn handleRunApplication(self_:Engine&,id:u32,leaf:u32)->opt::Option<u3
    if loc.present {
     let bnd=loc.value;
     if isWithLocked(bnd) { let f,e=self_.diagnosticFresh(Code.borrow_conflict,callee); return opt::some(f),e; }
+    if self_.in_lazy_rhs && isPendingLazy(self_,bnd) { let f,e=self_.diagnosticFresh(Code.dependent_lazy_use,callee); return opt::some(f),e; }
     let lh_idx=findLocalHandler(bnd);
     if lh_idx>=0 {
      let res,err=self_.checkHandleRun(id,[],callee,0,node.b,0,0,0,0,0);
@@ -6949,7 +6952,7 @@ fn next(self_:NameParts&,pool:const squid_parse_symbols::Pool&)->opt::Option<con
 fn peek(self_:const NameParts&,pool:const squid_parse_symbols::Pool&)->opt::Option<const u8[:]> {if self_.finished {return opt::none<const u8[:]>();}let text=pool.get(self_.name);var end=self_.position;while end<text.len {if text[end]=='.' as u8 {break;}end+=1;}return opt::some<const u8[:]>(text[self_.position..end]);}
 
 recursive fn qualifiedValue(self_:Engine&,id:u32,name:u32)->opt::Option<u32>,Error {var parts=NameParts{name:name, ..};let first=parts.next(self_.pool);assert(first.present);if !parts.peek(self_.pool).present {return opt::none<u32>(),Error.none;}let root,known=self_.pool.lookup(first.value);if !known {return opt::none<u32>(),Error.none;}var binding=self_.lookup(root);if !binding.present {let global,err=self_.globalBinding(root);if err!=Error.none {return opt::none<u32>(),err;}binding=global;}if !binding.present {let member=parts.next(self_.pool);assert(member.present);if self_.editorAt(id) && !parts.peek(self_.pool).present && self_.isNamespace(root) {let capture,err=self_.captureEditor(id,0,root);return opt::some(capture),err;}let symbol,known=self_.pool.lookup(member.value);if known {let imported,err=self_.qualifiedImportBinding(Qualified{namespace_:root,member:symbol, ..});if err!=Error.none {return opt::none<u32>(),err;}binding=imported;}}if !binding.present {return opt::none<u32>(),Error.none;}var path=IdBuffer{..};var types=IdBuffer{..};let result,err=qualifiedValueParts(self_,id,binding.value,parts,path,types);types.deinit(equation_type_ids);path.deinit(equation_type_ids);return result,err;}
-recursive fn qualifiedValueParts(self_:Engine&,id:u32,target:u32,parts:NameParts&,path:IdBuffer&,types:IdBuffer&)->opt::Option<u32>,Error {if isWithLocked(target) {let root,err=self_.diagnosticFresh(Code.borrow_conflict,id);return opt::some(root),err;}let lh_rej,lh_err=self_.checkLocalHandlerOrCompositeUse(target,id);if lh_err!=Error.none {return opt::none<u32>(),lh_err;}if lh_rej {let root,err=self_.types.fresh();return opt::some(root),err;}var ty:u32=0;if self_.bindings[target].kind==iface::Kind.global || self_.bindings[target].kind==iface::Kind.external {let root,err=self_.globalReference(target,id);if err!=Error.none {return opt::none<u32>(),err;}ty=root;}else {let root,err=self_.instantiate(target,id);if err!=Error.none {return opt::none<u32>(),err;}ty=root;}self_.resolved[id]=target;let err=types.append(ty);if err!=Error.none {return opt::none<u32>(),err;}var pf1:u32=0;var pf2:u32=0;var pdepth:i64=0;loop {let part=parts.next(self_.pool);if !part.present {break;}if self_.editorAt(id) && !parts.peek(self_.pool).present {let result,err=self_.captureEditor(id,ty,0);return opt::some(result),err;}let symbol,known=self_.pool.lookup(part.value);if !known {let root,err=self_.diagnosticFresh(Code.unknown_field,id);return opt::some(root),err;}let operation,err=self_.scopedOperation(id,ty,symbol,0);if err!=Error.none {return opt::none<u32>(),err;}if operation.present {if self_.operation_refs[id]!=0 {self_.operation_uses[self_.operation_refs[id]-1].capability_binding=target;}let list,err=self_.types.saveList(path.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_paths[id]=list;let list,err=self_.types.saveList(types.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_types[id]=list;if parts.peek(self_.pool).present {let err=self_.diagnostic(Code.effect_identity_scope,id);if err!=Error.none {return opt::none<u32>(),err;}}return operation,Error.none;}let projected_ty_in=if pdepth<=2 && (part.value=="first" || part.value=="last") {let mn=lookupFlowMinArrayPath(self_,target,pf1,pf2);if mn!=0 {mn} else {ty}} else {ty};let projected,err=self_.projectField(projected_ty_in,symbol,id,false,opt::none<PendingObligation>());if err!=Error.none {return opt::none<u32>(),err;}ty=projected.ty;if pdepth==0 {pf1=symbol;} else if pdepth==1 {pf2=symbol;} pdepth+=1;let err=path.append(projected.projection);if err!=Error.none {return opt::none<u32>(),err;}let err=types.append(ty);if err!=Error.none {return opt::none<u32>(),err;}}let list,err=self_.types.saveList(path.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_paths[id]=list;let list,err=self_.types.saveList(types.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_types[id]=list;if pdepth>=1 && pdepth<=2 {let exp_q=self_.expectedExpression(id);if exp_q!=0 {if storage::isIntDomain(self_.types,exp_q) {let narrowed=lookupFlowNarrowingPath(self_,target,pf1,pf2,false);if narrowed!=0 {return opt::some(narrowed),Error.none;}}else if storage::isStrDomain(self_.types,exp_q) {let narrowed=lookupFlowNarrowingPath(self_,target,pf1,pf2,true);if narrowed!=0 {return opt::some(narrowed),Error.none;}}else {let exp_info=storage::info(self_.types,exp_q);if exp_info.present && storage::isMinArray(exp_info.value.kind) {let narrowed=lookupFlowMinArrayPath(self_,target,pf1,pf2);if narrowed!=0 {return opt::some(narrowed),Error.none;}}}}}return opt::some(ty),Error.none;}
+recursive fn qualifiedValueParts(self_:Engine&,id:u32,target:u32,parts:NameParts&,path:IdBuffer&,types:IdBuffer&)->opt::Option<u32>,Error {if isWithLocked(target) {let root,err=self_.diagnosticFresh(Code.borrow_conflict,id);return opt::some(root),err;}if self_.in_lazy_rhs && isPendingLazy(self_,target) {let root,err=self_.diagnosticFresh(Code.dependent_lazy_use,id);return opt::some(root),err;}let lh_rej,lh_err=self_.checkLocalHandlerOrCompositeUse(target,id);if lh_err!=Error.none {return opt::none<u32>(),lh_err;}if lh_rej {let root,err=self_.types.fresh();return opt::some(root),err;}var ty:u32=0;if self_.bindings[target].kind==iface::Kind.global || self_.bindings[target].kind==iface::Kind.external {let root,err=self_.globalReference(target,id);if err!=Error.none {return opt::none<u32>(),err;}ty=root;}else {let root,err=self_.instantiate(target,id);if err!=Error.none {return opt::none<u32>(),err;}ty=root;}self_.resolved[id]=target;let err=types.append(ty);if err!=Error.none {return opt::none<u32>(),err;}var pf1:u32=0;var pf2:u32=0;var pdepth:i64=0;loop {let part=parts.next(self_.pool);if !part.present {break;}if self_.editorAt(id) && !parts.peek(self_.pool).present {let result,err=self_.captureEditor(id,ty,0);return opt::some(result),err;}let symbol,known=self_.pool.lookup(part.value);if !known {let root,err=self_.diagnosticFresh(Code.unknown_field,id);return opt::some(root),err;}let operation,err=self_.scopedOperation(id,ty,symbol,0);if err!=Error.none {return opt::none<u32>(),err;}if operation.present {if self_.operation_refs[id]!=0 {self_.operation_uses[self_.operation_refs[id]-1].capability_binding=target;}let list,err=self_.types.saveList(path.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_paths[id]=list;let list,err=self_.types.saveList(types.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_types[id]=list;if parts.peek(self_.pool).present {let err=self_.diagnostic(Code.effect_identity_scope,id);if err!=Error.none {return opt::none<u32>(),err;}}return operation,Error.none;}let projected_ty_in=if pdepth<=2 && (part.value=="first" || part.value=="last") {let mn=lookupFlowMinArrayPath(self_,target,pf1,pf2);if mn!=0 {mn} else {ty}} else {ty};let projected,err=self_.projectField(projected_ty_in,symbol,id,false,opt::none<PendingObligation>());if err!=Error.none {return opt::none<u32>(),err;}ty=projected.ty;if pdepth==0 {pf1=symbol;} else if pdepth==1 {pf2=symbol;} pdepth+=1;let err=path.append(projected.projection);if err!=Error.none {return opt::none<u32>(),err;}let err=types.append(ty);if err!=Error.none {return opt::none<u32>(),err;}}let list,err=self_.types.saveList(path.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_paths[id]=list;let list,err=self_.types.saveList(types.items);if err!=Error.none {return opt::none<u32>(),err;}self_.access_types[id]=list;if pdepth>=1 && pdepth<=2 {let exp_q=self_.expectedExpression(id);if exp_q!=0 {if storage::isIntDomain(self_.types,exp_q) {let narrowed=lookupFlowNarrowingPath(self_,target,pf1,pf2,false);if narrowed!=0 {return opt::some(narrowed),Error.none;}}else if storage::isStrDomain(self_.types,exp_q) {let narrowed=lookupFlowNarrowingPath(self_,target,pf1,pf2,true);if narrowed!=0 {return opt::some(narrowed),Error.none;}}else {let exp_info=storage::info(self_.types,exp_q);if exp_info.present && storage::isMinArray(exp_info.value.kind) {let narrowed=lookupFlowMinArrayPath(self_,target,pf1,pf2);if narrowed!=0 {return opt::some(narrowed),Error.none;}}}}}return opt::some(ty),Error.none;}
 recursive fn selectorFunction(self_:Engine&,id:u32)->u32,Error {let saved=self_.ambient;let latent,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}self_.ambient=latent;var path=IdBuffer{..};var types=IdBuffer{..};let result,error=selectorFunctionBody(self_,id,latent,path,types);types.deinit(equation_type_ids);path.deinit(equation_type_ids);self_.ambient=saved;return result,error;}
 recursive fn selectorFunctionBody(self_:Engine&,id:u32,latent:u32,path:IdBuffer&,types:IdBuffer&)->u32,Error {match self_.types.row(latent).tail {variable payload=>{self_.row_sources.insert(payload.value,id);},_=>{abort("fresh effects must have a variable tail");}}let input,err=self_.types.fresh();if err!=Error.none {return 0,err;}if self_.editorAt(id) {let result,err=self_.captureEditor(id,input,0);if err!=Error.none {return 0,err;}return self_.types.functionWithEffects(input,result,latent);}let binding,err=self_.addBinding(Binding{name:0,declaration:id,owner:self_.owner,kind:iface::Kind.parameter,ty:input, ..});if err!=Error.none {return 0,err;}self_.resolved[id]=binding;let err=types.append(input);if err!=Error.none {return 0,err;}var current=input;var names=NameParts{name:self_.tree.node(id).a, ..};loop {let part=names.next(self_.pool);if !part.present {break;}let name,known=self_.pool.lookup(part.value);if !known {return 0,Error.type_limit;}let projected,err=self_.projectField(current,name,id,false,opt::none<PendingObligation>());if err!=Error.none {return 0,err;}let err=path.append(projected.projection);if err!=Error.none {return 0,err;}let err=types.append(projected.ty);if err!=Error.none {return 0,err;}current=projected.ty;}let list,err=self_.types.saveList(path.items);if err!=Error.none {return 0,err;}self_.access_paths[id]=list;let list,err=self_.types.saveList(types.items);if err!=Error.none {return 0,err;}self_.access_types[id]=list;return self_.types.functionWithEffects(input,current,latent);}
 reusable[] var boolean_runs:bool[>..];
@@ -7095,7 +7098,7 @@ recursive fn shorthand(self_:Engine&,id:u32,name:u32,expected:u32=0)->u32,Error 
  if err!=Error.none {return 0,err;}
  return self_.contextualArrayLocal(self_.resolved[id],value,expected);
 }
-recursive fn shorthandBefore(self_:Engine&,id:u32,name:u32,limit:i64)->u32,Error {for offset in 0..limit {let entry=self_.env[limit-offset-1];if entry.name==name {if isWithLocked(entry.binding) {return self_.diagnosticFresh(Code.borrow_conflict,id);}let lh_rej,lh_err=self_.checkLocalHandlerOrCompositeUse(entry.binding,id);if lh_err!=Error.none {return 0,lh_err;}if lh_rej {return self_.types.fresh();}self_.resolved[id]=entry.binding;return self_.instantiate(entry.binding,id);}}let binding,err=self_.globalBinding(name);if err!=Error.none {return 0,err;}if binding.present {return self_.globalReference(binding.value,id);}return self_.diagnosticFresh(Code.unknown_name,id);}
+recursive fn shorthandBefore(self_:Engine&,id:u32,name:u32,limit:i64)->u32,Error {for offset in 0..limit {let entry=self_.env[limit-offset-1];if entry.name==name {if isWithLocked(entry.binding) {return self_.diagnosticFresh(Code.borrow_conflict,id);}if self_.in_lazy_rhs && isPendingLazy(self_,entry.binding) {return self_.diagnosticFresh(Code.dependent_lazy_use,id);}let lh_rej,lh_err=self_.checkLocalHandlerOrCompositeUse(entry.binding,id);if lh_err!=Error.none {return 0,lh_err;}if lh_rej {return self_.types.fresh();}self_.resolved[id]=entry.binding;return self_.instantiate(entry.binding,id);}}let binding,err=self_.globalBinding(name);if err!=Error.none {return 0,err;}if binding.present {return self_.globalReference(binding.value,id);}return self_.diagnosticFresh(Code.unknown_name,id);}
 recursive fn pipeApplication(self_:Engine&,id:u32)->opt::Option<u32>,Error {
  let outer=self_.tree.node(id);
  if self_.tree.node(outer.a).tag!=ast::tag_apply {return opt::none<u32>(),Error.none;}
@@ -9865,6 +9868,63 @@ fn unknownNameDiagnosticFresh(self_:Engine&,id:u32,symbol:u32)->u32,Error {
     let detail=self_.unknownSymbolDetail(symbol);
     if detail.present {self_.diagnostics[index].detail=detail;}
     return self_.types.fresh();
+}
+fn isSafeLazyPrimitiveType(self_:const Engine&,ty:u32)->bool {
+ if ty==0 {return false;}
+ let h=self_.types.head(ty,0);
+ return types::isNumericId(h) || h==types::boolean || storage::isIntDomain(self_.types,h);
+}
+recursive fn isSafePureLazyLet(self_:const Engine&,id:u32,depth:i64)->bool {
+ if id==0 || depth>=64 {return false;}
+ let n=self_.tree.node(id);
+ match n.tag {
+  ast::tag_integer,ast::tag_float,ast::tag_string,ast::tag_boolean,ast::tag_unit,ast::tag_constructor_ref=>{return true;},
+  ast::tag_name=>{return self_.resolved[id]!=0;},
+  ast::tag_group,ast::tag_type_witness=>{return self_.isSafePureLazyLet(n.a,depth+1);},
+  ast::tag_product=>{
+   for child in self_.tree.children(id) {
+    if !self_.isSafePureLazyLet(child,depth+1) {return false;}
+   }
+   return true;
+  },
+  ast::tag_record=>{
+   if n.a!=0 {return false;}
+   for child in self_.tree.children(id) {
+    if !self_.isSafePureLazyLet(child,depth+1) {return false;}
+   }
+   return true;
+  },
+  ast::tag_field=>{
+   if n.b==0 {return self_.resolved[id]!=0;}
+   return self_.isSafePureLazyLet(n.b,depth+1);
+  },
+  ast::tag_if_expr=>{
+   return self_.isSafePureLazyLet(n.a,depth+1) &&
+    self_.isSafePureLazyLet(n.b,depth+1) &&
+    self_.isSafePureLazyLet(n.c,depth+1);
+  },
+  ast::tag_unary=>{
+   let op=self_.pool.get(n.a);
+   if op!="-" && op!="not" && op!="~" {return false;}
+   return self_.isSafeLazyPrimitiveType(self_.expr_types[n.b]) && self_.isSafePureLazyLet(n.b,depth+1);
+  },
+  ast::tag_binary=>{
+   let op=self_.pool.get(n.a);
+   if op=="and" || op=="or" {
+    return self_.isSafePureLazyLet(n.b,depth+1) && self_.isSafePureLazyLet(n.c,depth+1);
+   }
+   if op!="+" && op!="-" && op!="*" && op!="&" && op!="|" && op!="^" &&
+      op!="<<" && op!=">>" && op!="==" && op!="!=" && op!="<" && op!="<=" && op!=">" && op!=">=" {
+    return false;
+   }
+   if self_.projections[id]<binary_dispatch_tag_base {return false;}
+   return self_.isSafeLazyPrimitiveType(self_.expr_types[n.b]) &&
+    self_.isSafeLazyPrimitiveType(self_.expr_types[n.c]) &&
+    self_.isSafePureLazyLet(n.b,depth+1) &&
+    self_.isSafePureLazyLet(n.c,depth+1);
+  },
+  _=>{return false;},
+ }
 }
 fn isPendingLazy(self_:const Engine&,binding:u32)->bool {
     if binding==0 {return false;}
@@ -13993,6 +14053,7 @@ recursive fn binary(self_:Engine&,id:u32)->u32,Error {
  }
  if is_local {
   if isWithLocked(binding) {return self_.diagnosticFresh(Code.borrow_conflict,id);}
+  if self_.in_lazy_rhs && isPendingLazy(self_,binding) {return self_.diagnosticFresh(Code.dependent_lazy_use,id);}
   let rejected,lherr=self_.checkLocalHandlerOrCompositeUse(binding,id);if lherr!=Error.none {return 0,lherr;}
   if rejected {return self_.types.fresh();}
  } else {
@@ -14231,6 +14292,11 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
    if err!=Error.none {return Flow{..},err;}
    has_err=true;
   }
+  if self_.in_lazy_rhs && isPendingLazy(self_,previous.value) {
+   let err=self_.diagnostic(Code.dependent_lazy_use,child);
+   if err!=Error.none {return Flow{..},err;}
+   has_err=true;
+  }
   single_rebind_prev=previous.value;
   let wo=self_.findWithOuterTarget(previous.value);
   let e1=prevs.append(previous.value); if e1!=Error.none {return Flow{..},e1;}
@@ -14339,7 +14405,7 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
  self_.expr_types[id]=if exits {types::never} else {types::unit};
  return Flow{exits:exits,breaks:exits, ..},Error.none;
 }
-recursive fn rebindStatement(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);if self_.tree.node(node.a).tag==ast::tag_pattern_product {return self_.rebindTuple(id);}if self_.tree.node(node.a).tag!=ast::tag_name {return self_.rebindFields(id);}let name=self_.tree.node(node.a).a;let previous=self_.lookup(name);if !previous.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,name) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}if isWithLocked(previous.value) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous.value);let scope=self_.env.len;self_.env.push(Entry{self_.self_name,previous.value, ..});let wanted=self_.bindings[previous.value].ty;
+recursive fn rebindStatement(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);if self_.tree.node(node.a).tag==ast::tag_pattern_product {return self_.rebindTuple(id);}if self_.tree.node(node.a).tag!=ast::tag_name {return self_.rebindFields(id);}let name=self_.tree.node(node.a).a;let previous=self_.lookup(name);if !previous.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,name) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}if isWithLocked(previous.value) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}if self_.in_lazy_rhs && isPendingLazy(self_,previous.value) {let err=self_.diagnostic(Code.dependent_lazy_use,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous.value);let scope=self_.env.len;self_.env.push(Entry{self_.self_name,previous.value, ..});let wanted=self_.bindings[previous.value].ty;
 let value_raw,error=self_.pureExpression(node.b,if self_.hasContextualNumeric(wanted) || storage::isTextType(self_.types,self_.types.head(wanted,0)) || (self_.types.head(wanted,0)==types::u32_type && self_.isCharLiteralNode(node.b)) {wanted} else {0});if error!=Error.none {self_.env.resize(scope);return Flow{..},error;}removeSelfEntry(self_,scope);var value=value_raw;if self_.tryDomainWiden(node.b,value,wanted) {value=wanted;}if with_outer!=0 {let cerr=self_.constrainValue(node.b,value,self_.bindings[with_outer].ty,id);if cerr!=Error.none {return Flow{..},cerr;}recordWithShadowed(with_outer);self_.projection_resolved[id]=with_outer;}let latest_prev=self_.latestSuccessor(previous.value);let binding,err=self_.rebound(name,value,id);if err!=Error.none {return Flow{..},err;}self_.bindings[binding].predecessor=latest_prev;if with_outer!=0 {self_.bindings[binding].read=true;}self_.resolved[id]=binding;self_.resolved[node.a]=previous.value;self_.expr_types[node.a]=self_.bindings[previous.value].ty;let root,err=self_.types.resolve(value,0);if err!=Error.none {return Flow{..},err;}let exits=root==types::never;self_.expr_types[id]=types::unit;if exits {self_.expr_types[id]=types::never;}return Flow{exits:exits,breaks:exits, ..},Error.none;}
 recursive fn returnStatement(self_:Engine&,id:u32)->Flow,Error {
  let node=self_.tree.node(id);
@@ -14897,8 +14963,16 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
    continue;
   }
   if syntax_index_46!=0 && ast::lazyUnpacks(self_.tree,self_.tree.children(syntax_source_46)[syntax_index_46-1],child) {
+   let prev_use=self_.tree.children(syntax_source_46)[syntax_index_46-1];
+   let temp_binding=self_.resolved[prev_use];
+   let popped_temp=temp_binding!=0 && self_.lazy_pending_len>saved_lazy_len && self_.lazy_pending_bindings[self_.lazy_pending_len-1]==temp_binding;
+   if popped_temp {self_.lazy_pending_len-=1;}
    let known=self_.env.len;
    let flow,err=self_.statement(child);
+   if popped_temp {
+    self_.lazy_pending_bindings[self_.lazy_pending_len]=temp_binding;
+    self_.lazy_pending_len+=1;
+   }
    if err!=Error.none {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return flow,err;}
    ast::lazyPatternNames(self_.tree,cnode.a,pending_names,pending_names_len,names_overflow);
    if names_overflow {reads_overflow=true;}
@@ -14910,18 +14984,32 @@ recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
    continue;
   }
   if pending_uses>0 {
-   var must_flush=true;
-   if tag==ast::tag_let_stmt {
-    must_flush=ast::lazyLetBlocksBatch(self_.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow);
-   }
-   if must_flush {
+   if tag==ast::tag_let_stmt && !ast::lazyLetBlocksBatch(self_.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow) {
+    let prev_lazy_len=self_.lazy_pending_len;
     self_.lazy_pending_len=saved_lazy_len;
-    pending_names_len=0;
-    pending_reads_len=0;
-    reads_overflow=false;
-    names_overflow=false;
-    pending_uses=0;
+    let flow,err=self_.statement(child);
+    if err!=Error.none {self_.flow_narrowing_len=saved_narrow;return Flow{..},err;}
+    let safe=self_.projections[child]==0 && self_.isSafePureLazyLet(self_.tree.binding(child).value,0);
+    if safe {
+     self_.projections[child]=lazy_float_let_tag;
+     self_.lazy_pending_len=prev_lazy_len;
+    } else {
+     pending_names_len=0;
+     pending_reads_len=0;
+     reads_overflow=false;
+     names_overflow=false;
+     pending_uses=0;
+    }
+    if !result.exits {result.returns=result.returns || flow.returns;result.breaks=result.breaks || flow.breaks;}
+    result.exits=result.exits || flow.exits;
+    continue;
    }
+   self_.lazy_pending_len=saved_lazy_len;
+   pending_names_len=0;
+   pending_reads_len=0;
+   reads_overflow=false;
+   names_overflow=false;
+   pending_uses=0;
   }
   let flow,err=self_.statement(child);
   if err!=Error.none {self_.flow_narrowing_len=saved_narrow;self_.lazy_pending_len=saved_lazy_len;return Flow{..},err;}
@@ -15161,6 +15249,10 @@ recursive fn inPlaceLoopBody(self_:Engine&,id:u32,node:ast::Node,rwork:Rebinding
  let root_binding=found.value;
  if isWithLocked(root_binding) {
   let err=self_.diagnostic(Code.borrow_conflict,root);
+  return Flow{..},err;
+ }
+ if self_.in_lazy_rhs && isPendingLazy(self_,root_binding) {
+  let err=self_.diagnostic(Code.dependent_lazy_use,root);
   return Flow{..},err;
  }
  let has_path=rwork.reverse.items.len!=0;
@@ -15437,7 +15529,7 @@ recursive fn updatedNominalFields(self_:Engine&,owner:u32,name:u32,assigned:u32,
 struct RebindingWork {reverse:IdBuffer=IdBuffer{..},path:IdBuffer=IdBuffer{..},types:IdBuffer=IdBuffer{..}}
 fn deinit(self_:RebindingWork&) {self_.reverse.deinit(equation_type_ids);self_.path.deinit(equation_type_ids);self_.types.deinit(equation_type_ids);}
 recursive fn rebindFields(self_:Engine&,id:u32)->Flow,Error {let ambient=self_.ambient;let row,err=self_.types.freshEffects();if err!=Error.none {return Flow{..},err;}self_.ambient=row;let scope=self_.env.len;var work=RebindingWork{..};let result,error=rebindFieldsBody(self_,id,work);if error!=Error.none {self_.env.resize(scope);}self_.ambient=ambient;work.deinit();return result,error;}
-recursive fn rebindFieldsBody(self_:Engine&,id:u32,work:RebindingWork&)->Flow,Error {let statement=self_.tree.node(id);var root=statement.a;while self_.tree.node(root).tag==ast::tag_field_access || self_.tree.node(root).tag==ast::tag_index_access || self_.tree.node(root).tag==ast::tag_comptime_project {if work.reverse.items.len>=1024 {return Flow{..},Error.type_limit;}let err=work.reverse.append(root);if err!=Error.none {return Flow{..},err;}root=self_.tree.node(root).a;}let root_node=self_.tree.node(root);if root_node.tag!=ast::tag_name {let err=self_.diagnostic(Code.unsupported,id);return Flow{..},err;}let found=self_.lookup(root_node.a);if !found.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,root_node.a) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}let previous=found.value;if isWithLocked(previous) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous);reverseWords(work.reverse.items);var first_index=work.reverse.items.len;
+recursive fn rebindFieldsBody(self_:Engine&,id:u32,work:RebindingWork&)->Flow,Error {let statement=self_.tree.node(id);var root=statement.a;while self_.tree.node(root).tag==ast::tag_field_access || self_.tree.node(root).tag==ast::tag_index_access || self_.tree.node(root).tag==ast::tag_comptime_project {if work.reverse.items.len>=1024 {return Flow{..},Error.type_limit;}let err=work.reverse.append(root);if err!=Error.none {return Flow{..},err;}root=self_.tree.node(root).a;}let root_node=self_.tree.node(root);if root_node.tag!=ast::tag_name {let err=self_.diagnostic(Code.unsupported,id);return Flow{..},err;}let found=self_.lookup(root_node.a);if !found.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,root_node.a) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}let previous=found.value;if isWithLocked(previous) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}if self_.in_lazy_rhs && isPendingLazy(self_,previous) {let err=self_.diagnostic(Code.dependent_lazy_use,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous);reverseWords(work.reverse.items);var first_index=work.reverse.items.len;
 var reflective=false;
 for access,index in work.reverse.items {
  let tag=self_.tree.node(access).tag;
