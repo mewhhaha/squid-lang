@@ -1100,6 +1100,18 @@ The rear clusters lean forward with the liftback. The strip curves
 around the back of each wing. The panel radii, lens depths, wiper
 dimensions and angles are estimates from those views.
 
+The [three-door moulding diagram, BO-23](https://files.aeu86.org/manuals/AE86Manual.pdf#page=266)
+gives the clearances from the painted edges. At the front joint the
+wing strip ends 3.7 mm short and the door strip 5.2 mm short. At the
+rear joint the door strip stops 1.2 mm short and the rear strip 3.7 mm
+short. Both bands follow the cut across a modelled 4 mm panel gap.
+Scaling the drawing to the 2,400 mm wheelbase gives about 1,320 mm
+between joints at strip height. That spacing, the angles and the depth
+of the fold above the black paint are estimates. The ridge follows the
+highlight in the [front](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex.jpg)
+and rear photographs. The side glass surround shares each edge of
+the shoulder between the screen and rear pillar on both meshes.
+
 The painted [bumper strip](mouldings.sq) ends on a diagonal at the
 rear wheel opening. The groove stops short of the end. In the colour
 photographs the top of the strip steps up slightly against the arch

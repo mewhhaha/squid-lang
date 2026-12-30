@@ -80,6 +80,8 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
   let belt = lerp p.waist p.tail t - deck
   if (p.id == fleet.trueno or p.id == fleet.golf) and z >= p.hatch_z and z <= p.sill_z:
     let fade = smoothstep p.hatch_z (p.hatch_z+0.211) z * (1.0-smoothstep (p.sill_z-0.191) p.sill_z z)
+    if p.id == fleet.trueno:
+      return lerp belt (sideglass.trueno_belt z).y fade
     return belt - sideglass.drop p.id t * fade
   if p.id == fleet.peugeot and z <= sideglass.gate_end:
     // The wings fall with the gate. Starting the turn later leaves
@@ -187,6 +189,26 @@ func e30_press (front: Bool) -> (offset: F32) -> (rise: F32) -> (arch_radius: F3
   let t = smoothstep 0.009 (max 0.064 (d+remaining+0.007)) d
   return 1.0-t
 
+// Bright ridge below the narrow fold in the AE86 door. The raised
+// portion follows the paint break into both wings and dies away at
+// the arch trim. Keep the width measured at the two axles.
+func swage (z: F32): F32 => 0.603 - 0.015*z
+
+func trueno_fold (car: Chassis) -> (z: F32) -> (y: F32) -> (offset: F32): F32 =>
+  let line = swage z
+  let gap = y - line
+  if gap < -0.045 or gap > 0.049 or z > 1.27: return 0.0
+  // Fade the whole cross-section together where the ridge reaches
+  // the wing. Changing the radius within the fold kinks its edge.
+  let lift = line - car.radius
+  let clearance = sqrt (lift*lift + offset*offset) - arch car
+  let panel = smoothstep 0.055 0.139 clearance
+  let end = smoothstep (-1.947) (-1.902) z
+  let bead = 0.0021*smoothstep (-0.045) (-0.013) gap
+  let step = 0.0084*smoothstep (-0.013) 0.013 gap
+  let taper = 0.0063*smoothstep 0.013 0.049 gap
+  return (bead-step+taper)*panel*end
+
 func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): F32 =>
   let end = car.length * 0.5
   let top = shoulder p end z
@@ -211,6 +233,11 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let offset = abs (z - fleet.axle_mid car) - car.wheelbase * 0.5
   let radius = sqrt (rise * rise + offset * offset) - arch car
   let form = if car.id == fleet.bmw then e30_press (z > 0.0) offset rise (arch car) else 1.0 - smoothstep 0.016 d.reach radius
+  if car.id == fleet.trueno:
+    // Match curvature at both edges of the flare so a long
+    // reflection stays smooth as it passes over the wheel.
+    let k = clamp 0.0 1.0 ((radius-0.007)/0.128)
+    form := 1.0-k*k*k*(10.0+k*(6.0*k-15.0))
   let relief = form * smoothstep 0.028 0.106 depth
   let (front,rear) = d.flare
   // The E30's maximum section falls on the rear arch, off the
@@ -219,6 +246,20 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let swell = relief * ((if z > 0.0 then front else rear + bulge) + 0.72 * tuck)
   let plan_width = fleet.panel_width car * 0.5 - d.waist - plan car.id d (mount car.id end z) z
   let width = plan_width - tuck - rolled - recess + swell
+  if car.id == fleet.trueno:
+    let smooth = 0.0040*smoothstep (-0.017) 0.115 (depth - fall)
+    let belt = sideglass.trueno_belt z
+    let gap = max 0.0 (top - belt.y)
+    let weight = 1.0-smoothstep 0.001 0.024 gap
+    let lip = plan_width - belt.x
+    let corner = lip*curved*curved*(1.94-0.94*curved)
+    width := self + (rolled-corner)*weight*smoothstep (-1.78) (-1.66) z*(1.0-smoothstep 0.742 0.808 z)
+    // The fold passes over a full section of the door. Run the
+    // extra crown out along the sill and into the two wing flares.
+    let crown = 0.020*smoothstep 0.246 0.554 y*(1.0-smoothstep 0.684 (top-0.011) y)
+    let span = smoothstep (-1.296) (-0.794) z*(1.0-smoothstep 0.818 1.287 z)
+    width := self + crown*span*(1.0-form)
+    return width + (recess-smooth)*smoothstep 0.018 0.062 radius + trueno_fold car z y offset
   if car.id == fleet.peugeot:
     // The shallow return below the fixed glass flows into the lower
     // side of the pillar. Blend away the flat lip behind the door.
@@ -340,6 +381,24 @@ func level (id: U32) -> (z: F32) -> (top: F32) -> (low: F32) -> (d: Die) -> (i: 
       16 => 0.957
       17 => 1.0
       _ => 0.14 + 0.77 * U32.to_f32 (i - 3) / 12.0
+    if id == fleet.trueno:
+      // Put rows on either side of the change in slope. Return to
+      // the full arch spacing as the height of the opening rises.
+      let line = swage z
+      let weight = smoothstep 0.022 0.064 (line-low) * smoothstep 0.062 0.090 (seam-line)
+      let r = 0.1*i.to_f32
+      let toe = low+max 0.0 (0.343-low)*smoothstep 0.0 0.475 r
+      let aim = case i of
+        10 => line-0.013
+        11 => line
+        12 => line+0.013
+        13 => line+0.029
+        14 => line+0.049
+        15 => lerp (line+0.049) seam 0.33
+        16 => lerp (line+0.049) seam 0.67
+        17 => seam
+        _ => lerp toe (line-0.013) r
+      return lerp (lerp low seam k) aim weight
     if id == fleet.bmw:
       // Towards a vertical end of a wheel opening, successive
       // columns can sit barely 2 mm apart. Let the rows meet the
@@ -479,6 +538,9 @@ func station (car: Chassis) -> (i: U32): (F32,F32) =>
       let fraction = min 1.0 (n.to_f32 / 8.0)
       at := self - escort_back * (fraction-t)
     return (at, valance car at)
+  // Match the break in the Trueno window frames on both meshes.
+  if car.id == fleet.trueno and i == apron+corners+4:
+    return ((sideglass.cut car.id).foot, rocker car)
   if i > apron + corners and i < far:
     let r = U32.to_f32 (i - apron - corners) / U32.to_f32 doors
     return (mid + near * (2.0 * r - 1.0), rocker car)
@@ -513,6 +575,17 @@ func centre_post (simple: Bool): U32 =>
 
 pub func window_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
   let run: #[Vec3] = #[]
+  if car.id == fleet.trueno:
+    let p = profile car.id
+    let d = die car.id
+    for j in 0..count+1:
+      let i = count-j
+      if simple and not (outline_station i): continue
+      let (z,_) = station car i
+      if z < -1.572 or z > 0.617: continue
+      let (a,_) = deck car p d 1.0 z 0
+      run := self.push a
+    return run
   if car.id != fleet.peugeot: return run
   let stop = centre_post simple
   for i in post+1..stop:
@@ -959,6 +1032,10 @@ func wing_turn (car: Chassis) -> (way: F32) -> (z: F32) -> (p: Vec3): Vec3 =>
 
 func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
   if i == ranks - 1:
+    if car.id == fleet.trueno and z > -1.642 and z < 0.712:
+      let (point,normal) = deck car p d way z 0
+      let join = smoothstep (-1.642) (-1.576) z * (1.0-smoothstep 0.625 0.712 z)
+      return (point, normal + (vec way 0.27 0.0 - normal)*join)
     return deck car p d way z 0
   let y = level car.id z (shoulder p (car.length * 0.5) z) low d i
   let at = vec (way * height car p d z y) y (z + apron_offset car z y 1.0)
@@ -1665,12 +1742,13 @@ func hatch_outline (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die
       let at = (func (i: U32): U32 => if way < 0.0 then mid-i else mid+i)
       let after = #[at 3,at 3,at 2,at 2,at 1,mid,mid]
       let (z,_) = station car j
-      let cabin = j > apron+6 and z < p.sill_z - glazing.scuttle car.id
+      let french = car.id == fleet.peugeot
+      let cabin = (if french then j > apron+6 else z >= -1.48) and z < p.sill_z - glazing.scuttle car.id
       if cabin:
         // Beneath the cabin retain the sill and centreline. The
         // extra longitudinal crease only shapes the exposed deck.
         after := #[at 3,at 3,at 2,at 2,mid,mid,mid]
-      else if j > 0 and j <= apron+6:
+      else if french and j > 0 and j <= apron+6:
         let first = out.count
         for k in #[1u32,3,12]:
           let (place,n) = deck car p d way z k
@@ -1688,7 +1766,7 @@ func hatch_outline (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die
           out := if way < 0.0 then triangle self b c e else triangle self b e c
       before := after
       row := self+1
-      if j > apron+6 and not cabin: break
+      if z >= p.sill_z - glazing.scuttle car.id: break
   let start = row-1
   return shape.strip out (start*section_size+7) (rows-start) 7 section_size true
 
@@ -1772,7 +1850,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     if stop == rows-1: break
     out := lined_arch self (stop*section_size)
     start := stop+corners/2
-  if car.id == fleet.peugeot: out := hatch_outline self car p d deck_rows
+  if car.id == fleet.peugeot or car.id == fleet.trueno: out := hatch_outline self car p d deck_rows
   else: out := shape.strip self 7 deck_rows 7 section_size true
   if deck_rows < rows:
     for way in #[-1.0,1.0]:

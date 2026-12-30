@@ -220,6 +220,15 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
 func between (low: Vec3) -> (high: Vec3) -> (t: F32): Vec3 =>
   return low + (high - low) * t
 
+// The steel pressing and both window frames meet on these two
+// straight runs, with one shared corner under the centre post.
+pub func trueno_belt (z: F32): Vec3 =>
+  let front = vec 0.7555 0.848 0.766
+  let post = vec 0.758 0.87266 (-0.523)
+  let rear = vec 0.7405 0.896 (-1.760)
+  let end = if z >= post.z then front else rear
+  return between post end ((z-post.z)/(end.z-post.z))
+
 // The AE86 and early Golf have a low belt line below the tailgate.
 // Keep the side windows on the same line as the door skin.
 pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.034 + 0.012*t else if id == fleet.golf then 0.021*t else 0.0
@@ -358,6 +367,9 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: 
   if id == fleet.peugeot:
     let edge = peugeot_belt (low.z+a)
     return (vec (way*edge.x) edge.y edge.z, high + offset + z * b)
+  if id == fleet.trueno:
+    let at = trueno_belt (low.z+a)
+    return (vec (way*at.x) at.y at.z, high + offset + z * b)
   if id == fleet.golf and front:
     return (low + vec (way*0.002) 0.0 (-0.079), high)
   if id == fleet.trabant and not front:
@@ -394,14 +406,14 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let post = rail id true upright head simple
     let bar = rail id true pin (golf_window.divider way) simple
     out := curved_glass.vent self way lead bar pane simple
-    out := curved_glass.light self id way true bar post pane simple
-    return curved_glass.light out id way false post trail pane simple
+    out := curved_glass.light self id way true bar post pane simple stations
+    return curved_glass.light out id way false post trail pane simple stations
   if id == fleet.trueno or id == fleet.bmw:
     let bmw = id == fleet.bmw
-    let at = if bmw then 0.730 else 0.758
-    let post = rail id true (vec (way*at) lo.y c.foot) head simple
-    out := curved_glass.light self id way true lead post pane simple
-    out := curved_glass.light self id way false post trail pane simple
+    let base_post = if bmw then vec 0.730 lo.y c.foot else trueno_belt c.foot
+    let post = rail id true (vec (way*base_post.x) base_post.y c.foot) head simple
+    out := curved_glass.light self id way true lead post pane simple stations
+    out := curved_glass.light self id way false post trail pane simple stations
     if not bmw or pane: return out
     if simple: return curved_glass.reveal out way true
     for i in 1u32..post.length:

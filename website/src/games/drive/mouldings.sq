@@ -393,6 +393,10 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
   if not simple: out := sweep self bar sign (-0.008) 0.003 0.037 0.023 0.007 black simple
   return sweep out bar sign (-0.008) 0.006 0.026 0.017 0.005 rubber simple
 
+const hinge_z: F32 = 0.747
+const latch_z: F32 = -0.573
+const strip_y: F32 = 0.504
+
 // Follow the pressings in both directions. Each door has its own rail
 // with rounded ends short of the shut lines. The GTIs carry a second,
 // narrower strip of coloured vinyl let into the black guard.
@@ -400,15 +404,25 @@ func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F3
   let begin = out.count
   let side = vec way 0.0 0.0
   let steps = 18u32
+  let coupe = car.id == fleet.trueno
+  let tip = if coupe then 0.003 else 0.009
   for i in 0..steps + 1:
     let k = clamp 0.0 1.0 ((U32.to_f32 i - 1.0) / 16.0)
     let at = i == 0 or i == steps
-    let z = if i == 0 then a else if i == steps then b else lerp (a + 0.009) (b - 0.009) k
+    let z = if i == 0 then a else if i == steps then b else lerp (a + tip) (b - tip) k
     let y = centre + z * lean
     let edge = (func (t: F32) -> (amount: F32): Vec3 =>
       let h = y + t * tall * (if at then 0.82 else 1.0)
       let raised = if at then -0.003 else depth * amount
       let along = z
+      if coupe:
+        // The wing curves outward under the tip of the rubbing strip.
+        if not at: raised := self*(1.0-0.34*smoothstep 0.637 0.790 (abs (z-fleet.axle_mid car)))
+        // Both strands share the same angled cut at each joint.
+        let slope = if z < 0.0 then -0.12 else 0.04
+        let joint = if z < 0.0 then latch_z else hinge_z
+        let blend = 1.0-smoothstep 0.036 0.105 (abs (z-joint))
+        along := z + slope*(h-strip_y-lean*joint)*blend
       if car.id == fleet.peugeot:
         let arm = z - fleet.axle_mid car
         let w = smoothstep 0.755 0.864 (abs arm)
@@ -437,7 +451,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let gti = car.id == fleet.peugeot
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.504 else if saloon then 0.516 else if gti then 0.5035 else 0.486
+  let centre = if coupe then strip_y else if saloon then 0.516 else if gti then 0.5035 else 0.486
   let lean = if coupe then -0.011 else if gti then -0.011 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
   let left = fleet.axle_mid car - inside - (if gti then 0.003 else 0.0)
   let right = fleet.axle_mid car + inside + (if gti then 0.003 else if saloon then 0.035 else 0.0)
@@ -453,7 +467,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
       let y = centre + z*lean
       for sign in #[-1.0,1.0]:
         let h = y + r*sign
-        let p = vec (way*(coach.across car h z + 0.012)) h z
+        let guard = if coupe and (i == 0 or i == 8) then 0.007 else 0.012
+        let p = vec (way*(coach.across car h z + guard)) h z
         out := corner self p (n+up*(sign*0.26)) 0.0 0.0 finish
       if saloon or gti:
         for sign in #[-1.0,1.0]:
@@ -464,11 +479,16 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
     return weave out first 9 2 (way < 0.0)
   // Three sections on the E30. The gaps sit directly on the two
   // door joints at the height of the rubbing strip.
-  let h = if saloon then hinge else hinge - 0.046
-  let foot = if saloon then shut - 0.036 else shut + 0.007
+  let h = if coupe then hinge_z else if saloon then hinge else hinge - 0.046
+  let foot = if coupe then latch_z else if saloon then shut - 0.036 else shut + 0.007
+  // Toyota BO-23 measures from the panel edges. Allow half of
+  // the 4 mm door gap in addition to the stated clearances.
+  let wing = if coupe then 0.0057 else 0.004
+  let tail = if coupe then 0.0032 else 0.004
+  let nose = if coupe then 0.0072 else 0.004
   for i in 0u32..3u32:
-    let a = if i == 0 then left else if i == 1 then foot + 0.004 else h + 0.004
-    let b = if i == 0 then foot - 0.004 else if i == 1 then h - 0.004 else right
+    let a = if i == 0 then left else if i == 1 then foot + tail else h + wing
+    let b = if i == 0 then foot - wing else if i == 1 then h - nose else right
     if a + 0.018 < b:
       out := rail self car way a b r 0.012 centre lean finish
       if gti:

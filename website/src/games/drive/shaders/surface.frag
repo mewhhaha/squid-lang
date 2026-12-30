@@ -530,6 +530,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
+        if (panda) {
+          // Carry the shuts over the side strip at the two angles
+          // shown on BO-23, then curl in at the sill.
+          float heel = max(0.465-q.y,0.0);
+          front = skin.x+(0.008+0.04*(q.y-0.496))*(1.0-smoothstep(0.616,0.839,q.y))-0.96*heel*heel;
+          rear = skin.y-(0.050+0.12*(q.y-0.510))*(1.0-smoothstep(0.604,0.866,q.y))+0.38*heel*heel;
+        }
         // The Mk I door runs aft of the quarter-light post below
         // the sill. Its return leaves a narrow land behind the button.
         if (escort) rear -= 0.034*(1.0-smoothstep(0.847,0.942,q.y));
@@ -754,9 +761,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     vec2 edge = vec2(1.0,0.0);
     joint(edge,turn,0.0,0.0027);
     shut_line(s,edge);
-  } else if (panda && side > 0.72 && abs(q.z+0.653) < 0.064) {
+  } else if (panda && side > 0.72 && abs(q.z+0.674) < 0.064) {
     // Small black transfer on the painted rear section of the rail.
-    vec2 uv = vec2(-sign(q.x)*(q.z+0.653),q.y-0.504+0.011*q.z) / vec2(0.118,0.023)+0.5;
+    vec2 uv = vec2(-sign(q.x)*(q.z+0.674),q.y-0.504+0.011*q.z) / vec2(0.118,0.023)+0.5;
     if (all(lessThan(abs(uv-0.5),vec2(0.5)))) {
       s.tint = mix(s.tint,vec3(0.014),hatch_print(uv,2));
     }

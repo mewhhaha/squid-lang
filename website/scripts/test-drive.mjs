@@ -1648,6 +1648,78 @@ function floorView([x, y, z]) {
   return [x, -z, y];
 }
 
+// The lower edges of the two window frames must follow every
+// exterior panel edge, including the break at the centre pillar.
+// The distant car has an extra painted face *inside* the cabin.
+function checkTruenoDoor(points, indices, distant) {
+  const { traits, position } = meshNormals(points);
+  const seam = new Set(),
+    border = new Set(),
+    flanks = [];
+  const seat = (i) => {
+    const z = points[i + 2];
+    if (Math.abs(points[i]) < 0.715 || z < -1.572 || z > 0.617) return false;
+    const height = 0.87266 - (z + 0.523) * (z >= -0.523 ? 0.02466 / 1.289 : 0.02334 / 1.237);
+    return Math.abs(points[i + 1] - height) < 0.00002;
+  };
+  const join = (a, b) => {
+    if (!seat(a) || !seat(b)) return;
+    if (points[a + 4] === 0 && points[a + 5] === 0) border.add(position(b) + "/" + position(a));
+    else if ((points[b + 2] - points[a + 2]) * points[a] > 0)
+      seam.add(position(a) + "/" + position(b));
+  };
+  const at = (i) => wingView(points.subarray(i, i + 3));
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = 8 * indices[k],
+      b = 8 * indices[k + 1],
+      c = 8 * indices[k + 2];
+    if (((traits[a + 7] >>> 16) & 255) !== 3) continue;
+    if (Math.abs(points[a]) < 0.71) continue;
+    join(a, b);
+    join(b, c);
+    join(c, a);
+    if (!distant && points[a + 1] < 0.82 && points[a + 1] > 0.46)
+      flanks.push([3, at(a), at(b), at(c)]);
+  }
+  assert(seam.size >= (distant ? 40 : 110), "Trueno shoulder missing");
+  for (const edge of seam) assert(border.has(edge), "open Trueno window edge " + edge);
+  if (distant) return;
+  for (const sign of [-1, 1]) {
+    // Cross the bright ridge on the door and both rear quarter panels.
+    for (const z of [-1.815, -1.64, -0.685, -0.448, 0.03, 0.471, 0.758]) {
+      const line = 0.603 - 0.015 * z;
+      const low = sampleFace(flanks, sign, -z, line - 0.013)[1],
+        dip = sampleFace(flanks, sign, -z, line + 0.013)[1],
+        high = sampleFace(flanks, sign, -z, line + 0.049)[1];
+      if (Math.abs(z) < 0.7) assert(low > 0.794 && low < 0.801, "Trueno door pressing " + low);
+      assert(low - dip > 0.006 && low - dip < 0.009 && high - dip > 0.005, "Trueno side fold " + z);
+    }
+    // The two mouldings take the same angle at each end. BO-23
+    // measures the setbacks from the metal either side of the gap.
+    for (const [z, slope, tail, nose] of [
+      [0.747, 0.04, 5.2, 3.7],
+      [-0.573, -0.12, 3.7, 1.2],
+    ]) {
+      const ends = [0, 0, 0, 0];
+      for (let i = 0; i < points.length; i += 8) {
+        if (points[i] * sign < 0.741 || ((traits[i + 7] >>> 16) & 255) !== 3 || points[i + 4] !== 0)
+          continue;
+        const h = points[i + 1] - (0.504 - 0.011 * z);
+        if (h < -0.051 || h > 0.023) continue;
+        const offset = points[i + 2] - z - slope * h;
+        const n = (h < -0.023 ? 2 : 0) + (offset > 0 ? 1 : 0);
+        const gap = Math.abs(offset) * 1000 - 2;
+        const target = offset > 0 ? nose : tail;
+        if (gap > target + 0.15) continue;
+        assert(gap >= target - 0.15, "Trueno strip crosses gap " + gap);
+        ends[n]++;
+      }
+      // All six points on the end profile must follow the cut.
+      for (const count of ends) assert.equal(count, 6, "Trueno strip end");
+    }
+  }
+}
+
 // The AE86's painted strip reaches the rear wheel at an angle.
 // Sample the assembled side and look up past the corner of the floor.
 function checkTruenoBlade(points, indices, distant) {
@@ -2666,6 +2738,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkTruenoNose(points, indices, distant);
     checkTruenoHatch(points, indices, distant);
     checkTruenoBlade(points, indices, distant);
+    checkTruenoDoor(points, indices, distant);
   }
   const crown = car !== 5 ? checkRoofPressing(points, indices, car, distant) : null;
   if (car !== 3) {
