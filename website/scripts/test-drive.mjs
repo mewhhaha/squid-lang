@@ -1644,6 +1644,43 @@ function checkPeugeotApron(points, indices, distant) {
   }
 }
 
+function floorView([x, y, z]) {
+  return [x, -z, y];
+}
+
+// The AE86's painted strip reaches the rear wheel at an angle.
+// Sample the assembled side and look up past the corner of the floor.
+function checkTruenoBlade(points, indices, distant) {
+  const { traits } = meshNormals(points);
+  const side = [],
+    below = [];
+  const at = (index) => points.subarray(8 * index, 8 * index + 3);
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = at(indices[k]),
+      b = at(indices[k + 1]),
+      c = at(indices[k + 2]);
+    if (Math.min(a[2], b[2], c[2]) > -1.32 || Math.min(a[1], b[1], c[1]) > 0.55) continue;
+    const type = (traits[8 * indices[k] + 7] >>> 16) & 255;
+    side.push([type, wingView(a), wingView(b), wingView(c)]);
+    below.push([type, floorView(a), floorView(b), floorView(c)]);
+  }
+  for (const sign of [-1, 1]) {
+    assert.equal(visibleFace(side, sign, 1.41, 0.522), 3, "Trueno bumper tip");
+    assert.notEqual(visibleFace(side, sign, 1.41, 0.493), 3, "Trueno arch cut");
+    for (const z of [1.445, 1.52, 1.66, 1.85]) {
+      assert.equal(visibleFace(side, sign, z, 0.523), 3, "Trueno painted return");
+      assert.equal(visibleFace(side, sign, z, 0.469), 39, "Trueno rubber return");
+    }
+    for (const x of [0.71, 0.72, 0.725, 0.73])
+      assert.equal(visibleFace(below, -1, x * sign, 2.025), 39, "Trueno floor through bumper");
+    if (!distant) {
+      const relief = (z) =>
+        sampleFace(side, sign, z, 0.518)[1] - sampleFace(side, sign, z, 0.49)[1];
+      assert(relief(1.662) > 0.003 && relief(1.445) < 0.001, "Trueno groove stops short of arch");
+    }
+  }
+}
+
 // Sample the assembled tail at the centre of each band. Check the
 // change from red to amber on either side of the narrow divider.
 function checkTruenoHatch(points, indices, distant) {
@@ -2628,6 +2665,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (car === 0) {
     checkTruenoNose(points, indices, distant);
     checkTruenoHatch(points, indices, distant);
+    checkTruenoBlade(points, indices, distant);
   }
   const crown = car !== 5 ? checkRoofPressing(points, indices, car, distant) : null;
   if (car !== 3) {

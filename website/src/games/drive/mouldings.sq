@@ -97,8 +97,8 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   if coupe and sign < 0.0:
     // The thin painted lip runs right round to the wheel opening.
     // The face below it rolls under towards the recovery bracket.
-    return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.017, nose: end-0.004, height,
-      turn: gap, sweep: 0.014, corner: 0.095 }
+    return $Bar { tips, lean: 0.0, flare: 0.0206, half: half-0.017, nose: end-0.004, height,
+      turn: gap+0.065, sweep: 0.026, corner: 0.110 }
   if coupe:
     // The horizontal blade stands just proud of the two amber units.
     return $Bar { tips, lean: 0.0, flare: 0.0, half: half-0.0175, nose: end-0.007, height,
@@ -126,7 +126,9 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
 
 const centre = 28u32
 
-func path (bar: Bar) -> (n: U32) -> (sign: F32): (Vec3,Vec3) =>
+func return_step (i: U32): F32 => max 0.0 (i.to_f32 - 20.0) * 0.125
+
+func path (bar: Bar) -> (n: U32) -> (sign: F32) -> (back: F32): (Vec3,Vec3) =>
   let i = if n < centre then centre - n else n - centre
   let side = if n < centre then -1.0 else 1.0
   let distance = bar.half - bar.corner
@@ -138,7 +140,6 @@ func path (bar: Bar) -> (n: U32) -> (sign: F32): (Vec3,Vec3) =>
   let r = bar.corner
   let (s,c) = sin_cos (U32.to_f32 (min 12 (i - 8)) * 0.13089969)
   let z = bar.nose - bar.sweep - r
-  let back = max 0.0 (U32.to_f32 i - 20.0) * 0.125
   // On the small GTI spoiler the return spreads into the wheel
   // arch instead of turning inward behind the end of the blade.
   let tuck = back * back * (0.008-bar.flare)
@@ -162,13 +163,13 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
   let compact = simple and bar.lean > 0.0
   let width = if stripe then 2u32 else if compact then 4u32 else if simple then 6u32 else 10u32
   for i in from..until + 1:
+    let j = if i < centre then centre-i else i-centre
     if simple:
-      let j = if i < centre then centre-i else i-centre
       if j > 20 and j != centre and (bar.flare == 0.0 or j != 24): continue
       if j <= 8 and j % 4 != 0: continue
       if j > 8 and j <= 20 and (j-8) % 3 != 0: continue
     rows := self+1
-    let (a,n) = path bar i sign
+    let (a,n) = path bar i sign (return_step j)
     // The moulded rubber stands proud of the blade and tapers
     // over the last segment to the shared edge of the painted steel.
     let cap = if bar.tips and (i < centre-8 or i > centre+8) then 0.003 else 0.0
@@ -177,7 +178,6 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
     if bar.lean > 0.0:
       // Cut both ends back on the tangent of the GTI wheel opening.
       // The coloured insert stops just before the turned edge.
-      let j = if i < centre then centre-i else i-centre
       let taper = smoothstep 20.0 28.0 j.to_f32
       let along = vec 0.0 0.0 (sign*taper)
       at := self + along*(if front > 0.0 then 0.017 else -0.003)
@@ -229,6 +229,99 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
 func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (front: F32) -> (tall: F32) -> (depth: F32) -> (rad: F32) -> (coat: Stuff) -> (simple: Bool): Shape =>
   return section out 0 (centre*2) bar sign lift front tall depth rad coat simple
 
+// The AE86 return cuts back around the wheel opening. The painted
+// shelf and the lower moulding share the same break line, including
+// the last few centimetres where the shelf runs up onto the arch.
+func rear_blade (out: own Shape) -> (bar: Bar) -> (simple: Bool): Shape =>
+  let begin = out.count
+  let rows = 0u32
+  // The distant mesh omits the liner. Tuck the inner edge back
+  // farther there so it isn't visible through the wheel opening.
+  let inset = if simple then 1.16 else 0.281
+  let skirt = if simple then 4u32 else 10u32
+  let lip = if simple then 4u32 else 14u32
+  for i in 0..centre*2+1:
+    let j = if i < centre then centre-i else i-centre
+    if simple and j%4 != 0: continue
+    // Bracket the start of the recessed line in the wheel return.
+    let u = if j == 26 then 0.872 else if j == 27 then 0.905 else return_step j
+    let (a,n) = path bar i (-1.0) u
+    let cut = smoothstep 0.0 1.0 u
+    let step = smoothstep 0.87 1.0 u
+    let groove = if j <= 26 then 1.0 else 0.0
+    let top = 0.538+0.008*step
+    let line = 0.493 - 0.014*cut
+    let low = 0.322 - 0.017*cut
+    let shift = smoothstep 1.740 2.084 (0.0-a.z)
+
+    let point = (func (x: F32) -> (y: F32): Vec3 =>
+      let h = y-0.478
+      let reach = h*(0.777+1.72*h)
+      return a+n*x+vec 0.0 (y-bar.height) (cut*reach+step*x*inset))
+    let bevel = 0.003 - groove*0.006
+    let join = point bevel line
+    let floor = point (-0.083) low
+    let rim = point (-0.083) top
+    rows := self+1
+    let foot = up * (-1.0)
+    if simple:
+      out := corner self floor foot 0.0 0.0 rubber
+      out := corner self (point (-0.021-0.008*shift) (low+0.009)) (n-up*0.68) 0.0 0.0 rubber
+      out := corner self (point 0.0 (low+0.067+0.022*shift)) (n-up*0.12) 0.0 0.0 rubber
+      out := corner self join n 0.0 0.0 rubber
+      out := corner self join (n-up*0.34) 0.0 0.0 enamel
+      out := corner self (point 0.004 (top-0.010)) (n+up*0.12) 0.0 0.0 enamel
+      out := corner self (point (-0.004) top) (n*0.32+up) 0.0 0.0 enamel
+      out := corner self rim up 0.0 0.0 enamel
+      continue
+    // Roll the lower face in under the car, with a much smaller
+    // radius immediately under the paint.
+    out := corner self floor foot 0.0 0.0 rubber
+    out := corner self (point (-0.048-0.006*shift) low) (foot+n*0.08) 0.0 0.0 rubber
+    out := corner self (point (-0.033-0.007*shift) (low+0.005)) (foot+n*0.58) 0.0 0.0 rubber
+    out := corner self (point (-0.021-0.008*shift) (low+0.014)) (n-up*0.59) 0.0 0.0 rubber
+    out := corner self (point (-0.006-0.008*shift) (low+0.049)) (n-up*0.34) 0.0 0.0 rubber
+    out := corner self (point (-0.001-0.002*shift) (low+0.067)) (n-up*0.16) 0.0 0.0 rubber
+    out := corner self (point 0.0 (low+0.085)) (n-up*0.02) 0.0 0.0 rubber
+    out := corner self (point (0.001+cut*0.001) (line-0.017)) (n+up*0.02) 0.0 0.0 rubber
+    out := corner self (point (0.001+cut*0.0015) (line-0.005)) (n+up*(0.05+0.18*groove)) 0.0 0.0 rubber
+    out := corner self join (n+up*(0.65*groove)) 0.0 0.0 rubber
+    out := corner self join (n+up*(0.20*groove)) 0.0 0.0 enamel
+    out := corner self (point bevel (line+0.002)) (n-up*(0.41*groove)) 0.0 0.0 enamel
+    out := corner self (point 0.003 (line+0.009)) (n-up*(1.04*groove)) 0.0 0.0 enamel
+    out := corner self (point 0.004 (line+0.011)) (n-up*(0.31*groove)) 0.0 0.0 enamel
+    out := corner self (point 0.004 (line+0.014)) (n-up*0.08) 0.0 0.0 enamel
+    out := corner self (point 0.004 (top-0.014)) (n+up*0.08) 0.0 0.0 enamel
+    out := corner self (point 0.003 (top-0.009)) (n+up*0.39) 0.0 0.0 enamel
+    out := corner self (point 0.0 (top-0.004)) (n+up) 0.0 0.0 enamel
+    out := corner self (point (-0.005) (top-0.001)) (n*0.39+up) 0.0 0.0 enamel
+    out := corner self (point (-0.010) top) (n*0.07+up) 0.0 0.0 enamel
+    out := corner self (point (-0.023) top) up 0.0 0.0 enamel
+    out := corner self (point (-0.025) (top-0.002)) (up-n*0.48) 0.0 0.0 enamel
+    out := corner self (point (-0.029) (top-0.002)) up 0.0 0.0 enamel
+    out := corner self rim up 0.0 0.0 enamel
+  out := shape.bands self begin rows #[skirt,lip] false
+  // Both ends face the tyre. Close the two materials separately.
+  for i in #[0u32,rows-1]:
+    let first = begin+i*(skirt+lip)
+    let seam = (first+skirt)*8
+    let join = vec (real out.points seam) (real out.points (seam+1)) (real out.points (seam+2))
+    let (_,n) = path bar (if i == 0 then 0 else centre*2) (-1.0) 1.0
+    for lower in #[true,false]:
+      let start = if lower then first else first+skirt
+      let length = if lower then skirt else lip
+      let face = vec 0.0 (if lower then -0.45 else -0.78) 1.0 - n*(inset+n.z)
+      let coat = if lower then rubber else enamel
+      let k = out.count
+      out := corner self (join-(n+vec 0.0 0.0 inset)*0.086) face 0.0 0.0 coat
+      for j in 0..length:
+        let at = (start+j)*8
+        let v = vec (real out.points at) (real out.points (at+1)) (real out.points (at+2))
+        out := corner self v face 0.0 0.0 coat
+      for j in 1..length:
+        out := if i == 0 then triangle self k (k+j+1) (k+j) else triangle self k (k+j) (k+j+1)
+  return out
+
 pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bool): Shape =>
   let bar = bend car sign
   let coupe = car.id == fleet.trueno
@@ -246,11 +339,7 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
       out := shape.rod self bolt (bolt + up*0.004) 0.008 0.006 12 chrome
       out := shape.rod self (bolt + up*0.004) (bolt + up*0.005) 0.006 0.0 12 chrome
     return out
-  if coupe and sign < 0.0:
-    out := sweep self bar sign (-0.029) 0.0 0.091 0.093 0.031 rubber simple
-    if not simple:
-      out := sweep self bar sign 0.047 0.001 0.007 0.026 0.005 black false
-    return sweep out bar sign 0.071 0.004 0.018 0.089 0.009 enamel simple
+  if coupe and sign < 0.0: return rear_blade out bar simple
   if coupe:
     // Split the face at the lamps. The lower flange and upper blade
     // wrap around the nose. Only the returns have a painted stripe.

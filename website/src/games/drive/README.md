@@ -1100,6 +1100,15 @@ The rear clusters lean forward with the liftback. The strip curves
 around the back of each wing. The panel radii, lens depths, wiper
 dimensions and angles are estimates from those views.
 
+The painted [bumper strip](mouldings.sq) ends on a diagonal at the
+rear wheel opening. The groove stops short of the end. In the colour
+photographs the top of the strip steps up slightly against the arch
+trim. Its lower edge sits about 480 mm above the road there and rises
+to about 490 mm around the back. These heights are estimates from
+the three-door catalogue views and the front and rear photographs.
+The rubber rolls under the rear floor. The mirror mesh retains the
+wheel cut and the rolled corner but omits the shallow groove.
+
 The 330 × 165 mm Japanese plate gives a second scale for the
 [rear view](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg).
 The plate leans forward about 14° at the top. The backing, stops,
