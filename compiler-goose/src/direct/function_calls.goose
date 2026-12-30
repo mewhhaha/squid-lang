@@ -8684,6 +8684,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_dest_node = f.pending_dest_node;
     let saved_dest_used = f.pending_dest_used;
     let saved_ic_bind = f.inplace_carry_bind;
+    let saved_ic_replaced = f.inplace_carry_replaced;
     let saved_ic_val = f.inplace_carry_val;
     let saved_iter_pat = f.iter_carry_pat_bind;
     let saved_iter_val = f.iter_carry_val;
@@ -8916,6 +8917,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_node = 0;
     f.pending_dest_used = false;
     f.inplace_carry_bind = 0;
+    f.inplace_carry_replaced = false;
     f.inplace_carry_val = Val {};
     f.iter_carry_pat_bind = 0;
     f.iter_carry_val = Val {};
@@ -9210,6 +9212,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_node = 0;
     f.pending_dest_used = saved_dest_used;
     f.inplace_carry_bind = saved_ic_bind;
+    f.inplace_carry_replaced = saved_ic_replaced;
     f.inplace_carry_val = saved_ic_val;
     f.iter_carry_pat_bind = saved_iter_pat;
     f.iter_carry_val = saved_iter_val;

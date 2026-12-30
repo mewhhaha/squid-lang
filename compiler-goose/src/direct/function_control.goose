@@ -1555,6 +1555,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
         f.exiting_arm_depth[f.exiting_arm_len] = f.loop_depth;
         f.exiting_arm_len += 1;
     }
+    let before_then = f.allocations;
     var then, error = stmt(g, f, n.b);
     f.exiting_arm_len = then_exit_mark;
     f.dead_subtrees_len = then_dead_mark;
@@ -1571,6 +1572,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
         f.lead.body = 0;
     }
     if if_carry_active {
+        if f.allocations != before_then { f.inplace_carry_replaced = true; }
         f.inplace_carry_bind = 0;
         f.inplace_carry_val = Val {};
     }
@@ -24437,10 +24439,12 @@ recursive fn emitLoopCore(
     }
     let saved_ic_bind = f.inplace_carry_bind;
     let saved_ic_val = f.inplace_carry_val;
+    let saved_ic_replaced = f.inplace_carry_replaced;
     let saved_iter_pat = f.iter_carry_pat_bind;
     let saved_iter_val = f.iter_carry_val;
     f.inplace_carry_bind = 0;
     f.inplace_carry_val = Val {};
+    f.inplace_carry_replaced = false;
     f.iter_carry_pat_bind = 0;
     f.iter_carry_val = Val {};
     {
@@ -24510,8 +24514,10 @@ recursive fn emitLoopCore(
     let cell = f.loop_cell;
     f.loop_cell = saved_cell;
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
+    let body_replaced_in_place = f.inplace_carry_replaced;
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
+    f.inplace_carry_replaced = saved_ic_replaced;
     f.iter_carry_pat_bind = saved_iter_pat;
     f.iter_carry_val = saved_iter_val;
     f.invariants_len = invariant_mark;
@@ -24534,7 +24540,7 @@ recursive fn emitLoopCore(
             if !present { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return g.fail(m, id, "loop carry without a backedge value"); }
             g.s.vals[backedge.start + at] = value;
         }
-        let replaced = replacesCarry(g, backedge, iteration, slots);
+        let replaced = replacesCarry(g, backedge, iteration, slots) || body_replaced_in_place;
         let assigned = assignCarries(g, f, backedge, iteration, slots, unchanged, owner_mark, stack_mark, id);
         if assigned != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return assigned; }
         if do_unroll2 {
@@ -30342,6 +30348,124 @@ recursive fn putBack(g: Generator&, f: Fn&, ty: Ty, parts: TakenParts&, id: u32)
     }
     return result, Error.none;
 }
+// Skips optional compaction before `releaseAround` can trap in `heap_alloc`
+// when promoting stack-backed carried arrays would exceed heap headroom.
+fn skipCompactionIfHeapTight(g: Generator&, f: Fn&, moves: const ArrayMoves&, done: u32) {
+    let rt = g.runtime_();
+    let single_shot = wasm::singleShotEnabled();
+    let heap_budget: u32 = rt.layout.heap_end - rt.layout.heap_base;
+    let max_bytes: u32 = if !single_shot && heap_budget < rt::max_heap_block { heap_budget } else { rt::max_heap_block };
+    let length = local32(g, f);
+    let bytes = local32(g, f);
+    let class = local32(g, f);
+    let size = local32(g, f);
+    let claimed = local32(g, f);
+    let bytes64 = local(g, f, VT_i64);
+    let live_need = local(g, f, VT_i64);
+    let top_need = local(g, f, VT_i64);
+    i32Const(g, 0); lset(g, claimed);
+    i64Const(g, 0); lset(g, live_need);
+    i64Const(g, 0); lset(g, top_need);
+    for index in 0..moves.len {
+        let entry = moves.items[index].entry;
+        lget(g, entry);
+        let inside = open(g, f, OP_if_);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::flag_mask); op(g, OP_i32_and);
+        i32Const(g, rt::state_stack); op(g, OP_i32_eq);
+        let on_stack = open(g, f, OP_if_);
+        lget(g, entry); loadI32(g, rt::entry_length);
+        ltee(g, length);
+        let nonempty = open(g, f, OP_if_);
+        lget(g, length); op(g, OP_i64_extend_i32_u);
+        i64Const(g, moves.items[index].step as i64);
+        op(g, OP_i64_mul);
+        ltee(g, bytes64);
+        i64Const(g, max_bytes as i64);
+        op(g, OP_i64_gt_u);
+        br(g, f, OP_br_if, done);
+        if !single_shot {
+            lget(g, bytes64);
+            op(g, OP_i32_wrap_i64);
+            lset(g, bytes);
+            // Exact pow2 size class matching runtime.heap_alloc / emitPow2Class.
+            i32Const(g, 32);
+            lget(g, bytes);
+            i32Const(g, 16);
+            lget(g, bytes);
+            i32Const(g, 16);
+            op(g, OP_i32_gt_u);
+            op(g, OP_select);
+            i32Const(g, 1);
+            op(g, OP_i32_sub);
+            op(g, OP_i32_clz);
+            op(g, OP_i32_sub);
+            lset(g, class);
+            i32Const(g, 1);
+            lget(g, class);
+            op(g, OP_i32_shl);
+            ltee(g, size);
+            op(g, OP_i64_extend_i32_u);
+            lget(g, live_need);
+            op(g, OP_i64_add);
+            lset(g, live_need);
+            // Each power-of-two size in [16..512 MiB] is a distinct single bit in u32.
+            lget(g, claimed);
+            lget(g, size);
+            op(g, OP_i32_and);
+            op(g, OP_i32_eqz);
+            lget(g, class);
+            i32Const(g, 2);
+            op(g, OP_i32_shl);
+            if rt.parallel {
+                gget(g, rt.free_lists);
+                op(g, OP_i32_add);
+                loadI32(g, 0);
+            } else {
+                loadI32(g, rt.layout.free_lists);
+            }
+            i32Const(g, 0);
+            op(g, OP_i32_ne);
+            op(g, OP_i32_and);
+            let from_free = open(g, f, OP_if_);
+            lget(g, claimed);
+            lget(g, size);
+            op(g, OP_i32_or);
+            lset(g, claimed);
+            op(g, OP_else_);
+            lget(g, top_need);
+            lget(g, size);
+            op(g, OP_i64_extend_i32_u);
+            op(g, OP_i64_add);
+            lset(g, top_need);
+            close(g, f);
+        }
+        close(g, f);
+        close(g, f);
+        close(g, f);
+    }
+    if !single_shot {
+        lget(g, top_need);
+        i64Const(g, 0);
+        op(g, OP_i64_ne);
+        let needs_fresh = open(g, f, OP_if_);
+        gget(g, rt.heap_live_bytes);
+        op(g, OP_i64_extend_i32_u);
+        lget(g, live_need);
+        op(g, OP_i64_add);
+        i64Const(g, heap_budget as i64);
+        op(g, OP_i64_gt_u);
+        gget(g, rt.heap_top);
+        op(g, OP_i64_extend_i32_u);
+        lget(g, top_need);
+        op(g, OP_i64_add);
+        i64Const(g, heap_budget as i64);
+        op(g, OP_i64_gt_u);
+        op(g, OP_i32_or);
+        br(g, f, OP_br_if, done);
+        close(g, f);
+    }
+}
 // Frees everything the loop has allocated except its carried arrays, once
 // enough of it is garbage. Stack-backed arrays are copied to the heap, where
 // later passes keep them in place, so an array is copied at most once.
@@ -30389,6 +30513,7 @@ fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     op(g, OP_i64_lt_u);
     op(g, OP_i32_and);
     br(g, f, OP_br_if, done);
+    skipCompactionIfHeapTight(g, f, moves, done);
     releaseAround(g, f, moves, plan.owner, plan.stack);
     close(g, f);
 }

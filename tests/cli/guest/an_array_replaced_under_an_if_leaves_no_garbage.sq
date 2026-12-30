@@ -1,0 +1,114 @@
+// Each loop has an `if` as its whole body, and the array that the `if` gives
+// up has no other reader.
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => Maybe.unwrap_or 0 (xs.get i)
+
+@[noinline]
+func filled (i: U32): #[U32] => @array.fill 1024 i
+
+type State = { xs: #[U32], count: U32 }
+
+@[noinline]
+func step (s: State)
+  -> (i: U32): State => { xs: @array.fill 1024 (i + s.count), count: s.count + 1 }
+
+io fill (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i % 3 == 0:
+      out := @array.fill 1024 i
+  return read out 1023
+
+io comprehension (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i % 3 == 0:
+      out := #[x + i | x <- 0..1024]
+  return read out 1023
+
+io helper (n: U32): U32 =>
+  let out: #[U32] = #[5]
+  for i in 0..n:
+    if i % 3 == 1:
+      out := filled i
+  return read out 0
+
+io lengths (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i % 3 != 0:
+      out := @array.fill (1 + i * 37 % 1024) (i + read self 0 % 5)
+  return read out 0 * 1024 + out.length
+
+io from_itself (n: U32): U32 =>
+  let out: #[U32] = @array.generate 1024 (func x => x)
+  for i in 0..n:
+    if i % 3 != 2:
+      out := #[x + i % 2 | x <- self]
+  return read out 1023
+
+io record (n: U32): U32 =>
+  let s: State = { xs: #[7], count: 0 }
+  for i in 0..n:
+    if i % 3 == 0:
+      s := step self i
+  return read s.xs 0 * 8 + s.count
+
+// Another name keeps the first array.
+io kept_first (n: U32): U32 =>
+  let out: #[U32] = @array.fill 1024 9
+  let first = out
+  for i in 0..n:
+    if i % 3 == 0:
+      out := @array.fill 1024 i
+  return read out 1 * 16 + read first 1023
+
+// Retained-history control: every replaced array is stored in a nested history
+// owner and verified after the loop, with changing lengths.
+io kept_replaced (n: U32): U32 =>
+  let out: #[U32] = #[1u32]
+  let history: #[#[U32]] = #[]
+  for i in 0..n:
+    if i % 3 == 0:
+      let len = 1 + (i * 5) % 32
+      history := self.push out
+      out := @array.fill len (i + 10)
+  let total = read out 0 + out.length
+  for row in history:
+    total := self + read row 0 + row.length
+  return total
+
+// Nested loop: inner if-replacement must not affect an outer non-replacing loop.
+io nested_if_replace (n: U32): U32 =>
+  let outer: #[U32] = #[7u32, 11]
+  let acc = 0u32
+  for i in 0..n:
+    let inner: #[U32] = #[i]
+    for j in 0..8:
+      if j % 2 == 0:
+        inner := @array.fill 256 (i + j)
+    acc := self + read inner 255 + read outer (i % 2)
+  return acc + outer.length
+
+// Full-heap asymmetric budget check: `full` consumes the entire 1 MiB heap via
+// `reserve` while the 4 MiB stack holds `out`; optional compaction must decline
+// heap promotion instead of trapping.
+io full_heap_no_trap (n: U32): U32 =>
+  let full: #[U32] = #[3u32]
+  full := self.reserve 262143
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i % 2 == 0:
+      out := @array.fill 1024 (i + 1)
+  return read full 0 + read out 1023
+
+// Oversize stack array under asymmetric budget (4 MiB stack, 1 MiB heap):
+// two 1.2 MiB stack arrays fit on the stack but exceed the 1 MiB heap budget.
+io oversize_stack_no_trap (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i % 2 == 0:
+      out := @array.fill 300000 (i + 1)
+  return read out 299999
+
+io packet (): #[U8] => #[0u8]
