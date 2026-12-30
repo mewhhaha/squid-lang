@@ -7001,9 +7001,17 @@ fn operationTarget(g: Generator&, f: Fn&, id: u32) -> u32, Ty, Error {
     let key = InstanceKey { emit::InstanceKind.operation, 0, operation_id, signature, 0, 0 };
     var instance, present = g.find(key);
     if !present {
-        let made, error = g.addInstanceWith(key, Env {}, g.saveTys([arrow.a]), arrow.b, true, Tys {}, m, id);
-        if error != Error.none { return 0, 0, error; }
-        instance = made;
+        let parameters = g.saveTys([arrow.a]);
+        // The operation ID is already shared. Like a partial with no
+        // captures, its trampoline needs only a signature and a table slot.
+        if g.s.parallel_readonly {
+            if g.s.parallel_aborted { return 0, 0, Error.unsupported; }
+            instance = g.addParallelPartial(key, parameters, arrow.b, Tys {}, m.unit);
+        } else {
+            let made, error = g.addInstanceWith(key, Env {}, parameters, arrow.b, true, Tys {}, m, id);
+            if error != Error.none { return 0, 0, error; }
+            instance = made;
+        }
     }
     return instance, signature, Error.none;
 }

@@ -21,11 +21,16 @@ Each sample runs a fresh compiler process with runtime index checks and the
 memory budgets used by squid-ts. Both executables use the current checkout's
 standard library. The script alternates the order, validates every module
 with WABT and requires the same Wasm bytes and function count throughout.
-Use `--workers 1` to run a serial comparison.
+Use `--workers 1` to run a serial comparison. On Linux, set
+`SQUID_EMIT_TRACE=1` to print the number of worker jobs applied and retried
+for each sample on stderr. In the zero-based `reasons` array, index 9 counts
+requests for new instances that workers could not handle. Worker scheduling
+can change the counts between runs.
 
 The compiler reports the backend phase and total compilation time in
 microseconds. Peak RSS covers the coordinator process alone. Check
 `frontend_retries` before comparing parallel builds. Retrying the frontend
-can add both time and memory to an otherwise identical build. These numbers include more than release analysis. A single
-pair of samples is a smoke test. Use several pairs on an idle machine to
-estimate a speedup. Runtime of the emitted program is outside this test.
+can add both time and memory to an otherwise identical build. These numbers
+include more than release analysis. A single pair of samples is a smoke
+test. Use several pairs on an idle machine to estimate a speedup. Runtime
+of the emitted program is outside this test.
