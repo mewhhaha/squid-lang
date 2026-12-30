@@ -1270,7 +1270,7 @@ fn isSmallScalarPackedFillExpr(m: const Module&, id: u32) -> bool {
     if ch.len != 2 { return false; }
     let cn = m.node(ch[0]);
     var ok_cnt = cn.tag == core::Tag.constant && cn.a > 0 && cn.a <= 16;
-    if !ok_cnt {
+    if cn.tag != core::Tag.constant {
         let slen, has_slen = coreSizedLengthConst(m, m.typeOf(id));
         ok_cnt = has_slen && slen > 0 && slen <= 16;
     }
@@ -1327,7 +1327,8 @@ recursive fn bodyNoScopeAlloc(
                 var da_cnt: i64 = 0;
                 if isDirectLocalArrayBinding(g, f, m, body_root, n.a, da_addr, da_cnt) && !da_addr {
                     let ch = m.children(n.b);
-                    return bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
+                    return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
+                        bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
                 }
             }
             return bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
@@ -5626,7 +5627,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     }
     g.s.slots[slot] = emit::Slot { true, made };
     let exit = open(g, f, OP_block);
-    g.s.labels.push(emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: emit::LabelKind.function, named_unit: unit, named_declaration: body.declaration_name, named_result: g.s.instances[id].result });
+    g.s.labels.push(emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: emit::LabelKind.function,
+        named_unit: unit, named_declaration: body.declaration_name, named_result: g.s.instances[id].result,
+        release_owner: owner_mark, release_stack: stack_mark });
     if root != 0 && m.node(root).tag == core::Tag.block_ && m.node(root).c == 0 {
         f.fn_return_block = root;
     } else if root != 0 && m.node(root).tag == core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == core::Tag.block_ && m.node(m.node(root).a).c == 0 {
@@ -6327,7 +6330,8 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
         g.s.slots[slot] = emit::Slot { true, made };
     }
     let exit = open(g, f, OP_block);
-    var active_label = emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: emit::LabelKind.function };
+    var active_label = emit::Label { target: 0xffffffff, depth: exit, result: slot, kind: emit::LabelKind.function,
+        release_owner: owner_mark, release_stack: stack_mark };
     if key.kind == emit::InstanceKind.named {
         active_label.named_unit=unit;
         active_label.named_declaration=namedReturnDeclaration(g, BindingRef { unit, key.id });
@@ -7363,7 +7367,10 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
     let pre_scanned, pre_non_minimal = forwardSingleUseLocals(g, f, (localCount(g, f) as i64) > (f.parameter_words as i64));
     let mark = finish_body_scratch.len;
     let first = f.locals_base + f.parameter_words;
-    let compact = compactLocals(g, f, release, owner_mark, stack_mark, saved_esc, pre_scanned, pre_non_minimal);
+    // A tail backedge can release scratch even when the final result escapes
+    // and the epilogue keeps its storage. Pin the mark locals in either case.
+    let backedge = f.self_tco_loop != 0xffffffff && g.s.labels[f.physical_labels_base].has_release;
+    let compact = compactLocals(g, f, release || backedge, owner_mark, stack_mark, saved_esc, pre_scanned, pre_non_minimal);
     let locs = if compact { local_types[..] } else { g.s.locals[first..] };
     let count = locs.len;
     var runs: u64 = 0;
@@ -7388,6 +7395,11 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
     if release {
         recordMarks(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
             if compact { local_ids[stack_mark] } else { stack_mark }, if compact { local_ids[saved_esc] } else { saved_esc });
+    } else if backedge {
+        // No epilogue to merge a saved escape minimum. Keep the caller's
+        // minimum live and conservatively honor it at each backedge.
+        markInto(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
+            if compact { local_ids[stack_mark] } else { stack_mark });
     }
     if g.s.parallel_readonly {
         let header_len = finish_body_scratch.len - mark;

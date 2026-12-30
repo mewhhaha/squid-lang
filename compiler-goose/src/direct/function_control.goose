@@ -1872,7 +1872,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             var propagated_da = false;
             if at < 64 {
                 if !then_diverges && else_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -2853,7 +2853,7 @@ recursive fn exprPreservesRecordField(
             let sfid, has_sf = updateFirstFieldId(g, m, id, step_count);
             if !has_sf { return false; }
             if sfid != field_id { return true; }
-            if sels.len == 2 && sels[1].kind == core::UpdateKind.index { return true; }
+            if sels.len >= 2 && sels[1].kind == core::UpdateKind.index { return true; }
             if step_count == 1 && info.self_binding != 0 {
                 var s_arr: u32[64] = [0; 64];
                 s_arr[0] = info.self_binding;
@@ -2964,7 +2964,7 @@ recursive fn collectDirectArrayAliases(
                 } else if rn.tag == core::Tag.update {
                     let uinfo = m.updateInfo(rhs_id);
                     let sels = m.updateSelectors(rhs_id);
-                    if sels.len == 1 && sels[0].kind == core::UpdateKind.index {
+                    if sels.len >= 1 && sels[0].kind == core::UpdateKind.index {
                         from_b = localRef(m, uinfo.root);
                     } else {
                         let ri = findDirectRec(rset, localRef(m, uinfo.root));
@@ -2975,7 +2975,7 @@ recursive fn collectDirectArrayAliases(
                                 let rfid = rset.items[ri].field_id;
                                 if sfid != rfid {
                                     addDirectRec(rset, n.a, rfid, changed, ok);
-                                } else if sels.len == 2 && sels[1].kind == core::UpdateKind.index {
+                                } else if sels.len >= 2 && sels[1].kind == core::UpdateKind.index {
                                     addDirectRec(rset, n.a, rfid, changed, ok);
                                 } else if step_count == 1 && uinfo.self_binding != 0 {
                                     addDirectBind(b_set, b_len, uinfo.self_binding, changed, ok);
@@ -2993,7 +2993,7 @@ recursive fn collectDirectArrayAliases(
                     if ch.len >= 3 { from_b = localRef(m, ch[0]); }
                 } else if rn.tag == core::Tag.storage {
                     let sop, sok = ops::opFromCode(rn.c);
-                    if sok == err::Error.none && ops::formsView(sop) {
+                    if sok == err::Error.none && (ops::formsView(sop) || sop == ops::Op.swap) {
                         let ch = m.children(rhs_id);
                         if ch.len >= 1 { from_b = localRef(m, ch[0]); }
                     }
@@ -3369,7 +3369,7 @@ recursive fn checkDirectArrayHelperCall(
         collectDirectArrayAliases(g, f, tm, tbody.root, inner_b, inner_len, inner_rset, changed, ok, abud, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     seen_targets[seen_len] = target;
     var inner_decl = false;
     var inner_needs_addr = true;
@@ -3495,10 +3495,14 @@ recursive fn checkDirectArrayUses(
                     if rn.tag == core::Tag.update {
                         let uinfo = m.updateInfo(rhs_id);
                         let sels = m.updateSelectors(rhs_id);
-                        if sels.len == 1 && sels[0].kind == core::UpdateKind.index &&
+                        if sels.len >= 1 && sels[0].kind == core::UpdateKind.index &&
                             inDirectSet(b_set, b_len, localRef(m, uinfo.root)) {
-                            return checkDirectArrayUses(g, f, m, sels[0].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
-                                checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                            if sels.len > 1 { needs_addr = true; }
+                            for sel in sels {
+                                if sel.kind == core::UpdateKind.index &&
+                                    !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                            }
+                            return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
                         }
                     }
                     if rn.tag == core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(rhs_id)) {
@@ -3513,7 +3517,7 @@ recursive fn checkDirectArrayUses(
                     }
                     if rn.tag == core::Tag.storage {
                         let sop, sok = ops::opFromCode(rn.c);
-                        if sok == err::Error.none && ops::formsView(sop) {
+                        if sok == err::Error.none && (ops::formsView(sop) || sop == ops::Op.swap) {
                             let ch = m.children(rhs_id);
                             if ch.len >= 1 && extractDirectRefOrProj(g, m, ch[0], b_set, b_len, rset) {
                                 needs_addr = true;
@@ -3580,9 +3584,12 @@ recursive fn checkDirectArrayUses(
                             }
                             if hsf && sfid == rfid {
                                 needs_addr = true;
-                                if sels.len == 2 && sels[1].kind == core::UpdateKind.index {
-                                    return checkDirectArrayUses(g, f, m, sels[1].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
-                                        checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                                if sels.len >= 2 && sels[1].kind == core::UpdateKind.index {
+                                    for sel in sels {
+                                        if sel.kind == core::UpdateKind.index &&
+                                            !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                                    }
+                                    return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
                                 }
                                 if step_count == 1 && uinfo.self_binding != 0 && inDirectSet(b_set, b_len, uinfo.self_binding) {
                                     let uv = unwrapDirectBindRhs(m, uinfo.value);
@@ -3710,8 +3717,20 @@ recursive fn checkDirectArrayUses(
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            if !checkDirectArrayUses(g, f, m, linfo.first, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) ||
-                !checkDirectArrayUses(g, f, m, linfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            var is_view = false;
+            let source = unwrapDirectViewArg(m, linfo.first, is_view);
+            if linfo.kind == core::LoopKind.array && extractDirectRefOrProj(g, m, source, b_set, b_len, rset) {
+                // Keep local traversals direct without forcing loop workers inline.
+                if inline_depth != 0 { return false; }
+                needs_addr = true;
+                if is_view {
+                    let args = m.children(linfo.first);
+                    for i in 1..args.len {
+                        if !checkDirectArrayUses(g, f, m, args[i], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                    }
+                }
+            } else if !checkDirectArrayUses(g, f, m, linfo.first, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            if !checkDirectArrayUses(g, f, m, linfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             for carry in m.loopCarries(id) {
                 let inc_in = inDirectSet(b_set, b_len, carry.incoming);
                 let back_in = inDirectSet(b_set, b_len, carry.backedge);
@@ -3937,7 +3956,7 @@ fn isDirectLocalArrayBinding(g: Generator&, f: const Fn&, m: const Module&, body
         collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     for i in 0..b_len {
         if bindingCaptured(g, f, b_set[i]) { return false; }
     }
@@ -3976,7 +3995,7 @@ fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&
         collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
         iter += 1;
     }
-    if !ok { return false; }
+    if !ok || changed { return false; }
     for i in 0..b_len {
         if bindingCaptured(g, f, b_set[i]) { return false; }
     }
@@ -4035,8 +4054,8 @@ fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]
         if f.skip_fill_len >= 8 { return; }
         let bind = m.node(children[k]);
         if bind.tag != core::Tag.bind || bind.c >= 2 { continue; }
-        let count, seed, fill = matchArrayFillCall(g, m, bind.b);
-        if !fill || bindingCaptured(g, f, bind.a) { continue; }
+        let count, seed, generate = matchArrayInit(g, m, bind.b);
+        if count == 0 || generate || bindingCaptured(g, f, bind.a) { continue; }
         let ty, ok = lowerInEnv(g, m, m.binding(bind.a).ty, f.env);
         if !ok || tagOf(g, ty) != wasmty::Tag.array || !plainRowElement(g, g.types.node(ty).a) { continue; }
         var left: i64 = 128;
@@ -4430,12 +4449,7 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
     // A region result can be re-opened on a recycled slot.
     invalidateOwnerLifetime(f);
     if !holds {
-        lget(g, cur_esc);
-        lget(g, owner_mark);
-        op(g, OP_i32_ge_u);
-        let opened = open(g, f, OP_if_);
-        releaseTo(g, owner_mark, stack_mark);
-        close(g, f);
+        releaseUnescaped(g, f, owner_mark, stack_mark, cur_esc);
         emitMergeEscapeMin(g, f, cur_esc, saved_esc);
         return res_val, Error.none;
     }
@@ -7657,7 +7671,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                                     let nb = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
                                     let nda = heldDirectArray(g, f, nb);
                                     if nda >= 0 && !f.direct_arrays[nda].scalar_packed &&
-                                        f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].length == da.length {
+                                        f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].len_local == da.len_local {
                                         skip_this = true;
                                         skip_da_deliver[at] = true;
                                         skip_da_ty[at] = value.ty;
@@ -7768,7 +7782,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
             var bound_val = if is_skipped_da { Val {} } else { slot.value };
             if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -8341,7 +8355,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 var bound_val = slot.value;
                 if at < 64 {
                     if lm_arm0_falls && lm_arm1_falls && lm_t_da_ok[at] && lm_e_da_ok[at] &&
-                        lm_t_da[at].base == lm_e_da[at].base && lm_t_da[at].length == lm_e_da[at].length {
+                        lm_t_da[at].base == lm_e_da[at].base && lm_t_da[at].len_local == lm_e_da[at].len_local {
                         let da = lm_t_da[at];
                         bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                         recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -9627,7 +9641,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var bound_val = slot.value;
             if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
-                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
+                    m_t_da[at].base == m_e_da[at].base && m_t_da[at].len_local == m_e_da[at].len_local {
                     let da = m_t_da[at];
                     bound_val = valOf2(g, slot.value.ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
@@ -10478,7 +10492,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
             lget(g, vstart);
             op(g, OP_i32_ge_u);
             lget(g, end_pos);
-            i32Const(g, da.length);
+            lget(g, da.len_local);
             op(g, OP_i32_le_u);
             op(g, OP_i32_and);
             let ext_ok = open(g, f, OP_if_);
@@ -12250,7 +12264,7 @@ recursive fn exprPreservesHandle(
         },
         storage => {
             let op_kind, ok = ops::opFromCode(n.c);
-            if ok != err::Error.none || (op_kind != ops::Op.push && op_kind != ops::Op.reserve && op_kind != ops::Op.extend && op_kind != ops::Op.push_front && op_kind != ops::Op.insert) { return false; }
+            if ok != err::Error.none || (op_kind != ops::Op.push && op_kind != ops::Op.reserve && op_kind != ops::Op.extend && op_kind != ops::Op.push_front && op_kind != ops::Op.insert && op_kind != ops::Op.swap) { return false; }
             let ch = m.children(id);
             return ch.len > 0 && exprPreservesHandle(g, m, ch[0], same, same_len, depth + 1, allow_calls, call_depth);
         },
@@ -23699,6 +23713,8 @@ recursive fn emitLoopCore(
     }
     let loop_start = g.s.code.len;
     let loop_allocations = f.allocations;
+    var snapshot_at: i64 = -1;
+    var snapshot_allocations = loop_allocations;
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -23777,6 +23793,8 @@ recursive fn emitLoopCore(
                 row = projected;
             }
             if has_source && row.binding == 0 {
+                let read_at = g.s.code.len;
+                snapshot_allocations = f.allocations;
                 if ptr_view_step != 0 {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
@@ -23817,6 +23835,13 @@ recursive fn emitLoopCore(
                     if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                     item = element;
                 }
+                // A copied box is part of this pass, even if the body only
+                // reads a scalar field. Include it in normal carry cleanup.
+                if info.kind == core::LoopKind.array && f.allocations != snapshot_allocations {
+                    let held, err = g.contentsHoldMemory(item.ty);
+                    if err != Error.none { return err; }
+                    if !held { snapshot_at = read_at; }
+                }
             } else if !has_source {
                 var item_ty = wasmty::u32_;
                 if info.pattern != 0 {
@@ -23854,7 +23879,9 @@ recursive fn emitLoopCore(
     // Without a release per pass the loop can still trace what its carries hold.
     let per_pass = release;
     if !wasm::singleShotEnabled() { release = true; }
-    if release {
+    let mark_at = if snapshot_at >= 0 { snapshot_at } else { s.code.len };
+    let allocations = if snapshot_at >= 0 { snapshot_allocations } else { f.allocations };
+    if release && snapshot_at < 0 {
         if f.worker_spec >= 0 && g.s.worker_specs[f.worker_spec].no_scope_alloc {
             release = false;
         } else {
@@ -23885,14 +23912,12 @@ recursive fn emitLoopCore(
         if error != Error.none { return error; }
         compaction = planned;
         // Storage opened ahead of the marks belongs to the loop itself.
-        if f.allocations != loop_allocations { compaction.possible = false; }
+        if allocations != loop_allocations { compaction.possible = false; }
     }
-    if f.allocations != loop_allocations { trace.possible = false; }
+    if allocations != loop_allocations { trace.possible = false; }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     let saved_esc = local32(g, f);
-    let mark_at = s.code.len;
-    let allocations = f.allocations;
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
@@ -27883,7 +27908,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             var full_v = ks_v && cs_v.value == 0 && (vlen == da.len_local || findCheckedLe(f, vlen, da.len_local) >= 0);
                             if !full_v && ks_v && cs_v.value == 0 {
                                 let cvl_v, kvl_v = constU32(f, vlen);
-                                if kvl_v && cvl_v.value <= da.length {
+                                if da.length != dynamic_array_length && kvl_v && cvl_v.value <= da.length {
                                     useConstU32(cvl_v);
                                     full_v = true;
                                 }
@@ -29298,6 +29323,26 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
     emitMergeEscapeMinCurrent(g, f, age);
     return Error.none;
 }
+// A plain boxed value still points into the stack, even if its contents
+// are all scalars. Only unboxed, memory-free words survive a rewind as-is.
+fn memoryFreeValues(g: Generator&, values: Vals) -> bool {
+    for at in 0..(values.len as i64) {
+        let held, err = g.holdsMemory(g.s.vals[values.start + at].ty);
+        if err != Error.none || held { return false; }
+    }
+    return true;
+}
+
+fn releaseUnescaped(g: Generator&, f: Fn&, owner: u32, stack: u32, escaped: u32 = 0xffffffff) {
+    if escaped == 0xffffffff { gget(g, g.runtime_().escape_min_slot); }
+    else { lget(g, escaped); }
+    lget(g, owner);
+    op(g, OP_i32_ge_u);
+    let _ = open(g, f, OP_if_);
+    releaseTo(g, owner, stack);
+    close(g, f);
+}
+
 // Releases an iteration's allocations when no inter-procedural store escaped past
 // `label.release_owner` and every carried owner predates the iteration.
 fn releaseIteration(g: Generator&, f: Fn&, label: emit::Label, iter_esc: u32) {
@@ -29993,6 +30038,12 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let assigned = assign(g, f, values, label.outgoing, id);
                 if assigned != Error.none { return neverVal(), assigned; }
                 if label.has_release {
+                    // break assigns outgoing values directly, bypassing the
+                    // boxed carry copies performed on a normal backedge.
+                    if label.steady && f.allocations != label.allocations &&
+                        m.loopInfo(label.target).kind == core::LoopKind.array && memoryFreeValues(g, values) {
+                        releaseUnescaped(g, f, label.release_owner, label.release_stack);
+                    }
                     mergeLoopExit(g, f, at);
                 }
                 br(g, f, OP_br, label.depth);

@@ -275,7 +275,7 @@ class IndexNiche(unittest.TestCase):
     def test_nested(self):
         for wat in self.guests(NESTED, [(0, 10), (1, 31), (2, 47), (0xffffffff, 20)]):
             self.assertRegex(named_body(wat, "nested"),
-                             r"i32\.const 3\s+i32\.shl\s+local\.get \d+\s+call \$runtime\.open_array")
+                             r"i32\.const 3\s+i32\.shl\s+(?:local\.set \d+\s+local\.get \d+\s+)?local\.get \d+\s+call \$runtime\.open_array")
 
     def test_maximum_payload(self):
         for wat in self.guests(EDGE, [(0, 10), (1, 20), (2, 0xfffffffe)]):
