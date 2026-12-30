@@ -3329,9 +3329,6 @@ fn refine(g: Generator&, f: Fn&, ty: TId, actual: Ty) {
     g.types.match_(g.units[f.unit - 1], ty, actual, f.env);
 }
 recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: bool, abort_checked: bool&) -> Val, Error {
-    if id != 0 && f.par_fused_node == id && f.par_fused_unit == f.unit && f.inline_depth == f.par_fused_depth {
-        return f.par_fused_val, Error.none;
-    }
     // Node zero is an absent value, such as a bare `return ()`.
     let elide_f32_nan = id != 0 && f.elide_f32_nan_node == id;
     f.elide_f32_nan_node = 0;
@@ -3341,6 +3338,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     f.pending_flat_sum_node = 0;
     let dest_here = id != 0 && f.pending_dest_node == id;
     f.pending_dest_node = 0;
+    if id != 0 && f.par_fused_node == id && f.par_fused_unit == f.unit && f.inline_depth == f.par_fused_depth {
+        return f.par_fused_val, Error.none;
+    }
     if id == 0 { return unitVal(), Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);

@@ -463,6 +463,94 @@ io stage2_len_trap (len: U32): U32 =>
         self.assertEqual(int(cli("run", trap_wasm, "stage2_len_trap", "4")), 2 * ((1 * 31 + 2) * 31 + 3))
         cli("run", trap_wasm, "stage2_len_trap", "1073741824", status=3)
 
+        # Audit regressions:
+        # 1) Producer loop bounds referencing `out.length` must not fail compilation (falls back to Stage 1).
+        # 2) >16 consumer captures must keep `par_storage` enabled so parallel dispatch still runs.
+        audit_source = """
+func bound_refs_seed (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in out.length..(n + out.length):
+    out := self.push (i * 3u32 + 1u32)
+  return out
+
+func make_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(g + 3u32):
+    out := self.push (i + g)
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31u32 + x
+  return sum
+
+io seed_bound_fallback (n: U32): U32 =>
+  let all = @par_spark #[bound_refs_seed (i + 2u32) | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self * 7u32 + total one
+  return acc
+
+io many_caps_declined (n: U32): U32 =>
+  let c0 = n + 1u32
+  let c1 = n + 2u32
+  let c2 = n + 3u32
+  let c3 = n + 4u32
+  let c4 = n + 5u32
+  let c5 = n + 6u32
+  let c6 = n + 7u32
+  let c7 = n + 8u32
+  let c8 = n + 9u32
+  let c9 = n + 10u32
+  let c10 = n + 11u32
+  let c11 = n + 12u32
+  let c12 = n + 13u32
+  let c13 = n + 14u32
+  let c14 = n + 15u32
+  let c15 = n + 16u32
+  let c16 = n + 17u32
+  let all = @par_spark #[make_row i | i <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    let h = 0u32
+    for x in one:
+      h := self + x + c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10 + c11 + c12 + c13 + c14 + c15 + c16
+    acc := self + h
+  return acc
+"""
+        _, audit_wasm, audit_reports = self._compile_with_report(audit_source, "fusion_audit_regressions")
+        self.assertEqual([m for _, m, _ in audit_reports], ["worker-consumer", "declined"], audit_reports)
+        expected_seed = 0
+        for i in range(4):
+            s = 0
+            for j in range(i + 2):
+                s = (s * 31 + j * 3 + 1) & 0xffffffff
+            expected_seed = (expected_seed * 7 + s) & 0xffffffff
+        self.assertEqual(int(cli("run", audit_wasm, "seed_bound_fallback", "4")), expected_seed)
+        c_sum = sum(4 + k for k in range(1, 18))
+        expected_caps = sum(sum(j + i + c_sum for j in range(i + 3)) for i in range(4)) & 0xffffffff
+        self.assertEqual(int(cli("run", audit_wasm, "many_caps_declined", "4")), expected_caps)
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            # Also verify `many_caps_declined` alone preserves `par_storage` and dispatches chunks in parallel.
+            solo_clean = """
+func make_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(g + 3u32):
+    out := self.push (i + g)
+  return out
+""" + "io many_caps_declined" + audit_source.split("io many_caps_declined")[1]
+            _, solo_wasm, solo_reports = self._compile_with_report(solo_clean, "fusion_17caps_solo")
+            self.assertEqual([m for _, m, _ in solo_reports], ["declined"], solo_reports)
+            solo_lib = solo_wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", solo_wasm, "-o", solo_lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            prog = Program(solo_lib, 4)
+            self.addCleanup(prog.close)
+            before = prog.chunks
+            self.assertEqual(prog.call("many_caps_declined", 4), expected_caps)
+            self.assertGreater(prog.chunks, before)
+
     @staticmethod
     def _ref_make_row_total(g):
         s = 0

@@ -33978,14 +33978,20 @@ recursive fn collectConsumerCaptures(
             let val, found = bindGet(g, f, b);
             if !found {
                 // Module-level constant or function reference is safe and immutable.
-                if m.binding(b).initializer != 0 || m.binding(b).body_id != 0 { return true; }
+                let bk = m.binding(b).kind;
+                if bk != iface::Kind.local && bk != iface::Kind.parameter { return true; }
                 if !allow_unbound_locals { return false; }
                 // Used only during pre-scan (`sparkStage2ZeroAllocInUnit`) before `f.bindings` is populated.
                 let lty, lok = lowerInEnv(g, m, m.binding(b).ty, Env {});
                 if !lok { return false; }
                 let holds, herr = g.contentsHoldMemory(lty);
                 if herr != Error.none { return false; }
-                return !holds || g.types.arrayFrozen(lty) || tagOf(g, lty) == wasmty::Tag.view;
+                if !(!holds || g.types.arrayFrozen(lty) || tagOf(g, lty) == wasmty::Tag.view) { return false; }
+                for ci in 0..caps_len { if caps[ci] == b { return true; } }
+                if caps_len >= 16 { return false; }
+                caps[caps_len] = b;
+                caps_len += 1;
+                return true;
             }
             let holds, herr = g.contentsHoldMemory(val.ty);
             if herr != Error.none { return false; }
@@ -34203,7 +34209,9 @@ fn matchParRowConsumerInLoop(
 
     // Case A: inline `let h = init; for x in one: ...` directly inside the outer loop body.
     let bn = m.node(linfo.body);
-    if total_refs == 1 && (bn.tag == core::Tag.suite || bn.tag == core::Tag.block_) {
+    var case_a_ret_bud: i64 = 512;
+    if total_refs == 1 && (bn.tag == core::Tag.suite || bn.tag == core::Tag.block_) &&
+        !nodeContainsReturn(m, linfo.body, case_a_ret_bud) {
         let stmts = m.children(linfo.body);
         for si in 0..(stmts.len - 1) {
             let s0 = m.node(stmts[si]);
@@ -34409,9 +34417,16 @@ fn matchParRowProducer(g: Generator&, m: const Module&, env: Env, prod_node: u32
         if mayWorkerAllocate(g, p_unit, p_env, sn.b) || nodeContainsReturn(pm, sn.b, ret_bud) { return false; }
     }
     if cap_arr {
-        if mayWorkerAllocate(g, p_unit, p_env, cap_expr) || nodeContainsReturn(pm, cap_expr, ret_bud) { return false; }
+        var b_cap: i64 = 256;
+        if countBindingRefsIn(pm, cap_expr, seed_n.a, b_cap) != 0 ||
+            mayWorkerAllocate(g, p_unit, p_env, cap_expr) || nodeContainsReturn(pm, cap_expr, ret_bud) { return false; }
     }
-    if mayWorkerAllocate(g, p_unit, p_env, linfo.first) || mayWorkerAllocate(g, p_unit, p_env, linfo.end) { return false; }
+    var b_f: i64 = 256; var b_e: i64 = 256;
+    var r_f: i64 = 256; var r_e: i64 = 256;
+    if countBindingRefsIn(pm, linfo.first, seed_n.a, b_f) != 0 ||
+        countBindingRefsIn(pm, linfo.end, seed_n.a, b_e) != 0 ||
+        nodeContainsReturn(pm, linfo.first, r_f) || nodeContainsReturn(pm, linfo.end, r_e) ||
+        mayWorkerAllocate(g, p_unit, p_env, linfo.first) || mayWorkerAllocate(g, p_unit, p_env, linfo.end) { return false; }
 
     // Match loop body: optional pure non-allocating pre-bindings + single collectionStep push.
     var body_parent: u32 = 0;
@@ -34783,7 +34798,8 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     i32Const(g, 0); lset(g, p_count);
     close(g, f);
 
-    // Resource-limit equivalence guard: ensure pathological row lengths trap just as allocation would.
+    // Resource-limit equivalence guard: enforce the module heap-budget element ceiling
+    // (matching sequential `--no-parallel-dispatch` without artificially failing on worker-slice splits).
     var pushed_cnt: u32 = 0;
     if prod.predicate == 0 {
         lget(g, p_count);
@@ -34940,6 +34956,7 @@ fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32)
         let bid = bnode_idx as u32;
         let bn = unit.node(bid);
         if bn.tag != core::Tag.block_ && bn.tag != core::Tag.suite { continue; }
+        if bn.tag == core::Tag.block_ && (bn.c == core::capture_block || bn.c == core::ensure_block) { continue; }
         let ch = unit.children(bid);
         for at in 0..ch.len {
             let st = unit.node(ch[at]);
@@ -34981,6 +34998,7 @@ fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32)
             var cmatch = ParConsumerMatch {};
             let reason = matchParRowConsumerInLoop(g, fake_f, unit, ch[loop_at], row_b, intervening[..intervening_len], cmatch, true);
             if reason.len != 0 { return false; }
+            if unit.sparkCaptures(spark_id).len + cmatch.caps_len > 32 { return false; }
             var cons = ParRowConsumer {};
             return matchParRowConsumer(g, unit, Env {}, cmatch.node, cmatch.init_stmt, row_b, cons);
         }
@@ -35165,6 +35183,10 @@ recursive fn tryFuseParSparkConsumer(g: Generator&, f: Fn&, children: const u32[
         parRowFusionReport(g, f, spark_id, "declined", creason);
         return unitVal(), 0, Error.none;
     }
+    if m.sparkCaptures(spark_id).len + cmatch.caps_len > 32 {
+        parRowFusionReport(g, f, spark_id, "declined", "capture-mask-limit");
+        return unitVal(), 0, Error.none;
+    }
 
     // Check Stage 2 eligibility (zero intermediate row allocation inside workers).
     var prod2 = ParRowProducer {};
@@ -35283,6 +35305,7 @@ recursive fn tryFuseParSparkConsumer(g: Generator&, f: Fn&, children: const u32[
             }
             let bv, berr = stmt(g, f, s_node);
             if berr != Error.none { f.loop_depth -= 1; f.bindings = saved_loop_b; return bv, 0, berr; }
+            if bv.ty == wasmty::never { break; }
         }
         f.loop_depth -= 1;
     } else {
