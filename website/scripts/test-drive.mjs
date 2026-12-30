@@ -1488,13 +1488,21 @@ function checkPeugeotHatch(points, indices, distant) {
     assert.equal(surround.get(k), normal, "205 hatch crease at " + k);
     shared++;
   }
-  assert.equal(shared, distant ? 7 : 33, "205 hatch seam");
+  assert.equal(shared, distant ? 13 : 33, "205 hatch seam");
   assert.equal(wing.size, distant ? 32 : 72, "205 wing and window edges");
   assert.deepEqual(pillar, wing, "205 wing to pillar join");
   // Match the flank and the top of the pillar foot just either
   // side of the joint. A test from the rear misses this narrow slit.
   const side = paint.map(([kind, a, b, c]) => [kind, wingView(a), wingView(b), wingView(c)]);
   for (const sign of [-1, 1]) {
+    // The corner between the belt and the lower glass seal must
+    // cover the lens. Skipping two stations in the mirrors opens
+    // a slit even though the endpoints and normals still match.
+    for (const x of [0.636, 0.656]) {
+      const [tag, depth] = sampleFace(paint, -1, sign * x, 0.84);
+      assert.equal(tag, 0xff03, "205 metal over indicator");
+      assert(depth > 1.67 && depth < 1.7, "205 hatch return at " + sign * x);
+    }
     for (const z of [1.552, 1.525, 1.494, 1.454, 1.41, 1.33, 1.236, 1.161]) {
       const [below, x] = sampleFace(side, sign, z, 0.81998);
       const [above, width] = sampleFace(side, sign, z, 0.82002);
@@ -1583,7 +1591,7 @@ function checkPeugeotApron(points, indices, distant) {
     const a = point(indices[k]),
       b = point(indices[k + 1]),
       c = point(indices[k + 2]);
-    if (Math.min(a[2], b[2], c[2]) > -1.6 || Math.min(a[1], b[1], c[1]) > 0.735) continue;
+    if (Math.min(a[2], b[2], c[2]) > -1.6 || Math.min(a[1], b[1], c[1]) > 0.74) continue;
     const kind = traits[row + 7] >>> 16;
     const face = [kind, a, b, c];
     rear.push(face);
@@ -1615,6 +1623,14 @@ function checkPeugeotApron(points, indices, distant) {
       assert.equal(tag & 255, 12, "205 plate");
       const support = sampleFace(panel, -1, sign * x, 0.395)[1];
       assert(Math.abs(depth - support - 0.012) < 0.001, "205 plate mount");
+    }
+    if (!distant) {
+      // The rubber follows both cells around the corner. A small
+      // spike of the apron can otherwise show through the gasket.
+      for (const x of [0.552, 0.59, 0.621, 0.645, 0.661, 0.679, 0.69]) {
+        assert.equal(lens(x, 0.72), 0x7a00, "205 tail light seal at " + x);
+        assert.equal(lens(x, 0.736), 0xff03, "205 painted lip at " + x);
+      }
     }
     for (const x of [0.554, 0.59, 0.626]) assert.equal(lens(x, 0.676), 0xff0b, "205 brake");
     for (const x of [0.556, 0.567, 0.581]) assert.equal(lens(x, 0.606), 11, "205 reverse");

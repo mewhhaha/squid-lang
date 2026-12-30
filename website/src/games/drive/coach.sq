@@ -789,21 +789,27 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
     // and both pillars. The bottom row is also the lip over the lamps.
     let (a,n) = glazing.gate_knot way k
     if z == sideglass.gate_end: return (a,n)
-    if k == 0: return (point,n)
     let u = (z+limit)/(sideglass.gate_end+limit)
+    if k == 0:
+      let lift = (1.0-u)*(1.0-u)
+      return (point + peugeot_tail.lip_roll way * lift,n)
     let at = peugeot_tail.lip way t
     let blend = smoothstep 0.79 1.0 t
-    let x = lerp at.x a.x u
+    // The tightest part of the roll sits below the middle of the
+    // panel. Ease the normal over a longer arc than the metal.
+    let swell = blend*4.0*u*(1.0-u)*(1.56-1.11*u)
+    let x = lerp at.x a.x u + way*0.009*swell
     let y = lerp at.y a.y u
     let (curve,face) = glazing.tailgate x y
     let (low,_) = glazing.tailgate at.x at.y
     let (high,_) = glazing.tailgate a.x a.y
     let path = curve + (at-low)*(1.0-u) + (a-high)*u
     let wrap = (vec way 0.64 (-0.38)).normalized
-    let rise = u*(1.0+0.38*(1.0-u)*(2.0*u-1.0))
-    let side = vec path.x (lerp at.y a.y rise) (lerp at.z a.z u)
-    let corner = face*(1.0-blend)+wrap*blend
-    let finish = smoothstep 0.58 1.0 u
+    let rise = u*(1.0+0.13*(1.0-u)*(2.0*u-1.0))
+    let side = vec path.x (lerp at.y a.y rise) (lerp at.z a.z u - 0.008*swell)
+    let edge = smoothstep 0.739 1.070 t
+    let corner = face*(1.0-edge)+wrap*edge
+    let finish = smoothstep 0.08 1.0 u
     return (path*(1.0-blend)+side*blend, corner*(1.0-finish)+n*finish)
   let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
   let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
@@ -930,12 +936,30 @@ func escort_apron (car: Chassis) -> (point: Vec3) -> (z: F32) -> (t: F32) -> (i:
   let lamp = 0.078 - 0.056*(abs x-0.58) - (if i >= 11 and i <= 16 then 0.001 else 0.0)
   return vec x y (z - lerp ledge lamp pocket*s)
 
+func wing_turn (car: Chassis) -> (way: F32) -> (z: F32) -> (p: Vec3): Vec3 =>
+  if car.id != fleet.peugeot or z >= sideglass.gate_end: return p
+  let limit = last_station car z
+  let f = (sideglass.gate_end-z)/(sideglass.gate_end+limit)
+  let roll = peugeot_tail.lip_roll way
+  return p + vec (roll.x*0.08) 0.0 (roll.z*0.24) * (f*f*smoothstep 0.703 0.723 p.y)
+
 func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
   if i == ranks - 1:
     return deck car p d way z 0
   let y = level car.id z (shoulder p (car.length * 0.5) z) low d i
   let at = vec (way * height car p d z y) y (z + apron_offset car z y 1.0)
-  return (at, facing car p d z y way)
+  let edge = wing_turn car way z at
+  let n = facing car p d z y way
+  if car.id == fleet.peugeot and i == ranks-2 and z < sideglass.gate_end:
+    // The top edge projects over the indicator. Use the chord through
+    // both adjacent rows to include the returned lip in the tangent.
+    let top = shoulder p (car.length*0.5) z
+    let h = level car.id z top low d (i-1)
+    let below = vec (way*height car p d z h) h (z + apron_offset car z h 1.0)
+    let (rim,_) = deck car p d way z 0
+    let chord = rim - wing_turn car way z below
+    n.y := (0.0-n.x*chord.x-n.z*chord.z)/chord.y
+  return (edge,n)
 // The valance tucks under the bumper. The steel immediately around
 // the lamps projects farther forward and rolls back under the bonnet.
 func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32) -> (i: U32): Vec3 =>
@@ -947,7 +971,8 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let t = fraction k
   let x = way * height car p d z y
   if car.id == fleet.peugeot and z < 0.0:
-    return peugeot_tail.stamp way k i (vec x y (z + apron_offset car z y 1.0)) t
+    let edge = wing_turn car way z (vec x y (z + apron_offset car z y 1.0))
+    return peugeot_tail.stamp way k i edge t
   let turn = round_end t
   let tuck = 0.79 * (1.0 - smoothstep base 0.392 y)
   let roll = if car.id == fleet.trabant and z > 0.0 then smoothstep 0.427 top y else smoothstep (top - 0.076) top y
@@ -1527,6 +1552,47 @@ func lined_arch (out: own Shape) -> (first: U32): Shape =>
       last := next
   return out
 
+// The glass surround has three extra stations across each half of
+// the 205 hatch. Carry those stations over the shoulder and fan them
+// into the four corners that the apron and cabin already share.
+func hatch_outline (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (rows: U32): Shape =>
+  let row = 0u32
+  for way in #[-1.0,1.0]:
+    row := 0u32
+    let before: #[U32] = #[]
+    for j in 0..count+1:
+      if not (outline_station j): continue
+      let mid = row*section_size+10
+      let at = (func (i: U32): U32 => if way < 0.0 then mid-i else mid+i)
+      let after = #[at 3,at 3,at 2,at 2,at 1,mid,mid]
+      let (z,_) = station car j
+      let cabin = j > apron+6 and z < p.sill_z - glazing.scuttle car.id
+      if cabin:
+        // Beneath the cabin retain the sill and centreline. The
+        // extra longitudinal crease only shapes the exposed deck.
+        after := #[at 3,at 3,at 2,at 2,mid,mid,mid]
+      else if j > 0 and j <= apron+6:
+        let first = out.count
+        for k in #[1u32,3,12]:
+          let (place,n) = deck car p d way z k
+          out := corner self place n 0.0 0.0 skin
+        after := #[at 3,first,first+1,at 2,at 1,first+2,mid]
+      for i in 1..after.length:
+        if i >= before.length: break
+        let a = before[i-1]
+        let b = before[i]
+        let c = after[i-1]
+        let e = after[i]
+        if a != b:
+          out := if way < 0.0 then triangle self a c b else triangle self a b c
+        if c != e:
+          out := if way < 0.0 then triangle self b c e else triangle self b e c
+      before := after
+      row := self+1
+      if j > apron+6 and not cabin: break
+  let start = row-1
+  return shape.strip out (start*section_size+7) (rows-start) 7 section_size true
+
 // In reflections, mirrors and the shadow maps keep the cut-out for
 // each moving wheel. Use alternate sections of the same rolled arch,
 // wider spacing along the doors and a dark return to the floor pan.
@@ -1607,7 +1673,8 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     if stop == rows-1: break
     out := lined_arch self (stop*section_size)
     start := stop+corners/2
-  out := shape.strip self 7 deck_rows 7 section_size true
+  if car.id == fleet.peugeot: out := hatch_outline self car p d deck_rows
+  else: out := shape.strip self 7 deck_rows 7 section_size true
   if deck_rows < rows:
     for way in #[-1.0,1.0]:
       out := pocket self car way (deck_rows-1) rows

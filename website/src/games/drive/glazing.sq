@@ -272,6 +272,16 @@ pub func tailgate (x: F32) -> (y: F32): (Vec3,Vec3) =>
   let outward = vec (x*(0.32 - 1.60*fall)) (slope - 3.67*fall) (-1.0)
   return (vec x y z, outward.normalized)
 
+// The shoulder tapers across the panel and back into the pillar
+// at different heights. Keep the centre under the seal unchanged.
+func gate_shoulder (p: Vec3): Vec3 =>
+  let side = smoothstep 0.510 0.634 (abs p.x)
+  let t = side*(1.0-smoothstep 0.912 1.165 p.y)
+  let width = 0.0105-0.007*smoothstep 0.887 0.966 p.y
+  let depth = 0.012+0.038*smoothstep 0.821 0.893 p.y
+  let offset = if p.x < 0.0 then 0.0-width else width
+  return p + vec offset 0.0 (0.0-depth) * t
+
 pub func gate_knot (way: F32) -> (k: U32): (Vec3,Vec3) =>
   if k == 0:
     let p = sideglass.peugeot_belt sideglass.gate_end
@@ -280,7 +290,7 @@ pub func gate_knot (way: F32) -> (k: U32): (Vec3,Vec3) =>
   let (p,n) = tailgate (way*x) (0.854 - 0.027*x*x)
   let bend = smoothstep 0.542 0.690 x
   let v = vec (way*0.56) 0.70 (-0.46)
-  return (p + vec 0.0 0.0 (0.021*bend), n*(1.0-bend)+v*bend)
+  return (gate_shoulder (p + vec 0.0 0.0 (0.021*bend)), n*(1.0-bend)+v*bend)
 
 func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   let u = 2.0*station i cols (s.cut.radius / (s.lower-s.cut.border+opening s)) - 1.0
@@ -344,12 +354,14 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
     // Leave room between the glass return and both quarters for
     // the long curve into the tailgate. It ends under the roof lip.
     end := self + (vec (end.x*(-0.066)) 0.0 (0.018*side))*(1.0-top)
+    end := gate_shoulder end
     if j <= arc:
       let way = if i < cols/2 then 1.0 else -1.0
       let (rim,_) = gate_knot way (min i (cols-i)+1)
       if j == 0: return rim
       let q = j.to_f32 / arc.to_f32
-      let straight = rim + vec 0.0 (0.031*q) (0.066*q)
+      let wrap = smoothstep 0.546 0.649 (abs rim.x)
+      let straight = rim + vec (way*wrap*0.003*q) (0.031*q) ((0.066-0.044*wrap)*q)
       end := straight*(1.0-q*q) + self*(q*q)
   if s.wrap:
     let bow = overhang x (s.upper+0.032) + 0.032*base*(1.0-u*u)
@@ -514,6 +526,12 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
         let bend = curl*(4.0*spread*(1.0-spread))
         let back = a + (x*(abs (v.x-a.x)+0.005)+y*((v.y-a.y)*0.43))*spread - z*(run*sweep)
         back := self - x*(0.017*bend) - z*(run*0.185*bend)
+        if index == 1:
+          // Stay between the glass flange and the rolled quarter.
+          let belt = sideglass.quarter back.y back.z - 0.006*smoothstep 0.804 0.882 back.y
+          let top = smoothstep 0.976 1.163 back.y
+          let across = lerp (abs a.x) belt 0.594
+          back := self + x*((across-abs back.x)*(1.0-top))
         if j < arc:
           let (heel,_) = gate_knot way 0
           let (base,_) = gate_knot way 1
@@ -668,7 +686,8 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
       let (_,a) = tailgate toe.x toe.y
       let (bend,b) = tailgate turn.x turn.y
       let (_,c) = gate_knot (if end.x < 0.0 then -1.0 else 1.0) (min i (cols-i)+1)
-      turn := bend + vec 0.0 0.0 (0.011*smoothstep 0.542 0.661 (abs turn.x))
+      let bend_weight = smoothstep 0.510 0.634 (abs end.x)
+      turn := bend + vec 0.0 0.0 (0.011*smoothstep 0.542 0.661 (abs turn.x) - 0.013*bend_weight)
       flat := a
       middle := b
       roll := c

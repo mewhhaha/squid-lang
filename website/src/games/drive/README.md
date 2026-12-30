@@ -1418,10 +1418,15 @@ of [the hatch](https://commons.wikimedia.org/wiki/File:1989_Peugeot_205_GTI_1.9_
 help locate the spindle. Together with [this side view](https://commons.wikimedia.org/wiki/File:1988_Peugeot_205_1.9_GTI_%286273585178%29.jpg),
 they show how the hatch seam curves down each pillar to the outer
 corner of the indicator. The panel above the lamps rolls forward
-and narrows into that seam. Both meshes share a row of positions
-and normals with the metal below the window. Trace the rear corners
-of the parcel shelf and the ends of the window trim against the
-panel in [test-drive.mjs](../../../scripts/test-drive.mjs).
+and narrows into that seam. The painted lip projects over a single
+rubber seal that follows the red lens around the amber corner.
+The [rear pressing](peugeot_tail.sq) and the [glass surround](glazing.sq)
+share 33 positions and normals on the detailed car and 13 in the
+mirrors. Keep the three extra points on each shoulder in the mirror
+mesh. A straight line from the wing to the hatch leaves a gap.
+[test-drive.mjs](../../../scripts/test-drive.mjs) checks the metal and
+seal above each indicator and traces the rear corners of the parcel
+shelf and the ends of the window trim against the panel.
 
 The black plates sit on the painted pillar. The lower GTI plate is
 longer on the left. On the right it stops beside the grip on the

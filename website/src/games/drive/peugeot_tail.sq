@@ -50,9 +50,16 @@ func column (k: U32): F32 => case k of
 
 // The last row of the painted tailgate rests above the ribbed
 // insert. Approach this same curve from the recess below the lamps.
+// Continue the lip around the lamp and onto the side of the wing.
+pub func lip_roll (way: F32): Vec3 =>
+  return vec (way*0.014) 0.0 (-0.004)
+
 pub func lip (way: F32) -> (t: F32): Vec3 =>
   let t2 = t*t
-  return vec (way*0.6702*t) (0.735-0.010*t2) (-1.815+0.086*t2+0.0175*t2*t2*t2*t2)
+  let edge = vec (way*0.6702*t) (0.735-0.010*t2) (-1.815+0.086*t2+0.0175*t2*t2*t2*t2)
+  let corner = lip_roll way * smoothstep 0.656 1.0 t
+  let bow = 0.009*smoothstep 0.673 0.892 t*(1.0-smoothstep 0.942 1.0 t)
+  return edge + corner - vec 0.0 0.0 bow
 
 // The last rows of each wing turn back under the lamp. The centre
 // section carries the curvature of the black grille above the bumper.

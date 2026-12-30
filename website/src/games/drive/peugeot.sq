@@ -306,6 +306,26 @@ pub func back_up (height: F32): Vec3 =>
   let (p,right,up,_) = axes 1.0 height
   return p+right*0.024-up*0.043
 
+// The gasket runs under the tailgate from the ribbed panel over
+// the red cell and around the curved indicator as a single piece.
+func gasket (out: own Shape) -> (bend: mouldings.Turn) -> (way: F32): Shape =>
+  let first = out.count
+  for i in 0u32..18u32:
+    let k = max i 1 - 1
+    let (a,b) = sin_cos (k.to_f32*(bend.arc/16.0))
+    let up = bend.rise - bend.outwards*(bend.taper*a*a)
+    let face = bend.outwards*a + bend.front*b
+    let n = (face - up*(face.dot up)).normalized
+    let base = bend.pivot + face*bend.radius
+    if i == 0: base := self - bend.outwards*0.106
+    let arch = smoothstep 0.24 0.55 a * (1.0-smoothstep 0.73 0.89 a)
+    let p = base + up*(0.072+0.002*arch-0.003*smoothstep 0.81 0.94 a) + n*(0.003*arch)
+    out := corner self (p+n*0.002 - up*0.008) n 0.0 0.0 seal
+    out := corner self (p+n*0.003 + up*0.002) (n+up*0.16) 0.0 0.0 seal
+    out := corner self (p+n*0.001 + up*0.005) (up+n*0.38) 0.0 0.0 seal
+    out := corner self (p-n*0.014 + up*0.005) up 0.0 0.0 seal
+  return shape.weave out first 18 4 (way < 0.0)
+
 func cluster (out: own Shape) -> (way: F32) -> (height: F32) -> (simple: Bool): Shape =>
   let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
   let ruby = stuff 0x900804 0.18 0.1 shape.tail 0.54
@@ -335,6 +355,7 @@ func cluster (out: own Shape) -> (way: F32) -> (height: F32) -> (simple: Bool): 
     arc: 1.211, flare: 0.764, taper: 0.023,
   }
   if simple: return mouldings.corner_lens out edge 0.011 false 0.069 0.006 orange true
+  out := gasket self edge way
   out := mouldings.lens self edge 0.017 true 0.075 0.0 seal
   return mouldings.lens out edge 0.011 false 0.069 0.006 orange
 
