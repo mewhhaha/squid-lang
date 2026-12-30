@@ -4433,12 +4433,7 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
     // A region result can be re-opened on a recycled slot.
     invalidateOwnerLifetime(f);
     if !holds {
-        lget(g, cur_esc);
-        lget(g, owner_mark);
-        op(g, OP_i32_ge_u);
-        let opened = open(g, f, OP_if_);
-        releaseTo(g, owner_mark, stack_mark);
-        close(g, f);
+        releaseUnescaped(g, f, owner_mark, stack_mark, cur_esc);
         emitMergeEscapeMin(g, f, cur_esc, saved_esc);
         return res_val, Error.none;
     }
@@ -23644,6 +23639,8 @@ recursive fn emitLoopCore(
     }
     let loop_start = g.s.code.len;
     let loop_allocations = f.allocations;
+    var snapshot_at: i64 = -1;
+    var snapshot_allocations = loop_allocations;
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -23722,6 +23719,8 @@ recursive fn emitLoopCore(
                 row = projected;
             }
             if has_source && row.binding == 0 {
+                let read_at = g.s.code.len;
+                snapshot_allocations = f.allocations;
                 if ptr_view_step != 0 {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
@@ -23762,6 +23761,13 @@ recursive fn emitLoopCore(
                     if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                     item = element;
                 }
+                // A copied box is part of this pass, even if the body only
+                // reads a scalar field. Include it in normal carry cleanup.
+                if info.kind == core::LoopKind.array && f.allocations != snapshot_allocations {
+                    let held, err = g.contentsHoldMemory(item.ty);
+                    if err != Error.none { return err; }
+                    if !held { snapshot_at = read_at; }
+                }
             } else if !has_source {
                 var item_ty = wasmty::u32_;
                 if info.pattern != 0 {
@@ -23799,7 +23805,9 @@ recursive fn emitLoopCore(
     // Without a release per pass the loop can still trace what its carries hold.
     let per_pass = release;
     if !wasm::singleShotEnabled() { release = true; }
-    if release {
+    let mark_at = if snapshot_at >= 0 { snapshot_at } else { s.code.len };
+    let allocations = if snapshot_at >= 0 { snapshot_allocations } else { f.allocations };
+    if release && snapshot_at < 0 {
         if f.worker_spec >= 0 && g.s.worker_specs[f.worker_spec].no_scope_alloc {
             release = false;
         } else {
@@ -23830,14 +23838,12 @@ recursive fn emitLoopCore(
         if error != Error.none { return error; }
         compaction = planned;
         // Storage opened ahead of the marks belongs to the loop itself.
-        if f.allocations != loop_allocations { compaction.possible = false; }
+        if allocations != loop_allocations { compaction.possible = false; }
     }
-    if f.allocations != loop_allocations { trace.possible = false; }
+    if allocations != loop_allocations { trace.possible = false; }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     let saved_esc = local32(g, f);
-    let mark_at = s.code.len;
-    let allocations = f.allocations;
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
@@ -29242,6 +29248,26 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
     emitMergeEscapeMinCurrent(g, f, age);
     return Error.none;
 }
+// A plain boxed value still points into the stack, even if its contents
+// are all scalars. Only unboxed, memory-free words survive a rewind as-is.
+fn memoryFreeValues(g: Generator&, values: Vals) -> bool {
+    for at in 0..(values.len as i64) {
+        let held, err = g.holdsMemory(g.s.vals[values.start + at].ty);
+        if err != Error.none || held { return false; }
+    }
+    return true;
+}
+
+fn releaseUnescaped(g: Generator&, f: Fn&, owner: u32, stack: u32, escaped: u32 = 0xffffffff) {
+    if escaped == 0xffffffff { gget(g, g.runtime_().escape_min_slot); }
+    else { lget(g, escaped); }
+    lget(g, owner);
+    op(g, OP_i32_ge_u);
+    let _ = open(g, f, OP_if_);
+    releaseTo(g, owner, stack);
+    close(g, f);
+}
+
 // Releases an iteration's allocations when no inter-procedural store escaped past
 // `label.release_owner` and every carried owner predates the iteration.
 fn releaseIteration(g: Generator&, f: Fn&, label: emit::Label, iter_esc: u32) {
@@ -29937,6 +29963,12 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let assigned = assign(g, f, values, label.outgoing, id);
                 if assigned != Error.none { return neverVal(), assigned; }
                 if label.has_release {
+                    // break assigns outgoing values directly, bypassing the
+                    // boxed carry copies performed on a normal backedge.
+                    if label.steady && f.allocations != label.allocations &&
+                        m.loopInfo(label.target).kind == core::LoopKind.array && memoryFreeValues(g, values) {
+                        releaseUnescaped(g, f, label.release_owner, label.release_stack);
+                    }
                     mergeLoopExit(g, f, at);
                 }
                 br(g, f, OP_br, label.depth);

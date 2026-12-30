@@ -3669,9 +3669,16 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var has_direct = false;
     // The runtime can still be lazy at the first binding in a forked body.
     if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && f.direct_arrays_len < 192 &&
-        f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) &&
+        f.tco_inhibit == 0 &&
         ((g.s.rt_flags_known && !g.s.rt_has_fork) || !mayFork(g, f)) {
-        if rhs_tag == core::Tag.array || rhs_tag == core::Tag.array_op || rhs_tag == core::Tag.call {
+        if bindingCaptured(g, f, n.a) {
+            if wasm::reportAllocEnabled() {
+                let count, _, _ = matchArrayInit(g, m, n.b);
+                if count != 0 || rhs_tag == core::Tag.array {
+                    reportAllocNote(g, f, n.a, "runtime-heap", 0, "captured");
+                }
+            }
+        } else if rhs_tag == core::Tag.array || rhs_tag == core::Tag.array_op || rhs_tag == core::Tag.call {
             let direct_val, ok_direct, derr = tryEmitDirectLocalArray(g, f, n.a, n.b, id);
             if derr != Error.none { return direct_val, derr; }
             if ok_direct {

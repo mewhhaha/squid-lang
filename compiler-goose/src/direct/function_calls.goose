@@ -7683,6 +7683,16 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 f.checked_le_len = 0;
                 f.checked_ge_const_len = 0;
                 f.const_tags_len = 0;
+                // All argument words have been rebound. A pointer argument
+                // could still refer to this pass, including a boxed record.
+                if f.allocates && !f.direct_returns && !squid_direct_writer::singleShotEnabled() && !mayFork(g, f) &&
+                    f.handles_len == 0 && f.lexical_len == 0 && !f.handler_storage.active &&
+                    memoryFreeValues(g, f.self_tco_inputs) {
+                    let frame .= g.s.labels[f.physical_labels_base];
+                    frame.has_release = true;
+                    releaseUnescaped(g, f, frame.release_owner, frame.release_stack);
+                    invalidateOwnerLifetime(f);
+                }
                 br(g, f, OP_br, f.self_tco_loop);
                 return neverVal(), Error.none;
             }

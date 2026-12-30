@@ -1,6 +1,7 @@
 """Non-escaping arrays use a pointer and a length, including after rebinding."""
 
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -223,7 +224,8 @@ func returned (n: U32): #[Pair] =>
 
 @[noinline]
 func wrapped (n: U32): Rows =>
-  let rows = $Rows { items: @array.generate n (func i => $Pair { a: n, b: i }) }
+  let xs = @array.generate n (func i => $Pair { a: n, b: i })
+  let rows = $Rows { items: xs }
   return rows
 
 @[noinline]
@@ -253,6 +255,51 @@ io rollback (n: U32): #[U32] =>
   return #[during, xs[0].a, xs[0].b, xs[1].a, xs[1].b]
 """
 
+TAIL = """
+@[noinline]
+func tail (n: U32) -> (k: U32) -> (sum: U32): U32 =>
+  if k == 0: return sum
+  let a = @array.fill n k
+  return tail n (k - 1) (sum + a[n - 1])
+
+@[noinline]
+func tail_fixed (k: U32) -> (sum: U32): U32 =>
+  if k == 0: return sum
+  let a = @array.fill 256 k
+  return tail_fixed (k - 1) (sum + a[255])
+
+@[noinline]
+func tail_generate (n: U32) -> (k: U32) -> (sum: U32): U32 =>
+  if k == 0: return sum
+  let a = @array.generate n (func i => k + i)
+  return tail_generate n (k - 1) (sum + a[n - 1] - (n - 1))
+
+@[noinline]
+func carry (xs: own #[U32]) -> (k: U32): U32 =>
+  if k == 0: return xs[15]
+  let next = @array.fill 16 (xs[15] + 1)
+  return carry (own next) (k - 1)
+
+io tco (n: U32): U32 => tail n 10000 0
+io constant (k: U32): U32 => tail_fixed k 0
+io generated (n: U32): U32 => tail_generate n 10000 0
+io owned (k: U32): U32 => carry (@array.fill 16 7u32) k
+"""
+
+FILLS = """
+io repeated (n: U32): U32 =>
+  let xs = @array.fill n 0x01010101u32
+  return xs[n - 1]
+
+io widths (n: U32): #[U32] =>
+  let bytes = @array.fill n 0x7fu8
+  let a = @array.fill n 0xababu16
+  let b = @array.fill n 0x2727272727272727u64
+  let c = @array.fill 16 0xffffffffu32
+  let d = @array.fill n (F32.from_bits 0x80000000u32)
+  return #[U8.to_u32 bytes[0], U16.to_u32 a[n - 1], U64.to_u32 b[n - 1], c[15], F32.to_bits d[n - 1]]
+"""
+
 
 class DirectArrays(unittest.TestCase):
     def build(self, source):
@@ -264,19 +311,29 @@ class DirectArrays(unittest.TestCase):
         for workers in (1, 8):
             result = subprocess.run(
                 [COMPILER, "build-project", entry, self.module, "--std-root", ROOT / "std",
-                 "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks",
+                 "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks", "--report-alloc",
                  "--stack-mb", "1", "--heap-mb", "4", "--frontend-workers", str(workers)],
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            if workers == 1:
+                self.report = result.stderr
             outputs.append(self.module.read_bytes())
         self.assertEqual(*outputs)
         return subprocess.check_output(["wasm2wat", "--enable-all", self.module],
                                        text=True, timeout=30)
 
+    def allocation(self, name, tier):
+        pattern = rf"(?m)^alloc: {re.escape(name)}(?:@\d+|\.<expr>) \(\d+ B\) -> {tier} "
+        self.assertRegex(self.report, pattern)
+
     def direct(self, wat, *names, opens=0):
         for name in names:
             with self.subTest(function=name):
+                tier = "stack-direct"
+                if opens:
+                    tier = "direct"
+                self.allocation(name, tier)
                 body = emitted_body(wat, name)
                 self.assertEqual(generation_checks(body), 0, body)
                 self.assertNotRegex(body, r"call \$(?:check|runtime\.(?:open_heap|open|create))\b")
@@ -314,9 +371,68 @@ func boxed (n: U32): U32 =>
   return saved.f32 + literal[0].f32 + literal[1].f32 + xs[n - 1].f31
 
 io run (n: U32): U32 => boxed n
+
+io traverse (n: U32): U32 =>
+  let xs = @array.generate n (func i => $Wide {{ {values} }})
+  let sum = 0u32
+  for x in xs:
+    sum := self + x.f0
+  return sum
+
+@[noinline]
+func owner_rows (n: U32): #[Wide] =>
+  let xs = @array.generate n (func i => $Wide {{ {values} }})
+  return xs
+
+io owner_traverse (n: U32): U32 =>
+  let xs = owner_rows n
+  let sum = 0u32
+  for x in xs:
+    sum := self + x.f0
+  return sum
+
+io carried (n: U32): U32 =>
+  let xs = owner_rows n
+  let last = xs[0]
+  for x in xs:
+    if x.f0 == n - 1: break
+    if x.f0 % 2 == 0: continue
+    last := x
+  return last.f0
 """)
-        self.direct(wat, "boxed", opens=1)
+        self.direct(wat, "boxed", "traverse", opens=1)
+        self.allocation("owner_rows", "runtime-heap")
         self.expect("run", 10000, 33 + 99 + 33 + 10030)
+        self.expect("traverse", 10000, 49995000)
+        self.expect("owner_traverse", 10000, 49995000)
+        self.expect("carried", 10000, 9997)
+
+    def test_outlined_generator_scratch(self):
+        fields = ", ".join(f"f{i}: U32" for i in range(64))
+        values = ", ".join(f"f{i}: i + 0" for i in range(64))
+        self.build(f"""
+type Wide is data = $Wide {{ {fields} }}
+io outlined (n: U32): U32 =>
+  let xs = @array.generate n (func i => $Wide {{ {values} }})
+  return xs[n - 1].f63
+""")
+        self.allocation("outlined", "runtime-heap")
+        self.expect("outlined", 10000, 9999)
+
+    def test_self_tail_reclamation(self):
+        self.build(TAIL)
+        for n in (256, 4096):
+            self.expect("tco", n, 50005000)
+            self.expect("generated", n, 50005000)
+        self.expect("constant", 10000, 50005000)
+        self.expect("owned", 256, 263)
+
+    def test_repeated_byte_fills(self):
+        wat = self.build(FILLS)
+        self.direct(wat, "repeated", opens=1)
+        self.assertIn("memory.fill", emitted_body(wat, "repeated"))
+        self.expect("repeated", 20000, 0x01010101)
+        self.expect("widths", 17, [0x7F, 0xABAB, 0x27272727, 0xFFFFFFFF, 0x80000000])
 
     def test_dynamic_lengths_and_reclamation(self):
         wat = self.build(DYNAMIC)
@@ -371,6 +487,7 @@ io run (n: U32): U32 => boxed n
     def test_owner_fallback(self):
         wat = self.build(ESCAPES)
         for name in ("returned", "wrapped", "captured"):
+            self.allocation(name, "runtime-heap")
             self.assertIn("call $runtime.open_array", emitted_body(wat, name), name)
         # Two row owners and one outer owner, even though no row escapes.
         self.assertEqual(emitted_body(wat, "nested").count("call $runtime.open_array"), 3)

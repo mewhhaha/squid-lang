@@ -3908,7 +3908,10 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             var budget: i64 = 256;
             if !bodyNoAlloc(g, f, m, info.body, budget) {
                 budget = 256;
-                if !directGeneratorBody(g, f, m, info.body, budget) { return neverVal(), false, Error.none; }
+                if !directGeneratorBody(g, f, m, info.body, budget) {
+                    reportAllocNote(g, f, binding, "runtime-heap", 0, "generator-body");
+                    return neverVal(), false, Error.none;
+                }
                 release_item = true;
             }
         }
@@ -4048,7 +4051,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     }
     var base: u32 = 0;
     var static_addr: u32 = 0;
-    var bytes: u32 = 0;
+    var bytes: u32 = 0xffffffff;
     if dynamic || total_bytes > 65536 {
         guardAllocationCount(g, f, len_local, step);
         bytes = emitScaledBytes(g, f, len_local, step);
@@ -4080,54 +4083,8 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let error = emitGenerateInto(g, f, base, len_local, fill_val_node, elem_ty, step, init_id, release_item);
         if error != Error.none { return neverVal(), false, error; }
     } else if !consumeDeadFill(g, f, init_id) {
-        let fvn = m.node(fill_val_node);
-        let scalar = isScalarTag(tagOf(g, elem_ty)) && val.len == 1;
-        let zero_literal = scalar && fvn.tag == core::Tag.constant && fvn.a == 0 && fvn.b == 0;
-        var zero = zero_literal;
-        if scalar && !zero && localType(g, f, w(g, val, 0)) == VT_i32 {
-            let cf, known = constU32(f, w(g, val, 0));
-            if known && cf.value == 0 {
-                useConstU32(cf);
-                zero = true;
-            }
-        }
-        if zero_literal { reloc::unpatchableOperand(m.unit, fill_val_node); }
-        if zero || (step == 1 && scalar && localType(g, f, w(g, val, 0)) == VT_i32) {
-            if !zero || static_addr == 0 {
-                lget(g, base);
-                if zero { i32Const(g, 0); } else { lget(g, w(g, val, 0)); }
-                if dynamic { lget(g, bytes); } else { i32Const(g, total_bytes); }
-                memoryFillOp(g);
-            }
-        } else if count_val <= 8 {
-            for i in 0..(count_val as i64) {
-                let werr = writeElement(g, f, base, (i as u32) * step, val, id);
-                if werr != Error.none { return neverVal(), false, werr; }
-            }
-        } else {
-            let ptr = local32(g, f);
-            let end_ptr = local32(g, f);
-            lget(g, base);
-            ltee(g, ptr);
-            if dynamic { lget(g, bytes); } else { i32Const(g, total_bytes); }
-            op(g, OP_i32_add);
-            lset(g, end_ptr);
-            let exit = open(g, f, OP_block);
-            let top = open(g, f, OP_loop);
-            lget(g, ptr);
-            lget(g, end_ptr);
-            op(g, OP_i32_eq);
-            br(g, f, OP_br_if, exit);
-            let werr = writeElement(g, f, ptr, 0, val, id);
-            if werr != Error.none { return neverVal(), false, werr; }
-            lget(g, ptr);
-            i32Const(g, step);
-            op(g, OP_i32_add);
-            lset(g, ptr);
-            br(g, f, OP_br, top);
-            close(g, f);
-            close(g, f);
-        }
+        let error = emitArrayFill(g, f, base, len_local, elem_ty, step, val, id, bytes, static_addr, fill_val_node);
+        if error != Error.none { return neverVal(), false, error; }
     }
     recordDirectArray(f, rec_binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr);
     let dummy = valOf2(g, arr_ty, slot_local, slot_local);
@@ -4193,6 +4150,8 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
                 field_is_da[ci] = true;
                 any_da = true;
                 total_b_need += f_b_count + 1;
+        } else {
+            reportAllocNote(g, f, binding, "runtime-heap", 0, "escaping-record-field");
             }
         }
     }
@@ -4419,7 +4378,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 refine(g, f, m.typeOf(id), built);
                 ty_ = built;
             }
-            return emitFillOrGenerate(g, f, operation == collections::Op.fill, count, source, ty_, id);
+            return emitFillOrGenerate(g, f, operation == collections::Op.fill, count, source, ty_, id, if operation == collections::Op.fill { gen_arg1 } else { 0 });
         },
         append, prepend, concat => {
             let first, error = expr(g, f, children[0]);
@@ -5135,164 +5094,148 @@ fn consumeDeadFill(g: Generator&, f: Fn&, id: u32) -> bool {
     return consumeSkipFillNode(f, ensureNodeParents(g, g.units[f.unit - 1]) + id);
 }
 
-fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: Val, ty_: Ty, id: u32) -> Val, Error {
+// Direct and owner-backed arrays have the same flat element representation.
+// Only scalar bits can establish a byte pattern from a single local.
+fn emitArrayFill(g: Generator&, f: Fn&, base: u32, count: u32, element: Ty, step: u32,
+    source: Val, id: u32, scaled: u32 = 0xffffffff, static_addr: u32 = 0, literal: u32 = 0) -> Error {
+    let size, fixed = constU32(f, count, true);
+    if fixed && size.value == 0 { useConstU32(size); return Error.none; }
+    let tag = tagOf(g, element);
+    let scalar = isScalarTag(tag) && source.len == 1;
+    // Narrow integer domains can use fewer bytes in memory than in locals.
+    let wide = scalar && localType(g, f, w(g, source, 0)) == VT_i64;
+    var byte: u32 = 0xffffffff;
+    var known = false;
+    if scalar && literal != 0 && g.units[f.unit - 1].node(literal).tag == core::Tag.constant {
+        let n = g.units[f.unit - 1].node(literal);
+        if n.a == 0 && n.b == 0 {
+            reloc::unpatchableOperand(f.unit, literal);
+            byte = 0;
+            known = true;
+        }
+    }
+    if !known && scalar && step == 8 && tag != wasmty::Tag.f64_ {
+        let fact, ok = u64OperandConstant(g, f, id, source, true);
+        known = ok;
+        if ok && (fact.value & 255) * 0x0101010101010101 == fact.value {
+            useConstU64(fact);
+            byte = (fact.value & 255) as u32;
+        }
+    } else if !known && scalar && !wide && step <= 4 && tag != wasmty::Tag.f32_ {
+        let fact, ok = u32OperandConstant(g, f, id, source, true);
+        known = ok;
+        let mask: u32 = if step == 1 { 0xff } else if step == 2 { 0xffff } else { 0xffffffff };
+        let b = fact.value & 255;
+        if ok && ((b * 0x01010101) & mask) == (fact.value & mask) {
+            useConstU32(fact);
+            byte = b;
+        }
+    }
+    if byte == 0 && static_addr != 0 { return Error.none; }
+    if step == 1 && scalar {
+        lget(g, base);
+        lget(g, w(g, source, 0));
+        if wide { op(g, OP_i32_wrap_i64); }
+        lget(g, count);
+        memoryFillOp(g);
+        return Error.none;
+    }
+    if byte == 0xffffffff && fixed && size.value <= 8 && (literal != 0 || source.len == 1) {
+        useConstU32(size);
+        for i in 0..(size.value as i64) {
+            let err = writeElement(g, f, base, (i as u32) * step, source, id);
+            if err != Error.none { return err; }
+        }
+        return Error.none;
+    }
+    var bytes = scaled;
+    if bytes == 0xffffffff {
+        if fixed && size.value <= 65536 && step <= 256 {
+            useConstU32(size);
+            bytes = constLocal(g, f, size.value * step);
+        } else {
+            bytes = emitScaledBytes(g, f, count, step);
+        }
+    }
+    if byte != 0xffffffff {
+        lget(g, base);
+        i32Const(g, byte);
+        lget(g, bytes);
+        memoryFillOp(g);
+        return Error.none;
+    }
+    // Compare the entire bit pattern, including the sign bit of floating zero.
+    let test_byte = scalar && !known && (step == 2 || step == 4 || step == 8);
+    if test_byte {
+        let low = local32(g, f);
+        lget(g, w(g, source, 0));
+        if tag == wasmty::Tag.f32_ { op(g, OP_i32_reinterpret_f32); }
+        if tag == wasmty::Tag.f64_ { op(g, OP_i64_reinterpret_f64); }
+        if wide || step == 8 { op(g, OP_i32_wrap_i64); }
+        i32Const(g, 255);
+        op(g, OP_i32_and);
+        ltee(g, low);
+        if step == 8 {
+            op(g, OP_i64_extend_i32_u);
+            i64Const(g, 0x0101010101010101);
+            op(g, OP_i64_mul);
+            lget(g, w(g, source, 0));
+            if tag == wasmty::Tag.f64_ { op(g, OP_i64_reinterpret_f64); }
+            op(g, OP_i64_eq);
+        } else {
+            i32Const(g, if step == 2 { 0x0101 } else { 0x01010101 });
+            op(g, OP_i32_mul);
+            lget(g, w(g, source, 0));
+            if wide { op(g, OP_i32_wrap_i64); }
+            if tag == wasmty::Tag.f32_ { op(g, OP_i32_reinterpret_f32); }
+            if step == 2 { i32Const(g, 0xffff); op(g, OP_i32_and); }
+            op(g, OP_i32_eq);
+        }
+        let opened = open(g, f, OP_if_);
+        lget(g, base);
+        lget(g, low);
+        lget(g, bytes);
+        memoryFillOp(g);
+        popCheckedArraysAt(f, opened);
+        op(g, OP_else_);
+    }
+    let ptr = local32(g, f);
+    let end_ptr = local32(g, f);
+    lget(g, base);
+    ltee(g, ptr);
+    lget(g, bytes);
+    op(g, OP_i32_add);
+    lset(g, end_ptr);
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, ptr);
+    lget(g, end_ptr);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+    let written = writeElement(g, f, ptr, 0, source, id);
+    if written != Error.none { return written; }
+    lget(g, ptr);
+    i32Const(g, step);
+    op(g, OP_i32_add);
+    lset(g, ptr);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+    if test_byte { close(g, f); }
+    return Error.none;
+}
+
+fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: Val, ty_: Ty, id: u32, literal: u32 = 0) -> Val, Error {
     let element, error = elementOf(g, f, ty_, id);
     if error != Error.none { return neverVal(), error; }
     let step, error = stride(g, f, element, id);
     if error != Error.none { return neverVal(), error; }
     let handle, base, error = createUninit(g, f, ty_, count, id);
     if error != Error.none { return handle, error; }
-    let elem_tag = tagOf(g, element);
-    // Keep the original argument evaluation and checked allocation.
-    if is_fill && consumeDeadFill(g, f, id) && plainRowElement(g, element) { return handle, Error.none; }
-    let cf_cnt, cknown_cnt = constU32(f, count, true);
-    if is_fill && cknown_cnt && cf_cnt.value == 0 {
-        useConstU32(cf_cnt);
-        return handle, Error.none;
-    }
-    if is_fill && step == 1 && source.len == 1 {
-        lget(g, base);
-        lget(g, w(g, source, 0));
-        lget(g, count);
-        memoryFillOp(g);
-        return handle, Error.none;
-    }
-    if is_fill && cknown_cnt && cf_cnt.value <= 8 && step > 1 && source.len == 1 {
-        useConstU32(cf_cnt);
-        for i in 0..(cf_cnt.value as i64) {
-            let werr = writeElement(g, f, base, (i as u32) * step, source, id);
-            if werr != Error.none { return neverVal(), werr; }
-        }
-        return handle, Error.none;
-    }
-    if is_fill && step == 8 && source.len == 1 &&
-        (elem_tag == wasmty::Tag.u64_ || elem_tag == wasmty::Tag.i64_ || elem_tag == wasmty::Tag.f64_) {
-        let bytes = emitScaledBytes(g, f, count, 8);
-        lget(g, w(g, source, 0));
-        if elem_tag == wasmty::Tag.f64_ { op(g, OP_i64_reinterpret_f64); }
-        op(g, OP_i64_eqz);
-        let opened = open(g, f, OP_if_);
-        lget(g, base);
-        i32Const(g, 0);
-        lget(g, bytes);
-        memoryFillOp(g);
-        popCheckedArraysAt(f, opened);
-        op(g, OP_else_);
-        let ptr = local32(g, f);
-        let end_ptr = local32(g, f);
-        lget(g, base);
-        ltee(g, ptr);
-        lget(g, bytes);
-        op(g, OP_i32_add);
-        lset(g, end_ptr);
-        let exit = open(g, f, OP_block);
-        let top = open(g, f, OP_loop);
-        lget(g, ptr);
-        lget(g, end_ptr);
-        op(g, OP_i32_ge_u);
-        br(g, f, OP_br_if, exit);
-        lget(g, ptr);
-        lget(g, w(g, source, 0));
-        if elem_tag == wasmty::Tag.f64_ { op(g, OP_f64_store); } else { op(g, OP_i64_store); }
-        uleb(g, 2);
-        uleb(g, 0);
-        lget(g, ptr);
-        i32Const(g, 8);
-        op(g, OP_i32_add);
-        lset(g, ptr);
-        br(g, f, OP_br, top);
-        close(g, f);
-        close(g, f);
-        popCheckedArraysAt(f, opened);
-        close(g, f);
-        return handle, Error.none;
-    }
-    if is_fill && step == 4 && source.len == 1 && (elem_tag == wasmty::Tag.u32_ || elem_tag == wasmty::Tag.i32_ || elem_tag == wasmty::Tag.boolean || elem_tag == wasmty::Tag.f32_) {
-        let bytes = emitScaledBytes(g, f, count, 4);
-        let sf, sknown = constU32(f, w(g, source, 0), true);
-        let dom_c, dom_lo, _ = g.types.domainIsConst(source.ty);
-        if (sknown || dom_c) && elem_tag != wasmty::Tag.f32_ {
-            let sv = if dom_c { dom_lo } else { sf.value };
-            let b = sv & 0xff;
-            if b * 0x01010101 == sv {
-                if !dom_c { useConstU32(sf); }
-                lget(g, base);
-                i32Const(g, b);
-                lget(g, bytes);
-                memoryFillOp(g);
-                return handle, Error.none;
-            }
-        }
-        let bits = local32(g, f);
-        lget(g, w(g, source, 0));
-        if elem_tag == wasmty::Tag.f32_ { op(g, OP_i32_reinterpret_f32); }
-        ltee(g, bits);
-        let byte_val = local32(g, f);
-        i32Const(g, 0xff);
-        op(g, OP_i32_and);
-        ltee(g, byte_val);
-        i32Const(g, 0x01010101);
-        op(g, OP_i32_mul);
-        lget(g, bits);
-        op(g, OP_i32_eq);
-        let opened = open(g, f, OP_if_);
-        lget(g, base);
-        lget(g, byte_val);
-        lget(g, bytes);
-        memoryFillOp(g);
-        popCheckedArraysAt(f, opened);
-        op(g, OP_else_);
-        let ptr = local32(g, f);
-        let end_ptr = local32(g, f);
-        lget(g, base);
-        ltee(g, ptr);
-        lget(g, bytes);
-        op(g, OP_i32_add);
-        lset(g, end_ptr);
-        let exit = open(g, f, OP_block);
-        let top = open(g, f, OP_loop);
-        lget(g, ptr);
-        lget(g, end_ptr);
-        op(g, OP_i32_ge_u);
-        br(g, f, OP_br_if, exit);
-        lget(g, ptr);
-        lget(g, bits);
-        storeI32(g);
-        lget(g, ptr);
-        i32Const(g, 4);
-        op(g, OP_i32_add);
-        lset(g, ptr);
-        br(g, f, OP_br, top);
-        close(g, f);
-        close(g, f);
-        close(g, f);
-        return handle, Error.none;
-    }
     if is_fill {
-        let bytes = emitScaledBytes(g, f, count, step);
-        let ptr = local32(g, f);
-        let end_ptr = local32(g, f);
-        lget(g, base);
-        ltee(g, ptr);
-        lget(g, bytes);
-        op(g, OP_i32_add);
-        lset(g, end_ptr);
-        let exit = open(g, f, OP_block);
-        let top = open(g, f, OP_loop);
-        lget(g, ptr);
-        lget(g, end_ptr);
-        op(g, OP_i32_ge_u);
-        br(g, f, OP_br_if, exit);
-        let written = writeElement(g, f, ptr, 0, source, id);
-        if written != Error.none { return neverVal(), written; }
-        lget(g, ptr);
-        i32Const(g, step);
-        op(g, OP_i32_add);
-        lset(g, ptr);
-        br(g, f, OP_br, top);
-        close(g, f);
-        close(g, f);
-        return handle, Error.none;
+        if consumeDeadFill(g, f, id) && plainRowElement(g, element) { return handle, Error.none; }
+        let err = emitArrayFill(g, f, base, count, element, step, source, id, 0xffffffff, 0, literal);
+        return handle, err;
     }
     let index = constLocal(g, f, 0);
     if tagOf(g, ty_) == wasmty::Tag.array {
@@ -5306,12 +5249,35 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit);
     recordCheckedBound(f, index, count);
+    // The destination and closure outlive each call. Once a plain result
+    // has been flattened into the array, reclaim any boxed return or inlined
+    // per-iteration scratch without adding marks to non-allocating callbacks.
+    let held, herr = g.contentsHoldMemory(element);
+    if herr != Error.none { return neverVal(), herr; }
+    let boxed, berr = g.types.boxed(element);
+    if berr != Error.none { return neverVal(), berr; }
+    let may_release = !held && !mayFork(g, f) && !wasm::singleShotEnabled();
+    let mark_at = g.s.code.len;
+    let pre_allocs = f.allocations;
     let args = g.saveVals([valOf1(g, wasmty::u32_, index)]);
     let applied, error = applyEvaluatedChain(g, f, source, args, id, false);
     if error != Error.none { return applied, error; }
     let address = emitOffsetAddress(g, f, base, index, step);
     let written = writeElement(g, f, address, 0, applied, id);
     if written != Error.none { return neverVal(), written; }
+    if may_release && (boxed || f.allocations != pre_allocs) {
+        let owner_mark = local32(g, f);
+        let stack_mark = local32(g, f);
+        let saved_esc = local32(g, f);
+        var marks: u8[>..<] = [];
+        recordMarks(g, marks, owner_mark, stack_mark, saved_esc);
+        insertLoopPrefix(g, f, mark_at, marks[..]);
+        let cur_esc = local32(g, f);
+        gget(g, g.runtime_().escape_min_slot);
+        lset(g, cur_esc);
+        releaseUnescaped(g, f, owner_mark, stack_mark, cur_esc);
+        emitMergeEscapeMin(g, f, cur_esc, saved_esc);
+    }
     lget(g, index);
     i32Const(g, 1);
     op(g, OP_i32_add);
