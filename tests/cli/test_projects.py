@@ -2776,6 +2776,9 @@ io answer (n: U32): U32 => return do:
             ("foreign_effect", "pub effect Foreign: A -> A\n", "sealed_effect"),
             ("conflict_inline", "@[inline]\n@[noinline]\npub func cf (x: A): A => x\n", "unsupported_attribute"),
             ("inline_const", "@[inline]\npub const ic = $A\n", "unsupported_attribute"),
+            ("bad_effect_sig", "pub effect BadE: A -> A ! {Foreign}\n", "operation_signature"),
+            ("bad_effect_family_sig", "pub type BadEF is effect = { read: A -> A ! {Foreign} }\n", "operation_signature"),
+            ("dup_data_ignored_ctor", "pub type W is data = $W\npub type W is data = $V\npub type V is data = $V\n", "duplicate_name"),
         ]
         for label, prefix, expected_err in header_variants:
             for order_label, order in (("forward", (0, 1, 2, 3)), ("reverse", (3, 2, 1, 0))):
