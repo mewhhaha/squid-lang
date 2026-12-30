@@ -312,24 +312,103 @@ pub func parse_u32 value: Maybe U32 =>
     result := self * 10 + digit
   return $Just result
 
-pub func parse_i32 (value: Text): Maybe I32 =>
-  let raw = bytes.from_text value
-  return bytes.parse_i32_view raw
+// ASCII decimal digits from `first` on, at most `most * 10 + last`.
+func parse_digits (value: &[U32]) -> (first: U32) -> (most: U64) -> (last: U32): Maybe U64 =>
+  if first >= value.length:
+    return $Nothing
+  let result = 0u64
+  for i in first..value.length:
+    let digit = value[i] - 48
+    if digit > 9 or result > most or (result == most and digit > last):
+      return $Nothing
+    result := self * 10u64 + digit.to_u64
+  return $Just result
 
-pub func parse_u64 (value: Text): Maybe U64 =>
-  let raw = bytes.from_text value
-  return bytes.parse_u64_view raw
+@[inline]
+func negative (value: &[U32]): Bool => value.length > 0 and value[0] == '-'
 
-pub func parse_i64 (value: Text): Maybe I64 =>
-  let raw = bytes.from_text value
-  return bytes.parse_i64_view raw
+// The remaining readers accept what the byte readers of `std/bytes` accept,
+// from a whole text or a borrowed slice such as a token of `split_whitespace`.
+pub func parse_i32 value: Maybe I32 => read_i32 (&value[0..value.length])
 
-pub func parse_f64 (value: Text): Maybe F64 =>
-  let raw = bytes.from_text value
+func read_i32 (value: &[U32]): Maybe I32 =>
+  if negative value:
+    let $Just size = parse_digits value 1 214748364u64 8 else:
+      return $Nothing
+    return $Just (0 - size.to_u32).to_i32
+  let $Just size = parse_digits value 0 214748364u64 7 else:
+    return $Nothing
+  return $Just size.to_u32.to_i32
+
+pub func parse_u64 value: Maybe U64 => read_u64 (&value[0..value.length])
+
+func read_u64 (value: &[U32]): Maybe U64 =>
+  parse_digits value 0 1844674407370955161u64 5
+
+pub func parse_i64 value: Maybe I64 => read_i64 (&value[0..value.length])
+
+func read_i64 (value: &[U32]): Maybe I64 =>
+  if negative value:
+    let $Just size = parse_digits value 1 922337203685477580u64 8 else:
+      return $Nothing
+    return $Just (0u64 - size).to_i64
+  let $Just size = parse_digits value 0 922337203685477580u64 7 else:
+    return $Nothing
+  return $Just size.to_i64
+
+const TENS: #[16; F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64]
+
+// A fixed-point number of at most fifteen characters after the sign is
+// exact in one F64 division. Other tokens go through the byte parser.
+func parse_short (value: &[U32]): Maybe F64 =>
+  let start: U32 = if value.length > 0 and (value[0] == '-' or value[0] == '+') then 1 else 0
+  let digits = value.length - start
+  if digits == 0 or digits > 15:
+    return $Nothing
+  let whole = 0u64
+  let point = value.length
+  for i in start..value.length:
+    let c = value[i]
+    if c == '.':
+      if point != value.length or digits == 1:
+        return $Nothing
+      point := i
+    else:
+      if c - 48 > 9:
+        return $Nothing
+      whole := self * 10u64 + (c - 48).to_u64
+  let places = if point == value.length then 0 else value.length - point - 1
+  if places >= TENS.length:
+    return $Nothing
+  let size = whole.to_f64 / TENS[places]
+  return $Just (if negative value then F64.neg size else size)
+
+func ascii_bytes (value: &[U32]): Maybe #[U8] =>
+  let out: #[U8] = Array.with_capacity value.length
+  for c in value:
+    if c > 127:
+      return $Nothing
+    out := self.push c.to_u8
+  return $Just out
+
+pub func parse_f64 value: Maybe F64 => read_f64 (&value[0..value.length])
+
+func read_f64 (value: &[U32]): Maybe F64 =>
+  if let $Just short = parse_short value:
+    return $Just short
+  let $Just raw = ascii_bytes value else:
+    return $Nothing
   return bytes.parse_f64_view raw
 
-pub func parse_f32 (value: Text): Maybe F32 =>
-  let raw = bytes.from_text value
+pub func parse_f32 value: Maybe F32 => read_f32 (&value[0..value.length])
+
+func read_f32 (value: &[U32]): Maybe F32 =>
+  if let $Just short = parse_short value:
+    // Rounding twice is only wrong halfway between two F32 values.
+    if short.to_bits & 0x1fffffffu64 != 0x10000000u64:
+      return $Just short.to_f32
+  let $Just raw = ascii_bytes value else:
+    return $Nothing
   return bytes.parse_f32_view raw
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.

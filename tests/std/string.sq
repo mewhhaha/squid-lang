@@ -245,6 +245,18 @@ func ergonomics_checks (): Unit ! { test.Test } =>
     @panic "expected StringView.split_once"
   use test.eq_string "StringView key" "key" sv_k.to_string
   use test.eq_string "StringView val" "val" sv_v.to_string
+  let numbers = string.view_from_string "-42 4.25 9"
+  let $Just (first, rest) = numbers.split_once (string.view_from_string " ") else:
+    @panic "expected a number"
+  let $Just (second, third) = rest.split_once (string.view_from_string " ") else:
+    @panic "expected a number"
+  use test.eq "StringView.parse_i32" ($Just (-42i32)) first.parse_i32
+  use test.eq "StringView.parse_i64" ($Just (-42i64)) first.parse_i64
+  use test.eq "StringView.parse_f64" ($Just 4.25f64) second.parse_f64
+  use test.eq "StringView.parse_f32" ($Just 4.25f32) second.parse_f32
+  use test.eq "StringView.parse_u32" ($Just 9u32) third.parse_u32
+  use test.eq "StringView.parse_u64" ($Just 9u64) third.parse_u64
+  use test.is_nothing "StringView rest is no number" rest.parse_i32
   use test.holds "StringView.Eq" (sv_k == string.view_from_string "key")
   use test.is_nothing "view_from_bytes invalid utf8" (string.view_from_bytes #[0xffu8, 0xfeu8])
   return ()

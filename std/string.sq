@@ -800,6 +800,14 @@ pub const StringView.Hash: Hash StringView = { hash: sv_hash }
 func sv_is_utf8_boundary (raw: &[U8]) -> (pos: U32): Bool =>
   pos == raw.length or (raw[pos] & 0xc0u8) != 0x80u8
 
+/// Read a decimal number from the whole view without copying it.
+pub func StringView.parse_u32 (v: StringView): Maybe U32 => bytes.parse_u32_view v.as_bytes
+pub func StringView.parse_i32 (v: StringView): Maybe I32 => bytes.parse_i32_view v.as_bytes
+pub func StringView.parse_u64 (v: StringView): Maybe U64 => bytes.parse_u64_view v.as_bytes
+pub func StringView.parse_i64 (v: StringView): Maybe I64 => bytes.parse_i64_view v.as_bytes
+pub func StringView.parse_f64 (v: StringView): Maybe F64 => bytes.parse_f64_view v.as_bytes
+pub func StringView.parse_f32 (v: StringView): Maybe F32 => bytes.parse_f32_view v.as_bytes
+
 pub func StringView.slice_bytes (v: StringView) -> (start: U32) -> (end: U32): Maybe StringView =>
   let $StringView raw = v
   if start > end or end > raw.length:
