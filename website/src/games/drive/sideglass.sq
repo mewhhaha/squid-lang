@@ -125,16 +125,19 @@ func fillet (at: Vec3) -> (bend: Bend) -> (i: U32) -> (left: Vec3) -> (right: Ve
 // The outer edges meet the pillars. The clear opening is a smaller
 // polygon, with a quadratic bend cut into each corner. Walk it once
 // for the frame and again for the glass so both use the same vertices.
-func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: Bend) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool): Shape =>
+func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: Bend) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool) -> (joined: Bool): Shape =>
   let x = vec way 0.0 0.0
   let far = clear.length
   if far < 3 or rim.length < far: return out
   let n = (clear[1] - clear[0]).cross (clear[far-1] - clear[0])
   let normal = n.normalized * way
+  let finish = (func (p: Vec3): Vec3 =>
+    if joined and abs (p.y-(peugeot_belt p.z).y) < 0.00001: return peugeot_return way p.z
+    return normal)
   let first = out.count
   if not pane:
     for point in path:
-      out := corner self point normal 0.0 0.0 metal
+      out := corner self point (finish point) 0.0 0.0 metal
   let middle = vec 0.0 0.0 0.0
   for p in clear:
     middle := self + p
@@ -181,7 +184,7 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
       let strip = edge + band * 0.667 + x * 0.013
       let inset = edge + band * 0.333 + x * 0.011
       let k = out.count
-      out := corner self rim[i] normal 0.0 0.0 metal
+      out := corner self rim[i] (finish rim[i]) 0.0 0.0 metal
       out := corner self border (normal - outside * 0.21) 0.0 0.0 metal
       if simple:
         out := corner self border normal 0.0 0.0 seal
@@ -228,9 +231,14 @@ pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
 // their upper row, both jambs and the apron of the C pillar. The
 // fixed window begins farther out than the bottom of the hatch.
 pub const gate_end: F32 = -1.578
+// The side of the pillar tapers toward the hatch. The two
+// inserts and filler cap share this surface under the return.
+pub func quarter (up: F32) -> (at: F32): F32 =>
+  return 0.722 + 0.066*(at+1.102) - 0.248*(up-0.820)
+
 pub func peugeot_belt (at: F32): Vec3 =>
-  let gate = vec 0.7135 0.820 gate_end
-  let post = vec 0.725 0.820 (-1.102)
+  let gate = vec (quarter 0.820 gate_end) 0.820 gate_end
+  let post = vec 0.722 0.820 (-1.102)
   let centre = vec 0.728214 0.847519 (-0.508)
   let door = vec 0.729 0.847 0.647
   let (a,b) = if at < post.z then (gate,post) else if at < centre.z then (post,centre) else (centre,door)
@@ -240,8 +248,11 @@ pub func peugeot_belt (at: F32): Vec3 =>
 // The glass is higher than the point at which the pillar and the
 // rear wing meet. Carry the highlight around the lower corner.
 pub func peugeot_return (way: F32) -> (at: F32): Vec3 =>
+  if at > -1.102:
+    let turn = smoothstep (-1.102) (-0.760) at
+    return (vec way (0.248+0.009*turn) (-0.066+0.060*turn)).normalized
   let t = smoothstep gate_end (-1.397) at
-  return ((vec way 0.64 (-0.38)).normalized*(1.0-t)+(vec way 0.266 (-0.009)).normalized*t).normalized
+  return ((vec way 0.64 (-0.38)).normalized*(1.0-t)+(vec way 0.248 (-0.066)).normalized*t).normalized
 
 // End of the Mk I pressing. Shared by the glass surround, the
 // pillar and the roof. From the screen, over the outer radius,
@@ -355,7 +366,7 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (id: U32) -> (way: F32) -> (front: 
     return (at low (low.z+a), at high (high.z+b))
   return (low + offset + z * a, high + offset + z * b)
 
-pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool) -> (simple: Bool): Shape =>
+pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool) -> (simple: Bool) -> (stations: #[Vec3]): Shape =>
   let c = cut id
   base := lower id self 0.0
   back := lower id self 1.0
@@ -397,7 +408,7 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       out := shape.beading self (post[i-1]+x*0.001) (post[i]+x*0.001) 0.002 0.002 5 seal
     return curved_glass.reveal out way false
   if id == fleet.trabant:
-    out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple
+    out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple false
     // The short rear light uses the wide B pillar from 1984 onward.
     // Its rubber grips both ends and starts above the door scraper.
     let lower = 0.067 / (hi.y - lo.y)
@@ -408,7 +419,7 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let peak = saloon_glass.rebate (between back end upper_edge + z * 0.205) way
     if not pane and not simple:
       out := saloon_glass.fittings self way upright heel peak arch
-    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple
+    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple false
   if id == fleet.peugeot:
     // The top edge arches over the centre post. At the lower
     // corners the fixed pane turns towards the two GTI inserts.
@@ -419,8 +430,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let high = point 0.598 1.283 (-0.505)
     let last = point 0.698 0.877 (-1.038)
     let crown = point 0.602 1.258 (-0.992)
-    out := light self lead #[a,foot,head,b] #[q,low+z*0.026,high+z*0.024,r] c.door way black false pane simple
-    return light out trail #[foot,d,e,head] #[low-z*0.016,last,crown,high-z*0.018] c.quarter way paint false pane simple
+    out := light self lead #[a,foot,head,b] #[q,low+z*0.026,high+z*0.024,r] c.door way black false pane simple false
+    let base_row = #[foot]
+    for point in stations:
+      base_row := self.push (vec (way*point.x) point.y point.z)
+    for point in trail:
+      base_row := self.push point
+    return light out base_row #[foot,d,e,head] #[low-z*0.016,last,crown,high-z*0.018] c.quarter way paint false pane simple true
   let bottom = 0.009 / (hi.y - lo.y)
   let top = 1.0 - 0.078 / (hi.y - lo.y)
   let post = 0.051
@@ -446,12 +462,12 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       let cap = nose - z*0.016 + x*0.015 + vec 0.0 0.034 0.0
       out := shape.beading self bar cap 0.013 0.013 8 black
       out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
-    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.022) way metal true pane simple
-    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.042,head_edge] c.door way metal true pane simple
+    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.022) way metal true pane simple false
+    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.042,head_edge] c.door way metal true pane simple false
   let rear = low - z * post
   let crown = high - z * post
   // The Mk I upper pressing turns down over the fixed quarter.
   // Keep the datum for the glass on the nominal header line.
   let last = between d rear_datum bottom + z * 0.072 - x * 0.012
   let high_back = between d rear_datum top + z * 0.068 - x * 0.012
-  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way metal bright pane simple
+  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way metal bright pane simple false

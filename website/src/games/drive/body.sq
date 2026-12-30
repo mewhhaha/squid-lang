@@ -353,7 +353,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   out := glazing.build self car.id sill lintel (-1.0) glass
   if glass:
     for way in #[-1.0,1.0]:
-      out := sideglass.side self car.id way (a way) (b way) (c way) (d way) true false
+      out := sideglass.side self car.id way (a way) (b way) (c way) (d way) true false #[]
     return out
 
   out := if sideglass.joined car.id then pressing.panel self car.id low high sill lintel false else crown.panel self car false
@@ -364,7 +364,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let back = d way
     let x = vec way 0.0 0.0
     let classic = car.id == fleet.trabant
-    out := sideglass.side self car.id way base front end back false false
+    out := sideglass.side self car.id way base front end back false false (coach.window_stations car false)
     let z = vec 0.0 0.0 1.0
     out := pillar self base front way 1.0 car.id false
     out := pillar self back end way (-1.0) car.id false
@@ -858,7 +858,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   let shelf = p.tail - sideglass.drop car.id 1.0
   // Keep the shelf inside the return on each Golf rear lamp and
   // under the rounded join between the 205 hatch and quarters.
-  let trim_back = if car.id == fleet.golf then 0.046 else if car.id == fleet.peugeot then 0.021 else 0.0
+  let trim_back = if car.id == fleet.golf then 0.046 else if car.id == fleet.peugeot then 0.026 else 0.0
   out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164 + trim_back)) (half-trim_back) 0.079 (0.203-trim_back) trim
   out := rear self car p
   out := front self car p
@@ -905,8 +905,8 @@ func outer_shell (car: Chassis): Shape =>
     let d = vec (way*sill.x) p.tail p.hatch_z
     out := pillar self a b way 1.0 car.id true
     out := pillar self d c way (-1.0) car.id true
-    out := sideglass.side self car.id way a b c d false true
-    out := sideglass.side self car.id way a b c d true true
+    out := sideglass.side self car.id way a b c d false true (coach.window_stations car true)
+    out := sideglass.side self car.id way a b c d true true #[]
     if car.id == fleet.peugeot: out := peugeot.inserts self way true
     out := mirrors.outside self car.id way true
     out := fittings self car p way true

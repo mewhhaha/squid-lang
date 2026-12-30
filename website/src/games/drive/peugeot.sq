@@ -341,9 +341,10 @@ func cluster (out: own Shape) -> (way: F32) -> (height: F32) -> (simple: Bool): 
 // On the right the lower insert ends in the black grip of the
 // filler cap. Its circular painted face sits behind the barrel.
 func filler (out: own Shape) -> (simple: Bool): Shape =>
-  let up = (vec 0.148 1.0 0.0).normalized
-  let axis = z.cross up
-  let p = vec (-0.718) 0.875 (-1.374)
+  let z = (vec (-0.074) (-0.032) 1.0).normalized
+  let axis = (vec (-1.0) 0.248 (-0.066)).normalized
+  let up = axis.cross z
+  let p = vec (-0.6928) 0.875 (-1.374)
   let grip = p+z*0.010+axis*0.005
   if simple: return mouldings.plate out grip z up 0.042 0.026 0.020 seal
   // Lay the rolled edge and shallow dish on a single section.
@@ -383,13 +384,12 @@ pub func inserts (out: own Shape) -> (way: F32) -> (simple: Bool): Shape =>
   let tank = way < 0.0
   if tank: out := filler self simple
   for top in #[true,false]:
-    let slope = if top then 0.021 else 0.003
-    let right = (vec slope 0.0 (0.0-way)).normalized
-    let n = (vec way (if top then 0.257 else 0.205) slope).normalized
+    let right = (vec (-0.074) (way*0.032) (0.0-way)).normalized
+    let n = (vec way 0.248 (-0.066)).normalized
     let up = n.cross right
     let width = if top then 0.103 else if tank then 0.101 else 0.132
-    let x = if top then 0.6997 else 0.7225
-    let at = vec (way*x) (if top then 0.952 else 0.869) (if top then -1.245 else if tank then -1.223 else -1.254)
+    let x = if top then 0.6865 else if tank then 0.7075 else 0.7055
+    let at = vec (way*x) (if top then 0.952 else 0.872) (if top then -1.247 else if tank then -1.226 else -1.257)
     if simple:
       out := mouldings.plate self at right up width 0.026 0.021 trim
     else:
@@ -479,7 +479,10 @@ pub func distant (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32)
     out := shape.quad self (at-w-h) (at+w-h) (at+w+h) (at-w+h) paint
   out := mouldings.plate self (p+n*0.030) x up 0.054 0.068 0.007 trim
   out := mouldings.plate self (vec 0.0 0.393 (end-0.044)) x y 0.341 0.055 0.016 black
-  out := mouldings.plate self (vec 0.0 0.301 (end-0.074)) x y 0.456 0.020 0.011 black
+  let vent = vec 0.0 0.301 (end-0.074)
+  let half = x*0.456
+  let rise = y*0.020
+  out := shape.quad self (vent-half-rise) (vent+half-rise) (vent+half+rise) (vent-half+rise) black
   out := ribs self rear_y true
   for way in #[-1.0,1.0]:
     out := lamp self (p + x*(width*way) - z*0.014) way true

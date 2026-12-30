@@ -1439,13 +1439,18 @@ function checkPeugeotHatch(points, indices, distant) {
     wing = new Set(),
     pillar = new Set(),
     paint = [];
-  const inset = new Set();
+  const inset = new Set(),
+    vinyl = new Set();
+  // The crease rises 27.519 mm along the bottom of the quarter light.
+  const height = (i) =>
+    points[i + 1] - (0.82 + Math.max(0, points[i + 2] + 1.102) * (0.027519 / 0.594));
+  const atBelt = (i) => points[i + 2] <= -0.5079 && Math.abs(height(i)) < 1e-6;
   const at = (i) => points.subarray(i, i + 3);
   for (let j = 0; j < indices.length; j += 3) {
     const a = 8 * indices[j],
       b = 8 * indices[j + 1],
       c = 8 * indices[j + 2];
-    if (Math.min(points[a + 2], points[b + 2], points[c + 2]) > -1.11) continue;
+    if (Math.min(points[a + 2], points[b + 2], points[c + 2]) > -0.5079) continue;
     const kind = traits[a + 7] >>> 16;
     if (kind === 3 || kind === 0xff03) {
       paint.push([kind, at(a), at(b), at(c)]);
@@ -1453,9 +1458,8 @@ function checkPeugeotHatch(points, indices, distant) {
       // the direction of their winding and the packed vertex normals.
       // In the distant mesh the top of the wheel housing also
       // borders the interior floor. Follow the outside face below it.
-      const exterior = kind === 3 || Math.min(points[a + 1], points[b + 1], points[c + 1]) < 0.819;
+      const exterior = kind === 3 || Math.min(height(a), height(b), height(c)) < -0.0001;
       const edge = kind === 3 ? pillar : wing;
-      const atBelt = (i) => Math.abs(points[i + 1] - 0.82) < 1e-6 && points[i + 2] < -1.1;
       const tag = (i) => position(i) + "/" + traits[i + 3];
       for (const [u, v] of [
         [a, b],
@@ -1474,6 +1478,7 @@ function checkPeugeotHatch(points, indices, distant) {
       for (const i of [a, b, c]) {
         const y = points[i + 1];
         if (y > 0.79 && y < 0.85 && points[i + 2] < -1.5) inset.add(i);
+        if (kind === 0xc911 && y > 0.78 && y < 0.85 && points[i + 2] < -1.1) vinyl.add(i);
       }
     }
   }
@@ -1484,7 +1489,7 @@ function checkPeugeotHatch(points, indices, distant) {
     shared++;
   }
   assert.equal(shared, distant ? 7 : 33, "205 hatch seam");
-  assert.equal(wing.size, distant ? 16 : 32, "205 wing edges");
+  assert.equal(wing.size, distant ? 32 : 72, "205 wing and window edges");
   assert.deepEqual(pillar, wing, "205 wing to pillar join");
   // Match the flank and the top of the pillar foot just either
   // side of the joint. A test from the rear misses this narrow slit.
@@ -1511,6 +1516,13 @@ function checkPeugeotHatch(points, indices, distant) {
     corners.add(part + Math.sign(x));
   }
   assert.equal(corners.size, 4, "205 shelf and trim on both sides");
+  // A rearward view alone will miss vinyl poking through the side.
+  assert(vinyl.size >= 32, "205 vinyl behind the quarter panels");
+  for (const i of vinyl) {
+    const [x, y, z] = at(i);
+    const margin = sampleFace(side, Math.sign(x), -z, y)[1] - Math.abs(x);
+    assert(margin > 0.002, "205 vinyl clearance at " + position(i) + " is " + margin);
+  }
 }
 
 // The petrol filler shares the right GTI insert. It should leave

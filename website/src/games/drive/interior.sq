@@ -215,10 +215,10 @@ func lining (out: own Shape) -> (mid: F32) -> (p: coach.Profile) -> (way: F32) -
   let rise = (back-front)/(p.sill_z-p.hatch_z)
   // Turn the vinyl inside the 205 quarter as the wing narrows
   // behind the side glass. Keep the door itself full width.
-  let turn = -1.249
+  let turn = -1.162
   let run = if p.id == fleet.peugeot then #[p.hatch_z,turn,p.sill_z] else #[p.hatch_z,p.sill_z]
   for z in run:
-    let taper = if p.id == fleet.peugeot and z == p.hatch_z then 0.041 else 0.0
+    let taper = if p.id == fleet.peugeot and z == p.hatch_z then 0.048 else 0.0
     let at = inner-taper
     let slope = if taper > 0.0 then taper/(turn-p.hatch_z) else 0.0
     let belt = front + (p.sill_z-z)*rise

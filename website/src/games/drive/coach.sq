@@ -213,7 +213,7 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   if car.id == fleet.peugeot:
     // The shallow return below the fixed glass flows into the lower
     // side of the pillar. Blend away the flat lip behind the door.
-    let change = smoothstep 0.508 1.102 (0.0-z)*(1.0-smoothstep 1.485 1.652 (0.0-z))
+    let change = smoothstep 0.535 0.760 (0.0-z)*(1.0-smoothstep 1.485 1.652 (0.0-z))
     let blend = curved*curved*(2.28-1.28*curved)
     width := self + (rolled-d.roll*blend)*change
     rolled := lerp rolled (d.roll*blend) change
@@ -469,16 +469,46 @@ func station (car: Chassis) -> (i: U32): (F32,F32) =>
   let (x,y) = opening car front (if front then i - far else i - apron)
   if car.id == fleet.peugeot and i == apron+6: return (sideglass.gate_end,y)
   return (mid + (if front then axle + x else x - axle), y)
+
+func outline_station (j: U32): Bool =>
+  let k = min j (count-j)
+  if k >= apron and k <= apron+corners: return (k-apron)%2 == 0
+  return k%5 == 0 or 2*j == count
+
 // The whole lower edge of the 205 pillar sits over the rear wheel.
 // Send each intermediate arch station to the matching panel so a
 // long triangle never spans several shorter ones along the joint.
 pub func quarter_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
   let run: #[Vec3] = #[]
   for i in 1u32..16u32:
-    if simple and i%2 != 0: continue
-    let (z,_) = station car (apron+6+i)
+    let j = apron+6+i
+    if simple and not (outline_station j): continue
+    let (z,_) = station car j
     run := self.push (sideglass.peugeot_belt z)
   return run
+
+// Match the station at the B pillar to the edge of the fixed pane.
+// The distant car keeps every other station over the arch and wider
+// intervals beyond it.
+const post = apron+22
+func centre_post (simple: Bool): U32 =>
+  return apron+corners+(if simple then 4u32 else 6u32)
+
+pub func window_stations (car: Chassis) -> (simple: Bool): #[Vec3] =>
+  let run: #[Vec3] = #[]
+  if car.id != fleet.peugeot: return run
+  let stop = centre_post simple
+  for i in post+1..stop:
+    let j = stop-(i-post)
+    if simple and not (outline_station j): continue
+    let (z,_) = station car j
+    run := self.push (sideglass.peugeot_belt z)
+  return run
+
+func quarter_edge (way: F32) -> (j: U32) -> (z: F32) -> (simple: Bool): (Vec3,Vec3) =>
+  let at = if j == post then -1.102 else if j == centre_post simple then (sideglass.cut fleet.peugeot).foot else z
+  let rim = sideglass.peugeot_belt at
+  return (vec (way*rim.x) rim.y rim.z, sideglass.peugeot_return way rim.z)
 
 // More sections at the corners, where the edge of the bonnet rolls
 // into the wing. Each row terminates exactly on the opposite half.
@@ -899,10 +929,6 @@ func escort_apron (car: Chassis) -> (point: Vec3) -> (z: F32) -> (t: F32) -> (i:
 
 func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
   if i == ranks - 1:
-    if car.id == fleet.peugeot and z >= sideglass.gate_end and z <= -1.102:
-      // Align the last vertex over the wheel with the window jamb.
-      let rim = sideglass.peugeot_belt (if z > -1.12 then -1.102 else z)
-      return (vec (way*rim.x) rim.y rim.z, sideglass.peugeot_return way rim.z)
     return deck car p d way z 0
   let y = level car.id z (shoulder p (car.length * 0.5) z) low d i
   let at = vec (way * height car p d z y) y (z + apron_offset car z y 1.0)
@@ -1513,9 +1539,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
   for j in 0..count+1:
     let k = min j (count-j)
     let housing = k >= apron and k <= apron+corners
-    let pick = if housing then (k-apron)%2 == 0 else k%5 == 0 or 2*j == count
-    if not pick:
-      continue
+    if not (outline_station j): continue
     let (z,y) = station car j
     let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
     let fold = housing and (car.id == fleet.escort or car.id == fleet.trueno or car.id == fleet.bmw or (car.id == fleet.trabant and z < 0.0))
@@ -1551,7 +1575,8 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
           out := corner self place normal 0.0 0.0 skin
       for (up,down) in #[(10u32,ranks-1),(middle+1,middle+1),(ranks-1,10)]:
         let row = if way < 0.0 then up else down
-        let (a,b) = jamb car p d way z y row
+        let joined = car.id == fleet.peugeot and j >= apron+6 and j <= centre_post true and row == ranks-1
+        let (a,b) = if joined then quarter_edge way j z true else jamb car p d way z y row
         out := corner self a b hinge shut skin
       if way < 0.0:
         for i in #[5u32,9u32]:
@@ -1834,7 +1859,8 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
   for j in 0..count + 1:
     let (z,low) = station car j
     for i in 0..ranks:
-      let (a,n) = jamb car p d way z low i
+      let joined = car.id == fleet.peugeot and j >= apron+6 and j <= centre_post false and i == ranks-1
+      let (a,n) = if joined then quarter_edge way j z false else jamb car p d way z low i
       out := corner self a n hinge shut skin
   if car.id == fleet.bmw or car.id == fleet.trueno or car.id == fleet.peugeot:
     out := scoop self first car p d way hinge shut

@@ -493,6 +493,12 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
             4 => 0.591
             _ => 0.884
         return a + (v-a)*weight + (end-join-(head-join)*weight)
+      let fade = 1.0-smoothstep 0.972 1.185 p.y
+      let face = (func (here: Vec3): Vec3 =>
+        if not s.peugeot or index < 2: return here
+        let roll = if index == 2 then 0.008*smoothstep 0.820 0.888 here.y else if index == 3 then 0.003*smoothstep 0.820 0.865 here.y else 0.0
+        let line = sideglass.quarter here.y here.z - roll
+        return here + x*((line-abs here.x)*fade))
       if s.peugeot and index < 5:
         // The hatch runs over the rolled part of the C pillar.
         // Width and depth taper separately into the roof gutter.
@@ -523,9 +529,9 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
             3 => vec (way*(-0.006)) 0.036 0.022
             _ => vec (way*(-0.004)) 0.036 0.012
           let along = toe + lift*f
-          return along + (back-along)*(f*f*f)
-        return back + (a-join+end-back)*turn
-      return p + (a-join+end-p)*turn)
+          return face (along + (back-along)*(f*f*f))
+        return face (back + (a-join+end-back)*turn)
+      return face (p + (a-join+end-p)*turn))
     let w = abs (v.x - a.x) + 0.006
     let drop = y*((v.y-a.y)*0.43)
     let roll = (func (side: F32) -> (run: F32): Vec3 =>
@@ -536,6 +542,9 @@ pub func formed_post (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3
         let (_,inner) = gate_knot way 1
         let (_,outer) = gate_knot way 0
         return inner+(outer-inner)*(index.to_f32*0.5)
+      if s.peugeot and index == 4:
+        let fade = 1.0-smoothstep 0.962 1.165 v.y
+        normal := normal*(1.0-fade) + (vec way 0.263 (-0.093))*fade
       return sideglass.finish id way front k index normal)
     out := corner self a (finish 0 s.face) k 0.0 skin
     if not simple: out := corner self (tip 1 (roll 0.397 0.048)) (finish 1 (s.face+n*0.18)) k 0.0 skin

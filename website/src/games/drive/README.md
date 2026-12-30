@@ -1434,10 +1434,12 @@ the later 1.9. The 206 mm upper plate and 92 mm cap in the model
 are estimates from the photographs.
 
 The wing meets the pillar at 820 mm, 28 mm below the base of the
-rear window. Each side shares 16 edges in the close model and eight
-in the distant one. The tests compare the endpoints and normals,
-check the height of both inserts above the paint and trace the
-lock and grip from outside the car.
+rear window. The lower edge of the side window rises 27.5 mm toward
+the door over the next 594 mm. Each side shares 16 edges at the
+pillar and 20 under the side window. The distant car keeps eight
+at each join. The tests compare the endpoints and normals, trace
+the vinyl from the side to check it stays behind the paint and
+check both inserts, the lock and the grip from outside.
 
 Match the early rear lights and seven ribs to
 [the 1985 catalogue, scan 5](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=5).
