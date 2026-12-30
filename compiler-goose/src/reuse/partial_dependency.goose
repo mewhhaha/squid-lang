@@ -191,11 +191,18 @@ fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Op
    ready payload=>{
     let modules=source.compiled_modules;
     let reuse=source.compiled_reuse;
-    retained.adopt(source,checked,base_parsed,debits,full_order);
     if modules.len!=0 {
      let serr=retained.adoptSeed(seed,modules,reuse,seed_symbols,seed_from_standard);
-     if serr!=Error.none {retained.deinit();var drop=value;drop.deinit();checked.deinit();return Preparation.inactive,serr;}
+     if serr!=Error.none {
+      retained.deinit();
+      project_check::releaseModuleDebits(debits);
+      var drop=value;
+      drop.deinit();
+      checked.deinit();
+      return Preparation.inactive,serr;
+     }
     }
+    retained.adopt(source,checked,base_parsed,debits,full_order);
     debits=default<ModuleDebit[:]>();
    },
    _=>{},

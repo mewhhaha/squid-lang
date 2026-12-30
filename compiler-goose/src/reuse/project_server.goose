@@ -262,15 +262,17 @@ fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapsh
         if uerr==Error.out_of_memory {squid_reuse_revision_inputs::releaseMask(reuse.value);return Preparation.inactive,uerr;}
         if identical {
             let unchanged,rerr=squid_reuse_partial_dependency::prepareUnchangedRetained(self_.checked,self_.core);
-            squid_reuse_revision_inputs::releaseMask(reuse.value);
-            if rerr==Error.out_of_memory {return Preparation.inactive,rerr;}
+            if rerr==Error.out_of_memory {squid_reuse_revision_inputs::releaseMask(reuse.value);return Preparation.inactive,rerr;}
             if rerr==Error.none {
                 match unchanged {
-                    ready=>{reused=true;return unchanged,Error.none;},
+                    ready=>{
+                        squid_reuse_revision_inputs::releaseMask(reuse.value);
+                        reused=true;
+                        return unchanged,Error.none;
+                    },
                     _=>{var unused=unchanged;unused.deinit();},
                 }
             }
-            return Preparation.inactive,Error.none;
         }
     }
     var provider=snapshot.provider();

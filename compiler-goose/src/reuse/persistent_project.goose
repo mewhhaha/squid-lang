@@ -43,17 +43,19 @@ fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{},
   ready=>{
    let modules=source.compiled_modules;
    let reuse=source.compiled_reuse;
-   retained.adoptPersistent(source,symbols,parsed,debits,packets,full_order);
    if modules.len!=0 {
     let serr=retained.adoptSeed(seed,modules,reuse,seed_symbols,seed_from_standard);
     if serr!=Error.none {
      retained.deinit();
+     releaseRetainedPackets(packets);
+     project_check::releaseModuleDebits(debits);
      var drop=prepared;
      drop.deinit();
      symbols.deinit();
      return Preparation.inactive,serr;
     }
    }
+   retained.adoptPersistent(source,symbols,parsed,debits,packets,full_order);
   },
   _=>{releaseRetainedPackets(packets);project_check::releaseModuleDebits(debits);},
  }

@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "d80a54e6e9ad1cf1488231985f2a418c891fc2773cbd41f8ee37e298a83149c1",
+  "digest": "ffb632e8165b90dbd1448a3ac56b6db444db5eb242062e140ec0cd4e3a04bbbd",
   "goose": "/home/jacobt/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -870,9 +870,9 @@
       "sha256": "21a9b237ad05d8f667e4f39d5b502b61433bef97dc0a53a483016fcbcf4d50a1"
     },
     {
-      "bytes": 27901,
+      "bytes": 27992,
       "path": "src/reuse/partial_dependency.goose",
-      "sha256": "35ee8376f9e20862a80c3c160bbb06e83d5b9a1d176b24986f0fcd0a8abe711f"
+      "sha256": "7942f6da8ba6772b08673fb191aa666002454d13254dca19398c7924180be817"
     },
     {
       "bytes": 2469,
@@ -885,9 +885,9 @@
       "sha256": "21bf6f492c67fe5652b53bddc82efc52d618016971ce566927c3d4ba813d2ec1"
     },
     {
-      "bytes": 17298,
+      "bytes": 17385,
       "path": "src/reuse/persistent_project.goose",
-      "sha256": "29ce68bea60f69d5790754dc393067be11e031bc0e22a1553ee51d2af3da7a12"
+      "sha256": "fe937df68646acf922f2c8cbe1a3c2060ee474dcc443abdd282f8f04845f89cd"
     },
     {
       "bytes": 35591,
@@ -965,9 +965,9 @@
       "sha256": "28dcb68cbcc9e53a1fd8d0ddab2dd7091b21fa1ebb7482a5b2cf47160d5c4390"
     },
     {
-      "bytes": 23807,
+      "bytes": 23892,
       "path": "src/reuse/project_server.goose",
-      "sha256": "533c0f3219f532275ed6ed00d1c6bfbccb5ffd23438dc871b2108c72f090b753"
+      "sha256": "24cfa237af83775504556157b391968c6f1d2fe0b59586687a293a9b14ed8f82"
     },
     {
       "bytes": 33646,
@@ -1000,9 +1000,9 @@
       "sha256": "ad64dca33c0023b49ae09303baac5cc716c1991036948de8a8c622f67f58102e"
     },
     {
-      "bytes": 51756,
+      "bytes": 52031,
       "path": "src/reuse/retained_project.goose",
-      "sha256": "190a52308fe5987381416d40bccfc7d293f0e485a8f5b16988357fe0d2b66d08"
+      "sha256": "4301fcbc3b18e60a703d4d889e73da7e3ca0d7f9baa3d38767fc22a722f213fe"
     },
     {
       "bytes": 33382,

@@ -4513,3 +4513,105 @@ io run (n: U32): U32 =>
             self.assertTrue(b_rec.success, b_rec.diagnostics)
             self.assertEqual(b_rec.wasm, ref0.wasm)
 
+    def test_server_seeded_budget_fresh_entry_symbols_and_multiworker_bundle(self):
+        # 1. Low inference budget (< 1_000_000) bypasses embedded stdlib seed cleanly
+        #    and produces byte-identical Wasm to an unseeded server build.
+        v_budget = """import * as path from "std/path"
+io run (): U32 => (path.join "a" "b").length
+"""
+        self.entry.write_text(v_budget)
+        unseeded_std = self.tmp / "unseeded_std_budget"
+        shutil.copytree(ROOT / "std", unseeded_std)
+        with (unseeded_std / "prelude.sq").open("a") as f:
+            f.write("\n// unseeded\n")
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1,
+                           inference_budget=500_000) as low:
+            low0 = low.build()
+            low_unch = low.build()
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=unseeded_std,
+                           prelude=unseeded_std / "prelude.sq", frontend_workers=1,
+                           inference_budget=500_000) as ref_low:
+            ref_low0 = ref_low.build()
+        self.assertTrue(low0.success and low_unch.success and ref_low0.success)
+        self.assertEqual(low0.wasm, ref_low0.wasm)
+        self.assertEqual(low_unch.wasm, ref_low0.wasm)
+        self.assertEqual(low0.stats["cachedModules"], 0)
+        self.assertEqual(low_unch.stats["frontend"]["body_elaborations"], 0)
+
+        # 2. Prelude-only program (no extra stdlib modules) builds cleanly and retains edits.
+        p_only = self.tmp / "prelude_only.sq"
+        p_v0 = "io run (n: U32): U32 => n + 1u32\n"
+        p_v1 = "io run (n: U32): U32 => n + 2u32\n"
+        p_only.write_text(p_v0)
+        with ProjectClient(executable=COMPILER, entry=p_only, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as srv_p:
+            po0 = srv_p.build()
+            po1 = srv_p.build(sources={p_only: p_v1})
+            po_u = srv_p.build(sources={p_only: p_v0})
+        self.assertTrue(po0.success and po1.success and po_u.success)
+        self.assertEqual(po0.wasm, po_u.wasm)
+        self.assertNotEqual(po0.wasm, po1.wasm)
+
+        # 3. Multi-worker (>= 16 units) embedded stdlib session with repeated fresh entry symbols,
+        #    plus explicit --dependencies bundle on the same >= 16 unit multi-worker graph.
+        big_dir = self.tmp / "big_fresh"
+        big_dir.mkdir()
+        for idx in range(14):
+            (big_dir / f"m{idx}.sq").write_text(f"pub func f{idx} (n: U32): U32 => n + {idx + 1}u32\n")
+        big_entry = big_dir / "main.sq"
+        header = 'import * as arr from "std/array"\n' + "".join(
+            f'import * as m{i} from "./m{i}.sq"\n' for i in range(14)
+        )
+        sum_expr = " + ".join(f"m{i}.f{i} n" for i in range(14))
+        e0 = f"{header}\nio run (n: U32): U32 =>\n  let xs = arr.fill 3u32 n\n  return xs.length + {sum_expr}\n"
+        e_fa = f"{header}\nfunc fresh_alpha (x: U32): U32 => x + 11u32\nio run (n: U32): U32 =>\n  let xs = arr.fill 3u32 n\n  return fresh_alpha (xs.length + {sum_expr})\n"
+        e_fb = f"{header}\nfunc fresh_beta (x: U32): U32 => x + 22u32\nio run (n: U32): U32 =>\n  let xs = arr.fill 3u32 n\n  return fresh_beta (xs.length + {sum_expr})\n"
+        big_entry.write_text(e0)
+
+        with ProjectClient(executable=COMPILER, entry=big_entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=2) as srv:
+            s0 = srv.build()
+            self.assertTrue(s0.success, s0.diagnostics)
+            total = s0.stats["cachedModules"] + s0.stats["freshModules"]
+            self.assertGreaterEqual(total, 16)
+            self.assertGreater(s0.stats["cachedModules"], 0)
+            s_fa = srv.build(sources={big_entry: e_fa})
+            self.assertTrue(s_fa.success, s_fa.diagnostics)
+            self.assertEqual(s_fa.stats["cachedModules"], total - 1)
+            self.assertEqual(s_fa.stats["freshModules"], 1)
+            s_fb = srv.build(sources={big_entry: e_fb})
+            self.assertTrue(s_fb.success, s_fb.diagnostics)
+            self.assertEqual(s_fb.stats["cachedModules"], total - 1)
+            self.assertEqual(s_fb.stats["freshModules"], 1)
+            s_u = srv.build(sources={big_entry: e0})
+            self.assertTrue(s_u.success, s_u.diagnostics)
+            self.assertEqual(s_u.wasm, s0.wasm)
+            self.assertEqual(s_u.stats["cachedModules"], total - 1)
+            self.assertEqual(s_u.stats["freshModules"], 1)
+
+        # Explicit bundle with >= 16 units and frontend_workers=2.
+        bundle = self.tmp / "mw_array.sqdep"
+        wrap = self.tmp / "mw_wrap.sq"
+        wrap.write_text('import * as arr from "std/array"\nio keep (): U32 => 0u32\n')
+        proc = subprocess.run(
+            [COMPILER, "dependencies", wrap, bundle,
+             "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        with ProjectClient(executable=COMPILER, entry=big_entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", dependencies=bundle,
+                           frontend_workers=2) as bsrv:
+            b0 = bsrv.build()
+            b_unch = bsrv.build()
+            b_fa = bsrv.build(sources={big_entry: e_fa})
+            b_u = bsrv.build(sources={big_entry: e0})
+        self.assertTrue(b0.success and b_unch.success and b_fa.success and b_u.success)
+        self.assertEqual(b0.wasm, s0.wasm)
+        self.assertEqual(b_unch.wasm, s0.wasm)
+        self.assertEqual(b_unch.stats["frontend"]["body_elaborations"], 0)
+        self.assertEqual(b_unch.stats["freshModules"], 0)
+        self.assertEqual(b_fa.wasm, s_fa.wasm)
+        self.assertEqual(b_u.wasm, s0.wasm)
+
