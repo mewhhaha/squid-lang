@@ -38,12 +38,12 @@ test "repeated spreads read the old version and keep independent storage":
   let xs = #[1u32, 2]
   let before = xs
   xs := #[...self, ...self]
-  if xs.length > 0: xs[0] := 9
+  if xs.length == 4: xs[0] := 9
   use test.eq "old version" #[1u32, 2] before
   use test.eq "new version" #[9u32, 2, 1, 2] xs
   let rows = #[#[1u32]]
   let twice = #[...rows, ...rows]
-  if twice.length > 0 and twice[0].length > 0: twice[0][0] := 9
+  if twice.length == 2 and twice[0].length == 1: twice[0][0] := 9
   use test.eq "original row" #[1u32] (rows.at 0)
   use test.eq "edited row" #[9u32] (twice.at 0)
   use test.eq "second copy" #[1u32] (twice.at 1)
