@@ -150,10 +150,7 @@ fn output_root(path: Text, entries: Text, workspace_only: bool) -> bool {
     for name in split(entries,'\n') {
         if one_of(name,".git squid.json squid-workspace.yaml pen.json") { return true; }
     }
-    var end = path.len;
-    while end > 1 && path[end-1] == '/' { end--; }
-    let dir = absolute(path[..end]);
-    return workspace_only || dir[..] == absolute(".")[..];
+    return workspace_only || matching_paths(path,".");
 }
 
 fn discover(paths: Text[>..]&, names: u8[>..]&, workspace_only: bool = false) -> bool {

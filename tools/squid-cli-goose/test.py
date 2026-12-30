@@ -2987,19 +2987,29 @@ io magnitude (x: F64): F64 => F64.abs x
                                for x in issues if x["code"] == "UNUSED_IMPORT"})
 
             sources = ["src/build/a.sq", "src/target/b.sq"]
-            # The current directory is a project, with or without a manifest.
-            for args in ((), (".",), ("./",), ("src",), (tmp,)):
+            # The current directory is a project, with or without a manifest,
+            # regardless of how the path is spelled.
+            for args in ((), (".",), ("./",), ("./.",), ("src/..",), ("src",), (tmp,), (f"{tmp}/src/..",)):
                 self.assertEqual(linted(*args, cwd=tmp), sources, args)
             # An output directory passed by name is a source tree.
             self.assertEqual(linted("build", cwd=tmp), ["build/out.sq"])
+            # A nested marked subproject skips its own build/target outputs.
+            (root / "sub/squid.json").parent.mkdir(parents=True, exist_ok=True)
+            (root / "sub/squid.json").write_text("{}\n")
+            (root / "sub/build/out.sq").parent.mkdir(parents=True, exist_ok=True)
+            (root / "sub/build/out.sq").write_text(messy)
+            (root / "sub/src/ok.sq").parent.mkdir(parents=True, exist_ok=True)
+            (root / "sub/src/ok.sq").write_text(messy)
+            all_sources = sorted(sources + ["sub/src/ok.sq"])
+            self.assertEqual(linted(".", cwd=tmp), all_sources)
             # From elsewhere, a manifest marks the project.
             (root / "squid.json").write_text("{}\n")
-            self.assertEqual(linted(tmp), sources)
+            self.assertEqual(linted(tmp), all_sources)
             cli("fmt", "--check", "src", cwd=tmp, status=1)
-            cli("fmt", ".", cwd=tmp)
-            for name in sources:
+            cli("fmt", "src/..", cwd=tmp)
+            for name in all_sources:
                 self.assertNotEqual((root / name).read_text(), messy)
-            for name in ("build/out.sq", "target/out.sq", "src/node_modules/d.sq"):
+            for name in ("build/out.sq", "target/out.sq", "sub/build/out.sq", "src/node_modules/d.sq"):
                 self.assertEqual((root / name).read_text(), messy)
 
     def test_lint_declaration_boundaries(self):

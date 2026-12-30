@@ -540,8 +540,10 @@ squid lint --entry tests/checks.sq --json src/
 `fmt`, `lint` and `test` search a directory recursively and skip
 `node_modules` and names that start with a dot. They also skip `build` and
 `target` beside `squid.json`, `squid-workspace.yaml`, `pen.json` or `.git`,
-and in the current directory. A deeper `src/build/` holds sources like any
-other directory, and `squid fmt build` searches an output directory that you name.
+and in the current directory (including aliases such as `src/..`). A deeper
+unmarked directory such as `src/build/` holds sources like any other directory
+(a nested subproject must carry a project marker to skip its own `build/` or
+`target/`), and `squid fmt build` searches an output directory that you name.
 
 For a whole project, pass the directory once. The CLI shares a checked
 baseline across candidate files under the same entry. Invoking the CLI
