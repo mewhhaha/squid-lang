@@ -203,7 +203,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 inputs=assets.allocation_index;
                 let previous .= opened.assets.value.last;
                 let external_wasm = track && opened.image.bytes.len!=0;
-                if previous && all_cached && (!track || (version_ok && (runtime || restored))) && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
+                if previous && all_cached && (runtime || restored) && (!track || version_ok) && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
                     timing.exit();
                     let cached_receipt = previous.cached_receipt;
                     let cached_bytes = if previous.cached_wasm.len!=0 { previous.cached_wasm } else { opened.image.bytes };
