@@ -1,0 +1,305 @@
+import * as test from "std/test"
+
+type Pair is data = $Pair { a: U32, b: U32 }
+type Event is data = $Tick | $Move { dx: U32, dy: U32 } | $Score U32
+
+func read_bits (xs: %[Bool]): (Bool, Bool, Bool, Bool) =>
+  let idx = 0u32
+  let b0 = false
+  let b1 = false
+  let b8 = false
+  let b9 = false
+  for b in xs:
+    if idx == 0u32: b0 := b
+    if idx == 1u32: b1 := b
+    if idx == 8u32: b8 := b
+    if idx == 9u32: b9 := b
+    idx := self + 1u32
+  return (b0, b1, b8, b9)
+
+func read_mb (xs: %[Maybe Bool]): (Maybe Bool, Maybe Bool) =>
+  let idx = 0u32
+  let m4: Maybe Bool = $Nothing
+  let m5: Maybe Bool = $Nothing
+  for m in xs:
+    if idx == 4u32: m4 := m
+    if idx == 5u32: m5 := m
+    idx := self + 1u32
+  return (m4, m5)
+
+// Fork-free helpers (`!mayFork`) used before and after a `mayFork` caller.
+@[noinline]
+func build_bits (): %[Bool] =>
+  let out: %[Bool] = %[]
+  let i = 0u32
+  while i < 10u32:
+    out := self.push (i == 8u32 or i == 9u32 or i == 1u32)
+    i := self + 1u32
+  return out
+
+@[noinline]
+func finish_bits (xs: own %[Bool]): (U32, Bool, Bool, Bool) =>
+  xs := self.push true
+  (xs, let last) := self.pop
+  let (_, b1, b8, b9) = read_bits xs
+  return (xs.length, last and b1, b8, b9)
+
+@[noinline]
+func build_soa (): %[Pair] =>
+  let out: %[Pair] = %[]
+  let i = 0u32
+  while i < 12u32:
+    out := self.push ($Pair { a: i, b: i * 10u32 })
+    i := self + 1u32
+  return out
+
+@[noinline]
+func finish_soa (xs: own %[Pair]): (U32, U32, U32) =>
+  xs := self.push ($Pair { a: 777u32, b: 888u32 })
+  (xs, let top) := self.pop
+  let sum_a = 0u32
+  let sum_b = 0u32
+  for p in xs:
+    sum_a := self + p.a
+    sum_b := self + p.b
+  return (xs.length, sum_a + top.a, sum_b + top.b)
+
+@[noinline]
+func build_events (): %[Event] =>
+  let out: %[Event] = %[]
+  let i = 0u32
+  while i < 10u32:
+    if i % 3u32 == 0u32:
+      out := self.push $Tick
+    else if i % 3u32 == 1u32:
+      out := self.push ($Move { dx: i, dy: i + 1u32 })
+    else:
+      out := self.push ($Score (i * 5u32))
+    i := self + 1u32
+  return out
+
+@[noinline]
+func finish_events (xs: own %[Event]): (U32, U32) =>
+  xs := self.push ($Score 100u32)
+  (xs, let popped) := self.pop
+  let bonus = case popped of
+    $Score v => v
+    _ => 0u32
+  let acc = 0u32
+  for ev in xs:
+    case ev of
+      $Tick =>
+        acc := self + 1u32
+      $Move { dx, dy } =>
+        acc := self + dx + dy
+      $Score v =>
+        acc := self + v
+  return (xs.length, acc + bonus)
+
+@[test.suite]
+test "bitpacked fork rollback restores non-zero byte index and preserves header cache":
+  let bits = build_bits ()
+  // Roll back a sequence that pops indices 9 and 8, then pushes false at
+  // index 8 (byte_idx = 1, bshift = 0), which zeroes the entire byte 1.
+  let rolled = fork bits:
+    bits := self.reserve 256u32
+    (bits, let _p9) := self.pop
+    (bits, let _p8) := self.pop
+    bits := self.push false
+    let j = 0u32
+    while j < 40u32:
+      bits := self.push true
+      j := self + 1u32
+    return bits.length
+  use test.eq "fork saw mutated len" 49u32 rolled
+  use test.eq "len restored" 10u32 bits.length
+  let (b0, b1, b8, b9) = read_bits bits
+  use test.holds "idx 0 still false" (not b0)
+  use test.holds "idx 1 restored" b1
+  use test.holds "idx 8 restored" b8
+  use test.holds "idx 9 restored" b9
+
+  // 2-bit bitpacked (Maybe Bool) across byte boundary (byte 1 = indices 4..7).
+  let mb: %[Maybe Bool] = %[$Nothing, $Just true, $Just false, $Nothing, $Just true, $Just true]
+  let mb_rolled = fork mb:
+    (mb, let _a) := self.pop
+    (mb, let _b) := self.pop
+    mb := self.push $Nothing
+    return mb.length
+  use test.eq "mb fork len" 5u32 mb_rolled
+  use test.eq "mb len restored" 6u32 mb.length
+  let (m4, m5) = read_mb mb
+  let m4_ok = case m4 of
+    $Just b => b
+    $Nothing => false
+  let m5_ok = case m5 of
+    $Just b => b
+    $Nothing => false
+  use test.holds "mb[4] restored" m4_ok
+  use test.holds "mb[5] restored" m5_ok
+
+  // Grow `bits` inside a `mayFork` function and hand it to a `!mayFork` helper.
+  let k = 0u32
+  while k < 120u32:
+    bits := self.push (k % 2u32 == 0u32)
+    k := self + 1u32
+  let (fn_len, ok1, ok8, ok9) = finish_bits bits
+  use test.eq "cross-fn bitpacked len" 130u32 fn_len
+  use test.holds "cross-fn bitpacked b1" ok1
+  use test.holds "cross-fn bitpacked b8" ok8
+  use test.holds "cross-fn bitpacked b9" ok9
+
+@[test.suite]
+test "packed SoA and split-sum survive fork rollback and !mayFork <-> mayFork transitions":
+  let soa = build_soa ()
+  let soa_fork = fork soa:
+    soa := self.reserve 128u32
+    soa := @storage.extend self soa
+    (soa, let _p) := self.pop
+    let i = 0u32
+    while i < 30u32:
+      soa := self.push ($Pair { a: 99u32, b: 99u32 })
+      i := self + 1u32
+    return soa.length
+  use test.eq "soa fork len" 53u32 soa_fork
+  use test.eq "soa len restored" 12u32 soa.length
+  let soa_copy = @copy soa
+  use test.eq "soa copy len" 12u32 soa_copy.length
+  let soa_copy_sum = 0u32
+  for p in soa_copy:
+    soa_copy_sum := self + p.a
+  use test.eq "soa copy sum" 66u32 soa_copy_sum
+  // Mutate in `mayFork` (push + reserve + pop), then finish in `!mayFork`.
+  soa := self.reserve 64u32
+  soa := self.push ($Pair { a: 12u32, b: 120u32 })
+  (soa, let extra) := self.pop
+  use test.eq "soa extra a" 12u32 extra.a
+  let (s_len, s_a, s_b) = finish_soa soa
+  use test.eq "soa final len" 12u32 s_len
+  use test.eq "soa sum a" (66u32 + 777u32) s_a
+  use test.eq "soa sum b" (660u32 + 888u32) s_b
+
+  let evs = build_events ()
+  let evs_copy = @copy evs
+  use test.eq "split copy len" 10u32 evs_copy.length
+  let evs_copy_acc = 0u32
+  for ev in evs_copy:
+    case ev of
+      $Tick => evs_copy_acc := self + 1u32
+      $Move { dx, dy } => evs_copy_acc := self + dx + dy
+      $Score v => evs_copy_acc := self + v
+  use test.eq "split copy acc" (4u32 + 27u32 + 75u32) evs_copy_acc
+  let ev_fork = fork evs:
+    evs := self.reserve 128u32
+    evs := @storage.extend self evs
+    for $Score v := in evs:
+      v := self + 1u32
+    (evs, let _p) := self.pop
+    let i = 0u32
+    while i < 25u32:
+      evs := self.push ($Move { dx: 50u32, dy: 50u32 })
+      i := self + 1u32
+    return evs.length
+  use test.eq "split fork len" 44u32 ev_fork
+  use test.eq "split len restored" 10u32 evs.length
+  evs := self.reserve 64u32
+  evs := self.push ($Move { dx: 3u32, dy: 4u32 })
+  (evs, let popped_ev) := self.pop
+  let popped_ok = case popped_ev of
+    $Move { dx, dy } => dx == 3u32 and dy == 4u32
+    _ => false
+  use test.holds "split popped move" popped_ok
+  let (e_len, e_acc) = finish_events evs
+  use test.eq "split final len" 10u32 e_len
+  // Ticks: 0,3,6,9 => 4; Moves: (1,2)+(4,5)+(7,8)=27; Scores: 10+25+40=75; bonus=100
+  use test.eq "split final acc" (4u32 + 27u32 + 75u32 + 100u32) e_acc
+
+@[test.suite]
+test "relocating self-extend reloads moved source base for arrays, views, nested owners, and flat packed":
+  // Repeated self-extend doubling from 4 -> 512 forces multiple buffer relocations.
+  let xs: #[U32] = #[1u32, 2u32, 3u32, 4u32]
+  let round = 0u32
+  while round < 7u32:
+    // Read `xs[0]` first so `checked_arrays` caches the pre-growth base before `&xs[..]`.
+    if xs.length > 0u32:
+      let head = xs[0]
+      use test.eq "head before extend" 1u32 head
+    xs := @storage.extend self &xs[..]
+    round := self + 1u32
+  use test.eq "doubled len" 512u32 xs.length
+  let idx = 0u32
+  let ok = true
+  while idx < xs.length:
+    let want = (idx % 4u32) + 1u32
+    if xs[idx] != want:
+      ok := false
+    idx := self + 1u32
+  use test.holds "all 512 elements intact after relocating self-extend" ok
+
+  // Sliced self-extend with cached pre-growth base and non-zero start view.
+  let ys: #[U32] = #[10u32, 20u32, 30u32, 40u32]
+  let r2 = 0u32
+  while r2 < 6u32:
+    let n = ys.length
+    if n > 1u32:
+      let first = ys[1]
+      use test.eq "slice first" 20u32 first
+      ys := @storage.extend self &ys[1u32..n]
+    r2 := self + 1u32
+  // Length grows: 4 -> 7 -> 13 -> 25 -> 49 -> 97 -> 193
+  use test.eq "sliced len" 193u32 ys.length
+  if ys.length == 193u32:
+    use test.eq "ys[0]" 10u32 ys[0]
+    use test.eq "ys[4]" 20u32 ys[4]
+    use test.eq "ys[6]" 40u32 ys[6]
+    use test.eq "ys[192]" 40u32 ys[192]
+
+  // Nested-owner self-extend (exercises element-wise deep-copy loop after reserveArray).
+  let rows: #[#[U32]] = #[#[1u32, 2u32], #[3u32, 4u32]]
+  let r3 = 0u32
+  while r3 < 5u32:
+    if rows.length > 0u32:
+      let _first_len = rows[0].length
+    rows := @storage.extend self &rows[..]
+    r3 := self + 1u32
+  use test.eq "nested len" 64u32 rows.length
+  if rows.length == 64u32 and rows[63].length == 2u32:
+    use test.eq "nested row 63[1]" 4u32 rows[63][1]
+
+  // Flat-packed `%[U32]` relocating self-extend.
+  let pf: %[U32] = %[7u32, 8u32, 9u32]
+  let r4 = 0u32
+  while r4 < 7u32:
+    let total_before = 0u32
+    for x in pf:
+      total_before := self + x
+    use test.holds "packed non-zero sum" (total_before > 0u32)
+    pf := @storage.extend self pf
+    r4 := self + 1u32
+  use test.eq "packed doubled len" 384u32 pf.length
+  let pf_last = 0u32
+  for x in pf:
+    pf_last := x
+  use test.eq "pf last" 9u32 pf_last
+
+  // Split-sum packed `%[Maybe #[U32]]` relocating self-extend (including fork rollback).
+  let pm: %[Maybe #[U32]] = %[$Nothing, $Just #[11u32, 22u32], $Just #[33u32]]
+  let pm_fork_len = fork pm:
+    pm := @storage.extend self pm
+    pm := @storage.extend self pm
+    return pm.length
+  use test.eq "packed nested split fork len" 12u32 pm_fork_len
+  use test.eq "packed nested split restored len" 3u32 pm.length
+  let r5 = 0u32
+  while r5 < 5u32:
+    pm := @storage.extend self pm
+    r5 := self + 1u32
+  use test.eq "packed nested split len" 96u32 pm.length
+  let pm_sum = 0u32
+  for item in pm:
+    case item of
+      $Just row =>
+        for v in row:
+          pm_sum := self + v
+      $Nothing => ()
+  use test.eq "packed nested split sum" (32u32 * 66u32) pm_sum

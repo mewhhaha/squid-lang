@@ -1163,6 +1163,10 @@
     "fmt": "96392ab070732fffa65e3f372728d9a89076489bb8bf17010a998922f3656021",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/fork_packed_and_self_extend.sq": {
+    "fmt": "f7354515ff5b64e6d50a9d433a04ef4957d841867dbe6aa08132d3842930eefd",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/fresh_names.sq": {
     "fmt": "adceaaf85775915f4ad8eb0091fc10adb65763c6f0e5c0452ae38fb4b2302b1f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"

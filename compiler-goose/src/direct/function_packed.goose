@@ -272,13 +272,16 @@ fn emitBitpackedStoreAt(g: Generator&, f: Fn&, base: u32, idx_local: u32, val_lo
     close(g, f);
 }
 
-fn emitPackedBitpackedSyncSubLen(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
+fn emitPackedBitpackedSyncSubLen(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
     let sub_slot = local32(g, f);
     lget(g, h_base);
     loadI32(g);
     lset(g, sub_slot);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
     let nbytes = emitBitpackedBytes(g, f, h_len, plan.bit_width);
+    if mayFork(g, f) {
+        recordBeforeWrite(g, f, sub_slot, sub_entry, rt::entry_length, 4);
+    }
     lget(g, sub_entry);
     lget(g, nbytes);
     storeI32(g, rt::entry_length);
@@ -469,7 +472,7 @@ fn emitPackedSubPushFast(g: Generator&, f: Fn&, h_base: u32, s: i64, step: u32) 
 
 // Syncs `sub_entry.entry_length = h_len` for all PACKED_SOA sub-slots before slow-path
 // `rt.reserve`, `rt.copy`, or `rt.persist` (fast-path push updates only header `entry_length`).
-fn emitPackedSoaSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
+fn emitPackedSoaSyncSubLens(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
     for s in 0..plan.stream_count {
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
@@ -477,6 +480,9 @@ fn emitPackedSoaSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPlan&
         loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
+        if mayFork(g, f) {
+            recordBeforeWrite(g, f, sub_slot, sub_entry, rt::entry_length, 4);
+        }
         lget(g, sub_entry);
         lget(g, h_len);
         storeI32(g, rt::entry_length);
@@ -504,7 +510,7 @@ fn emitPackedSoaRefreshCache(g: Generator&, f: const Fn&, plan: const PackedPlan
 
 // Syncs `sub_entry.entry_length` for all PACKED_SPLIT_SUM sub-slots before slow-path
 // `rt.pop`, `rt.copy`, `rt.persist`, or `extend`.
-fn emitPackedSplitSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
+fn emitPackedSplitSyncSubLens(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
     for s in 0..plan.stream_count {
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
@@ -512,6 +518,9 @@ fn emitPackedSplitSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPla
         loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
+        if mayFork(g, f) {
+            recordBeforeWrite(g, f, sub_slot, sub_entry, rt::entry_length, 4);
+        }
         lget(g, sub_entry);
         if s == 0 {
             lget(g, h_len);
@@ -1093,9 +1102,16 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             lget(g, sub_entry); lget(g, old_bytes); storeI32(g, rt::entry_length);
             lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
             lget(g, sub_entry); loadI32(g, rt::entry_base); lset(g, buf_base);
-            recordBeforeWrite(g, f, sub_slot, buf_base, 0, 1);
+            let byte_addr = local32(g, f);
+            lget(g, buf_base);
+            lget(g, byte_idx);
+            op(g, OP_i32_add);
+            lset(g, byte_addr);
+            recordBeforeWrite(g, f, sub_slot, byte_addr, 0, 1);
             recordBeforeWrite(g, f, sub_slot, sub_entry, rt::entry_length, 4);
             lget(g, sub_entry); lget(g, need_bytes); storeI32(g, rt::entry_length);
+            recordBeforeWrite(g, f, w(g, container, 0), h_base, PACKED_BP_HDR_BASE, 8);
+            emitPackedBitpackedRefreshCache(g, f, h_base, false);
             recordBeforeWrite(g, f, w(g, container, 0), h_entry, rt::entry_length, 4);
         }
         emitBitpackedStoreAt(g, f, buf_base, h_len, w(g, value, 0), plan.bit_width);
@@ -1191,6 +1207,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
             return container, Error.none;
         }
+        emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
         for fi in 0..plan.soa_field_count {
             let s = plan.soa_field_stream[fi];
             if s < 0 { continue; }
@@ -1217,6 +1234,9 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             let werr = writeElement(g, f, addr, 0, fval, id);
             if werr != Error.none { return neverVal(), werr; }
         }
+        recordBeforeWrite(g, f, w(g, container, 0), h_base, PACKED_SOA_HDR_CAP, 4);
+        recordBeforeWrite(g, f, w(g, container, 0), h_base, packedSoaColBaseOff(plan, 0), (plan.stream_count as u32) * 4);
+        emitPackedSoaRefreshCache(g, f, plan, h_base, constLocal(g, f, 0));
         recordBeforeWrite(g, f, w(g, container, 0), h_entry, rt::entry_length, 4);
         lget(g, h_entry);
         lget(g, h_len);
@@ -1290,6 +1310,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
+    emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
     let tag_loc = local32(g, f);
     let terr = emitValueTag(g, f, value, id);
     if terr != Error.none { return neverVal(), terr; }
@@ -1324,6 +1345,8 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
     }
     op(g, OP_unreachable_);
     close(g, f);
+    recordBeforeWrite(g, f, w(g, container, 0), h_base, packedSplitBaseOff(plan, 0), (plan.stream_count as u32) * 12);
+    emitPackedSplitRefreshAll(g, f, plan, h_base, false);
     recordBeforeWrite(g, f, w(g, container, 0), h_entry, rt::entry_length, 4);
     lget(g, h_entry);
     lget(g, h_len);
@@ -1430,6 +1453,9 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         i32Const(g, 1);
         op(g, OP_i32_sub);
         lset(g, new_len);
+        if mayFork(g, f) {
+            emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
+        }
         let field_vals = g.reserveVals(plan.soa_field_count);
         for fi in 0..plan.soa_field_count {
             let s = plan.soa_field_stream[fi];
@@ -1472,9 +1498,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
     // PACKED_SPLIT_SUM
     let cases, cerr = g.types.variants(elem_ty);
     if cerr != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
-    if !mayFork(g, f) {
-        emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
-    }
+    emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
     let t_slot, t_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
     let t_addr = local32(g, f);
     let ci_loc = local32(g, f);
@@ -1517,6 +1541,12 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
             lset(g, p_addr);
             if !mayFork(g, f) {
                 let p_entry = emitPackedSubEntryAddr(g, f, p_slot);
+                lget(g, h_base);
+                lget(g, p_entry); loadI32(g, rt::entry_length);
+                storeI32(g, packedSplitLenOff(plan, s));
+            } else {
+                let p_entry = emitPackedSubEntryAddr(g, f, p_slot);
+                recordBeforeWrite(g, f, w(g, container, 0), h_base, packedSplitLenOff(plan, s), 4);
                 lget(g, h_base);
                 lget(g, p_entry); loadI32(g, rt::entry_length);
                 storeI32(g, packedSplitLenOff(plan, s));
@@ -1569,14 +1599,13 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
     trap(g, f);
     if plan.mode == PACKED_BITPACKED {
         let need_bytes = emitBitpackedBytes(g, f, need, plan.bit_width);
-        if !mayFork(g, f) {
-            emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
-        }
+        emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
         let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
         lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
-        if !mayFork(g, f) {
-            emitPackedBitpackedRefreshCache(g, f, h_base, false);
+        if mayFork(g, f) {
+            recordBeforeWrite(g, f, w(g, container, 0), h_base, PACKED_BP_HDR_BASE, 8);
         }
+        emitPackedBitpackedRefreshCache(g, f, h_base, false);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
@@ -1613,6 +1642,11 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
         lget(g, h_base); lget(g, need); storeI32(g, packedSplitCapOff(plan, 0));
         close(g, f);
     } else {
+        if plan.mode == PACKED_SOA {
+            emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
+        } else {
+            emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
+        }
         let limit = if plan.mode == PACKED_SOA { plan.stream_count } else { 1 };
         for s in 0..limit {
             let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, s);
@@ -1621,6 +1655,14 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
             lget(g, need);
             i32Const(g, plan.stream_stride[s]);
             callf(g, rt.reserve);
+        }
+        if plan.mode == PACKED_SOA {
+            recordBeforeWrite(g, f, w(g, container, 0), h_base, PACKED_SOA_HDR_CAP, 4);
+            recordBeforeWrite(g, f, w(g, container, 0), h_base, packedSoaColBaseOff(plan, 0), (plan.stream_count as u32) * 4);
+            emitPackedSoaRefreshCache(g, f, plan, h_base, constLocal(g, f, 0));
+        } else {
+            recordBeforeWrite(g, f, w(g, container, 0), h_base, packedSplitBaseOff(plan, 0), (plan.stream_count as u32) * 12);
+            emitPackedSplitRefreshAll(g, f, plan, h_base, false);
         }
     }
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
@@ -1761,6 +1803,14 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     lget(g, next_len);
     i32Const(g, step);
     callf(g, rt.reserve);
+    // Growth can relocate `dst` (and an aliased view/array `src`). Evict
+    // cached base pointers before computing `src_ptr`.
+    if selective {
+        invalidateCheckedOwner(g, f, dst, true);
+        if src.len >= 2 { invalidateCheckedSlot(f, w(g, src, 0), w(g, src, 1), true); }
+    } else {
+        invalidateCheckedArrayState(f, true);
+    }
     let non_empty = open(g, f, OP_block);
     lget(g, src_len);
     op(g, OP_i32_eqz);
@@ -1822,7 +1872,10 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     lget(g, next_len);
     storeI32(g, rt::entry_length);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
+    if selective {
+        invalidateCheckedOwner(g, f, dst);
+        if src.len >= 2 { invalidateCheckedSlot(f, w(g, src, 0), w(g, src, 1), true); }
+    } else { invalidateCheckedArrayState(f); }
     return dst, Error.none;
 }
 
@@ -1858,10 +1911,10 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
         lget(g, src_h_len);
         op(g, OP_i32_eqz);
         opIndex(g, OP_br_if, 0);
-        if plan.mode == PACKED_SOA && !mayFork(g, f) {
+        if plan.mode == PACKED_SOA {
             emitPackedSoaSyncSubLens(g, f, plan, dst_h_base, dst_h_len);
             emitPackedSoaSyncSubLens(g, f, plan, src_h_base, src_h_len);
-        } else if plan.mode == PACKED_SPLIT_SUM && !mayFork(g, f) {
+        } else if plan.mode == PACKED_SPLIT_SUM {
             emitPackedSplitSyncSubLens(g, f, plan, dst_h_base, dst_h_len);
             emitPackedSplitSyncSubLens(g, f, plan, src_h_base, src_h_len);
         }
@@ -1906,7 +1959,7 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             storeI32(g, rt::entry_length);
             close(g, f);
         }
-        if plan.mode == PACKED_SOA && !mayFork(g, f) {
+        if plan.mode == PACKED_SOA {
             let cur_cap = local32(g, f);
             let final_cap = local32(g, f);
             lget(g, dst_h_base);
@@ -1918,8 +1971,15 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             op(g, OP_i32_ge_u);
             op(g, OP_select);
             lset(g, final_cap);
+            if mayFork(g, f) {
+                recordBeforeWrite(g, f, w(g, dst, 0), dst_h_base, PACKED_SOA_HDR_CAP, 4);
+                recordBeforeWrite(g, f, w(g, dst, 0), dst_h_base, packedSoaColBaseOff(plan, 0), (plan.stream_count as u32) * 4);
+            }
             emitPackedSoaRefreshCache(g, f, plan, dst_h_base, final_cap);
-        } else if plan.mode == PACKED_SPLIT_SUM && !mayFork(g, f) {
+        } else if plan.mode == PACKED_SPLIT_SUM {
+            if mayFork(g, f) {
+                recordBeforeWrite(g, f, w(g, dst, 0), dst_h_base, packedSplitBaseOff(plan, 0), (plan.stream_count as u32) * 12);
+            }
             emitPackedSplitRefreshAll(g, f, plan, dst_h_base, false);
         }
         if mayFork(g, f) {
@@ -1948,9 +2008,32 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
         lget(g, dst_len); lget(g, src_len); op(g, OP_i32_add); ltee(g, need);
         lget(g, dst_len); op(g, OP_i32_lt_u); trap(g, f);
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); lget(g, need); i32Const(g, step); callf(g, rt.reserve);
+        if selective { invalidateCheckedOwner(g, f, dst, true); } else { invalidateCheckedArrayState(f, true); }
     }
 
     if src_is_packed && plan.mode != PACKED_FLAT {
+        if dst_is_packed && plan.mode == PACKED_SPLIT_SUM {
+            // Reserve payload streams 1..S-1 before caching `cur_ptrs` so a self-extend
+            // cannot relocate a payload stream while `emitPackedDecodeStep` walks it.
+            let _, dst_h_base, dst_h_len = emitCheckPackedHeaderMutable(g, f, dst);
+            let src_h_base_r, _ = ensureCheckedArray(g, f, src);
+            emitPackedSplitSyncSubLens(g, f, plan, dst_h_base, dst_h_len);
+            for s in 1..plan.stream_count {
+                let ds_slot, ds_gen = emitLoadPackedSubHandle(g, f, plan, dst_h_base, s);
+                let ds_entry = emitPackedSubEntryAddr(g, f, ds_slot);
+                let ds_len = local32(g, f);
+                let ss_len = emitLoadPackedSplitStreamLen(g, f, plan, src_h_base_r, s);
+                let need_s = local32(g, f);
+                lget(g, ds_entry); loadI32(g, rt::entry_length); ltee(g, ds_len);
+                lget(g, ss_len); op(g, OP_i32_add); ltee(g, need_s);
+                lget(g, ds_len); op(g, OP_i32_lt_u); trap(g, f);
+                lget(g, ds_slot); lget(g, ds_gen); lget(g, need_s); i32Const(g, plan.stream_stride[s]); callf(g, rt.reserve);
+            }
+            if mayFork(g, f) {
+                recordBeforeWrite(g, f, w(g, dst, 0), dst_h_base, packedSplitBaseOff(plan, 0), (plan.stream_count as u32) * 12);
+            }
+            emitPackedSplitRefreshAll(g, f, plan, dst_h_base, false);
+        }
         let src_h_base, _ = ensureCheckedArray(g, f, src);
         var cur_ptrs: u32[16] = [0; 16];
         var tags_base: u32 = 0;
@@ -2088,9 +2171,9 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
         return dst, Error.none;
     }
     if !holds {
-        if plan.mode == PACKED_SOA && !mayFork(g, f) {
+        if plan.mode == PACKED_SOA {
             emitPackedSoaSyncSubLens(g, f, plan, src_h_base, length);
-        } else if plan.mode == PACKED_SPLIT_SUM && !mayFork(g, f) {
+        } else if plan.mode == PACKED_SPLIT_SUM {
             emitPackedSplitSyncSubLens(g, f, plan, src_h_base, length);
         }
         let header_bytes = packedHeaderBytes(plan);
@@ -2189,11 +2272,11 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
     loadI32(g, rt::entry_base); lset(g, h_base);
     lget(g, h_entry);
     loadI32(g, rt::entry_length); lset(g, h_len);
-    if plan.mode == PACKED_SOA && !mayFork(g, f) {
+    if plan.mode == PACKED_SOA {
         emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
-    } else if plan.mode == PACKED_SPLIT_SUM && !mayFork(g, f) {
+    } else if plan.mode == PACKED_SPLIT_SUM {
         emitPackedSplitSyncSubLens(g, f, plan, h_base, h_len);
-    } else if plan.mode == PACKED_BITPACKED && !mayFork(g, f) {
+    } else if plan.mode == PACKED_BITPACKED {
         emitPackedBitpackedSyncSubLen(g, f, plan, h_base, h_len);
     }
     let header_bytes = packedHeaderBytes(plan);
@@ -3549,20 +3632,8 @@ recursive fn emitPackedLoopCore(
 
 fn emitLoadPackedSplitStreamLen(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u32, s: i64) -> u32 {
     let sub_len = local32(g, f);
-    if !mayFork(g, f) {
-        lget(g, h_base);
-        loadI32(g, packedSplitLenOff(plan, s));
-        lset(g, sub_len);
-        return sub_len;
-    }
-    let off = packedSubOff(plan, s);
-    let sub_slot = local32(g, f);
     lget(g, h_base);
-    loadI32(g, off);
-    lset(g, sub_slot);
-    let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
-    lget(g, sub_entry);
-    loadI32(g, rt::entry_length);
+    loadI32(g, packedSplitLenOff(plan, s));
     lset(g, sub_len);
     return sub_len;
 }
@@ -4003,9 +4074,7 @@ fn emitPackedSplitCopySlice(
 ) {
     let rt = g.runtime_();
     let dst_entry, dst_base, dst_len = emitCheckPackedHeaderMutable(g, f, dst);
-    if !mayFork(g, f) {
-        emitPackedSplitSyncSubLens(g, f, plan, dst_base, dst_len);
-    }
+    emitPackedSplitSyncSubLens(g, f, plan, dst_base, dst_len);
     // Stream 0: tags (stride = 1)
     lget(g, tag_count);
     let has_tags = open(g, f, OP_if_);
@@ -4018,7 +4087,14 @@ fn emitPackedSplitCopySlice(
     lget(g, dst_t_slot); lget(g, dst_t_gen); lget(g, dst_t_new); i32Const(g, 1); callf(g, rt.reserve);
     let dst_t_base = local32(g, f);
     lget(g, dst_t_entry); loadI32(g, rt::entry_base); lset(g, dst_t_base);
-    lget(g, dst_t_base); lget(g, dst_t_old); op(g, OP_i32_add);
+    let dst_t_off = local32(g, f);
+    lget(g, dst_t_base); lget(g, dst_t_old); op(g, OP_i32_add); lset(g, dst_t_off);
+    if mayFork(g, f) {
+        recordBeforeWrite(g, f, dst_t_slot, dst_t_entry, rt::entry_length, 4);
+        recordBeforeWriteBytes(g, f, dst_t_slot, dst_t_off, tag_count);
+        recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+    }
+    lget(g, dst_t_off);
     lget(g, src_tag_ptr);
     lget(g, tag_count);
     memoryCopyOp(g);
@@ -4041,12 +4117,21 @@ fn emitPackedSplitCopySlice(
         lget(g, dst_s_entry); loadI32(g, rt::entry_base); lset(g, dst_s_base);
         let dst_off = emitOffsetAddress(g, f, dst_s_base, dst_s_old, plan.stream_stride[s]);
         let nbytes = emitScaledBytes(g, f, sc, plan.stream_stride[s]);
+        if mayFork(g, f) {
+            recordBeforeWrite(g, f, dst_s_slot, dst_s_entry, rt::entry_length, 4);
+            if plan.stream_stride[s] != 0 {
+                recordBeforeWriteBytes(g, f, dst_s_slot, dst_off, nbytes);
+            }
+        }
         lget(g, dst_off);
         lget(g, src_stream_ptrs[s]);
         lget(g, nbytes);
         memoryCopyOp(g);
         lget(g, dst_s_entry); lget(g, dst_s_new); storeI32(g, rt::entry_length);
         close(g, f);
+    }
+    if mayFork(g, f) {
+        recordBeforeWrite(g, f, w(g, dst, 0), dst_base, packedSplitBaseOff(plan, 0), (plan.stream_count as u32) * 12);
     }
     emitPackedSplitRefreshAll(g, f, plan, dst_base, false);
 }
