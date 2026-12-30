@@ -1,6 +1,7 @@
 import * as test from "std/test"
 
 type Log is effect = { write: U32 -> Unit }
+type Tag is effect = { add: U32 -> Unit }
 
 func collect (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
   let log: Log = handler run:
@@ -102,6 +103,104 @@ func work (): U32 ! { Log } =>
   use Log.write 3
   return 42
 
+func work_both (): U32 ! { Log, Tag } =>
+  use Log.write 2
+  use Tag.add 10
+  use Log.write 3
+  return 42
+
+func rebound_handled (body: Unit -> U32 ! { Log, Tag }): U32 =>
+  let log: Log = handler run:
+    let sum = 0u32
+    func write value => sum := self + value
+    try:
+      use answer <- run ()
+      return answer + sum
+  body := self.handle log
+  let tag: Tag = handler run:
+    let bonus = 0u32
+    func add value => bonus := self + value
+    try:
+      use answer <- run ()
+      return answer + bonus
+  return use body.handle tag
+    .run ()
+
+func tuple_let_shadow (body: Unit -> U32 ! { Log, Tag }): U32 =>
+  let log: Log = handler run:
+    let sum = 0u32
+    func write value => sum := self + value
+    try:
+      use answer <- run ()
+      return answer + sum
+  let runner = func (): U32 =>
+    let counter = 0u32
+    (let body, counter) := (body.handle log, self + 7)
+    let tag: Tag = handler run:
+      let bonus = 0u32
+      func add value => bonus := self + value
+      try:
+        use answer <- run ()
+        return answer + bonus
+    use ans <- body.handle tag
+      .run ()
+    return ans + counter
+  return runner ()
+
+func inner_let_shadow (body: Unit -> U32 ! { Log, Tag }): U32 =>
+  let log: Log = handler run:
+    let sum = 0u32
+    func write value => sum := self + value
+    try:
+      use answer <- run ()
+      return answer + sum
+  let runner = func (): U32 =>
+    let body = body.handle log
+    let tag: Tag = handler run:
+      let bonus = 0u32
+      func add value => bonus := self + value
+      try:
+        use answer <- run ()
+        return answer + bonus
+    return use body.handle tag
+      .run ()
+  return runner ()
+
+func many_bindings (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let (a0, a1, a2, a3, a4, a5, a6, a7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (b0, b1, b2, b3, b4, b5, b6, b7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (c0, c1, c2, c3, c4, c5, c6, c7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (d0, d1, d2, d3, d4, d5, d6, d7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (e0, e1, e2, e3, e4, e5, e6, e7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (f0, f1, f2, f3, f4, f5, f6, f7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (g0, g1, g2, g3, g4, g5, g6, g7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (h0, h1, h2, h3, h4, h5, h6, h7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (i0, i1, i2, i3, i4, i5, i6, i7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (j0, j1, j2, j3, j4, j5, j6, j7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (k0, k1, k2, k3, k4, k5, k6, k7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (l0, l1, l2, l3, l4, l5, l6, l7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (m0, m1, m2, m3, m4, m5, m6, m7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (n0, n1, n2, n3, n4, n5, n6, n7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (o0, o1, o2, o3, o4, o5, o6, o7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (p0, p1, p2, p3, p4, p5, p6, p7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let (q0, q1, q2, q3, q4, q5, q6, q7) = (0u32, 0, 0, 0, 0, 0, 0, 0)
+  let _ = a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 + c0 + c1 +
+    c2 + c3 + c4 + c5 + c6 + c7 + d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7 + e0 + e1 + e2 + e3 + e4 +
+    e5 + e6 + e7 + f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + g0 + g1 + g2 + g3 + g4 + g5 + g6 + g7 +
+    h0 + h1 + h2 + h3 + h4 + h5 + h6 + h7 + i0 + i1 + i2 + i3 + i4 + i5 + i6 + i7 + j0 + j1 + j2 +
+    j3 + j4 + j5 + j6 + j7 + k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + l0 + l1 + l2 + l3 + l4 + l5 +
+    l6 + l7 + m0 + m1 + m2 + m3 + m4 + m5 + m6 + m7 + n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7 + o0 +
+    o1 + o2 + o3 + o4 + o5 + o6 + o7 + p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7 + q0 + q1 + q2 + q3 +
+    q4 + q5 + q6 + q7
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
 @[test.suite]
 test "an immediately installed local handler can consume its seed":
   let (answer, entries) = collect #[1u32] work
@@ -137,3 +236,12 @@ test "a chain on a function parameter installs the handler in the same way":
   let (na, ne) = nested_shadowing #[1u32] work
   use test.eq "nested shadowing answer" 42u32 na
   use test.eq "nested shadowing entries" #[1u32, 2u32, 3u32] ne
+  let (ma, me) = many_bindings #[1u32] work
+  use test.eq "many bindings answer" 42u32 ma
+  use test.eq "many bindings entries" #[1u32, 2u32, 3u32] me
+
+@[test.suite]
+test "rebound or shadowed receivers stay ordinary handled values":
+  use test.eq "rebound handled" 57u32 (rebound_handled work_both)
+  use test.eq "tuple let shadow" 64u32 (tuple_let_shadow work_both)
+  use test.eq "inner let shadow" 57u32 (inner_let_shadow work_both)
