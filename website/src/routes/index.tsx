@@ -5,6 +5,7 @@ import excerpts from "virtual:planets-excerpts";
 import { Code } from "../components/Code";
 import { Game, Tally } from "../components/Game";
 import { InkEdge } from "../components/InkEdge";
+import { Preview } from "../components/Preview";
 import { Race } from "../components/Race";
 import { SquidStage } from "../components/SquidStage";
 import { install, loop } from "../content/samples";
@@ -80,13 +81,16 @@ function Home() {
         <section className="front">
           <h2>So is this one.</h2>
           <p>
-            Every mountain, tree, tyre and spectator is made by Squid when the page asks for it.
-            There is no model, picture or sound file.
+            Squid builds the mountain road, forest and six rally cars as you load the race. The
+            sound of each engine follows the throttle.
           </p>
-          <Link className="front-shot" to="/examples" hash={race.id}>
-            <img src={race.poster} alt={race.alt} width={960} height={600} loading="lazy" />
-            <span>Race in {race.name}</span>
-          </Link>
+          <div className="front-shot">
+            <Link to="/examples" hash={race.id}>
+              <img src={race.poster} alt={race.alt} width={960} height={600} loading="lazy" />
+              <span>Race in {race.name}</span>
+            </Link>
+            <Preview src={race.preview} name={race.name} />
+          </div>
           <div className="orrery-foot">
             <p className="hint">In the spirit of {race.after}. It likes a good graphics card.</p>
             <Tally {...numbers.games[race.id]} />
@@ -108,6 +112,7 @@ function Home() {
                   <strong>{game.name}</strong>
                   <span>In the spirit of {game.after}</span>
                 </Link>
+                <Preview src={game.preview} name={game.name} />
               </li>
             ))}
           </ul>

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
 import type { RoadPanel, RoadStatus, Session } from "../games/guest";
 import { PhotoControls } from "./PhotoControls";
+import { Preview } from "./Preview";
 import type { PhotoAction, PhotoStatus } from "../games/drive/photograph";
 import { TouchPad, type PadSignal } from "../games/drive/thumb";
 
 type Status = "idle" | "loading" | "ready" | "failed";
 
 /**
- * One of the example games, on its own screen. It loads when it is about to be
- * seen and plays itself until somebody takes over. It stops whenever it is out
- * of sight, and when somebody who was playing looks elsewhere.
+ * A recording plays over the poster until the visitor starts the game.
+ * Once launched, keep the same session and frame when they look away.
  */
 export function Game({ game }: { game: GameInfo }) {
   const gameRef = useRef<HTMLDivElement>(null);
@@ -29,14 +29,10 @@ export function Game({ game }: { game: GameInfo }) {
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
-  const [still, setStill] = useState(
-    // The road is a lot of work for a graphics card, so it waits until somebody asks.
-    () => game.kind === "road" || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
   const [muted, setMuted] = useState(false);
   const { url, kind } = game;
 
-  const load = useCallback(() => {
+  const load = () => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     if (!sessionRef.current) {
@@ -71,7 +67,7 @@ export function Game({ game }: { game: GameInfo }) {
       );
     }
     return sessionRef.current;
-  }, [kind, url]);
+  };
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -92,11 +88,10 @@ export function Game({ game }: { game: GameInfo }) {
     [],
   );
 
-  const running = seen && !(begun ? resting : still);
+  const running = seen && begun && !resting;
   useEffect(() => {
-    if (seen && !still) load();
     sessionRef.current?.then((session) => session.setRunning(running)).catch(() => {});
-  }, [load, running, seen, still]);
+  }, [running]);
 
   // The thumb controls appear after the first frame and can run
   // below a short viewport. Bring them into view once on play and
@@ -126,7 +121,6 @@ export function Game({ game }: { game: GameInfo }) {
   };
 
   const play = () => {
-    setStill(false);
     setBegun(true);
     setResting(false);
     load()
@@ -173,6 +167,7 @@ export function Game({ game }: { game: GameInfo }) {
             <span>{begun ? "Keep playing" : `Play ${game.name}`}</span>
           </button>
         )}
+        {!begun && <Preview src={game.preview} name={game.name} />}
         {begun &&
           status === "loading" &&
           (panel ? (
@@ -353,7 +348,7 @@ export function Game({ game }: { game: GameInfo }) {
         }}
       >
         <button type="button" aria-pressed={muted} onClick={() => mute(!muted)}>
-          {muted ? "Sound is off" : "Sound is on"}
+          {muted ? "Game sound off" : "Game sound on"}
         </button>
         {panel && !waiting && status === "ready" && (
           <button

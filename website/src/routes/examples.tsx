@@ -43,8 +43,8 @@ const quotes: Record<GameId, { what: string; note: ReactNode }> = {
     ),
   },
   squidlings: {
-    what: "tells the title screen how to solve each level",
-    note: "The title screen plays with the same rules you do, so it also proves each level can be done.",
+    what: "tells the demo how to solve each level",
+    note: "The demo plays by the same rules you do, so it also proves each level can be done.",
   },
   snack: {
     what: "places the slalom gates",
@@ -59,8 +59,8 @@ function Examples() {
         <h1>Examples.</h1>
         <p className="lede">
           Seven games you may think you recognise, each written from scratch in Squid and running
-          right here. The page passes on your buttons, shows what comes back and plays the sounds
-          the game asks for. The rules, the art and the letters on the screen are the game.
+          right here. Hover over a game or tab to it for a preview. On a touchscreen, scroll it into
+          view. Press Play to take over.
         </p>
         <nav className="contents" aria-label="The examples">
           <ul>

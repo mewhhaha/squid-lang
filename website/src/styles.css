@@ -675,7 +675,6 @@
     touch-action: pan-y;
     outline: none;
     opacity: 0;
-    transition: opacity 0.6s;
     /* The sky thins out towards the top and bottom instead of ending at an edge. */
     mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
   }
@@ -792,13 +791,17 @@
   }
 
   .front-shot {
-    display: grid;
+    position: relative;
     width: min(100%, calc((100svh - 11rem) * 1.6));
     margin-inline: auto;
+  }
+
+  .front-shot a {
+    display: grid;
     text-decoration: none;
   }
 
-  .front-shot > * {
+  .front-shot a > * {
     grid-area: 1 / 1;
   }
 
@@ -810,6 +813,7 @@
   }
 
   .front-shot span {
+    z-index: 1;
     place-self: end center;
     margin-bottom: clamp(0.8rem, 3vw, 2rem);
     padding: 0.55rem 1.4rem;
@@ -841,6 +845,10 @@
     list-style: none;
   }
 
+  .shelf li {
+    position: relative;
+  }
+
   .shelf a {
     display: grid;
     text-decoration: none;
@@ -856,7 +864,7 @@
     transition: translate 0.14s;
   }
 
-  .shelf a:hover img {
+  .shelf li:hover :is(img, .preview) {
     translate: 0 -0.35rem;
   }
 
@@ -948,6 +956,68 @@
     border-radius: 1.1rem;
     background: var(--poster) center / cover #0b0820;
     image-rendering: pixelated;
+  }
+
+  /* The recording covers just the poster. Clicks still reach Play or the link. */
+  .preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .preview[data-visible] {
+    opacity: 1;
+    transition: opacity 0.16s;
+  }
+
+  .front-shot .preview {
+    border-radius: 1.1rem;
+  }
+
+  .shelf .preview {
+    height: auto;
+    aspect-ratio: 8 / 5;
+    border-radius: 0.9rem;
+    image-rendering: pixelated;
+    transition:
+      translate 0.14s,
+      opacity 0.16s;
+  }
+
+  .planets .preview {
+    background: var(--ink);
+    image-rendering: pixelated;
+    mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+    transition: none;
+  }
+
+  .planets:has(.preview[data-visible]) canvas {
+    opacity: 0;
+  }
+
+  .preview-control {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid rgb(255 255 255 / 55%);
+    border-radius: 50%;
+    background: rgb(4 3 4 / 78%);
+    color: var(--paper);
+    cursor: pointer;
+  }
+
+  .preview-control:hover {
+    background: var(--ink);
+    color: var(--sea);
   }
 
   .game-stage:not([data-kind="screen"]),
@@ -1239,7 +1309,7 @@
     width: 100%;
     height: 100%;
     border-radius: 0;
-    background: #000;
+    background: var(--poster) center / contain no-repeat #000;
   }
 
   .game:fullscreen .game-bar {
@@ -1270,6 +1340,7 @@
   /* The whole screen is the button. What it says sits at the foot of it. */
   .game-play {
     position: absolute;
+    z-index: 1;
     inset: 0;
     display: grid;
     align-items: end;

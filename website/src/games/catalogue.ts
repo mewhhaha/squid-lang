@@ -13,6 +13,13 @@ import flyerPoster from "./posters/flyer.png";
 import snackPoster from "./posters/snack.png";
 import squidlingsPoster from "./posters/squidlings.png";
 import tidePoster from "./posters/tide.png";
+import blocksPreview from "./previews/blocks.mp4";
+import bunkerPreview from "./previews/bunker.mp4";
+import drivePreview from "./previews/drive.mp4";
+import flyerPreview from "./previews/flyer.mp4";
+import snackPreview from "./previews/snack.mp4";
+import squidlingsPreview from "./previews/squidlings.mp4";
+import tidePreview from "./previews/tide.mp4";
 
 export type GameId = keyof typeof build.games;
 
@@ -29,6 +36,7 @@ export type GameInfo = {
   alt: string;
   url: string;
   poster: string;
+  preview: string;
   /** A screen of pixels, a land of blocks, or a road lit like a photograph. The last two need WebGL. */
   kind: "screen" | "land" | "road";
   /** Where to start reading, from the root of the repository. */
@@ -59,6 +67,7 @@ export const games: GameInfo[] = [
     alt: "A world made of blocks: hills, trees and water, seen through the eyes of somebody holding out a hand.",
     url: blocks,
     poster: blocksPoster,
+    preview: blocksPreview,
     kind: "land",
     source: "website/src/games/blocks",
     keys: [
@@ -92,6 +101,7 @@ export const games: GameInfo[] = [
     alt: "Gloved hands on the Trueno’s wheel, a glowing digital speedometer and rivals on a rain-soaked forest road.",
     url: drive,
     poster: drivePoster,
+    preview: drivePreview,
     kind: "road",
     source: "website/src/games/drive",
     keys: [
@@ -162,6 +172,7 @@ export const games: GameInfo[] = [
     alt: "A stone corridor in a first-person shooter. A crab scuttles closer and a squid's face looks out from the bar at the bottom.",
     url: bunker,
     poster: bunkerPoster,
+    preview: bunkerPreview,
     kind: "screen",
     source: "website/src/games/bunker",
     keys: [
@@ -181,6 +192,7 @@ export const games: GameInfo[] = [
     alt: "Green valleys and snowy peaks from a helicopter, with a radar, a hull gauge and a drone in the sights.",
     url: flyer,
     poster: flyerPoster,
+    preview: flyerPreview,
     kind: "screen",
     source: "website/src/games/flyer.sq",
     keys: [
@@ -200,6 +212,7 @@ export const games: GameInfo[] = [
     alt: "Four crabs with cannons on a striped sand dune at sunset. A shot arcs across the sky.",
     url: tide,
     poster: tidePoster,
+    preview: tidePreview,
     kind: "screen",
     source: "website/src/games/tide.sq",
     keys: [
@@ -216,10 +229,11 @@ export const games: GameInfo[] = [
     name: "Save the Squidlings",
     after: "Lemmings, 1991",
     pitch:
-      "Twelve small squid walk straight ahead, whatever is in front of them. Hand out jobs and get them home. The title screen solves all four levels, if you can bear to watch.",
+      "Twelve small squid walk straight ahead, whatever is in front of them. Pick a digger, build a bridge and get them home across four levels.",
     alt: "A row of small pink squid walks over a bridge one of them is still building, towards a glowing shell.",
     url: squidlings,
     poster: squidlingsPoster,
+    preview: squidlingsPreview,
     kind: "screen",
     source: "website/src/games/squidlings.sq",
     keys: [
@@ -244,6 +258,7 @@ export const games: GameInfo[] = [
     alt: "A pink squid on skis weaves between fir trees while a purple monster with tentacles comes down the slope after it.",
     url: snack,
     poster: snackPoster,
+    preview: snackPreview,
     kind: "screen",
     source: "website/src/games/snack.sq",
     keys: [

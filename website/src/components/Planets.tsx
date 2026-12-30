@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlanetsScene } from "../planets/scene";
+import orbit from "../planets/planets.mp4";
+import portrait from "../planets/planets-narrow.mp4";
+import { Preview } from "./Preview";
 
 /**
  * A small solar system, drawn by a Squid program compiled to WebAssembly. The
@@ -10,6 +13,7 @@ export function Planets() {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [interactive, setInteractive] = useState(false);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -21,7 +25,24 @@ export function Planets() {
     let started = false;
     let near = false;
     let skipped = false;
+    let live = false;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    // Both recordings turn exactly once around the initial system. Pick up
+    // that angle on the first drag without requiring a separate launch click.
+    const takeOver = (event?: PointerEvent) => {
+      if (!scene || live || (event?.pointerType === "mouse" && event.button !== 0)) return;
+      live = true;
+      const clip = host.querySelector<HTMLVideoElement>("video[data-visible]");
+      if (clip && clip.duration > 0) scene.turnBy((2 * Math.PI * clip.currentTime) / clip.duration);
+      scene.setRunning(near && !skipped);
+      setInteractive(true);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.startsWith("Arrow") || event.key === "Enter" || event.key === " ") takeOver();
+    };
+    canvas.addEventListener("pointerdown", takeOver);
+    canvas.addEventListener("keydown", onKey);
 
     const start = () => {
       if (started) return;
@@ -32,7 +53,6 @@ export function Planets() {
           (ready) => {
             if (cancelled) return ready.dispose();
             scene = ready;
-            scene.setRunning(near && !skipped);
             setStatus("ready");
           },
           () => setStatus("failed"),
@@ -44,7 +64,7 @@ export function Planets() {
       ([entry]) => {
         near = entry?.isIntersecting ?? true;
         if (near) start();
-        scene?.setRunning(near && !skipped);
+        scene?.setRunning(live && near && !skipped);
       },
       { rootMargin: "300px" },
     );
@@ -53,7 +73,7 @@ export function Planets() {
     // Where the browser reports that it has stopped rendering the section, stop then too.
     const onSkip = (event: Event) => {
       skipped = (event as ContentVisibilityAutoStateChangeEvent).skipped;
-      scene?.setRunning(near && !skipped);
+      scene?.setRunning(live && near && !skipped);
     };
     host.addEventListener("contentvisibilityautostatechange", onSkip);
 
@@ -62,6 +82,8 @@ export function Planets() {
 
     return () => {
       cancelled = true;
+      canvas.removeEventListener("pointerdown", takeOver);
+      canvas.removeEventListener("keydown", onKey);
       host.removeEventListener("contentvisibilityautostatechange", onSkip);
       observer.disconnect();
       motion.removeEventListener("change", onMotion);
@@ -78,6 +100,9 @@ export function Planets() {
         role="img"
         aria-label="A small solar system in pixel art: a sun, four planets with seas and forests, a ringed giant, and their moons, all in orbit. Drag it, or use the arrow keys, to turn the view. Poke it, or press Enter, to deal a new system."
       />
+      {!interactive && status === "ready" && (
+        <Preview src={orbit} portrait={portrait} name="Planets" />
+      )}
       {status === "failed" && <p className="planets-dry">The planets could not be loaded.</p>}
     </div>
   );

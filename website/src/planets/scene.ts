@@ -2,6 +2,7 @@ import { loadPainter, type Painter } from "./guest";
 import wasm from "./planets.wasm?url";
 
 export type PlanetsScene = {
+  turnBy(radians: number): void;
   setRunning(running: boolean): void;
   setReducedMotion(reduced: boolean): void;
   dispose(): void;
@@ -199,6 +200,9 @@ export async function startPlanets(
   layout();
 
   return {
+    turnBy(radians) {
+      turn += radians;
+    },
     setRunning(next) {
       if (running === next) return;
       running = next;

@@ -98,8 +98,19 @@ state stays in the module, and the module imports nothing.
 
 To add a game, write its `#process const game`, list its files in
 `scripts/games.mjs`, quote a part of it in `src/games/excerpts.ts` and describe
-it in `src/games/catalogue.ts`. Let it play itself behind its title: that is
-what visitors see first, and where its poster comes from.
+it in `src/games/catalogue.ts`. The five pixel games play themselves on their
+title screens so the build can take their posters.
+
+Record a short, silent loop of the game at an 8∶5 aspect ratio. Put the H.264
+video in `src/games/previews/<id>.mp4` and import it as the game's `preview`
+in the catalogue. Use `-an -pix_fmt yuv420p -movflags +faststart` with FFmpeg.
+Refresh the recording separately when gameplay changes. The games build
+only updates the posters and WebAssembly modules alongside the measurements.
+
+`src/components/Preview.tsx` plays one recording at a time on hover or
+keyboard focus. On touchscreens it picks a card at least halfway in view.
+Visitors can pause it, and those who prefer reduced motion or data saving
+keep the poster. Pressing Play loads the game and retires the preview.
 
 After editing a game, run `pnpm build:games` for the whole suite or
 `pnpm build:games squid drive` for just the race. Commit the module, the poster
@@ -115,7 +126,10 @@ our own.
 The solar system on the examples page is `src/planets/planets.sq`, compiled to
 `src/planets/planets.wasm`. The page loads that module with the few lines in
 `src/planets/guest.ts`, hands it six numbers a frame and puts the pixels it
-returns on a canvas. Nothing else draws.
+returns on a canvas. The two preview clips, `planets.mp4` and
+`planets-narrow.mp4`, make one full turn around the initial system with
+time held at zero. The first drag or key press picks up the camera angle
+from the playback position.
 
 After editing `planets.sq`, run `pnpm build:planets`. It compiles the program
 with the `squid` on your `PATH` (or the binary you name as an argument), times
