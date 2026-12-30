@@ -5916,6 +5916,14 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     let src_max = storageLengthUpper(g, f, src, src_len, step);
     let next_len = checkedLengthSum(g, f, dst_len, src_len, dst_max, src_max);
     if fresh && fast_eligible { fillFreshArray(g, f, dst_entry, next_len, step); } else { reserveArray(g, f, dst, dst_entry, dst_len, next_len, step); }
+    // Growth can relocate `dst` (and an aliased view/array `src` such as
+    // `xs := @storage.extend self &xs[..]`). Evict cached bases before reading `src`.
+    if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
+        invalidateCheckedOwner(g, f, dst, true);
+        if src.len >= 2 { invalidateCheckedSlot(f, w(g, src, 0), w(g, src, 1), true); }
+    } else {
+        invalidateCheckedArrayState(f, true);
+    }
     if !holdsContainer(g, element, 0) {
         if !nonempty {
             let _ = open(g, f, OP_block);
@@ -6007,6 +6015,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     }
     if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, dst, true);
+        if src.len >= 2 { invalidateCheckedSlot(f, w(g, src, 0), w(g, src, 1), true); }
     } else {
         invalidateCheckedArrayState(f, true);
     }

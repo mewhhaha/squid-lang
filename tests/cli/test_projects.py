@@ -4055,3 +4055,123 @@ io run (v: U32): U32 =>
             self.wasm.write_bytes(build.wasm)
             self.assertEqual(cli("run", self.wasm, "run", "10"), "51")
 
+    def test_selective_retained_unit_with_template_imports_shifts_spans_and_invalidates_bindings(self):
+        # A template interpolation appends a zero-width synthetic `std/string_pattern`
+        # import at the end of `tree.roots` whose span points inside `fmt_tag`, and
+        # `@[derive(Eq)]` appends a synthetic implementation sharing `Tag`'s span.
+        # Growing `middle` inside `trySelectiveRetainedUnit` must still emit strictly
+        # monotonic shifts so `trailing`'s retained Core spans stay accurate, and
+        # swapping synthetic `std/string_pattern` bindings must invalidate selective reuse.
+        (self.tmp / "m0.sq").write_text(
+            'import * as str from "std/string"\n'
+            'pub func v (): U32 =>\n'
+            '  let s = $"a{1u32}"\n'
+            '  return case s of\n'
+            '    $"a{x}" => str.length x\n'
+            '    _ => 0u32\n'
+        )
+        for i in range(1, 8):
+            (self.tmp / f"m{i}.sq").write_text(f"pub func v (): U32 => return {i}u32\n")
+        helpers = "\n".join(f"func h{i} (x: U32): U32 =>\n  return x + {i + 1}u32\n" for i in range(40))
+        v0 = (
+            'import * as str from "std/string"\n'
+            'import { Eq, eq } from "std/equality"\n'
+            + "".join(f'import * as m{i} from "./m{i}"\n' for i in range(8))
+            + "\n@[derive(Eq)]\n"
+            + "type Tag is data = $Tag { id: U32 }\n\n"
+            + helpers
+            + '\nfunc fmt_tag (n: U32): String =>\n'
+            + '  return $"tag={n}"\n\n'
+            + 'func middle (n: U32): U32 =>\n'
+            + '  return n + 1u32\n\n'
+            + 'func trailing (n: U32): U32 =>\n'
+            + '  let ok = eq ($Tag { id: n }) ($Tag { id: n })\n'
+            + '  if ok: return n + 42u32\n'
+            + '  return 0u32\n\n'
+            + 'io run (n: U32): U32 =>\n'
+            + '  let s = fmt_tag n\n'
+            + '  return str.length s + middle n + trailing n + h0 n + '
+            + " + ".join(f"m{i}.v ()" for i in range(8))
+            + "\n"
+        )
+        # Edit 1: same AST node count and symbol prefix, adds 45 bytes in `middle` so
+        # `trySelectiveRetainedUnit` runs (`body_elaborations == 1`) and shifts `trailing`.
+        v1 = v0.replace(
+            "  return n + 1u32",
+            "  // padding comment to shift trailing by many bytes\n  return n + 200u32",
+        )
+        # Edit 2: same-width literal edit in `trailing` (`42u32` -> `99u32`). Relies on
+        # `trailing`'s Core spans having been shifted accurately by Edit 1 so the
+        # literal-patch fast path succeeds with `body_elaborations == 0`.
+        v2 = v1.replace("return n + 42u32", "return n + 99u32")
+        # Edit 3: add template pattern matching so synthetic `std/string_pattern` gains
+        # `$sp_match_*` bindings alongside `$sp_buf`/`$sp_lit`/`$sp_val`/`$sp_finish`.
+        v3 = v2.replace(
+            "  return n + 200u32",
+            '  let extra = case fmt_tag n of\n    $"tag={rest}" => str.length rest\n    _ => 0u32\n  return n + 200u32 + extra',
+        )
+        self.entry.write_text(v0)
+        # m0..m7 sum: 1 + 1 + 2 + 3 + 4 + 5 + 6 + 7 = 29; str.length "tag=5" = 5; h0 5 = 6.
+        with self.session(frontend_workers=2) as server:
+            b0 = server.build()
+            self.assertTrue(b0.success, b0.diagnostics)
+            self.wasm.write_bytes(b0.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 6 + 47 + 6 + 29))
+
+            b1 = server.build(sources={self.entry: v1})
+            self.assertTrue(b1.success, b1.diagnostics)
+            self.assertEqual(b1.stats["cachedModules"], 18)
+            self.assertEqual(b1.stats["freshModules"], 1)
+            self.assertEqual(b1.stats["frontend"]["body_elaborations"], 1)
+            self.wasm.write_bytes(b1.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 205 + 47 + 6 + 29))
+
+            b2 = server.build(sources={self.entry: v2})
+            self.assertTrue(b2.success, b2.diagnostics)
+            self.assertEqual(b2.stats["cachedModules"], 18)
+            self.assertEqual(b2.stats["freshModules"], 1)
+            self.assertEqual(b2.stats["frontend"]["body_elaborations"], 0)
+            self.assertEqual(b2.stats["analysis"]["inputs"], "literals")
+            self.wasm.write_bytes(b2.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 205 + 104 + 6 + 29))
+
+            b3 = server.build(sources={self.entry: v3})
+            self.assertTrue(b3.success, b3.diagnostics)
+            self.wasm.write_bytes(b3.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + 206 + 104 + 6 + 29))
+
+        # Verify retained session output matches fresh cold builds on v2 and v3.
+        for label, src, retained in (("v2", v2, b2), ("v3", v3, b3)):
+            with self.subTest(version=label):
+                self.entry.write_text(src)
+                with self.session(frontend_workers=1) as fresh_server:
+                    fresh = fresh_server.build()
+                    self.assertTrue(fresh.success, fresh.diagnostics)
+                    self.assertEqual(retained.wasm, fresh.wasm)
+
+        # Also exercise same-node-count synthetic import binding swap (pattern -> interp).
+        p0 = v0.replace(
+            'func fmt_tag (n: U32): String =>\n  return $"tag={n}"',
+            'func fmt_tag (n: U32): U32 =>\n  return case "ab" of\n    $"a{x}" => str.length x + n\n    _ => n',
+        ).replace(
+            '  let s = fmt_tag n\n  return str.length s +',
+            '  return fmt_tag n +',
+        )
+        p1 = p0.replace(
+            '  return case "ab" of\n    $"a{x}" => str.length x + n\n    _ => n',
+            '  return ' + ("(" * 37) + 'str.length $"a{n}"' + (")" * 37),
+        )
+        self.entry.write_text(p0)
+        with self.session(frontend_workers=2) as server:
+            r0 = server.build()
+            self.assertTrue(r0.success, r0.diagnostics)
+            r1 = server.build(sources={self.entry: p1})
+            self.assertTrue(r1.success, r1.diagnostics)
+            self.wasm.write_bytes(r1.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), str(2 + 6 + 47 + 6 + 29))
+        self.entry.write_text(p1)
+        with self.session(frontend_workers=1) as fresh_server:
+            fresh = fresh_server.build()
+            self.assertTrue(fresh.success, fresh.diagnostics)
+            self.assertEqual(r1.wasm, fresh.wasm)
+

@@ -720,6 +720,23 @@ fn sameAstSubtree(old:const Unit&,a:u32,next:const Unit&,b:u32)->bool {
   old.source[before.start..before.end]==next.source[after.start..after.end];
 }
 
+fn sameSyntheticImport(old:const Unit&,a:u32,next:const Unit&,b:u32)->bool {
+ let before=old.tree.span(a);
+ let after=next.tree.span(b);
+ if before.end>before.start || after.end>after.start {return false;}
+ let ai=old.tree.import_decl(a);
+ let bi=next.tree.import_decl(b);
+ if ai.path!=bi.path || ai.namespace_!=bi.namespace_ || ai.bindings.len!=bi.bindings.len {return false;}
+ let ab=old.tree.list(ai.bindings);
+ let bb=next.tree.list(bi.bindings);
+ for item,i in ab {
+  let left=old.tree.import_binding(item);
+  let right=next.tree.import_binding(bb[i]);
+  if left.name!=right.name || left.alias!=right.alias {return false;}
+ }
+ return true;
+}
+
 fn selectiveRoots(old:const Unit&,next:const Unit&,skip_root:bool[>..]&)->bool {
  let a:const Tree& =old.tree;
  let b:const Tree& =next.tree;
@@ -732,7 +749,14 @@ fn selectiveRoots(old:const Unit&,next:const Unit&,skip_root:bool[>..]&)->bool {
   let tag=a.node(ar).tag;
   if tag!=b.node(br).tag {return false;}
   if tag!=ast::tag_value_decl {
-   if !sameAstSubtree(old,ar,next,br) {return false;}
+   let sp_a=a.span(ar);
+   let sp_b=b.span(br);
+   let same_root=if tag==ast::tag_import_decl && (sp_a.end<=sp_a.start || sp_b.end<=sp_b.start) {
+    sameSyntheticImport(old,ar,next,br)
+   } else {
+    sameAstSubtree(old,ar,next,br)
+   };
+   if !same_root {return false;}
    skip_root.push(true);
    continue;
   }
@@ -787,14 +811,34 @@ fn trySelectiveRetainedUnit(engine:project_check::Engine&,unit:u32,old_tree:cons
   return false,error;
  }
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.lower);
+ // Synthetic template imports have zero-width interior spans appended at the
+ // end of `roots`, and `@[derive]`/`@[receiver]` roots can share or precede
+ // their parent's start. Build monotonic source shifts from non-empty roots.
+ var raw_shifts:builder::SourceShift[>..]=[];
+ for root,index in old_tree.roots.items {
+  let old_sp=old_tree.span(root);
+  let new_sp=source.tree.span(source.tree.roots.items[index]);
+  if old_sp.end<=old_sp.start || new_sp.end<=new_sp.start {continue;}
+  let start=old_sp.start;
+  let next=new_sp.start as i64-start;
+  raw_shifts.push(builder::SourceShift{start:start,offset:next});
+ }
+ for i in 1..raw_shifts.len {
+  let item=raw_shifts[i];
+  var j=i;
+  while j>0 && raw_shifts[j-1].start>item.start {
+   raw_shifts[j]=raw_shifts[j-1];
+   j-=1;
+  }
+  raw_shifts[j]=item;
+ }
  var shifts:builder::SourceShift[>..]=[];
  var offset:i64=0;
- for root,index in old_tree.roots.items {
-  let start=old_tree.span(root).start;
-  let next=source.tree.span(source.tree.roots.items[index]).start as i64-start;
-  if next==offset {continue;}
-  shifts.push(builder::SourceShift{start:start,offset:next});
-  offset=next;
+ for item,i in raw_shifts {
+  if i+1<raw_shifts.len && raw_shifts[i+1].start==item.start {continue;}
+  if item.offset==offset {continue;}
+  shifts.push(item);
+  offset=item.offset;
  }
  let core,error=builder::lowerRetainedUnitSelective(source.tree,engine.source.symbols,checked,project_check::moduleOrigins(engine.source),previous,skip_root,shifts[..]);
  timing.exit();
