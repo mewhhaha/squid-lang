@@ -218,7 +218,7 @@ func lining (out: own Shape) -> (mid: F32) -> (p: coach.Profile) -> (way: F32) -
   let turn = -1.249
   let run = if p.id == fleet.peugeot then #[p.hatch_z,turn,p.sill_z] else #[p.hatch_z,p.sill_z]
   for z in run:
-    let taper = if p.id == fleet.peugeot and z == p.hatch_z then 0.027 else 0.0
+    let taper = if p.id == fleet.peugeot and z == p.hatch_z then 0.031 else 0.0
     let at = inner-taper
     let slope = if taper > 0.0 then taper/(turn-p.hatch_z) else 0.0
     let belt = front + (p.sill_z-z)*rise

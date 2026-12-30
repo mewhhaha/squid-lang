@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { real, vec } from "./bits"
 import * as fleet from "./fleet"
+import * as peugeot_tail from "./peugeot_tail"
 import * as glazing from "./glazing"
 import * as grille from "./escort_grille"
 import { Chassis } from "./fleet"
@@ -224,6 +225,12 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     let at = smoothstep 1.533 1.769 (abs z)
     let under = 1.0-smoothstep 0.247 0.432 y
     let lights = smoothstep 0.508 0.566 y*(1.0-smoothstep 0.689 0.745 y)
+    if z < -1.649:
+      // Recess the metal underneath the outer ends of the wraparound
+      // lenses. Let the arch and the top of the pillar keep their width.
+      let edge = smoothstep 1.649 1.703 (0.0-z)*(1.0-smoothstep 1.718 1.775 (0.0-z))
+      let band = smoothstep 0.531 0.580 y*(1.0-smoothstep 0.717 0.754 y)
+      width := self - 0.019*edge*band
     let cut = smoothstep (if z > 0.0 then 1.654 else 1.689) 1.775 (abs z)
     return width-(if z > 0.0 then 0.019 else 0.038)*at*under - (if z > 0.0 then 0.017 else 0.045)*cut*lights
   if car.id == fleet.golf:
@@ -617,6 +624,14 @@ func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =
     let hood = smoothstep 0.45 0.845 across
     let lip = smoothstep 0.397 0.623 y * (1.0 - 0.32 * fold)
     return 0.050 * smoothstep 1.640 1.869 z * lerp cheek hood fold * lip
+  if car.id == fleet.peugeot and z < sideglass.gate_end:
+    // The amber lens wraps into a deeper cut in the quarter than
+    // the apron. Start the lower turn clear of the wheelhouse.
+    let end = last_station car z
+    let low = 0.041*smoothstep 1.667 end (0.0-z)
+    let upper = 0.064+0.023*(1.0-smoothstep 0.639 0.725 y)
+    let high = upper*smoothstep (0.0-sideglass.gate_end) end (0.0-z)
+    return lerp low high (smoothstep 0.401 0.549 y)
   if car.id == fleet.peugeot and z > 1.535:
     // The amber corners lean aft and follow the curvature of
     // the bonnet in plan. Carry that contour into the upper
@@ -726,7 +741,7 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
     if z == sideglass.gate_end: return (a,n)
     if k == 0: return (point,n)
     let u = (z+limit)/(sideglass.gate_end+limit)
-    let at = vec (way*0.6702*t) (0.735-0.010*t*t) (-1.815+0.021*t*t+0.0185*t*t*t*t*t*t*t*t)
+    let at = peugeot_tail.lip way t
     let blend = smoothstep 0.79 1.0 t
     let x = lerp at.x a.x u
     let y = lerp at.y a.y u
@@ -881,6 +896,8 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let y = level car.id z top (valance car z) d i
   let t = fraction k
   let x = way * height car p d z y
+  if car.id == fleet.peugeot and z < 0.0:
+    return peugeot_tail.stamp way k i (vec x y (z + apron_offset car z y 1.0)) t
   let turn = round_end t
   let tuck = 0.79 * (1.0 - smoothstep base 0.392 y)
   let roll = if car.id == fleet.trabant and z > 0.0 then smoothstep 0.427 top y else smoothstep (top - 0.076) top y
@@ -913,22 +930,17 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
       let apron = smoothstep 0.312 0.386 y*(1.0-smoothstep 0.423 0.506 y)*(1.0-smoothstep 0.893 0.993 t)
       delta := self-(0.037+0.031*t*t)*apron
   if car.id == fleet.peugeot:
+    // Only the front remains here. The rear press has the two
+    // separate reflector wells and uses peugeot_tail.stamp above.
     let high = smoothstep (valance car z) 0.446 y
-    // The amber lens wraps into the outer quarter. The panel
-    // returns behind the lens, then turns under the bumper.
-    let edge = if z < 0.0 then 0.36 else 0.43
-    let shield = turn*lerp (0.34+0.307*high) edge roll
-    let lamps = smoothstep 0.500 0.543 y * (1.0-smoothstep 0.676 (top-0.018) y)
-    let apron = smoothstep (valance car z) 0.314 y * (1.0-smoothstep 0.416 0.463 y)
-    let pocket = if z < 0.0 then 0.053*lamps else 0.034*smoothstep 0.500 0.549 y*(1.0-smoothstep 0.669 0.709 y)
-    let holes = 0.059*apron
-    if z > 0.0:
-      let slot = 1.0-smoothstep 0.295 0.330 y
-      let extra = smoothstep 0.459 0.514 (abs x*t)
-      let grille = 1.0-smoothstep 0.311 0.371 (abs x*t)
-      let cut = max extra (max (0.532*grille) slot)
-      holes := 0.055*cut*smoothstep 0.267 0.294 y*(1.0-smoothstep 0.394 0.436 y)
-    delta := shield-(1.0-smoothstep (if z > 0.0 then 0.947 else 0.875) 1.0 t)*(pocket+holes)
+    let shield = turn*lerp (0.34+0.307*high) 0.43 roll
+    let pocket = 0.034*smoothstep 0.500 0.549 y*(1.0-smoothstep 0.669 0.709 y)
+    let slot = 1.0-smoothstep 0.295 0.330 y
+    let extra = smoothstep 0.459 0.514 (abs x*t)
+    let grille = 1.0-smoothstep 0.311 0.371 (abs x*t)
+    let cut = max extra (max (0.532*grille) slot)
+    let holes = 0.055*cut*smoothstep 0.267 0.294 y*(1.0-smoothstep 0.394 0.436 y)
+    delta := shield-(1.0-smoothstep 0.947 1.0 t)*(pocket+holes)
   if car.id == fleet.golf:
     let high = smoothstep (valance car z) 0.436 y
     if z > 0.0:
@@ -1044,6 +1056,8 @@ func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
     for i in 0..rows:
       let (place,n) = end_vertex car p d way sign z k i
       out := corner self place n 0.0 0.0 skin
+  if car.id == fleet.peugeot and sign < 0.0:
+    return peugeot_tail.join out first width rows way skin false
   if rs: return cooling_slot out first way
   return weave out first width rows (sign * way < 0.0)
 
@@ -1300,6 +1314,14 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
       let (point,normal) = end_vertex car p d way sign z column row
       edge := self.push ($grille.End { point, normal })
     out := grille.close self edge (z+margin) (p.nose-grille.drop) way skin
+  else if car.id == fleet.peugeot and sign < 0.0:
+    let columns = #[0u32,5,8,9,10,13,width-1]
+    let levels = #[0u32,4,6,8,10,13,middle+1,ranks-1]
+    for k in columns:
+      for row in levels:
+        let (point,normal) = end_vertex car p d way sign z k row
+        out := corner self point normal 0.0 0.0 skin
+    out := peugeot_tail.join self first columns.length levels.length way skin true
   else:
     for column in #[0u32,5u32,9u32,width-1]:
       for row in #[0u32,3u32,7u32,10u32,middle+1,ranks-1]:

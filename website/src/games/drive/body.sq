@@ -460,7 +460,7 @@ func tail_out (car: Chassis): F32 => case car.id of
   1 => 0.532
   2 => 0.5945
   3 => 0.573
-  4 => 0.589
+  4 => peugeot.tail
   _ => 0.653
 
 func head_out (car: Chassis): F32 =>
@@ -491,7 +491,7 @@ func rear_height (p: Profile) -> (id: U32): F32 =>
     1 => 0.233
     2 => 0.160
     3 => 0.306
-    4 => 0.214
+    4 => 0.200
     _ => 0.212
   return p.tail - drop
 
@@ -499,6 +499,7 @@ pub func lamps (car: Chassis) -> (stop: Bool): #[F32] =>
   let p = profile car.id
   let mount = vec (tail_out car) (rear_height p car.id) 0.0
   let lens = if car.id == fleet.trabant then upright.bulb mount stop else mount
+  if car.id == fleet.peugeot: lens := peugeot.running mount.y
   return #[head_out car, head_up p car.id, lens.x, lens.y]
 
 // Position of the clear lens face relative to the body. Positive
@@ -511,7 +512,7 @@ pub func reversing (car: Chassis): Vec3 =>
     1 => vec 0.346 0.664 (end + 0.001)
     2 => golf.back_up end
     3 => vec 0.568 0.536 (end + coach.escort_back - 0.040)
-    4 => vec 0.553 0.585 (end + 0.022)
+    4 => peugeot.back_up (rear_height (profile car.id) car.id)
     _ => vec (-0.425) 0.496 (end - 0.004)
 
 func lens_size (id: U32): (F32, F32) => case id of
@@ -519,7 +520,7 @@ func lens_size (id: U32): (F32, F32) => case id of
   1 => (0.036,0.071)
   2 => (0.044,0.046)
   3 => (0.054,0.026)
-  4 => (0.029,0.031)
+  4 => (0.022,0.026)
   _ => (0.064,0.033)
 
 // The 601 carries a fog lamp on the other end of the blade. Keep
@@ -582,7 +583,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   else if car.id == fleet.golf:
     out := golf.rear self end y
   else if car.id == fleet.peugeot:
-    out := peugeot.rear self (end + 0.029) y
+    out := peugeot.rear self y
   else if car.id == fleet.trabant:
     out := trabant.boot self (end+0.066)
     for way in #[-1.0,1.0]:

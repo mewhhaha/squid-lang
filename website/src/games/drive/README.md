@@ -1422,10 +1422,22 @@ and narrows into that seam. Both meshes share a row of positions
 and normals with the metal below the window. Trace the rear corners
 of the parcel shelf and the ends of the window trim against the
 panel in [test-drive.mjs](../../../scripts/test-drive.mjs).
-Those later cars supply the shared hatch geometry only. The lamps,
-side lettering and wheels follow the earlier 1.6. Proportions
-between identifiable landmarks are estimates. The rally plates
-and competition trim are fictional.
+
+Match the early rear lights and seven ribs to
+[the 1985 catalogue, scan 5](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=5).
+[This close view of the 1.6](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_1.6_-_Logo_Peugeot_du_bandeau_arri%C3%A8re.jpg)
+shows the silver faces and dark edges of the [raised lettering](peugeot_marks.sq).
+Follow the curve of the ribs to the red stop lamps and around the
+amber lenses. The clear cells are below and inboard. Their centres
+locate the reversing lights. The lamps in the [painted apron](peugeot_tail.sq)
+sit roughly 12 mm inside the metal. The reflector and rubber gasket
+share the edge of each opening down to the last vertex, including
+the simplified model seen in the mirrors.
+
+The later rear views help locate the hatch seam, indicator returns
+and lower openings. The lamp pattern, side lettering and wheels
+follow the early 1.6. Proportions between identifiable landmarks
+are estimates. The rally plates and competition trim are fictional.
 
 [mouldings.sq](mouldings.sq) records the positions and widths of the
 rear registration lights on the plate. On the Mk I Escort, two lights in

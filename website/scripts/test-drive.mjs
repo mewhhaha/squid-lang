@@ -1493,6 +1493,66 @@ function checkPeugeotHatch(points, indices, distant) {
   assert.equal(corners.size, 4, "205 shelf and trim on both sides");
 }
 
+// Follow the low pair through the painted lip, gasket and passive
+// glass. Cast through the assembled car so the bumper, plate and
+// quarter panel can occlude a misplaced lens in either model.
+function checkPeugeotApron(points, indices, distant) {
+  const { traits, checkFacing } = meshNormals(points);
+  const point = (i) => points.subarray(i * 8, i * 8 + 3);
+  const rear = [],
+    side = [],
+    panel = [];
+  const letters = [0, 0, 0];
+  for (let k = 0; k < indices.length; k += 3) {
+    const row = indices[k] * 8;
+    const a = point(indices[k]),
+      b = point(indices[k + 1]),
+      c = point(indices[k + 2]);
+    if (Math.min(a[2], b[2], c[2]) > -1.6 || Math.min(a[1], b[1], c[1]) > 0.735) continue;
+    const kind = traits[row + 7] >>> 16;
+    const face = [kind, a, b, c];
+    rear.push(face);
+    if (kind === 0xff03) panel.push(face);
+    if (Math.max(a[1], b[1], c[1]) > 0.57) side.push([kind, wingView(a), wingView(b), wingView(c)]);
+    const colour = traits[row + 6];
+    if (colour !== 0xffdcdedc && colour !== 0xff1720d1) continue;
+    checkFacing(row, indices[k + 1] * 8, indices[k + 2] * 8);
+    const word = a[0] > 0 ? 0 : a[0] > -0.35 ? 1 : 2;
+    assert.equal(colour, word === 2 ? 0xff1720d1 : 0xffdcdedc);
+    assert(a[1] > 0.668 && a[1] < 0.696 && a[2] < -1.77, "205 moulded lettering");
+    letters[word]++;
+  }
+  assert.deepEqual(letters, distant ? [0, 0, 0] : [153, 89, 33]);
+  for (const sign of [-1, 1]) {
+    const sample = (x, y) => sampleFace(rear, -1, sign * x, y);
+    const lens = (x, y) => sample(x, y)[0];
+    const left = sample(0.294, 0.419);
+    const right = sample(0.458, 0.419);
+    assert.equal(left[0], 0xff03);
+    assert.equal(right[0], 0xff03);
+    for (const x of [0.305, 0.447]) assert.equal(lens(x, 0.419), 0x8700, "205 lamp seal");
+    for (const x of [0.315, 0.376, 0.437])
+      for (const y of [0.391, 0.419, 0.447]) assert.equal(lens(x, y), 0x8a0b, "205 low red lens");
+    const inset = (left[1] + right[1]) / 2 - sample(0.376, 0.419)[1];
+    assert(inset > 0.009 && inset < 0.014, "205 lens recess " + inset);
+    for (const x of [0.01, 0.186, 0.221]) {
+      const [tag, depth] = sample(x, 0.395);
+      assert.equal(tag & 255, 12, "205 plate");
+      const support = sampleFace(panel, -1, sign * x, 0.395)[1];
+      assert(Math.abs(depth - support - 0.012) < 0.001, "205 plate mount");
+    }
+    for (const x of [0.554, 0.59, 0.626]) assert.equal(lens(x, 0.676), 0xff0b, "205 brake");
+    for (const x of [0.556, 0.567, 0.581]) assert.equal(lens(x, 0.606), 11, "205 reverse");
+    for (const y of [0.591, 0.65, 0.702]) {
+      assert.equal(lens(0.686, y), 0x590b, "205 amber corner");
+      for (const z of [1.676, 1.685, 1.7])
+        assert.equal(visibleFace(side, sign, z, y), 0x590b, "205 amber return");
+    }
+    const bow = sample(0.088, 0.65)[1] - sample(0.495, 0.65)[1];
+    assert(Math.abs(bow - 0.045) < 0.003, "205 ribbed panel");
+  }
+}
+
 // Sample the assembled tail at the centre of each band. Check the
 // change from red to amber on either side of the narrow divider.
 function checkTruenoHatch(points, indices, distant) {
@@ -2428,6 +2488,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (car === 4) {
     checkPeugeotLamps(points, indices);
     checkPeugeotHatch(points, indices, distant);
+    checkPeugeotApron(points, indices, distant);
   }
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
@@ -2522,8 +2583,18 @@ function checkPanelRims(points, indices, car, distant = false) {
         (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
         (points[c] - points[a]) * (points[b + 2] - points[a + 2]);
     }
-    if (traits[a + 7] >>> 16 !== 0xff03) continue; // body panel
-    if (!paintedFrame && traits[b + 7] >>> 16 === 0xff03 && traits[c + 7] >>> 16 === 0xff03)
+    const coat = traits[a + 7] >>> 16;
+    // The lower lights close the actual holes in the 205. Follow the
+    // continuous skin from paint through rubber and across the glass.
+    const inset =
+      car === 4 &&
+      (coat === 0x8700 || coat === 0x8a0b) &&
+      points[a + 2] < -1.75 &&
+      Math.abs(points[a]) < 0.46 &&
+      low > 0.379 &&
+      top < 0.459;
+    if (!inset && coat !== 0xff03) continue;
+    if (!paintedFrame && traits[b + 7] >>> 16 === coat && traits[c + 7] >>> 16 === coat)
       checkFacing(a, b, c);
     for (let j = 0; j < 3; j++) {
       const first = 8 * indices[k + j];
@@ -4402,7 +4473,7 @@ for (let batch = 0; batch < 64; batch++) {
             [36, 71],
             [54, 46],
             [54, 26],
-            [29, 31],
+            [23, 26],
             [64, 33],
           ];
           for (let axis = 0; axis < 2; axis++)
@@ -4415,7 +4486,7 @@ for (let batch = 0; batch < 64; batch++) {
             [2064, 2160],
             [1981, 1967],
             [1972, 1982],
-            [1751, 1832],
+            [1751, 1757],
             [1786, 1726],
           ];
           assert(
@@ -4428,7 +4499,7 @@ for (let batch = 0; batch < 64; batch++) {
             [67, 67, 146, 71],
             [89, 89, 134, 47],
             [90, 90, 46.5, 32],
-            [139, 71, 62, 49],
+            [139, 71, 48, 41],
             [92, 92, 45, 48],
           ];
           for (let k = 0; k < 4; k++)
@@ -5824,10 +5895,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert.equal(backup < 0, id === 5);
     if (id === 2) assert(Math.abs(backup - 0.577897) < 0.0001);
     if (id === 3) assert(Math.abs(backup - 0.568) < 0.0001);
-    assert(Math.abs(height - [0.697, 0.664, 0.882, 0.536, 0.585, 0.496][id]) < 1e-4);
+    assert(Math.abs(height - [0.697, 0.664, 0.882, 0.536, 0.605205, 0.496][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, -0.057974, -0.002, -0.022, 0.004][id]) <
-        1e-4,
+      Math.abs(
+        reach - 0.5 * lengths[id] - [-0.026, -0.001, -0.057974, -0.002, -0.084573, 0.004][id],
+      ) < 1e-4,
     );
     assert(flux >= 0 && flux <= 1);
     if (id === 0) {
@@ -5835,8 +5907,12 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(Math.abs(backup - 0.474) < 0.0001);
     }
     if (id === 3) assert(Math.abs(tailOut - 0.573) < 0.0001);
+    if (id === 4) {
+      assert(Math.abs(tailOut - 0.589491) < 1e-4);
+      assert(Math.abs(backup - 0.567331) < 1e-4);
+    }
     if (id === 5) assert(Math.abs(tailOut - (braking > 0.14 ? 0.65436 : 0.655775)) < 0.0001);
-    const lampHeights = [0.74, 0.664, 0.785, 0.643, 0.634, braking > 0.14 ? 0.616663 : 0.695288];
+    const lampHeights = [0.74, 0.664, 0.785, 0.643, 0.673876, braking > 0.14 ? 0.616663 : 0.695288];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {

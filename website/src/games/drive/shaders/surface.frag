@@ -585,7 +585,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = mark * field * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {
-        float belt = french ? 0.494-0.002*q.z : munich ? 0.516-0.006*q.z : 0.486+0.004*q.z;
+        float belt = french ? 0.5035-0.011*q.z : munich ? 0.516-0.006*q.z : 0.486+0.004*q.z;
         if ((munich && abs(q.z-0.1185) < 0.931) || (golf && abs(q.z+0.051) < 0.894) || french) strip = max(strip,line(q.y,belt,french ? 0.048 : 0.026));
       }
     }
@@ -715,7 +715,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       }
     }
     if (french) {
-      float belt = 0.494-0.002*q.z;
+      float belt = 0.5035-0.011*q.z;
       float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }

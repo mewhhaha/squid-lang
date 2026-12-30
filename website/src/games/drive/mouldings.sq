@@ -89,7 +89,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     0 => if sign > 0.0 then 0.466 else 0.457
     1 => if sign > 0.0 then 0.477 else 0.481
     2 => if sign > 0.0 then 0.456 else 0.506
-    4 => if sign > 0.0 then 0.486 else 0.485
+    4 => if sign > 0.0 then 0.486 else 0.522
     5 => if sign > 0.0 then 0.383 else 0.369
     3 => 0.452
     _ => if sign > 0.0 then 0.443 else 0.388
@@ -121,7 +121,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let until = if car.id == fleet.peugeot then gap + 0.026 else if car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, lean: if car.id == fleet.peugeot then 0.555 else 0.0, flare: 0.0, half: half - inset, nose: end, height, turn: until,
-    sweep: 0.019, corner: 0.119,
+    sweep: if car.id == fleet.peugeot and sign < 0.0 then 0.056 else 0.019, corner: 0.119,
   }
 
 const centre = 28u32
@@ -156,10 +156,11 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
   let begin = out.count
   let last = centre * 2
   // Keep the same bow, return and end positions for the reflection
-  // and distant meshes. Reduce the cross-section to six points.
+  // and distant meshes. Keep six points per section or four on the GTI.
   let rows = 0u32
   let stripe = simple and front > 0.0
-  let width = if stripe then 2u32 else if simple then 6u32 else 10u32
+  let compact = simple and bar.lean > 0.0
+  let width = if stripe then 2u32 else if compact then 4u32 else if simple then 6u32 else 10u32
   for i in from..until + 1:
     if simple:
       let j = if i < centre then centre-i else i-centre
@@ -188,6 +189,14 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
     let tight = (up + n) * rad
     let broad = (up - n) * rad
     out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 coat
+    if compact:
+      // Retain the bumper height and overhang in the mirrors.
+      // Carry the narrow bevel in the normals at the two edges.
+      let inset = up*rad*0.22
+      out := corner self (at-h+inset) (n-up*0.41) 0.0 0.0 coat
+      out := corner self (at+h-inset) (n+up*0.41) 0.0 0.0 coat
+      out := corner self (at+h-n*depth) up 0.0 0.0 coat
+      continue
     out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 coat
     if not simple:
       out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 coat
@@ -275,7 +284,7 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     out := sweep self bar sign (-0.003) 0.003 0.034 0.021 0.009 black simple
     return sweep out bar sign (-0.004) 0.005 0.029 0.017 0.008 rubber simple
   if car.id == fleet.peugeot:
-    out := sweep self bar sign 0.0 0.0 0.062 (if sign > 0.0 then 0.110 else 0.078) 0.015 rubber simple
+    out := sweep self bar sign 0.0 0.0 (if sign > 0.0 then 0.062 else 0.054) (if sign > 0.0 then 0.110 else 0.078) 0.015 rubber simple
     if not simple: out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black simple
     return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red simple
   if sign > 0.0:
@@ -339,8 +348,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let gti = car.id == fleet.peugeot
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.504 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.494 else 0.486
-  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.002 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
+  let centre = if coupe then 0.504 else if saloon then 0.516 else if gti then 0.5035 else 0.486
+  let lean = if coupe then -0.011 else if gti then -0.011 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
   let left = fleet.axle_mid car - inside - (if gti then 0.003 else 0.0)
   let right = fleet.axle_mid car + inside + (if gti then 0.003 else if saloon then 0.035 else 0.0)
   let r = if gti then 0.053 else if coupe then 0.022 else 0.027

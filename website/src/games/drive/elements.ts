@@ -133,7 +133,12 @@ export function lensBounds(points: Uint32Array) {
       high[k] = Math.max(high[k]!, extent);
     }
   }
-  if (reflector) front = reflector;
+  if (reflector) {
+    // The 205's rear lamps also rake in two directions. Project the
+    // red glow from the face centre instead of its low inboard edge.
+    front = reflector;
+    if (runningFace) rear = runningFace;
+  }
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
   const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
   const pair =

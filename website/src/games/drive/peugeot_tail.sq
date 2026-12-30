@@ -1,0 +1,194 @@
+// The early GTI has two red lenses set into the painted apron.
+// The same die supplies the floor, edge of the opening and return
+// to the rear wing in the player car and the mirrors.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, stuff } from "./shape"
+
+const rubber = stuff 0x141418 0.49 0.0 shape.plain 0.53
+const reflector = stuff 0xc91811 0.18 0.06 shape.tail 0.54
+const middle: F32 = 0.376
+const centre: F32 = 0.419
+pub const plate: Vec3 = $Vec3 { x: 0.0, y: 0.398, z: -1.827 }
+
+// One row at the lower return, two along the lip of the pressing,
+// then five through the light and two tucked under the bumper.
+func level (i: U32) -> (lat: F32): F32 =>
+  let lift = 1.0-smoothstep 0.474 0.593 lat
+  return case i of
+    0 => 0.284 + 0.023*lift
+    1 => 0.297 + 0.019*lift
+    2 => 0.317 + 0.011*lift
+    3 => 0.348
+    4 => centre - 0.049
+    5 => centre - 0.028
+    6 => centre
+    7 => centre + 0.028
+    8 => centre + 0.049
+    9 => 0.476
+    _ => 0.494
+
+func die (lat: F32) -> (h: F32): F32 =>
+  let dy = 0.450-h
+  let bow = -1.842 + 0.145*lat*lat + dy*(0.137+0.12*dy)
+  let panel = lerp (-1.820) bow (smoothstep 0.237 0.291 lat)
+  let lip = smoothstep 0.315 0.361 h
+  return lerp (-1.794 + 0.016*lat*lat) panel lip
+
+func column (k: U32): F32 => case k of
+  5 => 0.598
+  6 => 0.553
+  7 => 0.510
+  8 => middle + 0.092
+  9 => middle
+  10 => middle - 0.092
+  11 => 0.275
+  12 => 0.257
+  13 => 0.236
+  _ => (16-k).to_f32*(0.236/3.0)
+
+// The last row of the painted tailgate rests above the ribbed
+// insert. Approach this same curve from the recess below the lamps.
+pub func lip (way: F32) -> (t: F32): Vec3 =>
+  let t2 = t*t
+  return vec (way*0.6702*t) (0.735-0.010*t2) (-1.815+0.086*t2+0.0175*t2*t2*t2*t2)
+
+// The last rows of each wing turn back under the lamp. The centre
+// section carries the curvature of the black grille above the bumper.
+pub func stamp (way: F32) -> (k: U32) -> (i: U32) -> (edge: Vec3) -> (t: F32): Vec3 =>
+  if k == 0: return edge
+  let x = column (max k 5)
+  let y = level i x
+  let panel = vec (way*x) y (die x y)
+  if k < 5:
+    let f = k.to_f32*0.2
+    let run = 1.0-f
+    let turn = 1.0-run*run
+    panel := vec (lerp edge.x panel.x (f*f)) (lerp edge.y panel.y f) (lerp edge.z panel.z turn)
+  if i <= 10: return panel
+  let rise = smoothstep 0.494 0.587 edge.y
+  let cap = smoothstep 0.684 0.729 edge.y
+  let top = lip way t
+  let h = edge.y + cap*(top.y-0.725)
+  let lat = lerp (abs edge.x*t) (abs top.x) cap
+  let depth = -1.795 + 0.204*lat*lat + 0.012*smoothstep 0.481 0.555 lat
+  let tail = lerp depth top.z cap
+  let heel = lerp tail edge.z (smoothstep 0.831 1.0 t)
+  let ahead = vec (way*lat) h heel
+  let foot = vec panel.x edge.y panel.z
+  return foot*(1.0-rise)+ahead*rise
+
+func point (way: F32) -> (x: F32) -> (y: F32): Vec3 =>
+  return vec (way*x) y (die x y)
+
+// The four corners of each lens have the same radius. Bridge the
+// square grid of the apron to the turned rim, down the reveal and
+// back into the rubber around the recessed reflector.
+func face (out: own Shape) -> (flip: Bool) -> (a: U32) -> (b: U32) -> (c: U32): Shape =>
+  return if flip then shape.triangle out a c b else shape.triangle out a b c
+
+func well (out: own Shape) -> (outer: U32) -> (pitch: U32) -> (way: F32) -> (skin: Stuff) -> (simple: Bool): Shape =>
+  let first = out.count
+  let steps = if simple then 2u32 else 6u32
+  let count = steps*4
+  let inward = vec 0.0 0.0 1.0
+  for i in 0..count+1:
+    let k = i%count
+    let j = k/steps
+    let tick = k%steps
+    let theta = 1.57079633*(j.to_f32 + tick.to_f32/(steps-1).to_f32)
+    let (b,a) = sin_cos theta
+    let u = if j == 0 or j == 3 then 1.0 else -1.0
+    let v = if j < 2 then 1.0 else -1.0
+    let width = middle + u*0.065
+    let h = centre + v*0.027
+    let rim = (func (radius: F32) -> (recess: F32): Vec3 =>
+      return point way (width+a*radius) (h+b*radius) + inward*recess)
+    let normal = vec (way*(0.29*width)) (-0.137-0.24*(0.45-h)) (-1.0)
+    let radial = vec (way*a) b 0.0
+    let under = normal*0.32 - radial
+    let lip = rim 0.008 0.012
+    out := corner self (rim 0.014 0.0) normal 0.0 0.0 skin
+    if not simple:
+      out := corner self (rim 0.011 0.001) (normal-radial*0.58) 0.0 0.0 skin
+      out := corner self (rim 0.0095 0.003) (normal*0.25-radial) 0.0 0.0 skin
+    out := corner self lip under 0.0 0.0 skin
+    out := corner self lip under 0.0 0.0 rubber
+    let glass = rim 0.005 0.014
+    out := corner self glass normal 0.0 0.0 rubber
+    let dome = vec (way*u*0.065) (v*0.074) 0.0
+    out := corner self glass (normal+dome) 0.0 0.0 reflector
+  let rings = if simple then 5u32 else 7u32
+  let flip = way < 0.0
+  out := shape.bands self first (count+1) #[rings-3,2,1] flip
+  // Each rounded quadrant fans to one corner of the rectangular
+  // cut. Keep the centre knots on the four straight sides.
+  let tall = if simple then 2u32 else 4u32
+  let span = 2*pitch
+  for j in 0u32..4u32:
+    let at = (func (i: U32): U32 => outer + (case j of
+      0 => tall + pitch*i
+      1 => span + tall - i
+      2 => span - pitch*i
+      _ => i))
+    let start = first+j*steps*rings
+    let a = at 0
+    for i in 1..steps:
+      let t = start+i*rings
+      out := face self flip a (t-rings) t
+    let length = if j%2 == 0 then 2u32 else tall
+    let left = start + (steps-1)*rings
+    let right = first + ((j+1)%4)*steps*rings
+    for i in 0..length:
+      let base = if i < length/2 then left else right
+      out := face self flip (at i) base (at (i+1))
+    out := face self flip left right (at (length/2))
+  // Meet the innermost edge of the seal exactly. A slight crown
+  // on the glass catches a highlight even in the mirror.
+  let cap = out.count
+  let axis = vec (way*0.29*middle) (-0.144) (-1.0)
+  out := corner self (point way middle centre + inward*0.012) axis 0.0 0.0 reflector
+  for i in 0..count:
+    let j = first + (i+1)*rings - 1
+    out := face self (not flip) cap j (j+rings)
+  return out
+
+// Route the denser surround of the reflector back to the four
+// vertices on the floor, quarter and tailgate of the distant body.
+func reduced (out: own Shape) -> (first: U32) -> (way: F32): Shape =>
+  let rows = 8u32
+  let sides = #[0u32,0,4,4,4,6,6,7]
+  let ends = #[0u32,1,1,3,3,6,6]
+  let index = (func (k: U32) -> (j: U32): U32 =>
+    if k == 0 and j < sides.length: return first + sides[j]
+    if k < ends.length and (j == 0 or j == rows-1): return first + rows*ends[k] + j
+    return first + rows*k + j)
+  let flip = way < 0.0
+  for k in 0u32..6u32:
+    for j in 0..rows-1:
+      if k >= 2 and k < 4 and j >= 1 and j < 3: continue
+      let a = index k j
+      let b = index k (j+1)
+      let c = index (k+1) j
+      let d = index (k+1) (j+1)
+      if a != b and a != c: out := face self flip a c b
+      if d != b and d != c: out := face self flip b c d
+  return out
+
+// Omit the faces inside the recess on both meshes. The simplified
+// panel keeps the two verticals on either side of the opening.
+pub func join (out: own Shape) -> (first: U32) -> (cols: U32) -> (rows: U32) -> (way: F32) -> (skin: Stuff) -> (simple: Bool): Shape =>
+  if simple:
+    out := reduced self first way
+    return well out (first+2*rows+1) rows way skin true
+  let k = 8u32
+  let low = 4u32
+  let high = 8u32
+  let flip = way > 0.0
+  let edge = first + k*rows
+  out := shape.strip self first (k+1) rows rows flip
+  out := shape.strip self (edge + 2*rows) (cols-k-2) rows rows flip
+  out := shape.strip self edge 3 (low+1) rows flip
+  out := shape.strip self (edge+high) 3 (rows-high) rows flip
+  return well out (edge+low) rows way skin false

@@ -110,7 +110,7 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   if pressed and not near:
     shell := stuff 0x26282a 0.215 0.11 shape.trim 0.94
   let seal = if near then stuff 0x0d0e10 0.58 0.03 16 0.12 else black
-  let steps = if lion then (if simple then 4u32 else 9u32) else if plated then (if simple then 3u32 else 11u32) else if near then 7u32 else if simple then 2u32 else 4u32
+  let steps = if lion then (if simple then 3u32 else 9u32) else if plated then (if simple then 3u32 else 11u32) else if near then 7u32 else if simple then 2u32 else 4u32
   let count = steps * 4
   let bands = if near then 3u32 else if simple then 1u32 else 2u32
   let layers = if golf or lion then 11u32 else if plated or e30 then 10u32 else 8u32
