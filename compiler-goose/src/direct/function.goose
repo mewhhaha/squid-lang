@@ -7011,6 +7011,7 @@ fn operationTarget(g: Generator&, f: Fn&, id: u32) -> u32, Ty, Error {
     let arrow = g.types.node(signature);
     if arrow.tag != wasmty::Tag.function { return 0, 0, g.fail(m, id, "operation of a non-function type"); }
     let operation_id = emit::operationNumber(g.operationSlot(operation));
+    if g.s.parallel_readonly && g.s.parallel_aborted { return 0, 0, Error.unsupported; }
     let key = InstanceKey { emit::InstanceKind.operation, 0, operation_id, signature, 0, 0 };
     var instance, present = g.find(key);
     if !present {
@@ -7018,7 +7019,6 @@ fn operationTarget(g: Generator&, f: Fn&, id: u32) -> u32, Ty, Error {
         // The operation ID is already shared. Like a partial with no
         // captures, its trampoline needs only a signature and a table slot.
         if g.s.parallel_readonly {
-            if g.s.parallel_aborted { return 0, 0, Error.unsupported; }
             instance = g.addParallelPartial(key, parameters, arrow.b, Tys {}, m.unit);
         } else {
             let made, error = g.addInstanceWith(key, Env {}, parameters, arrow.b, true, Tys {}, m, id);

@@ -3943,6 +3943,27 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
             self.assertIn("fallback=0 ", trace)
         self.assertEqual(cli("run", self.wasm, "main", "3"), str(2 * sum(range(3, 71))))
 
+    def test_parallel_direct_operation_calls_share_one_trampoline(self):
+        # Mix direct operation calls and first-class operation values across workers.
+        lines = ["type Scale is effect = { apply: U32 -> U32 }"]
+        for i in range(68):
+            if i % 2 == 0:
+                lines.extend(["@[noinline]", f"func read{i} (n: U32): U32 ! {{ Scale }} =>",
+                              f"  return use Scale.apply (n + {i}u32)"])
+            else:
+                lines.extend(["@[noinline]", f"func read{i} (n: U32): U32 ! {{ Scale }} =>",
+                              "  let op = Scale.apply", f"  return use op (n + {i}u32)"])
+        lines.extend(["io main (n: U32): U32 =>",
+                      "  let numbers = @effect.provider Scale.apply (func x => return x * 2u32)",
+                      "  return do numbers:"])
+        lines.extend(f"    use x{i} <- read{i} n" for i in range(68))
+        lines.append("    return " + " + ".join(f"x{i}" for i in range(68)))
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("opens=1 ", trace)
+            self.assertIn("fallback=0 ", trace)
+        self.assertEqual(cli("run", self.wasm, "main", "3"), str(2 * sum(range(3, 71))))
+
     def test_parallel_direct_calls_to_specialized_closures(self):
         # Each worker needs both the table slot for a closure value and
         # the function index for a direct call to that same instance.

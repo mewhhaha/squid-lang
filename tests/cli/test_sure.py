@@ -36,6 +36,8 @@ fn u32c(out: u8[>..<]&, v: i64) { wasm::byte(out, wasm::OP_i32_const); wasm::sle
 fn lget(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_get, i); }
 fn lset(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_set, i); }
 fn ltee(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_tee, i); }
+fn gget(out: u8[>..<]&, g: u32) { wasm::byte(out, wasm::OP_global_get); wasm::uleb(out, g); }
+fn gset(out: u8[>..<]&, g: u32) { wasm::byte(out, wasm::OP_global_set); wasm::uleb(out, g); }
 fn callf(out: u8[>..<]&, f: u32) { wasm::byte(out, wasm::OP_call); wasm::uleb(out, f); }
 fn load32(out: u8[>..<]&, off: u32) { wasm::byte(out, wasm::OP_i32_load); wasm::byte(out, 2); wasm::uleb(out, off); }
 
@@ -104,6 +106,104 @@ fn checkReleaseGraph() {
         assert(facts.table_invalidates_sig[sig] == (target == release));
         assert(!facts.table_invalidates_sig[other]);
         assert(facts.arrays[b] == 0 && facts.arrays[direct] == 0 && facts.arrays[indirect] == 0);
+    }
+}
+
+// Verify global operand decoding in `unused::read`, `readCalls` direct writes
+// to `owner_top`, `MarkFrame` early `if` exits, and seeded runtime invalidators.
+fn checkInvalidationSoundness() {
+    for owner_top_is_zero in [true, false] {
+        var m = wasm::Module {};
+        let g0 = m.addGlobal(wasm::VT_i32, true, 0);
+        let g1 = m.addGlobal(wasm::VT_i32, true, 0);
+        let owner_top = if owner_top_is_zero { g0 } else { g1 };
+        let other_g = if owner_top_is_zero { g1 } else { g0 };
+        let sig_v = m.signature([], []);
+        let sig_i = m.signature([wasm::VT_i32], []);
+
+        let release = m.addFunction(sig_i);
+        let undo = m.addFunction(sig_v);
+        let par_close = m.addFunction(sig_v);
+        let reset = m.addFunction(sig_v);
+        let noop = m.addFunction(sig_v);
+        wasm::setName(m, release, "runtime.release");
+        wasm::setName(m, undo, "runtime.undo_rewind");
+        wasm::setName(m, par_close, "runtime.par_close");
+        wasm::setName(m, reset, "runtime.reset");
+        for f in [release, undo, par_close, reset, noop] { finishBody(m, f, [], []); }
+
+        let bad_direct = m.addFunction(sig_v);
+        let bad_local = m.addFunction(sig_v);
+        let good_local = m.addFunction(sig_v);
+        let safe_gset = m.addFunction(sig_v);
+        let bad_gset = m.addFunction(sig_v);
+        let unreadable_gset = m.addFunction(sig_v);
+        let calls_unreadable = m.addFunction(sig_v);
+        let if_early_exit = m.addFunction(sig_i);
+        let calls_undo = m.addFunction(sig_v);
+        let calls_par_close = m.addFunction(sig_v);
+        let calls_reset = m.addFunction(sig_v);
+
+        var c: u8[>..<] = [];
+        gget(c, other_g); callf(c, release);
+        finishBody(m, bad_direct, [], c[..]);
+
+        c.clear();
+        gget(c, other_g); lset(c, 0); lget(c, 0); callf(c, release);
+        finishBody(m, bad_local, [wasm::VT_i32], c[..]);
+
+        c.clear();
+        gget(c, owner_top); lset(c, 0); lget(c, 0); callf(c, release);
+        finishBody(m, good_local, [wasm::VT_i32], c[..]);
+
+        c.clear();
+        u32c(c, 1); gset(c, other_g);
+        finishBody(m, safe_gset, [], c[..]);
+
+        c.clear();
+        u32c(c, 0); gset(c, owner_top);
+        finishBody(m, bad_gset, [], c[..]);
+
+        c.clear();
+        u32c(c, 0); gset(c, owner_top);
+        wasm::byte(c, wasm::OP_return_call); wasm::uleb(c, noop);
+        finishBody(m, unreadable_gset, [], c[..]);
+
+        c.clear();
+        callf(c, unreadable_gset);
+        finishBody(m, calls_unreadable, [], c[..]);
+
+        // Early `br_if 0` out of `if` leaves local 1 uninitialized (0).
+        c.clear();
+        lget(c, 0);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        lget(c, 0); wasm::byte(c, wasm::OP_br_if); wasm::uleb(c, 0);
+        gget(c, owner_top); lset(c, 1);
+        wasm::byte(c, wasm::OP_else_);
+        gget(c, owner_top); lset(c, 1);
+        wasm::byte(c, wasm::OP_end);
+        lget(c, 1); callf(c, release);
+        finishBody(m, if_early_exit, [wasm::VT_i32], c[..]);
+
+        c.clear(); callf(c, undo); finishBody(m, calls_undo, [], c[..]);
+        c.clear(); callf(c, par_close); finishBody(m, calls_par_close, [], c[..]);
+        c.clear(); callf(c, reset); finishBody(m, calls_reset, [], c[..]);
+
+        var reader = unused::Pass { next_array: owner_top, .. };
+        var facts = sure::Checker {};
+        let ok = sure::findReleases(m, reader, facts);
+        assert(ok);
+        assert(facts.invalidates_all[bad_direct]);
+        assert(facts.invalidates_all[bad_local]);
+        assert(!facts.invalidates_all[good_local]);
+        assert(!facts.invalidates_all[safe_gset]);
+        assert(facts.invalidates_all[bad_gset]);
+        assert(facts.invalidates_all[unreadable_gset]);
+        assert(facts.invalidates_all[calls_unreadable]);
+        assert(facts.invalidates_all[if_early_exit]);
+        assert(facts.invalidates_all[undo] && facts.invalidates_all[calls_undo]);
+        assert(facts.invalidates_all[par_close] && facts.invalidates_all[calls_par_close]);
+        assert(facts.invalidates_all[reset] && facts.invalidates_all[calls_reset]);
     }
 }
 
@@ -409,6 +509,7 @@ fn writeHex(bytes: const u8[:]) {
 
 fn main() {
     checkReleaseGraph();
+    checkInvalidationSoundness();
     let before = buildModule(false);
     let after = buildModule(true);
     writeHex(before[..]);

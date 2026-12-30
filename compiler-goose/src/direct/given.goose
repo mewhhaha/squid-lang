@@ -428,9 +428,7 @@ fn compared(p: const unused::Pass&, f: const Finder&, at: i64, given: i64) -> u3
     if step.pushes != 1 { return anything; }
     if step.opcode == wasm::OP_global_get || step.opcode == wasm::OP_i32_const {
         if step.opcode == wasm::OP_global_get {
-            var place = step.at + 1;
-            let number, _ = wasm::codeU32(p.code[..], place);
-            return if number == p.next_array { next_array } else { anything };
+            return if step.operand == p.next_array { next_array } else { anything };
         }
         let bits = unused::constantOf(p, at);
         return if bits == unused::array_limit { array_end } else if bits < number_end - number { number + bits } else { anything };

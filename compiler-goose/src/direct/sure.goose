@@ -497,11 +497,11 @@ fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: co
     for step, at in p.steps {
         let opcode = step.opcode;
         if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
-            frames.push(MarkFrame { at: at, before: live, alt: if opcode == wasm::OP_block { dead_live } else { live } });
+            frames.push(MarkFrame { at: at, before: live, alt: if opcode == wasm::OP_block || opcode == wasm::OP_if_ { dead_live } else { live } });
             continue;
         }
         if opcode == wasm::OP_else_ {
-            frames[frames.len - 1].alt = live;
+            frames[frames.len - 1].alt &= live;
             live = frames[frames.len - 1].before;
             continue;
         }
@@ -519,7 +519,7 @@ fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: co
         }
         if opcode == wasm::OP_br || opcode == wasm::OP_br_if {
             for &frame in frames {
-                if frame.at == step.target && p.steps[frame.at].opcode == wasm::OP_block {
+                if frame.at == step.target && (p.steps[frame.at].opcode == wasm::OP_block || p.steps[frame.at].opcode == wasm::OP_if_) {
                     frame.alt &= live;
                 }
             }
@@ -530,7 +530,7 @@ fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: co
             for i in 0..unused::tableLength(p, step) {
                 let target = p.targets[step.operand + i];
                 for &frame in frames {
-                    if frame.at == target && p.steps[frame.at].opcode == wasm::OP_block {
+                    if frame.at == target && (p.steps[frame.at].opcode == wasm::OP_block || p.steps[frame.at].opcode == wasm::OP_if_) {
                         frame.alt &= live;
                     }
                 }
@@ -587,7 +587,7 @@ fn choose(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
 // The full reader can decline a body (for example, one with tail calls).
 // Still account for every call, even in unreachable code. No local mark
 // proofs or signature changes are safe across such a call.
-fn readCalls(module: const wasm::Module&, p: unused::Pass&, index: i64) -> bool {
+fn readCalls(module: const wasm::Module&, p: unused::Pass&, index: i64, protected: bool) -> bool {
     let code = wasm::text(module, module.functions[index].body);
     let total = module.imports.len + module.functions.len;
     var at: i64 = 0;
@@ -611,6 +611,10 @@ fn readCalls(module: const wasm::Module&, p: unused::Pass&, index: i64) -> bool 
             let sig, valid = wasm::codeU32(code, place);
             if !valid || sig >= module.signatures.len { return false; }
             p.called.push((total + sig) as! u32);
+        } else if !protected && opcode == wasm::OP_global_set && p.next_array != unused::no_global {
+            let glob, valid = wasm::codeU32(code, place);
+            if !valid { return false; }
+            if glob == p.next_array { p.summaries[index].invalidates = true; }
         }
     }
     p.summaries[index].end = p.called.len;
@@ -637,11 +641,14 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         // Everything but these leaves the entries of older arrays alone, apart from their place and length.
         let is_rel = isNamed(module, i, "runtime.release");
         let is_free_p = isNamed(module, i, "runtime.free_persistent");
-        c.release.push(is_rel || is_free_p || isNamed(module, i, "runtime.reset") ||
+        let is_reset = isNamed(module, i, "runtime.reset");
+        let is_undo = isNamed(module, i, "runtime.undo_rewind");
+        let is_par_close = isNamed(module, i, "runtime.par_close");
+        c.release.push(is_rel || is_free_p || is_reset || is_par_close ||
             isNamed(module, i, "runtime.detach_temp_slot") || isNamed(module, i, "runtime.take_array") ||
-            isNamed(module, i, "runtime.compact_small_array") || isNamed(module, i, "runtime.undo_rewind") ||
+            isNamed(module, i, "runtime.compact_small_array") || is_undo ||
             (i >= imports && module.functions[i - imports].traces));
-        c.invalidates_all.push(is_rel || is_free_p || (i < imports && !isSafeImport(module, i)));
+        c.invalidates_all.push(is_rel || is_free_p || is_reset || is_undo || is_par_close || (i < imports && !isSafeImport(module, i)));
         c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.open_filled") || isNamed(module, i, "runtime.create_empty"));
         if isNamed(module, i, "runtime.par_enter") { c.par_enter = i as! u32; }
         if is_rel { c.rt_release = i as! u32; }
@@ -670,7 +677,7 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             unused::summarize(module, p, index, readable);
             if readable {
                 if !protected { p.summaries[index].invalidates = invalidatesLocally(module, p, c); }
-            } else if !readCalls(module, p, index) {
+            } else if !readCalls(module, p, index, protected) {
                 return false;
             }
             p.summaries[index].checked_releases = true;
