@@ -314,7 +314,7 @@ fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: con
     var stride: u32 = 0;
     var budget: i64 = 32;
     if !cursorStep(units, m, definitions, carry.backedge, carry.iteration, stride, budget) { return 0; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, carry.iteration, outgoing) {
         if node.tag != core::Tag.break_ || node.a != id || (!outgoing && node.op != core::Op.continue_) { continue; }
         let args = m.breakValues(idx as u32);
         if ordinal >= args.len || !cursorStep(units, m, definitions, local(m, args[ordinal]), carry.iteration, stride, budget) { return 0; }
@@ -378,7 +378,7 @@ fn boundedScaleCarry(units: const Module[:], m: const Module&, definitions: cons
     var factor: u32 = 1;
     var budget: i64 = 32;
     if !boundedScaleStep(units, m, definitions, carry.backedge, carry.iteration, factor, budget) { return 0; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, carry.iteration, outgoing) {
         if node.tag != core::Tag.break_ || node.a != id || (!outgoing && node.op != core::Op.continue_) { continue; }
         let args = m.breakValues(idx as u32);
         if ordinal >= args.len || !boundedScaleStep(units, m, definitions, local(m, args[ordinal]), carry.iteration, factor, budget) { return 0; }
@@ -484,7 +484,7 @@ fn searchMidpoint(units: const Module[:], m: const Module&, definitions: const u
     if !ordered || owner == 0 || lastOwnerInvalidation(m, definitions, owner, facts[..]) >= 0 { return; }
     var budget: i64 = 24;
     if !searchStep(units, m, definitions, lo, hi, mid.a, carries[low].backedge, carries[high].backedge, budget) { return; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, carries[low].iteration, false) {
         if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
         let values = m.breakValues(idx as u32);
         if low >= values.len || high >= values.len || !searchStep(units, m, definitions, lo, hi, mid.a,
@@ -504,7 +504,7 @@ fn searchResult(units: const Module[:], m: const Module&, definitions: const u32
     let index = loopItemBinding(m, id);
     if owner == 0 || index == 0 { return none; }
     var found = false;
-    for node, i in m.nodes {
+    for node, i in jumpCandidates(m, definitions, carry.iteration, true) {
         if node.tag != core::Tag.break_ || node.a != id { continue; }
         let args = m.breakValues(i as u32);
         if ordinal >= args.len { return none; }

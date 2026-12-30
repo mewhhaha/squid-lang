@@ -287,7 +287,7 @@ fn histogramWrite(units: const Module[:], m: const Module&, definitions: const u
         local(m, directDefinition(m, definitions, swapped)) != source { return 0; }
     let write, keys, projection, bits = scatterWrite(units, m, definitions, scatter, source, dest, offsets, digit, width);
     if write == 0 || bits > 32 / banks || !permutationInputs(units, m, definitions, keys, ids, next) { return 0; }
-    let histogram, _, found = findLoopCarryOutgoing(m, counts);
+    let histogram, _, found = findLoopCarryOutgoing(m, definitions, counts);
     if !found || !completePasses(m, id, histogram, prefix, scatter) ||
         !countsMatch(units, m, definitions, histogram, keys, projection, banks, width, bits) { return 0; }
     return write;

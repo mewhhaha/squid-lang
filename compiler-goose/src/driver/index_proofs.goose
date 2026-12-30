@@ -1293,8 +1293,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
                 keepsLengthWithin(m, definitions, merge.else_binding, old, proof, units);
         }
     }
-    let node_from: i64 = if !indexed { 0 } else if definitions[2 * bindings + current] == 0 { m.nodes.len }
-        else { definitions[2 * bindings + current] as i64 };
+    let node_from = firstIntroduction(m, definitions, current);
     for node, offset in m.nodes[node_from..] {
         let id = node_from + offset;
         // Track slot 0 of `let (arr, old) = @storage.replace_at src i v` as length-preserving.
@@ -1367,8 +1366,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
                             proof.remaining = sb.remaining;
                         }
                         if !b_ok { swap_ok = false; break; }
-                        if !mayHaveLengthJump(m, definitions, carry.iteration, current == carry.outgoing) { continue; }
-                        for bnd, bidx in m.nodes {
+                        for bnd, bidx in jumpCandidates(m, definitions, carry.iteration, current == carry.outgoing) {
                             if bnd.tag != core::Tag.break_ || bnd.a != (id as u32) || (current != carry.outgoing && bnd.op != core::Op.continue_) { continue; }
                             let bvals = m.breakValues(bidx as u32);
                             if ci2 >= bvals.len { swap_ok = false; break; }
@@ -1394,6 +1392,15 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         }
     }
     return false;
+}
+
+// The first introduction may be a pattern or a different carry. Start
+// there and retain node order, falling back to a full scan without tables.
+fn firstIntroduction(m: const Module&, definitions: const u32[:], binding: u32) -> i64 {
+    let bindings = m.bindings.len;
+    if definitions.len != tables * bindings || binding >= bindings { return 0; }
+    let first = definitions[2 * bindings + binding];
+    return if first == 0 { m.nodes.len } else { first };
 }
 
 // A storage operation can shorten a binding after its last indexed
@@ -1424,11 +1431,12 @@ fn simpleInitLenExpr(units: const Module[:], m: const Module&, init: u32) -> u32
 
 // Only skip an empty search. For loops with a relevant jump, preserve
 // the original traversal order and the proof budget shared by all exits.
-fn mayHaveLengthJump(m: const Module&, definitions: const u32[:], iteration: u32, include_breaks: bool) -> bool {
+fn jumpCandidates(m: const Module&, definitions: const u32[:], iteration: u32, include_breaks: bool) -> const core::Node[:] {
     let bindings = m.bindings.len;
-    if definitions.len != tables * bindings || iteration == 0 { return true; }
+    if definitions.len != tables * bindings || iteration == 0 { return m.nodes[..]; }
     let mask = if include_breaks { length_continue | length_break } else { length_continue };
-    return (definitions[4 * bindings + iteration] & mask) != 0;
+    if (definitions[4 * bindings + iteration] & mask) == 0 { return m.nodes[..0]; }
+    return m.nodes[..];
 }
 
 fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, check_shrinks: bool = true, units: const Module[:] = []) -> bool {
@@ -1438,8 +1446,7 @@ fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: 
 
 recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&, units: const Module[:] = []) -> bool {
     if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof, units) { return false; }
-    if !mayHaveLengthJump(m, definitions, carry.iteration, include_breaks) { return true; }
-    for node, index in m.nodes {
+    for node, index in jumpCandidates(m, definitions, carry.iteration, include_breaks) {
         if node.tag != core::Tag.break_ || node.a != id || (!include_breaks && node.op != core::Op.continue_) { continue; }
         let values = m.breakValues(index as u32);
         if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof, units) {
@@ -8169,7 +8176,7 @@ fn collectCursorLoopFacts(
     let ccarry = carries[carry_idx];
     let s2 = m.node(stmts[2]);
     if s2.tag != core::Tag.bind || s2.a != ccarry.backedge || local(m, s2.b) != rest_b { return; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, ccarry.iteration, false) {
         if node.tag != core::Tag.break_ || node.a != loop_id || node.op != core::Op.continue_ { continue; }
         let vals = m.breakValues(idx as u32);
         if carry_idx >= vals.len { return; }
@@ -8205,10 +8212,12 @@ fn collectCursorLoopFacts(
     }
 }
 
-fn findLoopCarryOutgoing(m: const Module&, result_binding: u32) -> u32, i64, bool {
+fn findLoopCarryOutgoing(m: const Module&, definitions: const u32[:], result_binding: u32) -> u32, i64, bool {
     if result_binding == 0 || m.loops.len == 0 { return 0, 0, false; }
-    for node, id in m.nodes {
+    let start = firstIntroduction(m, definitions, result_binding);
+    for node, offset in m.nodes[start..] {
         if node.tag != core::Tag.loop_ { continue; }
+        let id = start + offset;
         for carry, ordinal in m.loopCarries(id as u32) {
             if carry.outgoing == result_binding { return id as u32, ordinal, true; }
         }
@@ -8319,7 +8328,7 @@ recursive fn proposeCarryConstHi(
         return best, true;
     }
 
-    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, binding);
+    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, definitions, binding);
     if found_loop && self_len < 8 {
         let ic = m.loopCarries(inner_id)[inner_ord];
         let h_in, ok_in = proposeCarryConstHi(units, m, definitions, ic.incoming, self_bs, self_len, facts, depth + 1);
@@ -8339,7 +8348,7 @@ recursive fn proposeCarryConstHi(
         var ok_all = ok_b;
         if ok_b && h_b > best { best = h_b; }
         if ok_all {
-            for node, idx in m.nodes {
+            for node, idx in jumpCandidates(m, definitions, ic.iteration, true) {
                 if node.tag != core::Tag.break_ || node.a != inner_id { continue; }
                 let vals = m.breakValues(idx as u32);
                 if inner_ord >= vals.len { ok_all = false; break; }
@@ -8413,7 +8422,7 @@ recursive fn bindingAtMostConst(
         return true;
     }
 
-    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, binding);
+    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, definitions, binding);
     if found_loop && assumed_len < 8 {
         let ic = m.loopCarries(inner_id)[inner_ord];
         if !bindingAtMostConst(units, m, definitions, ic.incoming, bound_hi, assumed_bs, assumed_len, facts, depth + 1) {
@@ -8433,7 +8442,7 @@ recursive fn bindingAtMostConst(
         facts.resize(saved_body, Fact {0, 0, ..});
         var all_ok = back_ok;
         if all_ok {
-            for node, idx in m.nodes {
+            for node, idx in jumpCandidates(m, definitions, ic.iteration, true) {
                 if node.tag != core::Tag.break_ || node.a != inner_id { continue; }
                 let vals = m.breakValues(idx as u32);
                 if inner_ord >= vals.len { all_ok = false; break; }
@@ -8529,7 +8538,7 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
         }
         return true;
     }
-    let inner, ordinal, found = findLoopCarryOutgoing(m, binding);
+    let inner, ordinal, found = findLoopCarryOutgoing(m, definitions, binding);
     if !found { return false; }
     let carry = m.loopCarries(inner)[ordinal];
     if !preservesIndexBound(units, m, definitions, carry.incoming, roots, domain, facts, budget) { return false; }
@@ -8554,7 +8563,7 @@ recursive fn loopPreservesIndices(units: const Module[:], m: const Module&, defi
     let valid = preservesIndexBound(units, m, definitions, carry.backedge, roots, domain, facts, budget);
     facts.resize(saved, Fact {0, 0, ..});
     if !valid { return false; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, carry.iteration, true) {
         if node.tag != core::Tag.break_ || node.a != id { continue; }
         let values = m.breakValues(idx as u32);
         if ordinal >= values.len || !preservesIndexBound(units, m, definitions, local(m, values[ordinal]),
@@ -8664,7 +8673,7 @@ fn pairedCursorGuard(units: const Module[:], m: const Module&, definitions: cons
         !sameTerm(units, m, definitions, right.right, loop_.end) { return; }
     if !advancesOnBranch(units, m, definitions, id, branch, left.index, loop_.first, true) ||
         !advancesOnBranch(units, m, definitions, id, branch, right.index, left.right, false) { return; }
-    for node in m.nodes {
+    for node in jumpCandidates(m, definitions, m.loopCarries(id)[0].iteration, false) {
         if node.tag == core::Tag.break_ && node.a == id && node.op == core::Op.continue_ { return; }
     }
     facts.push(Fact {owner: 0, index: 0, else_branch: branch, false_guard: choice.a, ..});
@@ -8686,7 +8695,7 @@ fn countdownStep(units: const Module[:], m: const Module&, definitions: const u3
     if !known || amount != 1 { return 0; }
     if carry.incoming != local(m, loop_.end) &&
         !sameTerm(units, m, definitions, definitions[carry.incoming], loop_.end) { return 0; }
-    for node, idx in m.nodes {
+    for node, idx in jumpCandidates(m, definitions, carry.iteration, false) {
         if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
         let values = m.breakValues(idx as u32);
         if ordinal >= values.len { return 0; }
@@ -9379,7 +9388,7 @@ fn collectLoopCarryFacts(
                 facts.resize(saved_with_hyp, Fact {0, 0, ..});
                 if back_ok {
                     var breaks_ok = true;
-                    for node, idx in m.nodes {
+                    for node, idx in jumpCandidates(m, definitions, carry.iteration, for_outgoing) {
                         if node.tag != core::Tag.break_ || node.a != loop_id { continue; }
                         let is_cont = node.op == core::Op.continue_;
                         if !is_cont && !for_outgoing { continue; }
@@ -9430,7 +9439,7 @@ fn collectLoopCarryFacts(
                 var ok_prop = ok_back;
                 var cand_hi = if h_back > r_inc.hi { h_back } else { r_inc.hi };
                 if ok_prop {
-                    for node, idx in m.nodes {
+                    for node, idx in jumpCandidates(m, definitions, carry.iteration, false) {
                         if node.tag != core::Tag.break_ || node.a != loop_id { continue; }
                         if node.op != core::Op.continue_ { continue; }
                         let vals = m.breakValues(idx as u32);
@@ -9461,7 +9470,7 @@ fn collectLoopCarryFacts(
                     var final_hi = cand_hi;
                     var breaks_c_ok = back_c_ok;
                     if breaks_c_ok {
-                        for node, idx in m.nodes {
+                        for node, idx in jumpCandidates(m, definitions, carry.iteration, for_outgoing) {
                             if node.tag != core::Tag.break_ || node.a != loop_id { continue; }
                             let is_cont = node.op == core::Op.continue_;
                             if !is_cont && !for_outgoing { continue; }

@@ -1,0 +1,38 @@
+io nested (n: U32): U32 =>
+  let xs = #[n, 2]
+  let x = 0u32
+  for i in 0..n:
+    for j in 0..n:
+      if j == 2:
+        x := 1u32
+        continue
+      if j == 3:
+        x := 1u32
+        break
+      x := 0u32
+  return xs[x]
+
+io cursor (n: U32): #[U32] =>
+  if n > 0x7fffffff: return #[]
+  let xs = Array.create (n * 2) 0u32
+  let used = 0u32
+  for r in 0..n:
+    if r == 1: continue
+    if r != 3:
+      xs[used] := r
+      xs[used + 1] := 12
+      used := self + 2
+  return xs
+
+io search (xs: #[U32]): U32 =>
+  let lo = 0u32
+  let hi = xs.length
+  for 0..32:
+    if lo == hi: break
+    let mid = lo + (hi - lo) / 2
+    if xs[mid] < 5:
+      lo := mid + 1
+      continue
+    else:
+      hi := mid
+  return lo
