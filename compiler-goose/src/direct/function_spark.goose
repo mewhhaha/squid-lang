@@ -12873,13 +12873,11 @@ fn analyzeFastPushRangeLoop(
         return plan;
     }
 
-    let body_node = unwrapSingleBody(m, info.body);
+    let body_node = m.singleLoopStatement(info.body);
     if body_node == 0 { return plan; }
-    let bnode = m.node(body_node);
-    if bnode.tag != core::Tag.bind || bnode.c >= 2 || bnode.a != carry.backedge {
-        return plan;
-    }
-    let push_id = bnode.b;
+    let step = m.collectionStep(body_node, carry.iteration, carry.backedge);
+    if step.operation == 0 || step.predicate != 0 { return plan; }
+    let push_id = step.operation;
     let bn = m.node(push_id);
     var recv_b: u32 = 0;
     if bn.tag == core::Tag.storage {

@@ -725,6 +725,45 @@ fn localBinding(m: const Module&, id: Id) -> BindingId {
     return if ref.unit == 0 || ref.unit == m.unit { ref.binding } else { 0 };
 }
 
+// A view of a single owner update in typed Core. The parser gives an eager
+// comprehension and a handwritten push loop the same SSA form. Keep the
+// resolved binding IDs, including the unchanged arm of a filtered append.
+// The caller still has to resolve the operation and prove it is a push.
+struct CollectionStep {
+    operation: Id = 0,
+    predicate: Id = 0, // zero for an exact count, otherwise the trip count is an upper bound
+    receiver: BindingId = 0,
+}
+fn collectionStep(m: const Module&, stmt: Id, owner: BindingId, backedge: BindingId) -> CollectionStep {
+    var leaf = stmt;
+    var result = backedge;
+    var predicate: Id = 0;
+    let n = m.node(stmt);
+    if n.tag == Tag.if_stmt && n.c == 0 {
+        let merges = m.branchMerges(stmt);
+        if merges.len != 1 || merges[0].result != result || merges[0].else_binding != owner { return CollectionStep {}; }
+        result = merges[0].then_binding;
+        predicate = n.a;
+        leaf = singleLoopStatement(m, n.b);
+        if leaf == 0 { return CollectionStep {}; }
+    }
+    let bind = m.node(leaf);
+    if bind.tag != Tag.bind || bind.c >= 2 || bind.a != result { return CollectionStep {}; }
+    return CollectionStep { bind.b, predicate, owner };
+}
+
+fn singleLoopStatement(m: const Module&, body: Id) -> Id {
+    var id = body;
+    for _ in 0..8 {
+        if id == 0 { return 0; }
+        let n = m.node(id);
+        if n.tag != Tag.suite && n.tag != Tag.block_ { return id; }
+        if n.b != 1 { return 0; }
+        id = m.children(id)[0];
+    }
+    return 0;
+}
+
 // Match a positional unpack that selects exactly one column. The
 // other elements must be wildcards. Both the ownership and inlining
 // proofs need the same selection and the same single read of the input.

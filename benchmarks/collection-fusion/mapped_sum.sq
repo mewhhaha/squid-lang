@@ -1,0 +1,7 @@
+io mapped_sum (n: U32): U32 =>
+  let xs = #[i * i + n | i <- 0u32..n]
+  let out = #[x * 2u32 | x <- xs]
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return sum

@@ -6421,9 +6421,14 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
                 f.direct_returns = true;
                 leadInto(f, m, root);
             }
-            let made, error = stmt(g, f, root);
-            if error != Error.none { return error; }
-            value = made;
+            let reduced, fused, fusion_error = tryCollectionReduction(g, f, m, root);
+            if fusion_error != Error.none { return fusion_error; }
+            if fused { value = reduced; }
+            else {
+                let made, error = stmt(g, f, root);
+                if error != Error.none { return error; }
+                value = made;
+            }
         },
         partial, primitive, constructor => {
             let made, error = adapterBody(g, f, id, captures, g.s.vals[inputs.start]);

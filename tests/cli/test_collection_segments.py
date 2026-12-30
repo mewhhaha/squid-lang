@@ -35,7 +35,189 @@ for (const n of [0, 1, 23, 4096]) {
 """
 
 
+FUSION = ROOT / "benchmarks/collection-fusion"
+
+
+def build_collections(src, output, *options):
+    return subprocess.run([COMPILER, "build-project", src, output, "--std-root", ROOT / "std",
+                           "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks",
+                           "--report-alloc", *options], check=True, text=True, timeout=60,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stderr
+
+
 class CollectionSegments(unittest.TestCase):
+    def test_scalar_consumers(self):
+        for name in ("mapped_sum", "filtered_count"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
+                source = FUSION / (name + ".sq")
+                output = Path(work) / "program.wasm"
+                report = build_collections(source, output)
+                destination = "sum" if name == "mapped_sum" else "count"
+                self.assertIn(f"destination={destination} temporaries=0 checks=resource-limit", report)
+                subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const bytes = require("node:fs").readFileSync(process.argv[1]);
+const guest = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+const name = process.argv[2];
+for (const n of [0, 1, 17, 4096, 65536, 65537]) {
+  let expected = 0;
+  for (let i = 0; i < n; ++i) {
+    expected = (expected + (name === "mapped_sum" ? 2 * (i * i + n)
+      : +(((i * 1664525 + 1013904223) & 7) < 3))) >>> 0;
+  }
+  assert.equal(guest[name](n) >>> 0, expected);
+  guest["squid:finish_invocation"]();
+}
+if (name === "mapped_sum") {
+  assert.throws(() => guest[name](16777217), WebAssembly.RuntimeError);
+}
+""", output, name], check=True, timeout=30)
+                wat = subprocess.check_output(["wasm2wat", output], text=True)
+                body = emitted_body(wat, name)
+                self.assertEqual(body.count("loop"), 1)
+                self.assertNotRegex(body, r"\bcall\b|\bi32\.(load|store)|memory\.grow")
+
+    def test_collection_small_heap(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "small.wasm"
+            report = build_collections(FUSION / "mapped_sum.sq", output, "--heap-mb", "1")
+            self.assertIn("destination=array temporaries=1 checks=stored reason=resource-budget", report)
+            subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const bytes = require("node:fs").readFileSync(process.argv[1]);
+const guest = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+assert.throws(() => guest.mapped_sum(131073), WebAssembly.RuntimeError);
+""", output], check=True, timeout=30)
+
+    def test_collection_fallbacks(self):
+        source = """
+io discarded (n: U32): U32 =>
+  return #[10u32 / (n - i) | i <- 0u32..4u32, i < 3u32].length
+
+io competing (n: U32): U32 =>
+  let xs = #[10u32 / (n - i) | i <- 0u32..4u32]
+  let out = #[x % (x - 10u32) | x <- xs]
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return sum
+
+io reused (n: U32): U32 =>
+  let xs = #[i + n | i <- 0u32..n]
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum + xs.length
+
+io offset (n: U32): U32 =>
+  let xs = #[i + n | i <- 0u32..n]
+  let view = &xs[1..]
+  let out = #[x * 2u32 | x <- view]
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return sum
+
+func pair (n: U32): (U32, #[U32]) =>
+  let xs = #[i * i + n | i <- 0u32..n]
+  let out = #[x * 2u32 | x <- xs]
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return (sum, out)
+
+io escaped (n: U32): #[U32] =>
+  let (sum, out) = pair n
+  return #[sum, ...out]
+"""
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / "fallback.sq"
+            output = src.with_suffix(".wasm")
+            src.write_text(source)
+            report = build_collections(src, output)
+            self.assertIn("reason=non-total-element", report)
+            self.assertIn("reason=reused-or-captured", report)
+            wat = subprocess.check_output(["wasm2wat", output], text=True)
+            for name in ("discarded", "competing", "reused", "offset"):
+                self.assertIn("call $runtime.create_empty", emitted_body(wat, name))
+            subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+const fresh = () => new WebAssembly.Instance(mod).exports;
+assert.throws(() => fresh().discarded(1), /divide by zero/);
+assert.equal(fresh().discarded(3), 3);  // the rejected last element would trap
+// The first consumer remainder traps at i=0, but the producer must finish first.
+assert.throws(() => fresh().competing(1), /divide by zero/);
+assert.throws(() => fresh().competing(4), /remainder by zero/);
+assert.equal(fresh().reused(4), 26);
+assert.equal(fresh().offset(4), 36);
+const guest = fresh();
+const address = guest.escaped(4);
+assert.deepEqual([...new Uint32Array(guest["squid:memory"].buffer, address, 6)],
+                 [5, 60, 8, 10, 16, 26]);
+""", output], check=True, timeout=30)
+
+    def test_collection_forms_and_edits(self):
+        push = """
+io push (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0u32..n:
+    xs := self.push (i * i + n)
+  let out: #[U32] = #[]
+  for x in xs:
+    out := self.push (x * 2u32)
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return sum
+"""
+        helper = "func append_one (xs: own #[U32]) -> (x: U32): #[U32] => @storage.push xs x\n"
+        helper += push.replace("io push", "io helper").replace("self.push", "append_one self")
+        count = (FUSION / "filtered_count.sq").read_text()
+        source = push + helper + count.replace("filtered_count", "none").replace("< 3", "< 0")
+        source += count.replace("filtered_count", "all").replace("< 3", "< 8")
+        unrelated = "\nfunc other (ys: #[U32]): U32 => ys[0]\n"
+        with tempfile.TemporaryDirectory() as work:
+            entry = Path(work) / "forms.sq"
+            output = entry.with_suffix(".wasm")
+            entry.write_text(source)
+            report = build_collections(entry, output)
+            sites = sorted(line for line in report.splitlines() if line.startswith("collection:"))
+            self.assertEqual(len(set(sites)), 6, sites)
+            self.assertTrue(all("temporaries=0" in site for site in sites), sites)
+            entry.write_text(source + unrelated)
+            changed = build_collections(entry, output, "--frontend-workers", "2")
+            self.assertEqual(sites, sorted(line for line in changed.splitlines() if line.startswith("collection:")))
+            subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const bytes = require("node:fs").readFileSync(process.argv[1]);
+const guest = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+for (const [name, result] of [["none", 0], ["all", 4], ["push", 60], ["helper", 60]]) {
+  assert.equal(guest[name](4), result);
+  guest["squid:finish_invocation"]();
+}
+assert.equal(guest.none(16777217), 0);
+guest["squid:finish_invocation"]();
+assert.equal(guest.all(16777216), 16777216);
+guest["squid:finish_invocation"]();
+assert.throws(() => guest.all(16777217), WebAssembly.RuntimeError);
+""", output], check=True, timeout=30)
+            entry.write_text(source)
+            for workers in (1, 2):
+                with ProjectClient(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                                   prelude=ROOT / "std/prelude.sq", runtime_index_checks=True,
+                                   frontend_workers=workers) as client:
+                    original = client.build()
+                    edit = client.build(sources={entry: source + unrelated})
+                    undo = client.build()
+                    self.assertEqual(original.wasm, undo.wasm)
+                    for result in (original, edit, undo):
+                        self.assertTrue(result.success, result.diagnostics)
+                        output.write_bytes(result.wasm)
+                        wat = subprocess.check_output(["wasm2wat", output], text=True)
+                        for name in ("push", "helper", "none", "all"):
+                            self.assertEqual(emitted_body(wat, name).count("loop"), 1, name)
+
     def test_literal_extend(self):
         source = ROOT / "compiler-goose/tests/fixtures/collection_segments.sq"
         with tempfile.TemporaryDirectory() as work:
