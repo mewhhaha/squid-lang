@@ -45,14 +45,24 @@ func width (p: Crown) -> (u: F32): F32 =>
 func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   let half = width p u
   let sign = if u < 0.0 then -1.0 else 1.0
-  let face = if u < 0.0 then p.rear else p.front
-  let across = max 0.0 (1.0 - half * (1.0 - abs t) / p.corner)
-  let along = max 0.0 (1.0 - p.span * (1.0 - abs u) / p.corner)
-  let x = t * half - (if t < 0.0 then -1.0 else 1.0) * p.corner * across * (1.0 - sqrt (1.0 - 0.47 * along * along))
+  // In plan the rear corners take a longer turn than the front
+  // ones. Follow the broad curve of the lip over the backlight.
+  let rear = u < 0.0
+  let corner = if rear then 0.124 else p.corner
+  let lengthwise = if rear then 0.096 else p.corner
+  let face = if rear then p.rear else p.front
+  let bend = if rear then 0.270 else p.corner
+  let across = max 0.0 (1.0 - half * (1.0 - abs t) / bend)
+  let along = max 0.0 (1.0 - p.span * (1.0 - abs u) / bend)
+  // Ease in on both axes at the rear. A linear ramp makes a
+  // second ridge where the rounded corner meets the rear edge.
+  let side = if rear then across*across else across
+  let back = if rear then along*along else along
+  let x = t * half - (if t < 0.0 then -1.0 else 1.0) * corner * side * (1.0 - sqrt (1.0 - 0.47 * back * back))
   // Meet the top of the seal 17 mm out from the glass and 5 mm
   // uphill of its edge. The hem folds back down over the rubber.
   let end = 0.017 * abs face.z - 0.005 * face.y
-  let z = u * p.span + sign * (end * smoothstep 0.55 1.0 (abs u) - p.corner * along * (1.0 - sqrt (1.0 - 0.47 * across * across)))
+  let z = u * p.span + sign * (end * smoothstep 0.55 1.0 (abs u) - lengthwise * back * (1.0 - sqrt (1.0 - 0.47 * side * side)))
   let height = p.high - p.waist
   // Match the fall and the slope of the pane at the ends.
   let fall = height - 0.017 * face.y - 0.005 * abs face.z
@@ -66,8 +76,7 @@ func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   // The Duroplast crown flattens near the middle of the cabin,
   // then tightens towards both gutters. Form the rear lip as
   // part of the curve so there is no hollow in front of it.
-  let rear = u < 0.0
-  let drop = lerp 0.15 (if rear then 1.34 else 1.17) (smoothstep 0.16 0.91 v)
+  let drop = lerp 0.15 (if rear then 1.24 else 1.02) (smoothstep 0.16 0.91 v)
   let top = lerp p.high (p.waist+0.004) (s*s*lerp drop 1.0 (s*s))
   let rim = lerp (p.high-fall) (p.waist+0.008) (lerp shoulder (s*s) 0.42)
   let high = rim + abs face.z * glazing.header p.brow x (half-0.032)
@@ -75,11 +84,14 @@ func sheet (p: Crown) -> (t: F32) -> (u: F32) -> (outer: Bool): Vec3 =>
   let reach = 0.0
   if rear and outer:
     high := high + 0.012 - 0.010*t*t - 0.002*turn
-    reach := (0.019 - 0.013*turn) * smoothstep 0.63 0.98 (-u)
+    // Ease the overhang in from the middle. Pinching it only in
+    // the last few centimetres leaves a point above the vent.
+    let bow = 1.0-t*t
+    reach := (0.006 + 0.013*bow*bow) * smoothstep 0.63 0.98 (-u)
   let loss = max 0.0 (top-high)
   let length = if rear then 0.201 else 0.242
   let fillet = max 0.0 (1.0 - (1.0-v)*p.span/length)
-  let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) (if rear then 0.17 else 0.16)
+  let depth = top - loss*lerp (fillet*fillet*fillet) (v*v) (if rear then 0.14 else 0.16)
   let bow = glazing.overhang x half * smoothstep 0.0 1.0 (-u)
   let nose = glazing.advance x half * smoothstep 0.0 1.0 u
   // A broad roll dies away at the lip over the rear glass. Narrow
@@ -246,9 +258,17 @@ func channels (out: own Shape) -> (p: Crown) -> (simple: Bool): Shape =>
     let k = if side == 0 then 0.0 else 5.0
     let (a,n) = rail p k
     let normal = (up.cross n)*(if side == 0 then 1.0 else -1.0)
-    let first = out.count
-    for (x,y,_,_) in section:
-      out := corner self (a+n*x+up*y) normal k y metal
+    // Roll the last millimetres of the section into the end face.
+    let rim = out.count
+    for end in #[false,true]:
+      for (x,y,nx,ny) in section:
+        let q = n*x+up*y
+        let outer = n*nx+up*ny
+        let tip = q*0.78 - n*0.001 + normal*0.0016
+        let face = if end then normal + outer*0.25 else outer + normal*0.22
+        out := corner self (a + (if end then tip else q)) face k y metal
+    out := weave self rim 2 section.length (side == 1)
+    let first = rim+section.length
     for j in 1u32..section.length-1:
       let b = first+j
       out := if side == 0 then shape.triangle self first b (b+1)
@@ -293,7 +313,10 @@ pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     // Hide the end of each metal strip behind the top of the pillar.
     // Recess the underside more deeply than the painted shoulder.
     let cover = if abs u == 1.0 then smoothstep 0.002 0.026 distance * (1.0 - smoothstep 0.070 0.111 distance) else 0.0
-    let stop = cap p t u + normal_out*(wide - 0.0031 * cover) + down*depth
+    // At the rear, the underside sweeps inwards sooner than the
+    // rubber. Taper the rebate as it turns towards the rear post.
+    let turn = if u == -1.0 then 0.0007*across*(1.0-smoothstep 0.14 0.24 distance) else 0.0
+    let stop = cap p t u + normal_out*(wide + turn - 0.0031 * cover) + down*depth
     // On the 601 the channel tapers to a small folded hem
     // above the screens, tucked behind the pressed steel flange.
     let at = (func (outer: F32) -> (lower: F32): Vec3 =>

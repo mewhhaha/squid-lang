@@ -1345,6 +1345,21 @@ function checkChannels(points, indices, distant) {
   assert(front > 0.53 && front < 0.55, "601 front channel");
   assert.equal(ends.size, 2);
   assert.equal(sleeves.size, distant ? 0 : 2);
+
+  // The headlining folds around the back of each post. Looking
+  // forward from the boot, only paint should show below the lip.
+  const faces = [];
+  const point = (index) => points.subarray(index * 8, index * 8 + 3);
+  for (let j = 0; j < indices.length; j += 3) {
+    const i = indices[j] * 8;
+    if (points[i + 2] > -0.81 || Math.abs(points[i]) < 0.408 || points[i + 1] < 1.28) continue;
+    const type = (traits[i + 7] >>> 16) & 255;
+    faces.push([type, point(indices[j]), point(indices[j + 1]), point(indices[j + 2])]);
+  }
+  for (const sign of [-1, 1])
+    for (const x of [0.524, 0.528, 0.53, 0.533])
+      for (const y of [1.339, 1.342, 1.345, 1.348])
+        assert.equal(visibleFace(faces, -1, sign * x, y), 3, "601 paint under the gutter");
 }
 
 // On the saloon the outlet is fitted at an angle to the glass,
@@ -3093,6 +3108,7 @@ function roofEdges(points, car) {
   const words = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const lip = [],
     overhang = [],
+    rim = [],
     lining = [Infinity, Infinity];
   for (let i = 0; i < points.length; i += 8) {
     if (words[i + 7] >>> 16 === 0xe811 && Math.abs(points[i]) < 0.025) {
@@ -3102,6 +3118,8 @@ function roofEdges(points, car) {
     // The Duroplast canopy projects beyond the rear light. Use its
     // rolled underside for the joint and retain the outside edge too.
     if (car === 5 && points[i + 2] < -0.84 && points[i + 1] > 1.32) {
+      if (((words[i + 7] >>> 16) & 255) === 3 && points[i + 5] === -1)
+        rim.push([points[i], points[i + 2]]);
       if (words[i + 6] === 0xff8ba5b2 && points[i + 4] <= 32) {
         const sample = [points[i], points[i + 1], points[i + 2]];
         if (Math.abs(points[i + 5] - 0.3) < 1e-5) overhang.push(sample);
@@ -3118,11 +3136,23 @@ function roofEdges(points, car) {
       continue;
     lip.push([points[i], points[i + 1], points[i + 2]]);
   }
-  return { lip, lining, overhang };
+  return { lip, lining, overhang, rim };
 }
 
-function checkHeader({ lip, lining, overhang }, glass, car) {
+function checkHeader({ lip, lining, overhang, rim }, glass, car) {
   if (car === 5) {
+    // In plan the rear edge curves all the way around both corners.
+    // A flat or reversed step gives a visible point above a rear post.
+    assert.equal(rim.length, 33);
+    let angle;
+    for (let j = 1; j < rim.length; j++) {
+      const [x, z] = rim[j],
+        [before, end] = rim[j - 1];
+      assert(x > before);
+      const next = Math.atan2(z - end, x - before);
+      if (j > 1) assert(next > angle && next - angle < (8 * Math.PI) / 180, "601 rear roof curve");
+      angle = next;
+    }
     assert.equal(overhang.length, 33);
     const corner = overhang[0],
       crown = overhang[16];

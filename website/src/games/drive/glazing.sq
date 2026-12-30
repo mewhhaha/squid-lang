@@ -369,7 +369,7 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
     // The last section turns under the rear eave at the edge of
     // the extractor pillar. Both the post and the surround use it.
     let tuck = smoothstep 0.480 0.539 (abs x) * smoothstep 0.864 1.0 v
-    end := self - s.across*(0.016*u*turn + 0.003*u*tuck) + vec 0.0 (-0.008*tuck) (0.074*turn-bow+0.013*tuck)
+    end := self - s.across*(0.016*u*turn + 0.003*u*tuck) + vec 0.0 (-0.008*tuck) (0.074*turn-bow+0.015*tuck)
     // The rear seal wraps around the corner before meeting the
     // sloping post. Roll the flange underneath the mounting face.
     let extent = 0.529 + 0.074*(1.0-v)
@@ -616,11 +616,15 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
     let k = sideglass.span fleet.trabant front j
     let v = sideglass.jamb_point fleet.trabant foot head k
     let u = (a.y-low.y)/(high.y-low.y)
-    let run = a.z + 0.039
+    // The top of the pillar flares out beneath the rolled channel,
+    // then steps in under the edge of the roof. Keep the lower
+    // pressing flat where the extractor grille bolts on.
+    let ledge = if front then 0.0 else smoothstep 1.300 1.337 a.y * (1.0 - 0.62*smoothstep 1.337 1.352 a.y)
+    let run = a.z + 0.039 - 0.012*ledge
     let b = vec (way*sideglass.pillar a.y run) a.y run
     let tuck = smoothstep 1.290 1.35 a.y
-    b := self + x*(0.014*tuck)
-    let m = a*0.59 + b*0.41 + x*0.0016
+    b := self + x*(0.014*tuck + 0.020*ledge)
+    let m = a*0.59 + b*0.41 + x*(0.0016 + 0.0065*ledge)
     let edge = v + z*0.004 + x*0.002
     if front:
       let stop = sideglass.jamb_point fleet.trabant foot head u
@@ -648,9 +652,11 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
       // between the channel and the rolled backlight surround.
       let cloth = stuff 0x897d6a 0.89 0.0 shape.cloth 0.85
       let inside = n*(-1.0)
-      // Ease the lining under the tighter radius at the top corner.
+      // Follow the return of the steel under the weatherstrip. At
+      // the top the flange rolls outwards over the cloth.
       let crown = smoothstep 1.235 1.306 a.y
-      let rear = a - x*0.013 + z*(0.002*(1.0-crown))
+      let turn = smoothstep 1.272 1.348 a.y
+      let rear = a - x*0.013 + z*(0.002*(1.0-crown) - 0.008*turn)
       out := corner self fold inside k 0.0 cloth
       out := corner self ((fold+rear)*0.5 + x*(0.004-0.007*crown)) inside k 0.51 cloth
       out := corner self rear (inside+z*1.1 + vec 0.0 0.69 0.0) k 0.89 cloth

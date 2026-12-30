@@ -940,8 +940,9 @@ estimates from the pictures and the sweep of the two blades.
 
 The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
 and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
-views of the cream saloon, both three-quarter views, the side view
-and the 1986 car in motion give six angles on the roof. The 1987
+views of the cream saloon, both three-quarter views, the side view,
+the 1986 car in motion and the 1989 car seen from above give seven
+angles on the roof. The 1987
 [handbook, p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66)
 lists a height of 1440 mm. The other dimensions here are
 estimates from those photographs. The top of the frame narrows from
@@ -949,8 +950,10 @@ estimates from those photographs. The top of the frame narrows from
 roof is about 1175 mm wide at its widest point. The gutter follows
 a 33 mm bend above each door and rises 40 mm towards the centre of
 the windscreen. Its path follows an estimate from 69 points in four
-photographs. At the centre of the rear window the lip extends
-about 19 mm beyond the curve of the header.
+photographs. From above, the lip over the rear glass turns more
+gradually than the leading edge above the windscreen. The overhang
+beyond the rear header tapers from about 19 mm in the middle to
+6 mm at the ends. The underside follows the rubber around the glass.
 The headliner follows both curved headers inside. Each rear pillar
 carries a vent with two screws and eleven horizontal slots. The
 pressing and vent turn inwards together. The flat face of the vent
@@ -962,6 +965,10 @@ shows where the aluminium strip above the windscreen turns into the
 A short [IFA sleeve](https://www.trabantwelt.de/Dachzierleistenverbinder-Aluminium-IFA-Trabant-601/29635)
 covers the join above each door. The channel ends beside the rear
 window, leaving the curved lip above the glass in the roof colour.
+The [rear three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
+shows the small ledge below the channel. The top of the pillar
+flares out to meet the strip, then turns back under the roof.
+The lining folds behind the flange of the rear window.
 The side frames and pillars share every edge, including the extra
 points along the curved windscreen and rear window.
 
