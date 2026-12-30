@@ -520,6 +520,17 @@ struct StorageSummary {
     count: i64,
 }
 
+struct SoaArray {
+    rec_ty: Ty = 0,
+    is_nominal: bool = false,
+    field_count: u32 = 0,
+    col_base: u32[8] = [0; 8],
+    col_step: u32[8] = [0; 8],
+    col_ty: Ty[8] = [0; 8],
+    col_name: u32[8] = [0; 8],
+    total_step: u32 = 0,
+}
+
 struct DirectArray {
     unit: u32 = 0,
     binding: u32 = 0,
@@ -536,6 +547,8 @@ struct DirectArray {
     pack_hi: u32 = 0xffffffff,
     // Non-zero constant byte base for single-shot static .bss arrays (survives loop const_u32 resets).
     static_addr: u32 = 0,
+    // Index into Fn.soa_arrays when promoted to column-major SoA layout (-1 = AoS / scalar-packed).
+    soa_idx: i32 = -1,
 }
 // An array that a worker got in another form than a slot and a generation: as a
 // base and a length to read, or as an entry to change. `next` is an older fact.

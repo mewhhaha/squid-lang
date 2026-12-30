@@ -8528,11 +8528,11 @@
      "syntax_nodes": 650,
      "type_nodes": 497,
      "type_versions": 109,
-     "wasm_bytes": 10476
+     "wasm_bytes": 10475
     }
    ],
-   "wasm_bytes": 10476,
-   "wasm_sha256": "b6b581583eb0530e3e60f6084a3b7c49fcefb31837739334fdb010358794e992"
+   "wasm_bytes": 10475,
+   "wasm_sha256": "0f601e97a967bcd473150393a8b8debbae003829bd0cacef1294fb64b37cea0e"
   },
   "scoped-loop-refinement.sq": {
    "exit": 0,

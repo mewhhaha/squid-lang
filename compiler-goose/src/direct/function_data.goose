@@ -567,6 +567,51 @@ fn tryEmitDirectArrayScalarRmw(g: Generator&, f: Fn&, addr: u32, off: u32, elem_
     return true;
 }
 
+fn emitSoaFieldUpdate(
+    g: Generator&,
+    f: Fn&,
+    da: emit::DirectArray,
+    index: u32,
+    field_sel: core::UpdateStep,
+    info: core::UpdateInfo,
+    id: u32,
+    proven: bool = false,
+) -> bool, Error {
+    let m .= g.units[f.unit - 1];
+    let soa = f.soa_arrays[da.soa_idx];
+    let name, has_name = updateFieldName(g, f, m, field_sel);
+    if !has_name { return false, g.fail(m, id, "updated field without a spelling"); }
+    let pos = g.types.findField(soa.rec_ty, name);
+    if pos < 0 || (pos as u32) >= soa.field_count {
+        return false, g.fail(m, id, "updated field missing");
+    }
+    let col_ty = soa.col_ty[pos];
+    if field_sel.kind == core::UpdateKind.comptime_field &&
+        !matchesComptimeFieldType(g, f, m, field_sel.result_type, col_ty) {
+        return false, g.fail(m, id, "comptime update has the wrong field type");
+    }
+    emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
+    let col_addr = emitOffsetAddress(g, f, soa.col_base[pos], index, soa.col_step[pos]);
+    if !tryEmitDirectArrayScalarRmw(g, f, col_addr, 0, col_ty, info.self_binding, info.value) {
+        if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
+            let old, lerr = loadAt(g, f, col_addr, 0, col_ty, id);
+            if lerr != Error.none { return false, lerr; }
+            bindPut(g, f, info.self_binding, old);
+        }
+        let saved_narrow = f.elide_narrow_mask_node;
+        let can_elide_narrow = col_ty == wasmty::u8_ || col_ty == wasmty::i8_ ||
+            col_ty == wasmty::u16_ || col_ty == wasmty::i16_;
+        if can_elide_narrow { f.elide_narrow_mask_node = info.value; }
+        let replacement, rerr = stmt(g, f, info.value);
+        f.elide_narrow_mask_node = saved_narrow;
+        if rerr != Error.none { return false, rerr; }
+        if replacement.ty == wasmty::never { return true, Error.none; }
+        let werr = writeFlat(g, f, col_addr, 0, replacement, id);
+        if werr != Error.none { return false, werr; }
+    }
+    return false, Error.none;
+}
+
 // `root` with the field path of an update replaced by its new value.
 recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -574,25 +619,42 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let root_da_idx = findDirectArray(f, localRef(m, info.root));
     if root_da_idx >= 0 {
         let selectors = m.updateSelectors(id);
-        if selectors.len == 1 && selectors[0].kind == core::UpdateKind.index {
-            let da = f.direct_arrays[root_da_idx];
+        let da = f.direct_arrays[root_da_idx];
+        if selectors.len == 2 && selectors[0].kind == core::UpdateKind.index &&
+            selectors[1].kind == core::UpdateKind.field && da.soa_idx >= 0 {
             let pos_val, perr = expr(g, f, selectors[0].index);
             if perr != Error.none { return pos_val, perr; }
             let idx_loc, ierr = scalarLocal(g, f, pos_val, id);
             if ierr != Error.none { return neverVal(), ierr; }
-            if da.scalar_packed {
+            let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(selectors[0].index));
+            let proven = index_length.present && sameSizedLength(m, coreSizedLength(m, m.typeOf(info.root)), index_length.value);
+            let diverged, uerr = emitSoaFieldUpdate(g, f, da, idx_loc, selectors[1], info, id, proven);
+            if uerr != Error.none { return neverVal(), uerr; }
+            if diverged { return neverVal(), Error.none; }
+            let bound, _ = bindGet(g, f, da.binding);
+            return bound, Error.none;
+        }
+        if selectors.len == 1 && selectors[0].kind == core::UpdateKind.index {
+            let pos_val, perr = expr(g, f, selectors[0].index);
+            if perr != Error.none { return pos_val, perr; }
+            let idx_loc, ierr = scalarLocal(g, f, pos_val, id);
+            if ierr != Error.none { return neverVal(), ierr; }
+            let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(selectors[0].index));
+            let proven = index_length.present && sameSizedLength(m, coreSizedLength(m, m.typeOf(info.root)), index_length.value);
+            if isDirectNonAos(da) {
+                emitDirectArrayBoundsCheck(g, f, da, idx_loc, id, proven);
                 if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
-                    let old, lerr = emitDirectArrayRead(g, f, da, idx_loc, id);
+                    let old, lerr = emitDirectArrayRead(g, f, da, idx_loc, id, true);
                     if lerr != Error.none { return neverVal(), lerr; }
                     bindPut(g, f, info.self_binding, old);
                 }
                 let replacement, rerr = stmt(g, f, info.value);
                 if rerr != Error.none { return replacement, rerr; }
                 if replacement.ty == wasmty::never { return replacement, Error.none; }
-                let werr = emitDirectArrayWrite(g, f, da, idx_loc, replacement, id);
+                let werr = emitDirectArrayWrite(g, f, da, idx_loc, replacement, id, true);
                 if werr != Error.none { return neverVal(), werr; }
             } else {
-                let addr, off = directArrayAddrOffset(g, f, da, idx_loc, id);
+                let addr, off = directArrayAddrOffset(g, f, da, idx_loc, id, proven);
                 if !tryEmitDirectArrayScalarRmw(g, f, addr, off, da.elem_ty, info.self_binding, info.value) {
                     if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
                         let old, lerr = loadElement(g, f, addr, off, da.elem_ty, id);
@@ -729,20 +791,31 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     if at == 0 { container_core_ty = m.typeOf(info.root); }
     let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(selectors[at].index));
     let proven = index_length.present && sameSizedLength(m, coreSizedLength(m, container_core_ty), index_length.value);
+    if at + 2 == selectors.len && selectors[at + 1].kind == core::UpdateKind.field &&
+        tagOf(g, container.ty) == wasmty::Tag.array && container.len >= 2 {
+        let da_i = findDirectArrayBySlot(f, w(g, container, 0));
+        if da_i >= 0 && f.direct_arrays[da_i].soa_idx >= 0 {
+            let diverged, uerr = emitSoaFieldUpdate(g, f, f.direct_arrays[da_i], index, selectors[at + 1], info, id, proven);
+            if uerr != Error.none { return neverVal(), uerr; }
+            if diverged { return neverVal(), Error.none; }
+            return container, Error.none;
+        }
+    }
     if at + 1 == selectors.len && tagOf(g, container.ty) == wasmty::Tag.array && container.len >= 2 {
         let da_i = findDirectArrayBySlot(f, w(g, container, 0));
         if da_i >= 0 {
             let da = f.direct_arrays[da_i];
-            if da.scalar_packed {
+            if isDirectNonAos(da) {
+                emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
                 if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
-                    let old, lerr = emitDirectArrayRead(g, f, da, index, id, proven);
+                    let old, lerr = emitDirectArrayRead(g, f, da, index, id, true);
                     if lerr != Error.none { return neverVal(), lerr; }
                     bindPut(g, f, info.self_binding, old);
                 }
                 let replacement, rerr = stmt(g, f, info.value);
                 if rerr != Error.none { return replacement, rerr; }
                 if replacement.ty == wasmty::never { return replacement, Error.none; }
-                let werr = emitDirectArrayWrite(g, f, da, index, replacement, id);
+                let werr = emitDirectArrayWrite(g, f, da, index, replacement, id, true);
                 if werr != Error.none { return neverVal(), werr; }
             } else {
                 let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
@@ -2089,7 +2162,7 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
             let da_si = findDirectArrayBySlot(f, w(g, value, 0));
             if da_si >= 0 {
                 let da = f.direct_arrays[da_si];
-                recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+                recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr, da.soa_idx);
             }
         }
         if info.self_binding != 0 && !bindingCaptured(g, f, info.self_binding) {
@@ -4815,6 +4888,7 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
     // fields at fixed byte offsets before emitting any code.
     var cur_ty = elem_ty;
     var total_offset: u32 = 0;
+    var first_pos: i64 = -1;
     var step = proj_len;
     while step > 0 {
         step -= 1;
@@ -4873,10 +4947,21 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
         if !has_name { return neverVal(), false, Error.none; }
         let pos = g.types.findField(record_ty, field_name);
         if pos < 0 { return neverVal(), false, Error.none; }
+        if step == proj_len - 1 { first_pos = pos; }
         let foff, ferr = fieldOffset(g, f, record_ty, pos, pid);
         if ferr != Error.none { return neverVal(), false, Error.none; }
         total_offset += foff;
         cur_ty = g.types.recordField(record_ty, pos).ty;
+    }
+    var proven_storage_idx = false;
+    if cn.tag == core::Tag.storage {
+        let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(idx_node));
+        if index_length.present {
+            if !sameSizedLength(m, collectionProofLength(m, m.typeOf(arr_node)), index_length.value) {
+                return neverVal(), false, Error.none;
+            }
+            proven_storage_idx = true;
+        }
     }
     let container, aerr = expr(g, f, arr_node);
     if aerr != Error.none { return container, true, aerr; }
@@ -4884,7 +4969,21 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
     if perr != Error.none { return position, true, perr; }
     let index, serr = scalarLocal(g, f, position, cursor);
     if serr != Error.none { return neverVal(), true, serr; }
-    let addr, eaddr_err = elementAddress(g, f, container, index, cursor, m.typeOf(arr_node), true);
+    if arr_tag == wasmty::Tag.array && container.len >= 2 {
+        let da_i = findDirectArrayBySlot(f, w(g, container, 0));
+        if da_i >= 0 && f.direct_arrays[da_i].soa_idx >= 0 {
+            let da = f.direct_arrays[da_i];
+            let soa = f.soa_arrays[da.soa_idx];
+            if proj_len == 1 && first_pos >= 0 && (first_pos as u32) < soa.field_count {
+                emitDirectArrayBoundsCheck(g, f, da, index, cursor, proven_storage_idx);
+                let col_addr = emitOffsetAddress(g, f, soa.col_base[first_pos], index, soa.col_step[first_pos]);
+                let loaded, lerr = loadAt(g, f, col_addr, 0, soa.col_ty[first_pos], id);
+                return loaded, true, lerr;
+            }
+            return neverVal(), false, Error.none;
+        }
+    }
+    let addr, eaddr_err = elementAddress(g, f, container, index, cursor, m.typeOf(arr_node), true, proven_storage_idx);
     if eaddr_err != Error.none { return neverVal(), true, eaddr_err; }
     let loaded, lerr = loadElementAtOffset(g, f, addr, total_offset, cur_ty, id);
     return loaded, true, lerr;

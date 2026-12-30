@@ -707,6 +707,8 @@ struct Fn {
     // Backend-only stack-inlined small fixed local arrays (skip owner table open/check/release).
     direct_arrays: emit::DirectArray[192] = [emit::DirectArray {}; 192],
     direct_arrays_len: i64 = 0,
+    soa_arrays: emit::SoaArray[32] = [emit::SoaArray {}; 32],
+    soa_arrays_len: i64 = 0,
     // The innermost `if` or `case`: its depth, and how many arms went on so far.
     arms_depth: u32 = 0,
     arms_falling: u32 = 0,
@@ -852,9 +854,12 @@ fn makePreservingDirectVal(g: Generator&, f: Fn&, ty: Ty, template: Val, id: u32
     }
     return Val { ty, start, words.len as u32 }, Error.none;
 }
-fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff, static_addr: u32 = 0) {
+fn isDirectNonAos(da: const emit::DirectArray&) -> bool {
+    return da.scalar_packed || da.soa_idx >= 0;
+}
+fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff, static_addr: u32 = 0, soa_idx: i32 = -1) {
     if binding == 0 { return; }
-    let entry = emit::DirectArray { f.unit, binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
+    let entry = emit::DirectArray { f.unit, binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr, soa_idx };
     var at = f.direct_arrays_len;
     while at > 0 {
         at -= 1;
@@ -3882,7 +3887,7 @@ fn finishBind(g: Generator&, f: Fn&, id: u32, value: Val, has_grown: bool = fals
         }
         if src_da >= 0 {
             let da = f.direct_arrays[src_da];
-            recordDirectArray(f, n.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+            recordDirectArray(f, n.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr, da.soa_idx);
         }
     }
     if f.indirect_bound_binding != 0 && n.a == f.indirect_bound_binding && tagOf(g, value.ty) == wasmty::Tag.u32_ {

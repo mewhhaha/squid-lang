@@ -4870,7 +4870,7 @@ fn tryEmitVectorReductionLoop(
     let is_view_src = tagOf(g, av.ty) == wasmty::Tag.view;
     if !is_view_src {
         let ada = findDirectArrayBySlot(f, w(g, av, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+        if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return Error.none; }
     }
     var arr_base: u32 = 0;
     var arr_len: u32 = 0;
@@ -7494,7 +7494,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     } else if localRef(m, item) != pat.a { return false, Error.none; }
     if tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array { return false, Error.none; }
     let source_da = findDirectArrayBySlot(f, w(g, source, 0));
-    if source_da >= 0 && f.direct_arrays[source_da].scalar_packed { return false, Error.none; }
+    if source_da >= 0 && isDirectNonAos(f.direct_arrays[source_da]) { return false, Error.none; }
     let element = heldType(g, g.types.node(dst.ty).a);
     if !isScalarTag(tagOf(g, element)) || element != heldType(g, g.types.node(source.ty).a) ||
         findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }
@@ -8427,7 +8427,7 @@ fn tryEmitStreamReduction(
         }
     } else if kind == wasmty::Tag.array {
         let ada = findDirectArrayBySlot(f, w(g, source, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+        if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return Error.none; }
     } else { return Error.none; }
     let elem = if is_range { wasmty::u32_ } else { g.types.node(source.ty).a };
     let bytes = elem == wasmty::u8_ && kind == wasmty::Tag.array;
@@ -9036,13 +9036,13 @@ fn tryEmitZippedStreamVectorReduceImpl(
         }
         if ta == wasmty::Tag.array {
             let da0 = findDirectArrayBySlot(f, w(g, va, 0));
-            if da0 >= 0 && f.direct_arrays[da0].scalar_packed { return Error.none; }
+            if da0 >= 0 && isDirectNonAos(f.direct_arrays[da0]) { return Error.none; }
         } else if viewMemKind(g, f, va) != 0 {
             return Error.none;
         }
         if tb == wasmty::Tag.array {
             let da1 = findDirectArrayBySlot(f, w(g, vb, 0));
-            if da1 >= 0 && f.direct_arrays[da1].scalar_packed { return Error.none; }
+            if da1 >= 0 && isDirectNonAos(f.direct_arrays[da1]) { return Error.none; }
         } else if viewMemKind(g, f, vb) != 0 {
             return Error.none;
         }
@@ -9804,7 +9804,7 @@ fn tryEmitVec3MaybeReductionLoop(
 
     let av, _ = bindGet(g, f, arr_b);
     let ada = findDirectArrayBySlot(f, w(g, av, 0));
-    if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+    if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return Error.none; }
     let arr_base, arr_len = ensureCheckedArray(g, f, av);
 
     let simd_n = local32(g, f);
@@ -12305,6 +12305,42 @@ fn tryEmitForInArrayReduction(
     if !plan.matched { return Error.none; }
     let ada = findDirectArrayBySlot(f, w(g, source, 0));
     if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+    if ada >= 0 && f.direct_arrays[ada].soa_idx >= 0 {
+        let da = f.direct_arrays[ada];
+        let soa = f.soa_arrays[da.soa_idx];
+        if !plan.is_record || !plan.inner_is_record || plan.inner_ty != soa.rec_ty ||
+            plan.field_count <= 0 || plan.field_count > 4 {
+            return Error.none;
+        }
+        let want_bytes: u32 = if plan.is_f64 || plan.is_i64 { 8 } else { 4 };
+        for fi in 0..plan.field_count {
+            let pos = plan.field_pos[fi];
+            if pos < 0 || (pos as u32) >= soa.field_count || soa.col_step[pos] != want_bytes {
+                return Error.none;
+            }
+        }
+        let acc_loc = plan.acc;
+        lget(g, index); lget(g, end_loc); op(g, OP_i32_lt_u);
+        lget(g, end_loc); lget(g, da.len_local); op(g, OP_i32_le_u); op(g, OP_i32_and);
+        let run_if = open(g, f, OP_if_);
+        let count = local32(g, f);
+        lget(g, end_loc); lget(g, index); op(g, OP_i32_sub); lset(g, count);
+        var cols: u32[4] = [0; 4];
+        for fi in 0..plan.field_count {
+            let pos = plan.field_pos[fi];
+            cols[fi] = emitOffsetAddress(g, f, soa.col_base[pos], index, soa.col_step[pos]);
+        }
+        if plan.is_float {
+            emitFloatUnrolledColumnSum(g, f, cols, plan.field_count, count, acc_loc, plan.is_f64);
+        } else {
+            emitSimdColumnSum(g, f, cols, plan.field_count, count, acc_loc, plan.is_i64, plan.is_xor);
+        }
+        lget(g, end_loc); lset(g, index);
+        popCheckedArraysAt(f, run_if);
+        close(g, f);
+        f.checked_elems_len = 0;
+        return Error.none;
+    }
 
     let step, sterr = stride(g, f, elem_ty, loop_id);
     if sterr != Error.none || step == 0 { g.dropFailure(); return Error.none; }
@@ -12425,6 +12461,504 @@ fn tryEmitForInArrayReduction(
 
     lget(g, end_loc); lset(g, index);
     popCheckedArraysAt(f, run_if);
+    close(g, f);
+    f.checked_elems_len = 0;
+    return Error.none;
+}
+
+fn findSoaDaAlias(f: const Fn&, binding: u32, alias_b: const u32[8]&, alias_da: const i64[8]&, alias_len: i64) -> i64 {
+    if binding == 0 { return -1; }
+    var ai = alias_len;
+    while ai > 0 {
+        ai -= 1;
+        if alias_b[ai] == binding { return alias_da[ai]; }
+    }
+    let da_i = findDirectArray(f, binding);
+    if da_i >= 0 && f.direct_arrays[da_i].soa_idx >= 0 { return da_i; }
+    return -1;
+}
+
+fn resolveSoaProjectField(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    iter_b: u32,
+    alias_b: const u32[8]&,
+    alias_da: const i64[8]&,
+    alias_len: i64,
+) -> i64, i64 {
+    let n = m.node(id);
+    if n.tag != core::Tag.project { return -1, -1; }
+    let an = m.node(n.a);
+    var arr_node: u32 = 0;
+    var idx_node: u32 = 0;
+    if an.tag == core::Tag.array_op && m.arrayOperation(n.a) == squid_backend_collection_ops::Op.get {
+        let ch = m.children(n.a);
+        if ch.len == 2 { arr_node = ch[0]; idx_node = ch[1]; }
+    } else if an.tag == core::Tag.storage {
+        let sop, ok = ops::opFromCode(an.c);
+        if ok == squid_error::Error.none && sop == ops::Op.read {
+            let ch = m.children(n.a);
+            if ch.len == 2 { arr_node = ch[0]; idx_node = ch[1]; }
+        }
+    }
+    if arr_node == 0 || localRef(m, idx_node) != iter_b { return -1, -1; }
+    let da_i = findSoaDaAlias(f, localRef(m, arr_node), alias_b, alias_da, alias_len);
+    if da_i < 0 { return -1, -1; }
+    let soa = f.soa_arrays[f.direct_arrays[da_i].soa_idx];
+    let proj = m.projection(n.b);
+    let variants = m.projectionVariants(n.b);
+    if variants.len > 1 { return -1, -1; }
+    var name_sym = proj.field;
+    var field_name: u32 = 0;
+    var has_name = false;
+    if variants.len == 1 {
+        if proj.nominal.decl == 0 { return -1, -1; }
+        let om_unit = if proj.nominal.unit != 0 && g.hasUnit(proj.nominal.unit) { proj.nominal.unit } else { m.unit };
+        let om .= g.units[om_unit - 1];
+        var found = false;
+        for nom, ni in om.nominals {
+            if !sameNominal(nom.identity, proj.nominal) { continue; }
+            for ci in om.nominalConstructors(ni as u32) {
+                let ctor = om.constructors[ci];
+                if ctor.tag != variants[0].tag { continue; }
+                let payload = om.types.node(ctor.payload);
+                if payload.tag != types::Tag.record || variants[0].field >= payload.b { return -1, -1; }
+                name_sym = om.types.recordField(payload, variants[0].field).name;
+                found = true;
+                break;
+            }
+            break;
+        }
+        if !found { return -1, -1; }
+        let fn_id, fn_ok = g.types.fieldNameOf(om, name_sym, true);
+        field_name = fn_id; has_name = fn_ok;
+    } else {
+        let fn_id, fn_ok = g.types.fieldNameOf(m, name_sym, true);
+        field_name = fn_id; has_name = fn_ok;
+    }
+    if !has_name { return -1, -1; }
+    let pos = g.types.findField(soa.rec_ty, field_name);
+    if pos < 0 || (pos as u32) >= soa.field_count { return -1, -1; }
+    return da_i, pos;
+}
+
+fn addUniqueSoaCol(
+    f: const Fn&,
+    col_das: i64[16]&,
+    col_pos: i64[16]&,
+    col_len: i64&,
+    da_i: i64,
+    pos: i64,
+) -> i64 {
+    let want_soa = f.direct_arrays[da_i].soa_idx;
+    for i in 0..col_len {
+        if f.direct_arrays[col_das[i]].soa_idx == want_soa && col_pos[i] == pos { return i; }
+    }
+    if col_len >= 16 { return -1; }
+    let idx = col_len;
+    col_das[idx] = da_i;
+    col_pos[idx] = pos;
+    col_len += 1;
+    return idx;
+}
+
+fn soaSimdBinOp(op: core::Op, elem_ty: Ty) -> u32 {
+    if elem_ty == wasmty::f32_ {
+        match op {
+            add => { return SIMD_f32x4_add; },
+            sub => { return SIMD_f32x4_sub; },
+            mul => { return SIMD_f32x4_mul; },
+            _ => { return 0; },
+        }
+    }
+    if elem_ty == wasmty::u32_ || elem_ty == wasmty::i32_ {
+        match op {
+            add => { return SIMD_i32x4_add; },
+            sub => { return SIMD_i32x4_sub; },
+            mul => { return SIMD_i32x4_mul; },
+            bit_and => { return SIMD_v128_and; },
+            bit_or => { return SIMD_v128_or; },
+            bit_xor => { return SIMD_v128_xor; },
+            _ => { return 0; },
+        }
+    }
+    return 0;
+}
+
+recursive fn validateSoaSimdRhs(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    iter_b: u32,
+    self_b: u32,
+    dst_da: i64,
+    dst_col: i64,
+    elem_ty: Ty,
+    alias_b: const u32[8]&,
+    alias_da: const i64[8]&,
+    alias_len: i64,
+    written_da: const i64[4]&,
+    written_col: const i64[4]&,
+    written_len: i64,
+    col_das: i64[16]&,
+    col_pos: i64[16]&,
+    col_len: i64&,
+    depth: i64,
+) -> bool {
+    if id == 0 || depth > 8 { return false; }
+    let n = m.node(id);
+    if n.tag == core::Tag.constant {
+        let ct = m.types.node(m.typeOf(id)).tag;
+        if elem_ty == wasmty::f32_ { return ct == types::Tag.floating32; }
+        if elem_ty == wasmty::u32_ { return ct == types::Tag.unsigned32; }
+        if elem_ty == wasmty::i32_ { return ct == types::Tag.signed32; }
+        return false;
+    }
+    if n.tag == core::Tag.reference {
+        let lb = localRef(m, id);
+        if lb == 0 || lb == iter_b { return false; }
+        if self_b != 0 && lb == self_b {
+            return addUniqueSoaCol(f, col_das, col_pos, col_len, dst_da, dst_col) >= 0;
+        }
+        for ai in 0..alias_len {
+            if alias_b[ai] == lb { return false; }
+        }
+        let _, cell = withCellType(g, f, lb);
+        if cell { return false; }
+        let v, ok = bindGet(g, f, lb);
+        return ok && v.len == 1 && v.ty == elem_ty;
+    }
+    if n.tag == core::Tag.project {
+        let rda, rcol = resolveSoaProjectField(g, f, m, id, iter_b, alias_b, alias_da, alias_len);
+        if rda < 0 { return false; }
+        let rsoa_id = f.direct_arrays[rda].soa_idx;
+        let rsoa = f.soa_arrays[rsoa_id];
+        if rsoa.col_ty[rcol] != elem_ty { return false; }
+        for wi in 0..written_len {
+            if f.direct_arrays[written_da[wi]].soa_idx == rsoa_id && written_col[wi] == rcol { return false; }
+        }
+        return addUniqueSoaCol(f, col_das, col_pos, col_len, rda, rcol) >= 0;
+    }
+    if n.tag == core::Tag.scalar || n.tag == core::Tag.associated {
+        if n.b == 0 { return false; }
+        if soaSimdBinOp(n.op, elem_ty) == 0 { return false; }
+        let want_ct = if elem_ty == wasmty::f32_ { types::Tag.floating32 } else if elem_ty == wasmty::u32_ { types::Tag.unsigned32 } else { types::Tag.signed32 };
+        if m.types.node(m.typeOf(id)).tag != want_ct ||
+            m.types.node(m.typeOf(n.a)).tag != want_ct ||
+            m.types.node(m.typeOf(n.b)).tag != want_ct { return false; }
+        return validateSoaSimdRhs(g, f, m, n.a, iter_b, self_b, dst_da, dst_col, elem_ty, alias_b, alias_da, alias_len, written_da, written_col, written_len, col_das, col_pos, col_len, depth + 1) &&
+            validateSoaSimdRhs(g, f, m, n.b, iter_b, self_b, dst_da, dst_col, elem_ty, alias_b, alias_da, alias_len, written_da, written_col, written_len, col_das, col_pos, col_len, depth + 1);
+    }
+    return false;
+}
+
+recursive fn emitSoaSimdRhs(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    iter_b: u32,
+    self_b: u32,
+    dst_da: i64,
+    dst_col: i64,
+    elem_ty: Ty,
+    alias_b: const u32[8]&,
+    alias_da: const i64[8]&,
+    alias_len: i64,
+    col_das: const i64[16]&,
+    col_pos: const i64[16]&,
+    col_ptrs: const u32[16]&,
+    col_len: i64,
+) {
+    let n = m.node(id);
+    if n.tag == core::Tag.constant {
+        reloc::unpatchableOperand(m.unit, id);
+        v128Const4(g, n.a);
+        return;
+    }
+    if n.tag == core::Tag.reference {
+        let lb = localRef(m, id);
+        if self_b != 0 && lb == self_b {
+            let dst_soa = f.direct_arrays[dst_da].soa_idx;
+            for ci in 0..col_len {
+                if f.direct_arrays[col_das[ci]].soa_idx == dst_soa && col_pos[ci] == dst_col {
+                    lget(g, col_ptrs[ci]);
+                    simdMemOp(g, SIMD_v128_load, 2, 0);
+                    return;
+                }
+            }
+        }
+        let v, _ = bindGet(g, f, lb);
+        lget(g, w(g, v, 0));
+        simdOp(g, if elem_ty == wasmty::f32_ { SIMD_f32x4_splat } else { SIMD_i32x4_splat });
+        return;
+    }
+    if n.tag == core::Tag.project {
+        let rda, rcol = resolveSoaProjectField(g, f, m, id, iter_b, alias_b, alias_da, alias_len);
+        let rsoa = f.direct_arrays[rda].soa_idx;
+        for ci in 0..col_len {
+            if f.direct_arrays[col_das[ci]].soa_idx == rsoa && col_pos[ci] == rcol {
+                lget(g, col_ptrs[ci]);
+                simdMemOp(g, SIMD_v128_load, 2, 0);
+                return;
+            }
+        }
+        return;
+    }
+    emitSoaSimdRhs(g, f, m, n.a, iter_b, self_b, dst_da, dst_col, elem_ty, alias_b, alias_da, alias_len, col_das, col_pos, col_ptrs, col_len);
+    emitSoaSimdRhs(g, f, m, n.b, iter_b, self_b, dst_da, dst_col, elem_ty, alias_b, alias_da, alias_len, col_das, col_pos, col_ptrs, col_len);
+    simdOp(g, soaSimdBinOp(n.op, elem_ty));
+}
+
+fn tryEmitSoaRangeLoop(
+    g: Generator&,
+    f: Fn&,
+    loop_id: u32,
+    info: core::LoopInfo,
+    iteration: Vals,
+    carry_in_place: const bool[64]&,
+    index: u32,
+    end_local: u32,
+) -> Error {
+    if mayFork(g, f) || f.soa_arrays_len == 0 { return Error.none; }
+    if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 { return Error.none; }
+    let m .= g.units[f.unit - 1];
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind { return Error.none; }
+    let iter_b = pat.a;
+    let carries = m.loopCarries(loop_id);
+    if carries.len > 64 { return Error.none; }
+
+    var stmts: u32[4] = [0; 4];
+    var stmts_len: i64 = 0;
+    let bn = m.node(info.body);
+    if bn.tag == core::Tag.suite || bn.tag == core::Tag.block_ {
+        let ch = m.children(info.body);
+        if ch.len == 0 || ch.len > 4 { return Error.none; }
+        for si in 0..ch.len { stmts[si] = ch[si]; }
+        stmts_len = ch.len;
+    } else {
+        stmts[0] = info.body;
+        stmts_len = 1;
+    }
+
+    var non_in_place: i64 = 0;
+    var acc_ci: i64 = -1;
+    for ci in 0..carries.len {
+        if !carry_in_place[ci] {
+            non_in_place += 1;
+            acc_ci = ci;
+        }
+    }
+
+    // Shape 1: Single scalar reduction over a contiguous SoA column (`acc := self (+|^) arr[i].f`).
+    if non_in_place == 1 && stmts_len == 1 {
+        let s0 = m.node(stmts[0]);
+        if s0.tag == core::Tag.bind && s0.c < 2 && s0.a == carries[acc_ci].backedge {
+            let acc_val = g.s.vals[iteration.start + acc_ci];
+            if acc_val.len == 1 {
+                let acc_tag = tagOf(g, acc_val.ty);
+                let is_f32 = acc_tag == wasmty::Tag.f32_;
+                let is_f64 = acc_tag == wasmty::Tag.f64_;
+                let is_i64 = acc_tag == wasmty::Tag.u64_ || acc_tag == wasmty::Tag.i64_;
+                let is_i32 = acc_tag == wasmty::Tag.u32_ || acc_tag == wasmty::Tag.i32_;
+                if is_f32 || is_f64 || is_i64 || is_i32 {
+                    let en = m.node(s0.b);
+                    if (en.tag == core::Tag.scalar || en.tag == core::Tag.associated) && en.b != 0 {
+                        let is_add = en.op == core::Op.add;
+                        let is_xor = en.op == core::Op.bit_xor && (is_i32 || is_i64);
+                        if is_add || is_xor {
+                            let acc_iter = carries[acc_ci].iteration;
+                            var proj_node: u32 = 0;
+                            if localRef(m, en.a) == acc_iter {
+                                proj_node = en.b;
+                            } else if !is_f32 && !is_f64 && localRef(m, en.b) == acc_iter {
+                                proj_node = en.a;
+                            }
+                            if proj_node != 0 {
+                                var empty_b: u32[8] = [0; 8];
+                                var empty_da: i64[8] = [0; 8];
+                                let rda, rcol = resolveSoaProjectField(g, f, m, proj_node, iter_b, empty_b, empty_da, 0);
+                                if rda >= 0 {
+                                    let da = f.direct_arrays[rda];
+                                    let soa = f.soa_arrays[da.soa_idx];
+                                    if soa.col_ty[rcol] == acc_val.ty {
+                                        lget(g, index); lget(g, end_local); op(g, OP_i32_lt_u);
+                                        lget(g, end_local); lget(g, da.len_local); op(g, OP_i32_le_u); op(g, OP_i32_and);
+                                        let run_if = open(g, f, OP_if_);
+                                        let count = local32(g, f);
+                                        lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
+                                        var cols: u32[4] = [0; 4];
+                                        cols[0] = emitOffsetAddress(g, f, soa.col_base[rcol], index, soa.col_step[rcol]);
+                                        if is_f32 || is_f64 {
+                                            emitFloatUnrolledColumnSum(g, f, cols, 1, count, w(g, acc_val, 0), is_f64);
+                                        } else {
+                                            emitSimdColumnSum(g, f, cols, 1, count, w(g, acc_val, 0), is_i64, is_xor);
+                                        }
+                                        lget(g, end_local); lset(g, index);
+                                        popCheckedArraysAt(f, run_if);
+                                        close(g, f);
+                                        f.checked_elems_len = 0;
+                                        return Error.none;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Error.none;
+    }
+
+    // Shape 2: 1..4 sequential 32-bit elementwise SoA column updates (`pts[i].f := ...`).
+    if non_in_place != 0 { return Error.none; }
+    var alias_b: u32[8] = [0; 8];
+    var alias_da: i64[8] = [0; 8];
+    var alias_len: i64 = 0;
+    var stmt_dst_da: i64[4] = [0; 4];
+    var stmt_dst_col: i64[4] = [0; 4];
+    var stmt_dst_col_idx: i64[4] = [0; 4];
+    var stmt_self_b: u32[4] = [0; 4];
+    var stmt_rhs: u32[4] = [0; 4];
+    var stmt_ty: Ty[4] = [0; 4];
+    var col_das: i64[16] = [0; 16];
+    var col_pos: i64[16] = [0; 16];
+    var col_len: i64 = 0;
+    var any_f32 = false;
+
+    for si in 0..stmts_len {
+        let sn = m.node(stmts[si]);
+        var uid: u32 = 0;
+        var bind_b: u32 = 0;
+        if sn.tag == core::Tag.update {
+            uid = stmts[si];
+        } else if sn.tag == core::Tag.bind && sn.c < 2 && m.node(sn.b).tag == core::Tag.update {
+            bind_b = sn.a;
+            uid = sn.b;
+        } else {
+            return Error.none;
+        }
+        let uinfo = m.updateInfo(uid);
+        let sels = m.updateSelectors(uid);
+        if sels.len != 2 || sels[0].kind != core::UpdateKind.index || sels[1].kind != core::UpdateKind.field {
+            return Error.none;
+        }
+        if localRef(m, sels[0].index) != iter_b { return Error.none; }
+        let da_i = findSoaDaAlias(f, localRef(m, uinfo.root), alias_b, alias_da, alias_len);
+        if da_i < 0 { return Error.none; }
+        let soa = f.soa_arrays[f.direct_arrays[da_i].soa_idx];
+        let name, has_name = updateFieldName(g, f, m, sels[1]);
+        if !has_name { return Error.none; }
+        let dcol = g.types.findField(soa.rec_ty, name);
+        if dcol < 0 || (dcol as u32) >= soa.field_count { return Error.none; }
+        let cty = soa.col_ty[dcol];
+        if cty != wasmty::f32_ && cty != wasmty::u32_ && cty != wasmty::i32_ { return Error.none; }
+        for prev in 0..si {
+            if f.direct_arrays[stmt_dst_da[prev]].soa_idx == f.direct_arrays[da_i].soa_idx && stmt_dst_col[prev] == dcol { return Error.none; }
+        }
+        if !validateSoaSimdRhs(g, f, m, uinfo.value, iter_b, uinfo.self_binding, da_i, dcol, cty,
+            alias_b, alias_da, alias_len, stmt_dst_da, stmt_dst_col, si, col_das, col_pos, col_len, 0) {
+            return Error.none;
+        }
+        let d_cidx = addUniqueSoaCol(f, col_das, col_pos, col_len, da_i, dcol);
+        if d_cidx < 0 { return Error.none; }
+        stmt_dst_da[si] = da_i;
+        stmt_dst_col[si] = dcol;
+        stmt_dst_col_idx[si] = d_cidx;
+        stmt_self_b[si] = uinfo.self_binding;
+        stmt_rhs[si] = uinfo.value;
+        stmt_ty[si] = cty;
+        if cty == wasmty::f32_ { any_f32 = true; }
+        if bind_b != 0 {
+            if alias_len >= 8 { return Error.none; }
+            alias_b[alias_len] = bind_b;
+            alias_da[alias_len] = da_i;
+            alias_len += 1;
+        }
+    }
+
+    // Check bounds for every referenced SoA array before running the 4-wide SIMD body.
+    var uniq_das: i64[16] = [0; 16];
+    var uniq_da_len: i64 = 0;
+    for ci in 0..col_len {
+        var seen = false;
+        for ui in 0..uniq_da_len {
+            if uniq_das[ui] == col_das[ci] { seen = true; break; }
+        }
+        if !seen {
+            uniq_das[uniq_da_len] = col_das[ci];
+            uniq_da_len += 1;
+        }
+    }
+    lget(g, index);
+    lget(g, end_local);
+    op(g, OP_i32_lt_u);
+    for ui in 0..uniq_da_len {
+        lget(g, end_local);
+        lget(g, f.direct_arrays[uniq_das[ui]].len_local);
+        op(g, OP_i32_le_u);
+        op(g, OP_i32_and);
+    }
+    let guard_if = open(g, f, OP_if_);
+    let rem = local32(g, f);
+    lget(g, end_local);
+    lget(g, index);
+    op(g, OP_i32_sub);
+    lset(g, rem);
+    lget(g, rem);
+    i32Const(g, 4);
+    op(g, OP_i32_ge_u);
+    let vec_if = open(g, f, OP_if_);
+    var nan_vlocal: u32 = 0xffffffff;
+    if any_f32 && g.s.float_bits_observable {
+        nan_vlocal = local(g, f, VT_v128);
+        v128Const4(g, 0x7fc00000);
+        lset(g, nan_vlocal);
+    }
+    var col_ptrs: u32[16] = [0; 16];
+    for ci in 0..col_len {
+        let soa = f.soa_arrays[f.direct_arrays[col_das[ci]].soa_idx];
+        col_ptrs[ci] = emitOffsetAddress(g, f, soa.col_base[col_pos[ci]], index, 4);
+    }
+    let v_exit = open(g, f, OP_block);
+    let v_top = open(g, f, OP_loop);
+    lget(g, rem);
+    i32Const(g, 4);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, v_exit);
+    for si in 0..stmts_len {
+        lget(g, col_ptrs[stmt_dst_col_idx[si]]);
+        emitSoaSimdRhs(g, f, m, stmt_rhs[si], iter_b, stmt_self_b[si], stmt_dst_da[si], stmt_dst_col[si], stmt_ty[si],
+            alias_b, alias_da, alias_len, col_das, col_pos, col_ptrs, col_len);
+        if stmt_ty[si] == wasmty::f32_ {
+            canonicalizeF32x4(g, f, nan_vlocal);
+        }
+        simdMemOp(g, SIMD_v128_store, 2, 0);
+    }
+    for ci in 0..col_len {
+        lget(g, col_ptrs[ci]);
+        i32Const(g, 16);
+        op(g, OP_i32_add);
+        lset(g, col_ptrs[ci]);
+    }
+    lget(g, index);
+    i32Const(g, 4);
+    op(g, OP_i32_add);
+    lset(g, index);
+    lget(g, rem);
+    i32Const(g, 4);
+    op(g, OP_i32_sub);
+    lset(g, rem);
+    br(g, f, OP_br, v_top);
+    close(g, f);
+    close(g, f);
+    popCheckedArraysAt(f, vec_if);
+    close(g, f);
+    popCheckedArraysAt(f, guard_if);
     close(g, f);
     f.checked_elems_len = 0;
     return Error.none;
@@ -14557,7 +15091,7 @@ fn isValidU8BufVal(g: const Generator&, f: const Fn&, val: Val) -> bool {
     if tg == wasmty::Tag.array {
         if tagOf(g, g.types.node(val.ty).a) != wasmty::Tag.u8_ { return false; }
         let ada = findDirectArrayBySlot(f, w(g, val, 0));
-        return !(ada >= 0 && f.direct_arrays[ada].scalar_packed);
+        return !(ada >= 0 && isDirectNonAos(f.direct_arrays[ada]));
     }
     if tg == wasmty::Tag.view {
         let vm = viewMemKind(g, f, val);
@@ -15061,7 +15595,7 @@ fn tryEmitU8ElementwiseForLoop(
             return Error.none;
         }
         let ada = findDirectArrayBySlot(f, w(g, dv, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+        if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return Error.none; }
         dst_val = dv;
 
         // Leading statements: affine U32 index aliases or pure U8 aliases.
@@ -18681,7 +19215,7 @@ fn loadScalarBufPtrLen(g: Generator&, f: Fn&, val: Val, want_elem: wasmty::Tag, 
     if tg == wasmty::Tag.array {
         if tagOf(g, g.types.node(val.ty).a) != want_elem { return 0, 0, false, 0, false; }
         let ada = findDirectArrayBySlot(f, w(g, val, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return 0, 0, false, 0, false; }
+        if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return 0, 0, false, 0, false; }
         let b, l = ensureCheckedArray(g, f, val);
         return b, l, false, 0, true;
     }
@@ -18713,7 +19247,7 @@ fn isValidThreshBufVal(g: const Generator&, f: const Fn&, val: Val) -> bool, was
     }
     if tg == wasmty::Tag.array {
         let ada = findDirectArrayBySlot(f, w(g, val, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return false, wasmty::Tag.unit; }
+        if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return false, wasmty::Tag.unit; }
         return true, et;
     }
     let vm = viewMemKind(g, f, val);
@@ -19298,7 +19832,7 @@ fn materializeU64ArrVal(g: Generator&, f: Fn&, r: const U64ArrRef&, id: u32) -> 
     let fval, ferr = recordField(g, f, rec, r.field_pos, id);
     if ferr != Error.none { return neverVal(), false, ferr; }
     let ada = findDirectArrayBySlot(f, w(g, fval, 0));
-    if ada >= 0 && f.direct_arrays[ada].scalar_packed { return neverVal(), false, Error.none; }
+    if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return neverVal(), false, Error.none; }
     return fval, true, Error.none;
 }
 
@@ -19336,7 +19870,7 @@ fn matchU64ArrContainer(g: Generator&, f: const Fn&, m: const Module&, arr_n: u3
         let tg = tagOf(g, av.ty);
         if tg == wasmty::Tag.array && tagOf(g, g.types.node(av.ty).a) == wasmty::Tag.u64_ {
             let ada = findDirectArrayBySlot(f, w(g, av, 0));
-            if ada >= 0 && f.direct_arrays[ada].scalar_packed { return false, r; }
+            if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return false, r; }
             r.valid = true; r.root_b = lb; r.root_val = av;
             return true, r;
         }
@@ -19575,7 +20109,7 @@ fn tryEmitU64BitwiseForLoop(
                 return Error.none;
             }
             let ada = findDirectArrayBySlot(f, w(g, dv, 0));
-            if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+            if ada >= 0 && isDirectNonAos(f.direct_arrays[ada]) { return Error.none; }
             plan.dst.valid = true;
             plan.dst.root_b = db;
             plan.dst.root_val = dv;

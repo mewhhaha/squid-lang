@@ -1199,7 +1199,7 @@ fn storageLengthUpper(g: Generator&, f: Fn&, container: Val, length: u32, step: 
 fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     let slot = w(g, container, 0);
     let da_idx = findDirectArrayBySlot(f, slot);
-    if da_idx >= 0 && !f.direct_arrays[da_idx].scalar_packed {
+    if da_idx >= 0 && !isDirectNonAos(f.direct_arrays[da_idx]) {
         return f.direct_arrays[da_idx].base, f.direct_arrays[da_idx].len_local;
     }
     let generation = w(g, container, 1);
@@ -1511,6 +1511,14 @@ fn lengthOf(g: Generator&, f: Fn&, container: Val, id: u32) -> u32, Error {
         let length = w(g, container, 3);
         let _ = recordStorageLengthLimit(g, f, container, length);
         return length, Error.none;
+    }
+    if tagOf(g, container.ty) == wasmty::Tag.array {
+        let da_idx = findDirectArrayBySlot(f, w(g, container, 0));
+        if da_idx >= 0 {
+            let length = f.direct_arrays[da_idx].len_local;
+            let _ = recordStorageLengthLimit(g, f, container, length);
+            return length, Error.none;
+        }
     }
     if tagOf(g, container.ty) == wasmty::Tag.array || tagOf(g, container.ty) == wasmty::Tag.packed || tagOf(g, container.ty) == wasmty::Tag.seq {
         let _, length = ensureCheckedArray(g, f, container);
@@ -2748,6 +2756,23 @@ fn emitDirectArraySimdStore(
 }
 
 fn emitDirectArrayRead(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
+    if da.soa_idx >= 0 {
+        let soa = f.soa_arrays[da.soa_idx];
+        emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
+        let s .= g.s;
+        let mark = s.scratch.len;
+        for fi in 0..(soa.field_count as i64) {
+            let col_addr = emitOffsetAddress(g, f, soa.col_base[fi], index, soa.col_step[fi]);
+            let fv, lerr = loadAt(g, f, col_addr, 0, soa.col_ty[fi], id);
+            if lerr != Error.none { s.scratch.resize(mark); return neverVal(), lerr; }
+            for wi in 0..(fv.len as i64) { s.scratch.push(g.s.words[fv.start + wi]); }
+        }
+        let start = g.s.words.len as u32;
+        let count = (s.scratch.len - mark) as u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { da.elem_ty, start, count }, Error.none;
+    }
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
         return readElementAt(g, f, addr, off, da.elem_ty, id);
@@ -2802,12 +2827,25 @@ fn emitDirectArrayRead(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32,
     return rv, Error.none;
 }
 
-fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, replacement: Val, id: u32) -> Error {
+fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, replacement: Val, id: u32, proven: bool = false) -> Error {
+    if da.soa_idx >= 0 {
+        let soa = f.soa_arrays[da.soa_idx];
+        emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
+        let merr = materializeVal(g, f, replacement);
+        if merr != Error.none { return merr; }
+        for fi in 0..(soa.field_count as i64) {
+            let col_addr = emitOffsetAddress(g, f, soa.col_base[fi], index, soa.col_step[fi]);
+            let fv = valOf1(g, soa.col_ty[fi], w(g, replacement, fi));
+            let werr = writeFlat(g, f, col_addr, 0, fv, id);
+            if werr != Error.none { return werr; }
+        }
+        return Error.none;
+    }
     if !da.scalar_packed {
-        let addr, off = directArrayAddrOffset(g, f, da, index, id);
+        let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
         return writeElement(g, f, addr, off, replacement, id);
     }
-    emitDirectArrayBoundsCheck(g, f, da, index, id);
+    emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
     let cf, known = constU32(f, index);
     if known && cf.value < da.length {
         useConstU32(cf);
@@ -3954,6 +3992,147 @@ recursive fn directGeneratorBody(g: Generator&, f: Fn&, m: const Module&, id: u3
     }
 }
 
+fn soaScalarStep(tag: wasmty::Tag) -> u32 {
+    match tag {
+        u8_, i8_, boolean => { return 1; },
+        u16_, i16_ => { return 2; },
+        u32_, i32_, f32_ => { return 4; },
+        u64_, i64_, f64_ => { return 8; },
+        _ => { return 0; },
+    }
+}
+
+fn canPromoteSoaRecord(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> emit::SoaArray, bool {
+    var soa = emit::SoaArray {};
+    let boxed, berr = g.types.boxed(elem_ty);
+    if berr != Error.none || boxed { return soa, false; }
+    let cb, cberr = copiedBox(g, f, elem_ty, id);
+    if cberr != Error.none || cb { return soa, false; }
+    if invariantOwner(g, elem_ty).unit != 0 { return soa, false; }
+    var rec_ty = elem_ty;
+    var is_nom = false;
+    if tagOf(g, elem_ty) == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
+        if pk_err != Error.none || is_pk { return soa, false; }
+        let cases, cerr = g.types.variants(elem_ty);
+        if cerr != Error.none || cases.len != 1 { return soa, false; }
+        rec_ty = g.types.variant_payloads[cases.payloads];
+        is_nom = true;
+        if invariantOwner(g, rec_ty).unit != 0 { return soa, false; }
+    }
+    let rn = g.types.node(rec_ty);
+    if rn.tag != wasmty::Tag.record || rn.b < 2 || rn.b > 8 { return soa, false; }
+    let words, werr = g.types.layout(elem_ty);
+    if werr != Error.none || words.len != (rn.b as i64) { return soa, false; }
+    var total: u32 = 0;
+    for fi in 0..(rn.b as i64) {
+        let rf = g.types.recordField(rec_ty, fi);
+        let fstep = soaScalarStep(tagOf(g, rf.ty));
+        if fstep == 0 { return soa, false; }
+        soa.col_ty[fi] = rf.ty;
+        soa.col_step[fi] = fstep;
+        soa.col_name[fi] = rf.name;
+        total += fstep;
+    }
+    soa.rec_ty = rec_ty;
+    soa.is_nominal = is_nom;
+    soa.field_count = rn.b;
+    soa.total_step = total;
+    return soa, true;
+}
+
+fn guardSoaAllocationCount(g: Generator&, f: Fn&, length: u32, sum_step: u32, field_count: u32) {
+    let slack = field_count * 15;
+    let cap_rem = if rt::capacity_mask > slack { rt::capacity_mask - slack } else { 0 };
+    let max_count = if sum_step > 0 && cap_rem / sum_step < rt::max_elements { cap_rem / sum_step } else { rt::max_elements };
+    if !scalarAtMost(f, length, max_count) {
+        lget(g, length);
+        i32Const(g, max_count);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+        recordTighterConstMask(f, length, max_count);
+    }
+}
+
+recursive fn emitSoaGenerateInto(g: Generator&, f: Fn&, soa: const emit::SoaArray&, count: u32, closure_node: u32, elem_ty: Ty, id: u32, release_item: bool) -> Error {
+    let info = g.units[f.unit - 1].closure(closure_node);
+    let param_binding = info.parameter.binding;
+    let body_node = info.body;
+    let index = constLocal(g, f, 0);
+    var col_ptrs: u32[8] = [0; 8];
+    for fi in 0..(soa.field_count as i64) {
+        col_ptrs[fi] = local32(g, f);
+        lget(g, soa.col_base[fi]);
+        lset(g, col_ptrs[fi]);
+    }
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    f.checked_elems_len = 0;
+    lget(g, index);
+    lget(g, count);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+    recordCheckedBound(f, index, count);
+
+    var owner_mark: u32 = 0;
+    var stack_mark: u32 = 0;
+    if release_item {
+        owner_mark = local32(g, f);
+        stack_mark = local32(g, f);
+        markInto(g, g.s.code, owner_mark, stack_mark);
+    }
+    let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
+    let saved_labels_base = f.labels_base;
+    let s .= g.s;
+    let labels_mark = s.labels.len;
+    let body_slot = g.newSlot();
+    let made, merr = fresh(g, f, elem_ty, id);
+    if merr != Error.none {
+        f.bindings = saved_bindings;
+        return merr;
+    }
+    s.slots[body_slot] = emit::Slot { true, made };
+    let body_exit = open(g, f, OP_block);
+    f.labels_base = labels_mark;
+    s.labels.push(emit::Label { target: closure_node, depth: body_exit, result: body_slot, kind: emit::LabelKind.function });
+    bindPut(g, f, param_binding, valOf1(g, wasmty::u32_, index));
+
+    f.loop_depth += 1;
+    let body_val, berr = stmt(g, f, body_node);
+    f.loop_depth -= 1;
+    s.labels.resize(labels_mark);
+    f.labels_base = saved_labels_base;
+    f.bindings = saved_bindings;
+    if berr != Error.none { return berr; }
+    if body_val.ty != wasmty::never {
+        let delivered = deliver(g, f, body_val, body_slot, id);
+        if delivered != Error.none { return delivered; }
+    }
+    close(g, f);
+
+    let elem_val = g.s.slots[body_slot].value;
+    let mat_err = materializeVal(g, f, elem_val);
+    if mat_err != Error.none { return mat_err; }
+    for fi in 0..(soa.field_count as i64) {
+        let fv = valOf1(g, soa.col_ty[fi], w(g, elem_val, fi));
+        let written = writeFlat(g, f, col_ptrs[fi], 0, fv, id);
+        if written != Error.none { return written; }
+        lget(g, col_ptrs[fi]);
+        i32Const(g, soa.col_step[fi]);
+        op(g, OP_i32_add);
+        lset(g, col_ptrs[fi]);
+    }
+    if release_item { releaseTo(g, owner_mark, stack_mark); }
+    lget(g, index);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+    return Error.none;
+}
+
 recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_id: u32, id: u32, skip_escape_check: bool = false, explicit_core_ty: u32 = 0) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let core_ty = if explicit_core_ty != 0 { explicit_core_ty } else { m.binding(binding).ty };
@@ -4008,10 +4187,12 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     let dynamic = count_val == dynamic_array_length;
     let total_bytes = if dynamic { 0 } else { count_val * step };
     var needs_addr = skip_escape_check;
+    var needs_aos = skip_escape_check;
+    var saw_field_access = false;
     if !skip_escape_check {
         let root = currentBodyRoot(g, f);
         var b_count: i64 = 0;
-        if root == 0 || !isDirectLocalArrayBinding(g, f, m, root, binding, needs_addr, b_count) || f.direct_arrays_len + b_count > 192 {
+        if root == 0 || !isDirectLocalArrayBinding(g, f, m, root, binding, needs_addr, b_count, needs_aos, saw_field_access) || f.direct_arrays_len + b_count > 192 {
             reportAllocNote(g, f, binding, "runtime-heap", total_bytes, "escapes-or-non-inline-use");
             return neverVal(), false, Error.none;
         }
@@ -4122,6 +4303,140 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         let v, verr = expr(g, f, fill_val_node);
         if verr != Error.none { return v, false, verr; }
         val = v;
+    }
+    var soa = emit::SoaArray {};
+    var promote_soa = false;
+    if !needs_aos && f.soa_arrays_len < 32 {
+        let cand, ok_soa = canPromoteSoaRecord(g, f, elem_ty, id);
+        if ok_soa && (step > cand.total_step || saw_field_access) {
+            soa = cand;
+            promote_soa = true;
+        }
+    }
+    if promote_soa {
+        var base: u32 = 0;
+        var static_addr: u32 = 0;
+        var col_off: u32[8] = [0; 8];
+        var total_soa_bytes: u32 = 0;
+        var is_static = false;
+        if !dynamic {
+            for fi in 0..(soa.field_count as i64) {
+                col_off[fi] = total_soa_bytes;
+                let pbytes = (count_val * soa.col_step[fi] + 15) & 0xfffffff0;
+                total_soa_bytes += pbytes;
+            }
+            if total_soa_bytes <= 65536 {
+                let sb, addr, ok_static = tryAllocSingleShotStaticScratch(g, f, total_soa_bytes);
+                if ok_static {
+                    base = sb;
+                    static_addr = addr;
+                    is_static = true;
+                    for fi in 0..(soa.field_count as i64) {
+                        let caddr = addr + col_off[fi];
+                        soa.col_base[fi] = constLocal(g, f, caddr);
+                        recordConstU32(f, soa.col_base[fi], caddr);
+                    }
+                    reportAllocNote(g, f, binding, "direct", total_soa_bytes, "soa-static-bss");
+                }
+            }
+            if !is_static {
+                let bytes_loc = constLocal(g, f, total_soa_bytes);
+                recordConstU32(f, bytes_loc, total_soa_bytes);
+                noteAllocation(f);
+                base = local32(g, f);
+                lget(g, bytes_loc);
+                lget(g, len_local);
+                callf(g, g.runtime_().open_array);
+                lset(g, base);
+                op(g, OP_drop);
+                op(g, OP_drop);
+                soa.col_base[0] = base;
+                for fi in 1..(soa.field_count as i64) {
+                    let cb = local32(g, f);
+                    lget(g, base);
+                    i32Const(g, col_off[fi]);
+                    op(g, OP_i32_add);
+                    lset(g, cb);
+                    soa.col_base[fi] = cb;
+                }
+                reportAllocNote(g, f, binding, "direct", total_soa_bytes, "soa-spill-safe");
+            }
+        } else {
+            guardSoaAllocationCount(g, f, len_local, soa.total_step, soa.field_count);
+            var plane_locs: u32[8] = [0; 8];
+            let total_loc = local32(g, f);
+            for fi in 0..(soa.field_count as i64) {
+                let raw = emitScaledBytes(g, f, len_local, soa.col_step[fi]);
+                let pl = local32(g, f);
+                lget(g, raw);
+                i32Const(g, 15);
+                op(g, OP_i32_add);
+                i32Const(g, 0xfffffff0);
+                op(g, OP_i32_and);
+                lset(g, pl);
+                plane_locs[fi] = pl;
+                if fi == 0 {
+                    lget(g, pl);
+                    lset(g, total_loc);
+                } else {
+                    lget(g, total_loc);
+                    lget(g, pl);
+                    op(g, OP_i32_add);
+                    lset(g, total_loc);
+                }
+            }
+            noteAllocation(f);
+            base = local32(g, f);
+            lget(g, total_loc);
+            lget(g, len_local);
+            callf(g, g.runtime_().open_array);
+            lset(g, base);
+            op(g, OP_drop);
+            op(g, OP_drop);
+            soa.col_base[0] = base;
+            for fi in 1..(soa.field_count as i64) {
+                let cb = local32(g, f);
+                lget(g, soa.col_base[fi - 1]);
+                lget(g, plane_locs[fi - 1]);
+                op(g, OP_i32_add);
+                lset(g, cb);
+                soa.col_base[fi] = cb;
+            }
+            reportAllocNote(g, f, binding, "direct", 0, "soa-runtime-size");
+        }
+        let soa_idx = f.soa_arrays_len as i32;
+        f.soa_arrays[soa_idx] = soa;
+        f.soa_arrays_len += 1;
+        if is_lit {
+            for i in 0..(count_val as i64) {
+                let ev = g.s.vals[values.start + i];
+                let merr = materializeVal(g, f, ev);
+                if merr != Error.none { return neverVal(), false, merr; }
+                for fi in 0..(soa.field_count as i64) {
+                    let fv = valOf1(g, soa.col_ty[fi], w(g, ev, fi));
+                    let werr = writeFlat(g, f, soa.col_base[fi], (i as u32) * soa.col_step[fi], fv, id);
+                    if werr != Error.none { return neverVal(), false, werr; }
+                }
+            }
+        } else if generate {
+            let info = m.closure(fill_val_node);
+            refine(g, f, info.parameter.ty, wasmty::u32_);
+            let error = emitSoaGenerateInto(g, f, soa, len_local, fill_val_node, elem_ty, init_id, release_item);
+            if error != Error.none { return neverVal(), false, error; }
+        } else if !consumeDeadFill(g, f, init_id) {
+            let merr = materializeVal(g, f, val);
+            if merr != Error.none { return neverVal(), false, merr; }
+            for fi in 0..(soa.field_count as i64) {
+                let fv = valOf1(g, soa.col_ty[fi], w(g, val, fi));
+                let col_static = if static_addr != 0 { static_addr + col_off[fi] } else { 0 };
+                let error = emitArrayFill(g, f, soa.col_base[fi], len_local, soa.col_ty[fi], soa.col_step[fi], fv, id, 0xffffffff, col_static, 0);
+                if error != Error.none { return neverVal(), false, error; }
+            }
+        }
+        recordDirectArray(f, rec_binding, slot_local, base, len_local, count_val, elem_ty, step, false, 0xffffffff, 0xffffffff, static_addr, soa_idx);
+        let dummy = valOf2(g, arr_ty, slot_local, slot_local);
+        recordMutable(g, f, dummy);
+        return dummy, true, Error.none;
     }
     var base: u32 = 0;
     var static_addr: u32 = 0;
@@ -4574,7 +4889,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             if tagOf(g, container.ty) == wasmty::Tag.array {
                 let da_idx = findDirectArrayBySlot(f, w(g, container, 0));
-                if da_idx >= 0 && !f.direct_arrays[da_idx].scalar_packed {
+                if da_idx >= 0 && !isDirectNonAos(f.direct_arrays[da_idx]) {
                     let da = f.direct_arrays[da_idx];
                     let lanes_value, lerr = expr(g, f, children[2]);
                     if lerr != Error.none { return lanes_value, lerr; }
@@ -4834,7 +5149,7 @@ fn emitSimdLoadOp(
     let ctag = tagOf(g, container.ty);
     if ctag == wasmty::Tag.array || ctag == wasmty::Tag.view {
         let da_idx = findDirectArrayBySlot(f, w(g, container, 0));
-        if da_idx >= 0 && !f.direct_arrays[da_idx].scalar_packed {
+        if da_idx >= 0 && !isDirectNonAos(f.direct_arrays[da_idx]) {
             let da = f.direct_arrays[da_idx];
             if ctag == wasmty::Tag.array {
                 return emitDirectArraySimdLoad(g, f, da, operation, index, lane_count, id);
@@ -5956,7 +6271,7 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
         findDirectArrayBySlot(f, w(g, container, 0))
     } else { -1 };
     var result = neverVal();
-    if da_view_idx >= 0 && !f.direct_arrays[da_view_idx].scalar_packed {
+    if da_view_idx >= 0 && !isDirectNonAos(f.direct_arrays[da_view_idx]) {
         let da = f.direct_arrays[da_view_idx];
         var vstart_loc = start;
         var vlen_loc: u32 = 0;

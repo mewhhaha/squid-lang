@@ -1324,8 +1324,10 @@ recursive fn bodyNoScopeAlloc(
             if n.c >= 2 { return false; }
             if body_root != 0 && isSmallScalarPackedFillExpr(m, n.b) {
                 var da_addr = false;
+                var da_aos = false;
+                var da_field = false;
                 var da_cnt: i64 = 0;
-                if isDirectLocalArrayBinding(g, f, m, body_root, n.a, da_addr, da_cnt) && !da_addr {
+                if isDirectLocalArrayBinding(g, f, m, body_root, n.a, da_addr, da_cnt, da_aos, da_field) && !da_addr {
                     let ch = m.children(n.b);
                     return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
                         bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
