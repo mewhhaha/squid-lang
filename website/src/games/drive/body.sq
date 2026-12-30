@@ -153,7 +153,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let car = fleet.spec id
   let (a,b) = if sign < 0.0 then rear_glass car else front_glass car
-  if id != fleet.escort: return glazing.formed_post out id a b way sign foot head simple
+  if id != fleet.escort:
+    let rail = if id == fleet.peugeot and sign < 0.0 then coach.quarter_stations car simple else #[]
+    return glazing.formed_post out id a b way sign foot head simple rail
   // The Mk I alone folds the inner edge under the A pillar at
   // the top of the triangular vent. Its C post follows the
   // narrowing shoulder in plan before it meets the backlight.
@@ -368,20 +370,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := pillar self back end way (-1.0) car.id false
     if car.id == fleet.peugeot:
       out := peugeot.gutter self way
-      // The short roof leaves a deep triangular panel beside the fixed
-      // glass. Two moulded inserts follow its inward lean.
-      let right = z * (0.0 - way)
-      let rise = vec (end.x - back.x) (end.y - back.y) 0.0
-      let up = rise.normalized
-      if way < 0.0:
-        out := peugeot.filler self (back + rise * 0.108 + z * 0.159) up
-      for top in #[true,false]:
-        let half = if top then 0.098 else 0.128
-        let place = back + rise * (if top then 0.275 else 0.108) + z * (if top then 0.342 else 0.327)
-        let at = place + x * 0.023
-        let badge = stuff 0xb01a0b 0.37 0.14 shape.badge (if top then 0.9 else 0.8)
-        out := shape.oriented self at right up half 0.027 0.013 0.018 0.0 4 trim
-        out := shape.oriented self (at + x * 0.014) right up (half - 0.008) 0.023 0.003 0.014 0.0 4 badge
+      out := peugeot.inserts self way false
     if classic:
       out := trabant.rail self car way base back
     // The top weatherstrip sits behind the pressed window frame.
@@ -406,7 +395,9 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := beading self (front-inset-z*0.095+x*0.003) (end-inset+z*0.360-x*0.033) 0.011 0.011 8 seal
     if car.id == fleet.peugeot:
       let foot = base + x*0.012
-      out := beading self foot (back+x*0.001+z*0.454) 0.011 0.009 10 seal
+      // Tuck the round end into the rear jamb before it reaches
+      // the narrower face of the pillar below the GTI insert.
+      out := beading self foot (back-x*0.004+z*0.493) 0.011 0.009 10 seal
     else if car.id == fleet.escort:
       let ridge = base+x*0.011
       let upright = back+x*0.011
@@ -867,7 +858,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   let shelf = p.tail - sideglass.drop car.id 1.0
   // Keep the shelf inside the return on each Golf rear lamp and
   // under the rounded join between the 205 hatch and quarters.
-  let trim_back = if car.id == fleet.golf then 0.046 else if car.id == fleet.peugeot then 0.017 else 0.0
+  let trim_back = if car.id == fleet.golf then 0.046 else if car.id == fleet.peugeot then 0.021 else 0.0
   out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164 + trim_back)) (half-trim_back) 0.079 (0.203-trim_back) trim
   out := rear self car p
   out := front self car p
@@ -916,6 +907,7 @@ func outer_shell (car: Chassis): Shape =>
     out := pillar self d c way (-1.0) car.id true
     out := sideglass.side self car.id way a b c d false true
     out := sideglass.side self car.id way a b c d true true
+    if car.id == fleet.peugeot: out := peugeot.inserts self way true
     out := mirrors.outside self car.id way true
     out := fittings self car p way true
   let coupe = car.id == fleet.trueno

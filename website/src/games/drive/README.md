@@ -1423,6 +1423,22 @@ and normals with the metal below the window. Trace the rear corners
 of the parcel shelf and the ends of the window trim against the
 panel in [test-drive.mjs](../../../scripts/test-drive.mjs).
 
+The black plates sit on the painted pillar. The lower GTI plate is
+longer on the left. On the right it stops beside the grip on the
+round fuel cap. The [bare pillar of the 1988 car](https://commons.wikimedia.org/wiki/File:1988_Peugeot_205_1.9_GTI_%286273585178%29.jpg)
+shows the two recesses and the opening for the cap. Use the
+[white 1.6](https://commons.wikimedia.org/wiki/File:1990_Peugeot_205_GTi_1.6_Rear.jpg)
+and [red 1.6](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTi_1.6_%2843165829770%29.jpg)
+for the thin red outlines. Only the mounting geometry comes from
+the later 1.9. The 206 mm upper plate and 92 mm cap in the model
+are estimates from the photographs.
+
+The wing meets the pillar at 820 mm, 28 mm below the base of the
+rear window. Each side shares 16 edges in the close model and eight
+in the distant one. The tests compare the endpoints and normals,
+check the height of both inserts above the paint and trace the
+lock and grip from outside the car.
+
 Match the early rear lights and seven ribs to
 [the 1985 catalogue, scan 5](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=5).
 [This close view of the 1.6](https://commons.wikimedia.org/wiki/File:Peugeot_205_GTI_1.6_-_Logo_Peugeot_du_bandeau_arri%C3%A8re.jpg)

@@ -338,16 +338,65 @@ func cluster (out: own Shape) -> (way: F32) -> (height: F32) -> (simple: Bool): 
   out := mouldings.lens self edge 0.017 true 0.075 0.0 seal
   return mouldings.lens out edge 0.011 false 0.069 0.006 orange
 
-pub func filler (out: own Shape) -> (place: Vec3) -> (up: Vec3): Shape =>
+// On the right the lower insert ends in the black grip of the
+// filler cap. Its circular painted face sits behind the barrel.
+func filler (out: own Shape) -> (simple: Bool): Shape =>
+  let up = (vec 0.148 1.0 0.0).normalized
   let axis = z.cross up
-  let cap = place + axis * 0.036
-  out := rod self place cap 0.049 0.047 24 seal
-  out := rod self cap (cap + axis * 0.005) 0.047 0.041 24 trim
-  out := rod self (cap + axis * 0.005) (cap + axis * 0.009) 0.041 0.034 24 zinc
-  out := rod self (cap + axis * 0.009) (cap + axis * 0.011) 0.034 0.025 24 seal
-  out := rod self (cap + axis * 0.011) (cap + axis * 0.012) 0.025 0.0 24 trim
-  out := rod self (cap + axis * 0.012) (cap + axis * 0.014) 0.013 0.0 16 chrome
-  return oriented out (cap + axis * 0.015) z up 0.002 0.008 0.001 0.001 0.0 2 black
+  let p = vec (-0.718) 0.875 (-1.374)
+  let grip = p+z*0.010+axis*0.005
+  if simple: return mouldings.plate out grip z up 0.042 0.026 0.020 seal
+  // Lay the rolled edge and shallow dish on a single section.
+  // Duplicate the circumference at the change from rubber to paint.
+  let profile = #[
+    (0.046, -0.012, 1.0,0.0), (0.046,-0.0007, 1.0,0.55),
+    (0.0454,0.0000, 0.2,1.0), (0.044,0.0,0.0,1.0),
+    (0.044,0.0, 1.0,0.14), (0.043,0.0015,0.37,1.0),
+    (0.041,0.0018,0.0,1.0), (0.038,0.0010,-0.44,1.0),
+    (0.036,-0.0003,-0.64,1.0), (0.033,-0.0014,0.0,1.0)
+  ]
+  let first = out.count
+  for k in 0..profile.length:
+    let (radius,d,r,n) = profile[k]
+    let made = if k < 4 then black else paint
+    for i in 0u32..41u32:
+      let (s,c) = sin_cos ((i%40).to_f32*0.157079633)
+      let span = z*c+up*s
+      out := corner self (p+axis*d+span*radius) (axis*n+span*r) c s made
+  out := shape.weave self first 4 41 false
+  out := shape.weave self (first+4*41) 6 41 false
+  let centre = out.count
+  out := corner self (p-axis*0.0014) axis 0.0 0.0 paint
+  for j in (centre-41)..(centre-1):
+    out := shape.triangle self centre j (j+1)
+  out := oriented self grip z up 0.042 0.027 0.006 0.025 0.0 7 seal
+  out := oriented self (grip+axis*0.006) z up 0.040 0.024 0.002 0.023 0.0 7 trim
+  let key = p+axis*0.013
+  out := rod self key (key+axis*0.002) 0.011 0.010 24 black
+  out := rod self (key+axis*0.002) (key+axis*0.003) 0.009 0.008 24 chrome
+  out := rod self (key+axis*0.003) (key+axis*0.004) 0.008 0.0 24 zinc
+  return oriented out (key+axis*0.004) z up 0.005 0.0009 0.0004 0.0003 0.0 3 black
+
+// Match each insert to its own tangent on the curved C pillar.
+// The red outline faces the same way on both sides of the car.
+pub func inserts (out: own Shape) -> (way: F32) -> (simple: Bool): Shape =>
+  let tank = way < 0.0
+  if tank: out := filler self simple
+  for top in #[true,false]:
+    let slope = if top then 0.021 else 0.003
+    let right = (vec slope 0.0 (0.0-way)).normalized
+    let n = (vec way (if top then 0.257 else 0.205) slope).normalized
+    let up = n.cross right
+    let width = if top then 0.103 else if tank then 0.101 else 0.132
+    let x = if top then 0.6997 else 0.7225
+    let at = vec (way*x) (if top then 0.952 else 0.869) (if top then -1.245 else if tank then -1.223 else -1.254)
+    if simple:
+      out := mouldings.plate self at right up width 0.026 0.021 trim
+    else:
+      out := oriented self (at-n*0.009) right up width 0.027 0.008 0.024 0.0 7 seal
+      let badge = stuff 0xbd2013 0.33 0.07 shape.badge (if top then 0.9 else 0.8)
+      out := oriented self (at-n*0.002) right up (width-0.003) 0.024 0.002 0.021 0.0 7 badge
+  return out
 
 // The early black tailgate panel bows out between the lamps. All
 // seven ribs, their backing and the badges follow the same mould.

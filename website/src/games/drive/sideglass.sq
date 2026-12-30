@@ -229,13 +229,19 @@ pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
 // fixed window begins farther out than the bottom of the hatch.
 pub const gate_end: F32 = -1.578
 pub func peugeot_belt (at: F32): Vec3 =>
-  let gate = vec 0.7013 0.848 gate_end
-  let post = vec 0.714 0.848 (-1.102)
+  let gate = vec 0.7135 0.820 gate_end
+  let post = vec 0.725 0.820 (-1.102)
   let centre = vec 0.728214 0.847519 (-0.508)
   let door = vec 0.729 0.847 0.647
   let (a,b) = if at < post.z then (gate,post) else if at < centre.z then (post,centre) else (centre,door)
   let edge = a+(b-a)*((at-a.z)/(b.z-a.z))
   return vec edge.x edge.y at
+
+// The glass is higher than the point at which the pillar and the
+// rear wing meet. Carry the highlight around the lower corner.
+pub func peugeot_return (way: F32) -> (at: F32): Vec3 =>
+  let t = smoothstep gate_end (-1.397) at
+  return ((vec way 0.64 (-0.38)).normalized*(1.0-t)+(vec way 0.266 (-0.009)).normalized*t).normalized
 
 // End of the Mk I pressing. Shared by the glass surround, the
 // pillar and the roof. From the screen, over the outer radius,

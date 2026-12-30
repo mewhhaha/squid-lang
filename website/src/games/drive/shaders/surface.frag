@@ -903,6 +903,37 @@ float wordmark(vec2 st, int which) {
   return transfer(cell,vec2(fract(p.x),p.y), dFdx(p), dFdy(p));
 }
 
+// The early GTI has red outlines on black, drawn here in mm.
+// The lower insert is shorter on the side with the filler cap.
+float quarter_print(vec2 st, bool upper, bool filler) {
+  float width = upper ? 200.0 : filler ? 196.0 : 258.0;
+  vec2 p = (st-0.5)*vec2(width,48.0);
+  p.x -= upper ? 5.0 : filler ? 5.0 : -33.0;
+  p.x -= 0.19*p.y;
+  float span = max(length(dFdx(p)),length(dFdy(p)));
+  float outline;
+  if (upper) {
+    float one = box(p,vec2(-52,0),vec2(12,15),0.7);
+    float dot6 = box(p,vec2(-28,-9),vec2(10,6),0.7);
+    float six = box(p,vec2(25,0),vec2(40,15),8.0);
+    float gap = box(p,vec2(43,5),vec2(31,2.4),2.3);
+    float eye = box(p,vec2(24,-6),vec2(13,2.6),2.2);
+    outline = min(min(abs(one),abs(dot6)),abs(max(six,-min(gap,eye))));
+  } else {
+    float g = box(p,vec2(-42,0),vec2(37,16),7.0);
+    float cutout = min(box(p,vec2(-24,5),vec2(29,3),2.0),
+                       box(p,vec2(-41,0),vec2(12,8),2.3));
+    float t = min(box(p,vec2(25,13),vec2(28,3),0.6),
+                  box(p,vec2(24,-2),vec2(13,14),0.6));
+    float i = box(p,vec2(67,0),vec2(12,16),0.7);
+    outline = min(abs(max(g,-cutout)),min(abs(t),abs(i)));
+  }
+  // Integrate the narrow line over a pixel before it disappears.
+  float halfPixel = max(0.08,0.54*span);
+  float covered = min(0.86,outline+halfPixel)-max(-0.86,outline-halfPixel);
+  return max(0.0,covered)/(2.0*halfPixel)*(1.0-smoothstep(12.0,37.0,span));
+}
+
 // The dark print on the removable 14 inch wheel cap rotates with the
 // casting. Work in letter widths so the two round counters stay round.
 float hub_print(vec2 uv) {
@@ -1471,15 +1502,14 @@ void main() {
       float ink = hatch_print((skin-0.5)*vec2(1.06,1.52)+0.5,3);
       s.tint = mix(vec3(0.010),colour.rgb,ink);
       s.stuff = 0.25;
+    } else if (badge.w == 21.0) {
+      float ink = quarter_print(skin,row == 9,local.x < 0.0);
+      s.tint = mix(vec3(0.010,0.011,0.014),colour.rgb,ink);
+      s.rough = mix(0.43,0.29,ink);
     } else {
-      bool side = row == 8 || row == 9;
-      vec2 p = skin;
-      if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
-      int mark = row == 10 ? 11 : row == 8 ? 4 : min(row,8);
-      if (badge.w == 9.0 && local.z < -1.8) mark = 14;
-      float label = wordmark(p,mark) * step(0.0,p.x) * step(p.x,1.0);
-      float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
-      s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
+      int mark = badge.w == 9.0 && local.z < -1.8 ? 14 : row;
+      float label = wordmark(skin,mark);
+      s.tint = mix(vec3(0.008),vec3(0.74),label);
       s.stuff = 0.3;
     }
   }

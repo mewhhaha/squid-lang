@@ -1093,7 +1093,7 @@ function checkPillars(points, indices, car, front, distant) {
       return Math.abs(z - points[i + 2]) < 0.00005 && Math.abs(x - Math.abs(points[i])) < 0.00005;
     }
     if (hatch) {
-      const t = (points[i + 1] - (front ? 0.847 : 0.848)) / (front ? 0.433 : 0.429);
+      const t = (points[i + 1] - (front ? 0.847 : 0.82)) / (front ? 0.433 : 0.457);
       const z = front ? 0.647 - 0.515 * t : -1.102 + 0.048 * t;
       return Math.abs(z - points[i + 2]) < 0.0001;
     }
@@ -1167,7 +1167,7 @@ function checkPillars(points, indices, car, front, distant) {
   }
   if (hatch) {
     for (const rise of jamb)
-      assert(Math.abs(rise - (front ? 0.433 : 0.429)) < 0.0001, "205 jamb height " + rise);
+      assert(Math.abs(rise - (front ? 0.433 : 0.457)) < 0.0001, "205 jamb height " + rise);
     for (const rise of extent) assert(rise > 0.44 && rise < 0.49, "205 pillar height " + rise);
     // Two directed edges per jamb plus one at the screen, on both sides.
     assert.equal(seam.length, (distant ? 6 : 16) * 6);
@@ -1436,6 +1436,8 @@ function checkPeugeotHatch(points, indices, distant) {
   const { traits, position } = meshNormals(points);
   const ledge = new Map(),
     surround = new Map(),
+    wing = new Set(),
+    pillar = new Set(),
     paint = [];
   const inset = new Set();
   const at = (i) => points.subarray(i, i + 3);
@@ -1447,10 +1449,26 @@ function checkPeugeotHatch(points, indices, distant) {
     const kind = traits[a + 7] >>> 16;
     if (kind === 3 || kind === 0xff03) {
       paint.push([kind, at(a), at(b), at(c)]);
+      // Match the exact edges across the wheel opening, including
+      // the direction of their winding and the packed vertex normals.
+      // In the distant mesh the top of the wheel housing also
+      // borders the interior floor. Follow the outside face below it.
+      const exterior = kind === 3 || Math.min(points[a + 1], points[b + 1], points[c + 1]) < 0.819;
+      const edge = kind === 3 ? pillar : wing;
+      const atBelt = (i) => Math.abs(points[i + 1] - 0.82) < 1e-6 && points[i + 2] < -1.1;
+      const tag = (i) => position(i) + "/" + traits[i + 3];
+      for (const [u, v] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ]) {
+        if (!exterior || !atBelt(u) || !atBelt(v)) continue;
+        edge.add(kind === 3 ? tag(u) + ":" + tag(v) : tag(v) + ":" + tag(u));
+      }
       const row = kind === 3 ? surround : ledge;
       for (const i of [a, b, c]) {
         const y = points[i + 1];
-        if (y > 0.839 && y < 0.87 && points[i + 2] < -1.54) row.set(position(i), traits[i + 3]);
+        if (y > 0.819 && y < 0.87 && points[i + 2] < -1.5779) row.set(position(i), traits[i + 3]);
       }
     } else if (kind === 0xa300 || kind === 0xc911) {
       for (const i of [a, b, c]) {
@@ -1466,13 +1484,15 @@ function checkPeugeotHatch(points, indices, distant) {
     shared++;
   }
   assert.equal(shared, distant ? 7 : 33, "205 hatch seam");
+  assert.equal(wing.size, distant ? 16 : 32, "205 wing edges");
+  assert.deepEqual(pillar, wing, "205 wing to pillar join");
   // Match the flank and the top of the pillar foot just either
   // side of the joint. A test from the rear misses this narrow slit.
   const side = paint.map(([kind, a, b, c]) => [kind, wingView(a), wingView(b), wingView(c)]);
   for (const sign of [-1, 1]) {
     for (const z of [1.552, 1.525, 1.494, 1.454, 1.41, 1.33, 1.236, 1.161]) {
-      const [below, x] = sampleFace(side, sign, z, 0.84798);
-      const [above, width] = sampleFace(side, sign, z, 0.84802);
+      const [below, x] = sampleFace(side, sign, z, 0.81998);
+      const [above, width] = sampleFace(side, sign, z, 0.82002);
       assert.equal(below, 0xff03, "205 wing below post");
       assert.equal(above, 3, "205 pillar above wing");
       assert(Math.abs(x - width) < 0.00015, "205 quarter at " + z);
@@ -1491,6 +1511,49 @@ function checkPeugeotHatch(points, indices, distant) {
     corners.add(part + Math.sign(x));
   }
   assert.equal(corners.size, 4, "205 shelf and trim on both sides");
+}
+
+// The petrol filler shares the right GTI insert. It should leave
+// both legends exposed while the longer left insert runs past it.
+function checkPeugeotInserts(points, indices, distant) {
+  const { traits } = meshNormals(points);
+  const side = [],
+    pillar = [];
+  const point = (i) => wingView(points.subarray(i * 8, i * 8 + 3));
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = indices[k],
+      b = indices[k + 1],
+      c = indices[k + 2];
+    if (
+      Math.min(points[a * 8 + 2], points[b * 8 + 2], points[c * 8 + 2]) > -1.1 ||
+      Math.max(points[a * 8 + 1], points[b * 8 + 1], points[c * 8 + 1]) < 0.82 ||
+      Math.min(points[a * 8 + 1], points[b * 8 + 1], points[c * 8 + 1]) > 1.0
+    )
+      continue;
+    const tag = traits[a * 8 + 7] >>> 16;
+    const face = [tag, point(a), point(b), point(c)];
+    side.push(face);
+    if (tag === 3) pillar.push(face);
+  }
+  for (const sign of [-1, 1]) {
+    const insert = (z, y, tag) => {
+      const [hit, x] = sampleFace(side, sign, z, y);
+      assert.equal(hit, distant ? 0xc400 : tag, "205 pillar badge");
+      const stand = x - sampleFace(pillar, sign, z, y)[1];
+      assert(stand > 0.003 && stand < 0.012, "205 badge height " + stand);
+    };
+    for (const z of [1.167, 1.245, 1.301]) {
+      for (const y of [0.938, 0.952, 0.966]) insert(z, y, 0xe60d);
+      for (const y of [0.857, 0.869, 0.881]) insert(z, y, 0xcc0d);
+      assert.equal(visibleFace(side, sign, z, 0.909), 3, "205 paint between inserts");
+    }
+    assert.equal(visibleFace(side, sign, 1.164, 0.839), 3, "205 scraper under jamb");
+    if (sign > 0) insert(1.374, 0.869, 0xcc0d);
+    else {
+      assert.equal(visibleFace(side, sign, 1.356, 0.874), distant ? 0x7a00 : 0xc400, "205 grip");
+      assert.equal(visibleFace(side, sign, 1.374, 0.874), distant ? 0x7a00 : 0xeb00, "205 lock");
+    }
+  }
 }
 
 // Follow the low pair through the painted lip, gasket and passive
@@ -2489,6 +2552,7 @@ function checkPanelRims(points, indices, car, distant = false) {
     checkPeugeotLamps(points, indices);
     checkPeugeotHatch(points, indices, distant);
     checkPeugeotApron(points, indices, distant);
+    checkPeugeotInserts(points, indices, distant);
   }
   if (car === 5) {
     checkSaloonGrille(points, indices, distant);
