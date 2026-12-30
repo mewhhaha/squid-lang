@@ -33169,6 +33169,8 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
     var f = newFn(g, task.unit, 0);
     f.env = task.env;
     f.in_par_worker = true;
+    f.nan_elide_computed = true;
+    markNanObserved(g, f, 0xffffffff);
     let chunk_idx = local32(g, f);
     let start_loc = local32(g, f);
     let end_loc = local32(g, f);
@@ -33868,6 +33870,33 @@ recursive fn countBindingRefsIn(m: const Module&, id: u32, target_b: u32, left: 
             if c2 < 0 { return -1; }
             let c3 = countBindingRefsIn(m, linfo.body, target_b, left);
             return if c3 < 0 { -1 } else { c1 + c2 + c3 };
+        },
+        spark => {
+            let sinfo = m.sparkInfo(id);
+            var total: i64 = 0;
+            let c1 = countBindingRefsIn(m, sinfo.source, target_b, left);
+            if c1 < 0 { return -1; }
+            total += c1;
+            let c2 = countBindingRefsIn(m, sinfo.end, target_b, left);
+            if c2 < 0 { return -1; }
+            total += c2;
+            let c3 = countBindingRefsIn(m, sinfo.body, target_b, left);
+            if c3 < 0 { return -1; }
+            total += c3;
+            let c4 = countBindingRefsIn(m, sinfo.init, target_b, left);
+            if c4 < 0 { return -1; }
+            total += c4;
+            let c5 = countBindingRefsIn(m, sinfo.combine, target_b, left);
+            if c5 < 0 { return -1; }
+            total += c5;
+            for dim in 0..m.sparkExtraDimCount(id) {
+                let cs = countBindingRefsIn(m, m.sparkExtraDimStart(id, dim), target_b, left);
+                if cs < 0 { return -1; }
+                let ce = countBindingRefsIn(m, m.sparkExtraDimEnd(id, dim), target_b, left);
+                if ce < 0 { return -1; }
+                total += cs + ce;
+            }
+            return total;
         },
         _ => { return -1; },
     }
@@ -34701,6 +34730,11 @@ struct SavedParUnitCtx {
     finite_f32_len: i64 = 0,
     checked_elems_len: i64 = 0,
     packed_f32x4_len: i64 = 0,
+    nan_elide_computed: bool = false,
+    nan_observed: intmap::Map = intmap::Map {},
+    elide_f32_nan_node: u32 = 0,
+    elide_narrow_mask_node: u32 = 0,
+    defer_f32_nan: bool = false,
     return_ignores_nan: bool = false,
     elide_nan_block: u32 = 0,
     inlined_body_binding: u32 = 0,
@@ -34720,6 +34754,11 @@ fn saveParUnitCtx(g: Generator&, f: const Fn&) -> SavedParUnitCtx {
         finite_f32_len: f.finite_f32_len,
         checked_elems_len: f.checked_elems_len,
         packed_f32x4_len: f.packed_f32x4_len,
+        nan_elide_computed: f.nan_elide_computed,
+        nan_observed: f.nan_observed,
+        elide_f32_nan_node: f.elide_f32_nan_node,
+        elide_narrow_mask_node: f.elide_narrow_mask_node,
+        defer_f32_nan: f.defer_f32_nan,
         return_ignores_nan: f.return_ignores_nan,
         elide_nan_block: f.elide_nan_block,
         inlined_body_binding: f.inlined_body_binding,
@@ -34739,6 +34778,11 @@ fn restoreParUnitCtx(f: Fn&, saved: SavedParUnitCtx) {
     f.finite_f32_len = saved.finite_f32_len;
     f.checked_elems_len = saved.checked_elems_len;
     f.packed_f32x4_len = saved.packed_f32x4_len;
+    f.nan_elide_computed = saved.nan_elide_computed;
+    f.nan_observed = saved.nan_observed;
+    f.elide_f32_nan_node = saved.elide_f32_nan_node;
+    f.elide_narrow_mask_node = saved.elide_narrow_mask_node;
+    f.defer_f32_nan = saved.defer_f32_nan;
     f.return_ignores_nan = saved.return_ignores_nan;
     f.elide_nan_block = saved.elide_nan_block;
     f.inlined_body_binding = saved.inlined_body_binding;
@@ -34747,7 +34791,7 @@ fn restoreParUnitCtx(f: Fn&, saved: SavedParUnitCtx) {
     f.direct_returns = saved.direct_returns;
 }
 
-fn enterParUnitCtx(f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u32) {
+fn enterParUnitCtx(g: Generator&, f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u32) {
     f.unit = unit;
     f.env = env;
     f.bindings = bindings;
@@ -34757,6 +34801,12 @@ fn enterParUnitCtx(f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u3
     f.finite_f32_len = 0;
     f.checked_elems_len = 0;
     f.packed_f32x4_len = 0;
+    f.elide_f32_nan_node = 0;
+    f.elide_narrow_mask_node = 0;
+    f.defer_f32_nan = false;
+    f.nan_elide_computed = true;
+    f.nan_observed = intmap::Map {};
+    markNanObserved(g, f, 0xffffffff);
     f.return_ignores_nan = false;
     f.elide_nan_block = 0;
     f.inlined_body_binding = 0;
@@ -34814,7 +34864,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     }
 
     // 3. Emit producer leading setup statements + optional capacity check + range [start, end).
-    enterParUnitCtx(f, prod.unit, prod.env, prod_bindings, base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, prod_bindings, base_depth);
     let pm .= g.units[prod.unit - 1];
     let pstmts = pm.children(prod.stmts_parent);
     for si in 0..prod.setup_end {
@@ -34870,7 +34920,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     }
 
     // 4. Emit consumer setup & carry initializers.
-    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, cons_bindings, base_depth);
     let cm .= g.units[cons.unit - 1];
     if cons.inline_init_stmt != 0 {
         let iv, ierr = stmt(g, f, cons.inline_init_stmt);
@@ -34906,7 +34956,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     lget(g, p_start); lget(g, p_idx); op(g, OP_i32_add); lset(g, cur_i);
 
     // Producer iteration step
-    enterParUnitCtx(f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
     bindPut(g, f, prod.iter_binding, valOf1(g, wasmty::u32_, cur_i));
     if prod.body_parent != 0 {
         let pch = pm.children(prod.body_parent);
@@ -34931,7 +34981,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     if el_err != Error.none { restoreParUnitCtx(f, caller_ctx); return elem_val, el_err; }
 
     // Consumer iteration step
-    enterParUnitCtx(f, cons.unit, cons.env, intmap::clone(g.s.map_pool, cons_bindings), base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, intmap::clone(g.s.map_pool, cons_bindings), base_depth);
     bindPut(g, f, cons.iter_binding, elem_val);
     for c, ci in ccarries {
         bindPut(g, f, c.iteration, acc_vals[ci]);
@@ -34955,7 +35005,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     close(g, f);
 
     // 6. Consumer final return expression.
-    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, cons_bindings, base_depth);
     for c, ci in ccarries {
         bindPut(g, f, c.outgoing, acc_vals[ci]);
     }
@@ -35006,8 +35056,9 @@ fn emitParWorkerItem(g: Generator&, f: Fn&, m: const Module&, task: const ParWor
 // (used by `needsParallelStorage` to avoid emitting 4 GiB parallel-storage machinery
 // for modules whose sparks all fuse without intermediate allocation).
 // Classify `#290` row fusion pre-scan stage for a parallel spark in `unit`:
-// 0 = declined/not fused, 1 = Stage 1 (`worker-consumer`, needs par_storage),
-// 2 = Stage 2 (`fused-generator`, zero-alloc, does not need par_storage).
+// -1 = unknown (budget/unhandled tag; conservatively keeps par_storage),
+//  0 = declined/not fused, 1 = Stage 1 (`worker-consumer`, needs par_storage),
+//  2 = Stage 2 (`fused-generator`, zero-alloc, does not need par_storage).
 fn sparkRowFusionStageInUnit(g: Generator&, unit: const Module&, spark_id: u32) -> i64 {
     let info = unit.sparkInfo(spark_id);
     if !info.is_parallel || info.init != 0 { return 0; }
@@ -35030,7 +35081,7 @@ fn sparkRowFusionStageInUnit(g: Generator&, unit: const Module&, spark_id: u32) 
             for j in (at + 1)..ch.len {
                 var rbud: i64 = 256;
                 let c = countBindingRefsIn(unit, ch[j], all_b, rbud);
-                if c < 0 { return 0; }
+                if c < 0 { return -1; }
                 use_cnt += c;
             }
             if use_cnt != 1 { return 0; }
@@ -35291,7 +35342,7 @@ fn emitParDpsSlabSetup(
             g.s.vals.push(av);
             intmap::put(g.s.map_pool, inv_bindings, pparams[ai].binding, (g.s.vals.len - 1) as u32);
         }
-        enterParUnitCtx(f, prod.unit, prod.env, inv_bindings, base_depth);
+        enterParUnitCtx(g, f, prod.unit, prod.env, inv_bindings, base_depth);
         let sv, serr = expr(g, f, prod.start_expr);
         if serr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, serr; }
         let sl, slerr = scalarLocal(g, f, sv, id);
@@ -35473,7 +35524,7 @@ fn emitParWorkerDpsRow(
         }
     }
 
-    enterParUnitCtx(f, prod.unit, prod.env, prod_bindings, base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, prod_bindings, base_depth);
     let pm .= g.units[prod.unit - 1];
     let pstmts = pm.children(prod.stmts_parent);
     for si in 0..prod.setup_end {
@@ -35484,6 +35535,8 @@ fn emitParWorkerDpsRow(
     let inner_step, st_err = stride(g, f, prod.elem_ty, prod.loop_id);
     if st_err != Error.none { restoreParUnitCtx(f, caller_ctx); return st_err; }
     if prod.cap_expr != 0 {
+        // Enforce single-row capacity against the module heap ceiling (matching #290 Stage 2;
+        // unused over-provisioned capacity is not allocated per row in the contiguous DPS slab).
         let layout = g.runtime_().layout;
         let heap_bytes = layout.heap_end - layout.heap_base;
         let max_by_heap = if inner_step > 0 { heap_bytes / inner_step } else { rt::max_elements };
@@ -35514,7 +35567,7 @@ fn emitParWorkerDpsRow(
 
     let cur_i = local32(g, f);
     lget(g, p_start); lget(g, j); op(g, OP_i32_add); lset(g, cur_i);
-    enterParUnitCtx(f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
     bindPut(g, f, prod.iter_binding, valOf1(g, wasmty::u32_, cur_i));
     var diverged = false;
     if prod.body_parent != 0 {

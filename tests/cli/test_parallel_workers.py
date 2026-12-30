@@ -881,6 +881,174 @@ io stage1_on_fixed (n: U32): U32 =>
             self.assertEqual(prog.call("stage1_on_fixed", 6), exp)
             self.assertGreater(prog.chunks, before)
 
+        # Audit regressions:
+        # 1) Blocker #1: Rule 6 canonical quiet NaN (`0x7fc00000` / `0x7ff8000000000000`) must hold
+        #    for DPS F32/F64 rows even when `F32.from_bits` disables `.to_bits` re-canonicalization.
+        # 2) Major #2: Stage-1 fused fixed-width spark followed by another `@par_spark` in the same
+        #    block must retain `runtime.par_begin` and dispatch chunks in parallel.
+        # 3) Non-scalar invariant args (`Cfg` record), non-U32 scalar element types (U8/U64), and
+        #    forced heap-spill `compact_small_array` on `row_0` at `slab_base + 16`.
+        nan_and_types_src = """
+type Cfg is data = $Cfg { width: U32, bias: U32 }
+
+func keep_from_bits (b: U32): F32 => return F32.from_bits b
+func keep_from_bits64 (b: U64): F64 => return F64.from_bits b
+
+func mk_f32 (g: U32): #[F32] =>
+  let out: #[F32] = #[]
+  for i in 0u32..4u32:
+    let x = if i == 1u32 then (0.0f32 / 0.0f32) else (i.to_f32 + g.to_f32)
+    out := self.push x
+  return out
+
+func mk_f64 (g: U32): #[F64] =>
+  let out: #[F64] = #[]
+  for i in 0u32..4u32:
+    let x = if i == 1u32 then (0.0f64 / 0.0f64) else (i.to_f64 + g.to_f64)
+    out := self.push x
+  return out
+
+func mk_u8_cfg (cfg: Cfg) -> (g: U32): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..cfg.width:
+    out := self.push ((i + g + cfg.bias) % 251u32).to_u8
+  return out
+
+func mk_u64 (g: U32): #[U64] =>
+  let out: #[U64] = #[]
+  for i in 0u32..8u32:
+    out := self.push (i.to_u64 * 1000000007u64 + g.to_u64)
+  return out
+
+io dps_f32_nan (n: U32): U32 =>
+  let _ = keep_from_bits 0x3f800000u32
+  let all = @par_spark #[mk_f32 g | g <- 0u32..n]
+  return ((all.get 0u32 |> Maybe.unwrap_or #[]).get 1u32 |> Maybe.unwrap_or 0.0f32).to_bits
+
+io dps_f64_nan_hi (n: U32): U32 =>
+  let _ = keep_from_bits64 0x3ff0000000000000u64
+  let all = @par_spark #[mk_f64 g | g <- 0u32..n]
+  let bits = ((all.get 0u32 |> Maybe.unwrap_or #[]).get 1u32 |> Maybe.unwrap_or 0.0f64).to_bits
+  return (bits / 4294967296u64).to_u32
+
+io dps_cfg_u8_u64 (n: U32): U32 =>
+  let cfg = $Cfg { width: 17u32, bias: 5u32 }
+  let bytes_all = @par_spark #[mk_u8_cfg cfg g | g <- 0u32..n]
+  let u64_all = @par_spark #[mk_u64 g | g <- 0u32..n]
+  let acc = bytes_all.length + u64_all.length
+  for r in bytes_all:
+    for b in r:
+      acc := self * 31u32 + b.to_u32
+  for r in u64_all:
+    for v in r:
+      acc := self * 17u32 + v.to_u32
+  return acc
+
+func spill_row0 (n: U32): #[U32] =>
+  let filler = #[i | i <- 0u32..262130u32]
+  let all = @par_spark #[#[i * (g + 1u32) + 777u32 | i <- 0u32..8u32] | g <- 0u32..n]
+  let _ = filler.length + all.length
+  let rev_idx = all.length
+  let out: #[U32] = #[]
+  if rev_idx > 0u32:
+    let (r1, _) = all.pop
+    let (_, row0) = r1.pop
+    return row0
+  return out
+
+io dps_heap_spill_compact (n: U32): U32 =>
+  let r0 = spill_row0 n
+  let s = 0u32
+  for x in r0:
+    s := self * 31u32 + x
+  return s
+"""
+        nan_src, nan_wasm, nan_reports = self._compile_with_dps_report(nan_and_types_src, "dps_audit_nan_types", "--stack-mb", "1")
+        self.assertEqual([m for _, m, _ in nan_reports], ["direct-slab"] * 5, nan_reports)
+        self.assertEqual(int(cli("run", nan_wasm, "dps_f32_nan", "4")), 0x7fc00000)
+        self.assertEqual(int(cli("run", nan_wasm, "dps_f64_nan_hi", "4")), 0x7ff80000)
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            nan_lib = nan_wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", nan_wasm, "-o", nan_lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            nprog = Program(nan_lib, 4)
+            self.addCleanup(nprog.close)
+            self.assertEqual(nprog.call("dps_f32_nan", 4), 0x7fc00000)
+            self.assertEqual(nprog.call("dps_f64_nan_hi", 4), 0x7ff80000)
+        # Check --no-parallel-dispatch NaN canonicalization as well.
+        nan_client = ProjectClient(
+            executable=COMPILER, entry=nan_src, std_root=ROOT / "std",
+            prelude=ROOT / "std/prelude.sq", parallel_dispatch=False,
+        )
+        self.addCleanup(nan_client.close)
+        nan_seq = nan_client.build()
+        self.assertTrue(nan_seq.success, nan_seq.diagnostics)
+        nan_seq_wasm = self.work / "dps_audit_nan_seq.wasm"
+        nan_seq_wasm.write_bytes(nan_seq.wasm)
+        self.assertEqual(int(cli("run", nan_seq_wasm, "dps_f32_nan", "4")), 0x7fc00000)
+        self.assertEqual(int(cli("run", nan_seq_wasm, "dps_f64_nan_hi", "4")), 0x7ff80000)
+
+        exp_cfg = (4 + 4) & 0xffffffff
+        for g in range(4):
+            for i in range(17):
+                exp_cfg = (exp_cfg * 31 + ((i + g + 5) % 251)) & 0xffffffff
+        for g in range(4):
+            for i in range(8):
+                exp_cfg = (exp_cfg * 17 + ((i * 1000000007 + g) & 0xffffffff)) & 0xffffffff
+        self.assertEqual(int(cli("run", nan_wasm, "dps_cfg_u8_u64", "4")), exp_cfg)
+        exp_spill = 0
+        for i in range(8):
+            exp_spill = (exp_spill * 31 + (i * 1 + 777)) & 0xffffffff
+        self.assertEqual(int(cli("run", nan_wasm, "dps_heap_spill_compact", "2")), exp_spill)
+
+        # Major #2 regression: Stage-1 fixed-width spark followed by another @par_spark in same block.
+        stage1_follow_src = """
+func fixed_row (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..16u32:
+    out := self.push (i + g)
+  return out
+
+func two_pass (xs: #[U32]): U32 =>
+  let a = 0u32
+  for x in xs:
+    a := self + x
+  for x in xs:
+    a := self * 3u32 + x
+  return a
+
+io stage1_then_spark (n: U32): U32 =>
+  let all = @par_spark #[fixed_row g | g <- 0u32..n]
+  let acc = 0u32
+  for one in all:
+    acc := self * 7u32 + two_pass one
+  let bonus = @par_spark #[i * 2u32 | i <- 0u32..n]
+  for b in bonus:
+    acc := self + b
+  return acc
+"""
+        _, s1f_wasm, s1f_reports = self._compile_with_report(stage1_follow_src, "dps_stage1_then_spark")
+        self.assertEqual([m for _, m, _ in s1f_reports], ["worker-consumer"], s1f_reports)
+        self.assertIn(b"runtime.par_begin", s1f_wasm.read_bytes())
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            s1f_lib = s1f_wasm.with_suffix(".so")
+            subprocess.run([ROOT / "build/wtime-aot", s1f_wasm, "-o", s1f_lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                           check=True, timeout=120)
+            prog = Program(s1f_lib, 4)
+            self.addCleanup(prog.close)
+            before = prog.chunks
+            exp2 = 0
+            for g in range(6):
+                xs = [i + g for i in range(16)]
+                a = sum(xs) & 0xffffffff
+                for x in xs:
+                    a = (a * 3 + x) & 0xffffffff
+                exp2 = (exp2 * 7 + a) & 0xffffffff
+            for i in range(6):
+                exp2 = (exp2 + i * 2) & 0xffffffff
+            self.assertEqual(prog.call("stage1_then_spark", 6), exp2)
+            self.assertGreater(prog.chunks, before)
+
     @staticmethod
     def _ref_make_row_total(g):
         s = 0
