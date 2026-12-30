@@ -4199,3 +4199,317 @@ io run (v: U32): U32 =>
             self.assertTrue(fresh.success, fresh.diagnostics)
             self.assertEqual(r1.wasm, fresh.wasm)
 
+    def _complete_in_session(self, server, path, text, marker):
+        data = text.encode("utf-8")
+        position = data.index(marker) + len(marker)
+        req = {
+            **server._request("complete"),
+            "snapshot": server._next_id,
+            "filename": str(Path(path).resolve()),
+            "position": position,
+            "sources": [{"path": str(Path(path).resolve()), "start": 0, "length": len(data), "deleted": False}],
+        }
+        server._next_id += 1
+        reply, payload = server._exchange(req, [data])
+        self.assertEqual(payload, b"")
+        return reply
+
+    def test_server_first_build_seeds_from_checked_standard_modules_and_retains_edits(self):
+        v0 = """import * as heap from "std/heap"
+import * as path from "std/path"
+import * as str from "std/string"
+
+func bump (n: U32): U32 =>
+  let queue: heap.MinHeap U32 = heap.min_empty ()
+  queue := self.push n
+  queue := self.push 10u32
+  return queue.length + str.length (path.join "a" "b")
+
+io run (n: U32): U32 =>
+  return bump n + 42u32
+"""
+        v1 = v0.replace("42u32", "99u32")
+        v_bad = v0.replace("return bump n + 42u32", "return bump n + missing_symbol")
+        v_broken_import = 'import * as nope from "std/does_not_exist"\n' + v0
+        self.entry.write_text(v0)
+
+        # Fresh unseeded reference using a modified prelude comment (disables embedded std seed).
+        unseeded_std = self.tmp / "unseeded_std"
+        shutil.copytree(ROOT / "std", unseeded_std)
+        with (unseeded_std / "prelude.sq").open("a") as f:
+            f.write("\n// unseeded reference\n")
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=unseeded_std,
+                           prelude=unseeded_std / "prelude.sq", frontend_workers=1) as ref:
+            ref0 = ref.build()
+            ref1 = ref.build(sources={self.entry: v1})
+            ref_bad = ref.build(sources={self.entry: v_bad})
+            ref_imp = ref.build(sources={self.entry: v_broken_import})
+        self.assertTrue(ref0.success and ref1.success)
+        self.assertFalse(ref_bad.success)
+        self.assertFalse(ref_imp.success)
+
+        with self.session(frontend_workers=1) as server:
+            b0 = server.build()
+            self.assertTrue(b0.success, b0.diagnostics)
+            self.assertEqual(b0.wasm, ref0.wasm)
+            self.assertGreater(b0.stats["cachedModules"], 0)
+            self.assertLess(b0.stats["frontend"]["body_elaborations"],
+                            ref0.stats["frontend"]["body_elaborations"] // 2)
+
+            b_unch = server.build()
+            self.assertTrue(b_unch.success, b_unch.diagnostics)
+            self.assertEqual(b_unch.wasm, ref0.wasm)
+            self.assertEqual(b_unch.stats["frontend"]["body_elaborations"], 0)
+            self.assertEqual(b_unch.stats["freshModules"], 0)
+
+            b1 = server.build(sources={self.entry: v1})
+            self.assertTrue(b1.success, b1.diagnostics)
+            self.assertEqual(b1.wasm, ref1.wasm)
+            self.assertEqual(b1.stats["freshModules"], 1)
+            self.wasm.write_bytes(b1.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), "104")
+
+            # Rejected edit and broken import match fresh diagnostics and preserve state.
+            b_bad = server.build(sources={self.entry: v_bad})
+            self.assertFalse(b_bad.success)
+            self.assertEqual(b_bad.diagnostics[0]["code"], ref_bad.diagnostics[0]["code"])
+            self.assertEqual(b_bad.diagnostics[0]["stage"], ref_bad.diagnostics[0]["stage"])
+
+            b_imp = server.build(sources={self.entry: v_broken_import})
+            self.assertFalse(b_imp.success)
+            self.assertEqual(b_imp.diagnostics[0]["code"], ref_imp.diagnostics[0]["code"])
+
+            # Completion does not advance revision or disturb retained checkpoint.
+            rev_before = server.revision
+            comp = self._complete_in_session(server, self.entry, v1, b"return bum")
+            self.assertEqual(comp["kind"], "complete")
+            self.assertTrue(comp["success"])
+            self.assertEqual(comp["revision"], rev_before)
+            self.assertIn("bump", [item["insertText"] for item in comp["items"]])
+
+            # Undo recovers exact initial Wasm with retained caching.
+            b_undo = server.build(sources={self.entry: v0})
+            self.assertTrue(b_undo.success, b_undo.diagnostics)
+            self.assertEqual(b_undo.wasm, ref0.wasm)
+            self.assertEqual(b_undo.stats["freshModules"], 1)
+
+        # Multi-worker (>= 16 units) seeded session: init -> unch -> lit -> undo -> helper -> undo2.
+        big_dir = self.tmp / "big"
+        big_dir.mkdir()
+        helpers = []
+        for idx in range(14):
+            h = big_dir / f"h{idx}.sq"
+            h.write_text(f"pub func val{idx} (n: U32): U32 => n + {idx + 1}u32\n")
+            helpers.append(h)
+        big_entry = big_dir / "main.sq"
+        imports = 'import * as heap from "std/heap"\nimport * as path from "std/path"\n' + "".join(
+            f'import * as h{i} from "./h{i}.sq"\n' for i in range(14)
+        )
+        sum_expr = " + ".join(f"h{i}.val{i} n" for i in range(14))
+        big_v0 = f"""{imports}
+io run (n: U32): U32 =>
+  let q: heap.MinHeap U32 = heap.min_empty ()
+  q := self.push n
+  return q.length + (path.join "a" "b").length + {sum_expr} + 10u32
+"""
+        big_lit = big_v0.replace("10u32", "20u32")
+        h0_orig = helpers[0].read_text()
+        h0_edit = h0_orig + "pub func extra_sym (x: U32): U32 => x + 7u32\n"
+        big_entry.write_text(big_v0)
+
+        with ProjectClient(executable=COMPILER, entry=big_entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=4) as srv:
+            m0 = srv.build()
+            self.assertTrue(m0.success, m0.diagnostics)
+            self.assertGreater(m0.stats["cachedModules"], 0)
+            total = m0.stats["cachedModules"] + m0.stats["freshModules"]
+            self.assertGreaterEqual(total, 16)
+
+            m_unch = srv.build()
+            self.assertTrue(m_unch.success, m_unch.diagnostics)
+            self.assertEqual(m_unch.wasm, m0.wasm)
+            self.assertEqual(m_unch.stats["frontend"]["body_elaborations"], 0)
+            self.assertEqual(m_unch.stats["freshModules"], 0)
+
+            m_lit = srv.build(sources={big_entry: big_lit})
+            self.assertTrue(m_lit.success, m_lit.diagnostics)
+            self.assertEqual(m_lit.stats["cachedModules"], total - 1)
+            self.assertEqual(m_lit.stats["freshModules"], 1)
+            self.assertEqual(m_lit.stats["frontend"]["body_elaborations"], 0)
+
+            m_undo = srv.build(sources={big_entry: big_v0})
+            self.assertTrue(m_undo.success, m_undo.diagnostics)
+            self.assertEqual(m_undo.wasm, m0.wasm)
+            self.assertEqual(m_undo.stats["cachedModules"], total - 1)
+            self.assertEqual(m_undo.stats["freshModules"], 1)
+
+            m_helper = srv.build(sources={helpers[0]: h0_edit})
+            self.assertTrue(m_helper.success, m_helper.diagnostics)
+            # Only h0 and main depend on h0; all compiled stdlib + 13 unrelated helpers stay cached.
+            self.assertGreaterEqual(m_helper.stats["cachedModules"], total - 2)
+            self.assertLessEqual(m_helper.stats["freshModules"], 2)
+
+            m_undo2 = srv.build(sources={helpers[0]: h0_orig})
+            self.assertTrue(m_undo2.success, m_undo2.diagnostics)
+            self.assertEqual(m_undo2.wasm, m0.wasm)
+            self.assertGreaterEqual(m_undo2.stats["cachedModules"], total - 2)
+
+        # Verify byte-identical Wasm against fresh unseeded 1-worker build.
+        with ProjectClient(executable=COMPILER, entry=big_entry, std_root=unseeded_std,
+                           prelude=unseeded_std / "prelude.sq", frontend_workers=1) as fresh_big:
+            fb0 = fresh_big.build()
+            fb_lit = fresh_big.build(sources={big_entry: big_lit})
+            fb_h = fresh_big.build(sources={helpers[0]: h0_edit})
+        self.assertEqual(m0.wasm, fb0.wasm)
+        self.assertEqual(m_lit.wasm, fb_lit.wasm)
+        self.assertEqual(m_helper.wasm, fb_h.wasm)
+
+    def test_server_seeded_standard_library_invalidates_overlays_and_recovers(self):
+        std_copy = self.tmp / "std"
+        shutil.copytree(ROOT / "std", std_copy)
+        src = """import * as heap from "std/heap"
+import * as path from "std/path"
+
+io run (n: U32): U32 =>
+  let q: heap.MinHeap U32 = heap.min_empty ()
+  q := self.push n
+  return q.length + (path.join "a" "b").length
+"""
+        self.entry.write_text(src)
+        path_sq = std_copy / "path.sq"
+        prelude_sq = std_copy / "prelude.sq"
+        path_orig = path_sq.read_text()
+        prelude_orig = prelude_sq.read_text()
+        path_mod = path_orig + "\npub func extra_path_helper (x: U32): U32 => x + 1u32\n"
+        prelude_mod = prelude_orig + "\n// modified prelude\n"
+
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=std_copy,
+                           prelude=prelude_sq, frontend_workers=1) as server:
+            b0 = server.build()
+            self.assertTrue(b0.success, b0.diagnostics)
+            self.assertGreater(b0.stats["cachedModules"], 0)
+            b0_elabs = b0.stats["frontend"]["body_elaborations"]
+
+            # Overlay-modifying one std module invalidates it and matches fresh build.
+            b_path = server.build(sources={path_sq: path_mod})
+            self.assertTrue(b_path.success, b_path.diagnostics)
+            self.assertEqual(b_path.wasm, b0.wasm)
+            self.assertGreater(b_path.stats["frontend"]["body_elaborations"], b0_elabs)
+
+            # Overlay-modifying std/prelude.sq falls back cleanly to full unseeded check.
+            b_pre = server.build(sources={prelude_sq: prelude_mod})
+            self.assertTrue(b_pre.success, b_pre.diagnostics)
+            self.assertEqual(b_pre.wasm, b0.wasm)
+            self.assertGreater(b_pre.stats["frontend"]["body_elaborations"],
+                               b_path.stats["frontend"]["body_elaborations"])
+
+            # Deleting a required std module via overlay rejects cleanly.
+            b_del = server.build(sources={path_sq: None})
+            self.assertFalse(b_del.success)
+            self.assertTrue(b_del.diagnostics)
+
+            # Reverting overlays recovers exact initial Wasm.
+            b_rec = server.build()
+            self.assertTrue(b_rec.success, b_rec.diagnostics)
+            self.assertEqual(b_rec.wasm, b0.wasm)
+
+    def test_server_explicit_dependency_bundle_retains_unchanged_edits_and_invalidates(self):
+        std_copy = self.tmp / "std"
+        shutil.copytree(ROOT / "std", std_copy)
+        bundle = self.tmp / "array.sqdep"
+        bundle_root = self.tmp / "bundle_root.sq"
+        bundle_root.write_text('import * as arr from "std/array"\nio keep (): U32 => 0u32\n')
+        dep_proc = subprocess.run(
+            [COMPILER, "dependencies", bundle_root, bundle,
+             "--std-root", std_copy, "--prelude", std_copy / "prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(dep_proc.returncode, 0, dep_proc.stdout + dep_proc.stderr)
+
+        helper = self.tmp / "helper.sq"
+        helper.write_text('import * as arr from "std/array"\npub func score (n: U32): U32 =>\n  let xs = arr.fill n 2u32\n  return xs.length\n')
+        v0 = """import * as h from "./helper.sq"
+
+io run (n: U32): U32 =>
+  return h.score n + 10u32
+"""
+        v1 = v0.replace("10u32", "25u32")
+        v_bad = v0.replace("10u32", "missing_value")
+        self.entry.write_text(v0)
+
+        # Unbundled fresh reference builds.
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=std_copy,
+                           prelude=std_copy / "prelude.sq", frontend_workers=1) as ref:
+            ref0 = ref.build()
+            ref1 = ref.build(sources={self.entry: v1})
+            ref_bad = ref.build(sources={self.entry: v_bad})
+        self.assertTrue(ref0.success and ref1.success)
+        self.assertFalse(ref_bad.success)
+
+        array_sq = std_copy / "array.sq"
+        array_orig = array_sq.read_text()
+        array_mod = array_orig + "\n// modified bundle member\n"
+
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=std_copy,
+                           prelude=std_copy / "prelude.sq", dependencies=bundle,
+                           frontend_workers=1) as server:
+            b0 = server.build()
+            self.assertTrue(b0.success, b0.diagnostics)
+            self.assertEqual(b0.wasm, ref0.wasm)
+            self.assertGreater(b0.stats["cachedModules"], 0)
+            total = b0.stats["cachedModules"] + b0.stats["freshModules"]
+
+            # Fast unchanged path: zero elaborations and zero fresh modules.
+            b_unch = server.build()
+            self.assertTrue(b_unch.success, b_unch.diagnostics)
+            self.assertEqual(b_unch.wasm, ref0.wasm)
+            self.assertEqual(b_unch.stats["frontend"]["body_elaborations"], 0)
+            self.assertEqual(b_unch.stats["freshModules"], 0)
+            self.assertEqual(b_unch.stats["cachedModules"], total)
+
+            # App literal edit reuses bundle + helper.sq and matches fresh output.
+            b1 = server.build(sources={self.entry: v1})
+            self.assertTrue(b1.success, b1.diagnostics)
+            self.assertEqual(b1.wasm, ref1.wasm)
+            self.assertEqual(b1.stats["cachedModules"], total - 1)
+            self.assertEqual(b1.stats["freshModules"], 1)
+            self.wasm.write_bytes(b1.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "4"), "29")
+
+            # Rejected edit preserves retained state and matches fresh diagnostic.
+            b_bad = server.build(sources={self.entry: v_bad})
+            self.assertFalse(b_bad.success)
+            self.assertEqual(b_bad.diagnostics[0]["code"], ref_bad.diagnostics[0]["code"])
+
+            # Completion succeeds without advancing revision.
+            rev_before = server.revision
+            comp = self._complete_in_session(server, self.entry, v1, b"h.sco")
+            self.assertEqual(comp["kind"], "complete")
+            self.assertTrue(comp["success"])
+            self.assertEqual(comp["revision"], rev_before)
+            self.assertIn("score", [item["insertText"] for item in comp["items"]])
+
+            # Undo restores initial Wasm while reusing bundle + helper.sq.
+            b_undo = server.build(sources={self.entry: v0})
+            self.assertTrue(b_undo.success, b_undo.diagnostics)
+            self.assertEqual(b_undo.wasm, ref0.wasm)
+            self.assertEqual(b_undo.stats["cachedModules"], total - 1)
+            self.assertEqual(b_undo.stats["freshModules"], 1)
+
+            # Modifying a bundled dependency via overlay invalidates that module cleanly.
+            b_mod = server.build(sources={array_sq: array_mod})
+            self.assertTrue(b_mod.success, b_mod.diagnostics)
+            self.assertEqual(b_mod.wasm, ref0.wasm)
+            self.assertGreater(b_mod.stats["frontend"]["body_elaborations"],
+                               b0.stats["frontend"]["body_elaborations"])
+
+            # Deleting a bundled dependency via overlay rejects cleanly.
+            b_del = server.build(sources={array_sq: None})
+            self.assertFalse(b_del.success)
+            self.assertTrue(b_del.diagnostics)
+
+            # Clearing overlays recovers exact initial Wasm.
+            b_rec = server.build()
+            self.assertTrue(b_rec.success, b_rec.diagnostics)
+            self.assertEqual(b_rec.wasm, ref0.wasm)
+
