@@ -93,7 +93,7 @@ fn preparePersistentNames(source: Project&, skip:u32=0) -> bool, Error {
         ranges[index]=project::Range{start as u32,(contracts.len-start) as u32,..};
     }
     for unit in source.order.items {
-        if unit==skip {continue;}
+        if unit==skip || source.compiledModule(unit)!=null {continue;}
         if source.unit(unit).visible_names!=0 {
             let error=collectUnitContractsOnly(source,unit,ranges[..],contracts);
             if error!=Error.none {return false,error;}

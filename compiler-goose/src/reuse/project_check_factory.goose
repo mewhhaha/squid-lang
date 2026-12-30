@@ -29,6 +29,9 @@ fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic
   }
   engine.resolution_remaining-=module.resolution_used as i64;
   engine.associated_remaining-=module.associated_used as i64;
+  if debits.len!=0 {
+   debits[index]=ModuleDebit{module.resolution_used as i64,module.associated_used as i64,source.symbols.entries.len};
+  }
  }
  engine.resolution_remaining-=spent.resolution;engine.associated_remaining-=spent.associated;
  let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,Error.none;
@@ -40,7 +43,7 @@ fn checkProjectInto<E>(self_:Engine&,executor:E&,first_diagnostic:bool,debits:Mo
  if self_.source_validation {self_.source_modules=source_module_runs.alloc_slice(source.units.len);for &value in self_.source_modules {value=squid_support::none<SourceModule>();}}
  else {self_.initTypedValues(source.units.len);}
  { let propagated_error = self_.initCompiledCatalogs(); if propagated_error != Error.none { return propagated_error; } }
- if self_.source.compiled_modules.len!=0 {self_.populateSerialPreludeMethods();}
+ if self_.source.prelude_unit!=0 && self_.source.compiledModule(self_.source.prelude_unit)!=null {self_.populateSerialPreludeMethods();}
  let parallel,error=self_.checkParallel(executor);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }
  // Diagnostics are appended in dependency order and never reordered, so the
  // first is final once it exists. Source validation still collects every

@@ -18,14 +18,20 @@ type Tree=ast::Tree;
 type Unit=project::Unit;
 type ModuleDebit=project_check::ModuleDebit;
 reusable[] var retained_packet_tables:(const u8[:])[>..]=[];
+reusable[] var retained_reuse_runs:bool[>..]=[];
 
 struct Retained {
  source:Project=Project{..},
  checked:CheckedProject=CheckedProject{..},
  parsed_symbols:i64=0,
+ seed_symbols:i64=0,
  inference_limit:u64=0,
  debits:ModuleDebit[:]=default<ModuleDebit[:]>(),
  packets:const u8[:][:]=default<const u8[:][:]>(),
+ seed_owner:Owner=Owner{},
+ compiled_modules:const squid_reuse_frozen_dependency::Module[:]=default<const squid_reuse_frozen_dependency::Module[:]>(),
+ compiled_reuse:const bool[:]=default<const bool[:]>(),
+ seed_from_standard:bool=false,
 }
 
 fn deinit(self_:Retained&) {
@@ -33,21 +39,53 @@ fn deinit(self_:Retained&) {
  self_.source.deinit();
  project_check::releaseModuleDebits(self_.debits);
  releaseRetainedPackets(self_.packets);
+ if self_.compiled_reuse.len!=0 {
+  let owned=retained_reuse_runs.realloc_slice(self_.compiled_reuse,self_.compiled_reuse.len);
+  retained_reuse_runs.free_slice(owned);
+ }
+ self_.seed_owner.release();
  self_=Retained{};
 }
 
-fn adopt(self_:Retained&,source:Project&,checked:CheckedProject&,parsed_symbols:i64,debits:const ModuleDebit[:]) {
- self_.adoptSource(source,parsed_symbols,debits);
+fn compiledModule(self_:const Retained&,id:i64)->const squid_reuse_frozen_dependency::Module? {
+ if id==0 || id>self_.compiled_modules.len {return null;}
+ if self_.compiled_reuse.len!=0 && !self_.compiled_reuse[id-1] {return null;}
+ return self_.compiled_modules[id-1];
+}
+
+fn adoptSeed(self_:Retained&,seed:Owner,modules:const squid_reuse_frozen_dependency::Module[:],
+             reuse:const bool[:],seed_symbols:i64,from_standard:bool)->Error {
+ if modules.len==0 {return Error.none;}
+ let retained_seed,err=seed.retain();
+ if err!=Error.none {return err;}
+ var copied_reuse=default<const bool[:]>();
+ if reuse.len!=0 {
+  let buf=retained_reuse_runs.alloc_slice(reuse.len);
+  for flag,i in reuse {buf[i]=flag;}
+  copied_reuse=buf;
+ }
+ self_.seed_owner=retained_seed;
+ self_.compiled_modules=retained_seed.sharedModules(modules);
+ self_.compiled_reuse=copied_reuse;
+ self_.seed_symbols=seed_symbols;
+ self_.seed_from_standard=from_standard;
+ return Error.none;
+}
+
+fn adopt(self_:Retained&,source:Project&,checked:CheckedProject&,parsed_symbols:i64,debits:const ModuleDebit[:],full_order:const u32[:]=default<const u32[:]>()) {
+ self_.adoptSource(source,parsed_symbols,debits,full_order);
  self_.checked=project_check::canonicalOwnedResult(checked);
  checked=CheckedProject{..};
 }
 
-fn adoptSource(self_:Retained&,source:Project&,parsed_symbols:i64,debits:const ModuleDebit[:]) {
+fn adoptSource(self_:Retained&,source:Project&,parsed_symbols:i64,debits:const ModuleDebit[:],full_order:const u32[:]=default<const u32[:]>()) {
  assert(self_.source.lease==0 && self_.checked.owner.slot==0);
  // This checkpoint owns every loaded unit. Portable dependency catalogs
  // have a separate lifetime in the project session.
- self_.source=project::canonicalLoaded(source,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>());
+ project::restoreOrder(source,full_order);
+ self_.source=project::withCompiled(source,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>());
  self_.parsed_symbols=parsed_symbols;
+ if self_.compiled_modules.len==0 {self_.seed_symbols=parsed_symbols;}
  self_.inference_limit=squid_inference_limits::configured();
  self_.debits=project_check::canonicalModuleDebits(debits);
  source=Project{..};
@@ -64,7 +102,7 @@ fn completeFrom(self_:Retained&,previous:Retained&) {
   }
   return;
  }
- project_check::moveSkippedModules(self_.checked,previous.checked);
+ project_check::moveSkippedModules(self_.checked,previous.checked,self_.compiled_modules.len,self_.compiled_reuse);
 }
 
 fn allocateRetainedPackets(length:i64)->const u8[:][:] {
@@ -79,11 +117,11 @@ fn releaseRetainedPackets(packets:const u8[:][:]) {
  retained_packet_tables.free_slice(packets);
 }
 
-fn adoptPersistent(self_:Retained&,source:Project&,symbols:squid_parse_symbols::Pool&,parsed:i64,debits:const ModuleDebit[:],packets:const u8[:][:]) {
+fn adoptPersistent(self_:Retained&,source:Project&,symbols:squid_parse_symbols::Pool&,parsed:i64,debits:const ModuleDebit[:],packets:const u8[:][:],full_order:const u32[:]=default<const u32[:]>()) {
  source.symbols.deinit();
  source.symbols=squid_parse_symbols::canonical(symbols);
  symbols=squid_parse_symbols::Pool{..};
- self_.adoptSource(source,parsed,debits);
+ self_.adoptSource(source,parsed,debits,full_order);
  let owned=retained_packet_tables.realloc_slice(packets,packets.len);
  assert(squid_support::same_slice_identity(owned,packets));
  self_.packets=owned;
@@ -93,10 +131,45 @@ fn prepareRetainableProject(source:Project&,entry_path:const u8[:],candidate:Ret
  return prepareProject(source,entry_path,squid_support::none<const u8[:]>(),null,candidate);
 }
 
+fn prepareRetainableSeededProject(source:Project&,entry_path:const u8[:],seed:Owner,candidate:Retained&,
+                                  raw_parsed_symbols:i64,full_order:const u32[:],
+                                  from_standard:bool)->Preparation,Error {
+ return prepareProject(source,entry_path,squid_support::none<const u8[:]>(),null,candidate,
+                       seed,raw_parsed_symbols,full_order,from_standard);
+}
+
+fn sameSeedMask(previous:const Retained&,modules:const squid_reuse_frozen_dependency::Module[:],reuse:const bool[:])->bool {
+ return !previous.seed_from_standard &&
+        squid_support::same_slice_identity(modules,previous.compiled_modules) &&
+        sameBools(reuse,previous.compiled_reuse);
+}
+
+fn prepareUnchangedRetained(previous:const Retained&,previous_core:const Prepared&)->Preparation,Error {
+ var changed:bool[>..]=[];
+ changed.resize(previous.source.units.len,false);
+ let empty=CheckedProject{..};
+ return prepareWithRetainedCore(previous.source,empty,previous,previous_core,changed[..]);
+}
+
 fn sameWords(left:const u32[:],right:const u32[:])->bool {
  if left.len!=right.len {return false;}
  for word,index in left {if word!=right[index] {return false;}}
  return true;
+}
+
+fn sameBools(left:const bool[:],right:const bool[:])->bool {
+ if left.len!=right.len {return false;}
+ for flag,index in left {if flag!=right[index] {return false;}}
+ return true;
+}
+
+fn sameCompiledSeed(source:const Project&,previous:const Retained&)->bool {
+ if source.compiled_modules.len==0 {
+  return previous.compiled_modules.len==0 || previous.seed_from_standard;
+ }
+ if previous.seed_from_standard {return false;}
+ return squid_support::same_slice_identity(source.compiled_modules,previous.compiled_modules) &&
+        sameBools(source.compiled_reuse,previous.compiled_reuse);
 }
 
 // Only the root sees names following the dependency prefix. A committed
@@ -115,14 +188,22 @@ fn entryOnlyEdit(source:const Project&,previous:const Retained&)->bool {
 }
 fn sameGraph(source:const Project&,previous:const Retained&,entry_only:bool,scoped:bool)->bool {
  let old:const Project& =previous.source;
- if old.lease==0 || source.diagnostics.len!=0 || source.compiled_modules.len!=0 || previous.inference_limit!=squid_inference_limits::configured() {return false;}
+ if old.lease==0 || source.diagnostics.len!=0 || !sameCompiledSeed(source,previous) || previous.inference_limit!=squid_inference_limits::configured() {return false;}
  if source.input_mode!=old.input_mode || source.entry!=old.entry || source.prelude_unit!=old.prelude_unit || source.units.len!=old.units.len || source.checking.workers!=old.checking.workers {return false;}
  if !sameWords(source.order.items,old.order.items) {return false;}
  var prefix=previous.parsed_symbols;
  if scoped {prefix=0;}
  else if entry_only {prefix=source.unit(source.entry).parse_start;}
- else if source.symbols.entries.len!=prefix {return false;}
+ else if source.symbols.entries.len!=prefix {
+  if previous.compiled_modules.len!=0 && source.symbols.entries.len==previous.seed_symbols {
+   prefix=previous.seed_symbols;
+  } else {return false;}
+ }
  if !squid_parse_symbols::samePrefix(source.symbols,old.symbols,prefix) {return false;}
+ if (scoped || entry_only) && previous.compiled_modules.len!=0 {
+  if source.symbols.entries.len<previous.seed_symbols ||
+     !squid_parse_symbols::samePrefix(source.symbols,old.symbols,previous.seed_symbols) {return false;}
+ }
  for unit,index in source.units.items {
   let prior:const Unit& =old.units.items[index];
   if unit.filename!=prior.filename || source.symbols.get(unit.filename)!=old.symbols.get(prior.filename) || unit.implicit_prelude!=prior.implicit_prelude || unit.is_std!=prior.is_std {return false;}
@@ -264,8 +345,11 @@ fn includeDependents(source:const Project&,changed:bool[:]) {
 }
 
 fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core:const Prepared&,candidate:Retained&)->Preparation,Error {
- let entry_only=entryOnlyEdit(source,previous);
- let scoped=previous.packets.len!=0 && source.lease!=0 && previous.source.lease!=0 &&
+ let seed_preserved=previous.compiled_modules.len==0 ||
+    (source.symbols.entries.len>=previous.seed_symbols &&
+     squid_parse_symbols::samePrefix(source.symbols,previous.source.symbols,previous.seed_symbols));
+ let entry_only=seed_preserved && entryOnlyEdit(source,previous);
+ let scoped=seed_preserved && previous.packets.len!=0 && source.lease!=0 && previous.source.lease!=0 &&
     project::projects[source.lease-1].parser_symbols.lease!=0 &&
     project::projects[previous.source.lease-1].parser_symbols.lease!=0;
  var common:i64=0;
@@ -286,7 +370,7 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
  if !admitted {return Preparation.inactive,Error.none;}
  if !edited {
   let empty=CheckedProject{..};
-  return prepareWithRetainedCore(source,empty,previous_core,changed[..]);
+  return prepareWithRetainedCore(source,empty,previous,previous_core,changed[..]);
  }
  var affected:bool[>..]=[];affected.resize(changed.len,false);
  var symbol_shifted:bool[>..]=[];symbol_shifted.resize(changed.len,false);
@@ -308,6 +392,11 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
  for dirty,i in changed {edits.push(dirty || propagates[i]);roots.push(propagates[i]);}
  includeDependents(source,propagates[..]);
  for dirty,i in propagates {if dirty {changed[i]=true;}}
+ if previous.compiled_modules.len!=0 {
+  for dirty,i in changed {
+   if dirty && previous.compiledModule(i+1)!=null {return Preparation.inactive,Error.none;}
+  }
+ }
  if previous.debits.len!=source.units.len {return Preparation.inactive,Error.none;}
  var any_reused=false;
  for dirty in changed {any_reused=any_reused || !dirty;}
@@ -331,20 +420,35 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
 fn prepareRetainedWithSymbols(source:Project&,previous:const Retained&,previous_core:const Prepared&,rebuild:project_check::Rebuild,changed:bool[:],symbols:squid_parse_symbols::Pool&,debits:ModuleDebit[:],candidate:Retained&)->Preparation,Error {
  let mat_err=source.materializeAllDeferred();
  if mat_err!=Error.none {return declineRetained(mat_err);}
- let error=project_check::replaySymbols(symbols,source.symbols,previous.parsed_symbols);
+ let error=project_check::replaySymbols(symbols,source.symbols,source.symbols.entries.len);
  if error!=Error.none {return declineRetained(error);}
- var checking=project::canonicalLoaded(source,source.compiled_modules,source.compiled_reuse);
+ if previous.seed_symbols>source.symbols.entries.len {
+  let serr=project_check::replaySymbols(symbols,previous.source.symbols,previous.seed_symbols);
+  if serr!=Error.none {return declineRetained(serr);}
+ }
+ var checking=project::withCompiled(source,previous.compiled_modules,previous.compiled_reuse);
  checking.symbols=squid_parse_symbols::canonical(symbols);
  var checked,error=project_check::checkRetainedModules(checking,previous.checked,rebuild,changed,previous.debits,debits,previous.source.symbols);
  if error!=Error.none {return declineRetained(error);}
  if checked.diagnostics.len!=0 {checked.deinit();return Preparation.inactive,Error.none;}
- let result,error=prepareWithRetainedCore(checking,checked,previous_core,changed);
+ let result,error=prepareWithRetainedCore(checking,checked,previous,previous_core,changed);
  match result {
   ready=>{
+   if previous.compiled_modules.len!=0 {
+    let serr=candidate.adoptSeed(previous.seed_owner,previous.compiled_modules,previous.compiled_reuse,previous.seed_symbols,previous.seed_from_standard);
+    if serr!=Error.none {
+     candidate.deinit();
+     var drop=result;
+     drop.deinit();
+     checked.deinit();
+     return declineRetained(serr);
+    }
+   }
+   let adopted_parsed=if previous.compiled_modules.len!=0 && source.symbols.entries.len==previous.seed_symbols {previous.seed_symbols} else {previous.parsed_symbols};
    source.symbols.deinit();
    source.symbols=squid_parse_symbols::canonical(symbols);
    symbols=squid_parse_symbols::Pool{..};
-   candidate.adopt(source,checked,previous.parsed_symbols,debits);
+   candidate.adopt(source,checked,adopted_parsed,debits);
   },
   _=>{},
  }
@@ -357,16 +461,16 @@ fn declineRetained(error:Error)->Preparation,Error {
  return Preparation.inactive,Error.none;
 }
 
-fn prepareWithRetainedCore(source:const Project&,checked:const CheckedProject&,previous:const Prepared&,changed:const bool[:])->Preparation,Error {
+fn prepareWithRetainedCore(source:const Project&,checked:const CheckedProject&,previous_retained:const Retained&,previous:const Prepared&,changed:const bool[:])->Preparation,Error {
  let owner,error=payload::init();
  if error!=Error.none {return Preparation.inactive,error;}
  var ready=Prepared{entry:source.entry,source_bytes:source.source_bytes,stats:Stats{body_elaborations:checked.body_elaborations,imported_schemes:checked.imported_schemes,normalization:checked.normalization},catalog_owner:owner};
- let complete,error=lowerWithRetainedCore(source,checked,previous,changed,ready);
+ let complete,error=lowerWithRetainedCore(source,checked,previous_retained,previous,changed,ready);
  if !complete || error!=Error.none {ready.deinit();return declineRetained(error);}
  return Preparation.ready{publishPrepared(ready)},Error.none;
 }
 
-fn lowerWithRetainedCore(source:const Project&,checked:const CheckedProject&,previous:const Prepared&,changed:const bool[:],ready:Prepared&)->bool,Error {
+fn lowerWithRetainedCore(source:const Project&,checked:const CheckedProject&,previous_retained:const Retained&,previous:const Prepared&,changed:const bool[:],ready:Prepared&)->bool,Error {
  assert(changed.len==previous.units.len && changed.len==source.units.len);
  let error=allocateCatalog(ready,changed.len);
  if error!=Error.none {return false,error;}
@@ -377,19 +481,24 @@ fn lowerWithRetainedCore(source:const Project&,checked:const CheckedProject&,pre
   ready.paths[index]=path;
   var issue=Error.none;
   if edited {issue=lowerCheckedUnit(source,checked.module(id).checked,id,ready,true);}
-  else {issue=reuseRetainedCore(previous,index,ready);}
+  else {issue=reuseRetainedCore(previous,index,ready,0,0,previous_retained.compiledModule(id)!=null);}
   if issue!=Error.none {return false,issue;}
  }
  return true,Error.none;
 }
 
-fn reuseRetainedCore(previous:const Prepared&,index:i64,ready:Prepared&,literal:u32=0,bits:u32=0)->Error {
+fn reuseRetainedCore(previous:const Prepared&,index:i64,ready:Prepared&,literal:u32=0,bits:u32=0,from_seed:bool=false)->Error {
+ if previous.seed_owner.valid() && !ready.seed_owner.valid() {
+  let owner,error=previous.seed_owner.retain();
+  if error!=Error.none {return error;}
+  ready.seed_owner=owner;
+ }
  let prior=previous.unit_owners[index];
  if prior.tables.lease!=0 {
   let owner,error=prior.tables.retain();
   if error!=Error.none {return error;}
   ready.unit_owners[index].tables=owner;
- } else if ready.wire_owner.slot==0 {
+ } else if !from_seed && ready.wire_owner.slot==0 && previous.wire_owner.slot!=0 {
   // The initial parallel check puts every unit's tables in one immutable packet.
   let owner,error=previous.wire_owner.retain();
   if error!=Error.none {return error;}
@@ -434,13 +543,19 @@ fn checkRetainedPersistent(source:Project&,previous:const Retained&,previous_cor
  let parsed=source.symbols.entries.len;
  let error=project_check::replaySymbols(symbols,source.symbols,parsed);
  if error!=Error.none {return declineRetained(error);}
- var input=project::canonicalLoaded(source,source.compiled_modules,source.compiled_reuse);
+ var seed_symbols=parsed;
+ if previous.seed_symbols>parsed {
+  let serr=project_check::replaySymbols(symbols,previous.source.symbols,previous.seed_symbols);
+  if serr!=Error.none {return declineRetained(serr);}
+  seed_symbols=previous.seed_symbols;
+ }
+ var input=project::withCompiled(source,previous.compiled_modules,previous.compiled_reuse);
  input.symbols=squid_parse_symbols::canonical(symbols);
  let prepared,error=project_check::preparePersistentNames(input);
  if error!=Error.none {return declineRetained(error);}
  let end=symbols.entries.len;
  if !prepared || (!verified_suffix && end!=previous.source.symbols.entries.len) {return Preparation.inactive,Error.none;}
- var verified=parsed;
+ var verified=seed_symbols;
  if verified_suffix {verified=end;}
  for index in verified..end {
   let id=(index+1) as u32;
@@ -448,6 +563,7 @@ fn checkRetainedPersistent(source:Project&,previous:const Retained&,previous_cor
  }
  var engine,error=project_check::initPersistentWorker(input);
  if error!=Error.none {return declineRetained(error);}
+ if previous.compiled_modules.len!=0 {engine.seed_symbols=previous.seed_symbols;}
  engine.persistent_previous=previous.packets;
  engine.persistent_candidate=packets;
  engine.persistent_changed=changed;
@@ -459,6 +575,14 @@ fn checkRetainedPersistent(source:Project&,previous:const Retained&,previous_cor
  if failure==Error.none {failure=rebuildRetainedPersistent(engine,previous,previous_core,changed,affected,symbol_shifted,debits,packets,ready);}
  engine.deinit();
  if failure!=Error.none {ready.deinit();return declineRetained(failure);}
+ if previous.compiled_modules.len!=0 {
+  let serr=candidate.adoptSeed(previous.seed_owner,previous.compiled_modules,previous.compiled_reuse,previous.seed_symbols,previous.seed_from_standard);
+  if serr!=Error.none {
+   candidate.deinit();
+   ready.deinit();
+   return declineRetained(serr);
+  }
+ }
  candidate.adoptPersistent(source,symbols,parsed,debits,packets);
  return Preparation.ready{publishPrepared(ready)},Error.none;
 }
@@ -892,6 +1016,25 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
  // Forward a changed transitive origin even through an identical re-export.
  var changes:project_check::InterfaceChange[>..]=[];
  for _ in changed.len {changes.push(project_check::InterfaceChange{});}
+ if engine.source.compiled_modules.len!=0 {
+  var in_order:bool[>..]=[];
+  in_order.resize(changed.len,false);
+  for u in engine.source.order.items {if u!=0 && u<=in_order.len {in_order[u-1]=true;}}
+  for _,index in engine.source.compiled_modules {
+   let id=(index+1) as u32;
+   if in_order[index] || engine.source.compiledModule(id)==null {continue;}
+   let path,perr=ready.catalog_owner.copy(engine.source.filename(id));
+   if perr!=Error.none {return perr;}
+   ready.paths[index]=path;
+   let debit=previous.debits[index];
+   if debit.resolution>engine.resolution_remaining || debit.associated>engine.associated_remaining {return Error.invalid_artifact;}
+   engine.resolution_remaining-=debit.resolution;
+   engine.associated_remaining-=debit.associated;
+   debits[index]=debit;
+   let rerr=reuseRetainedCore(previous_core,index,ready,0,0,true);
+   if rerr!=Error.none {return rerr;}
+  }
+ }
  for unit in engine.source.order.items {
   let index=unit-1;
   let path,error=ready.catalog_owner.copy(engine.source.filename(unit));
@@ -931,7 +1074,7 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
    engine.resolution_remaining-=debit.resolution;
    engine.associated_remaining-=debit.associated;
    debits[index]=debit;
-   let error=reuseRetainedCore(previous_core,index,ready,literal,bits);
+   let error=reuseRetainedCore(previous_core,index,ready,literal,bits,previous.compiledModule(unit)!=null);
    if error!=Error.none {return error;}
    continue;
   }

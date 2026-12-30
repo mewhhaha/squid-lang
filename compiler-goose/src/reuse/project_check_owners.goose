@@ -50,13 +50,14 @@ fn canonicalModule(value:Module)->Module {let checked=check::canonicalOwnedCheck
 fn publishModule(self_:CheckedProject,unit:u32,value:Module) {let modules=moduleSlots(self_);modules[unit-1]=opt::Option<Module>{true,canonicalModule(value)};}
 
 // Commit is the first point where the previous result's owned slots may move.
-fn moveSkippedModules(candidate:CheckedProject&,previous:CheckedProject&) {
+fn moveSkippedModules(candidate:CheckedProject&,previous:CheckedProject&,compiled_len:i64=0,compiled_reuse:const bool[:]=default<const bool[:]>()) {
  assert(candidate.modules.len==previous.modules.len);
  let old=moduleSlots(previous);
  let next=moduleSlots(candidate);
  for index in 0..next.len {
   if next[index].present {continue;}
   if index==0 && candidate.used_embedded_prelude && previous.used_embedded_prelude {continue;}
+  if index<compiled_len && (compiled_reuse.len==0 || compiled_reuse[index]) {continue;}
   assert(old[index].present);
   next[index]=opt::Option<Module>{true,canonicalModule(old[index].value)};
   old[index]=opt::none<Module>();

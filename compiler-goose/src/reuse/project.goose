@@ -220,6 +220,17 @@ fn canonicalLoaded(self_:const Project&,modules:const squid_reuse_frozen_depende
  assert(opt::same_slice_identity(self_.compiled_modules,modules) && opt::same_slice_identity(self_.compiled_reuse,reuse));
  return Project{owner_id:self_.owner_id,lease:self_.lease,input_mode:self_.input_mode,compiled_modules:modules,compiled_reuse:reuse,symbols:squid_parse_symbols::canonical(self_.symbols),units:state.units,order:state.order,imports:state.imports,diagnostics:state.diagnostics,entry:self_.entry,prelude_unit:self_.prelude_unit,source_bytes:self_.source_bytes,reused_syntax:self_.reused_syntax,lowering:self_.lowering,checking:self_.checking};
 }
+fn withCompiled(self_:const Project&,modules:const squid_reuse_frozen_dependency::Module[:],reuse:const bool[:])->Project {
+ assert(self_.lease!=0 && self_.lease-1<projects.len);let state:ProjectState& =projects[self_.lease-1];assert(state.owner==self_.owner_id);
+ assert(self_.units .== state.units && self_.order .== state.order && self_.imports .== state.imports && self_.diagnostics .== state.diagnostics);
+ return Project{owner_id:self_.owner_id,lease:self_.lease,input_mode:self_.input_mode,compiled_modules:modules,compiled_reuse:reuse,symbols:squid_parse_symbols::canonical(self_.symbols),units:state.units,order:state.order,imports:state.imports,diagnostics:state.diagnostics,entry:self_.entry,prelude_unit:self_.prelude_unit,source_bytes:self_.source_bytes,reused_syntax:self_.reused_syntax,lowering:self_.lowering,checking:self_.checking};
+}
+fn restoreOrder(self_:Project&,saved:const u32[:]) {
+ if saved.len==0 {return;}
+ assert(self_.lease!=0 && self_.lease-1<projects.len);
+ self_.order.clear();
+ for id in saved {let err=self_.order.push(id);assert(err==Error.none);}
+}
 // These diagnostics own their payloads; recover the registered run behind the Project view.
 fn diagnosticAt(self_:Project,index:i64)->Diagnostic {
  assert(self_.lease!=0 && self_.lease-1<projects.len);let state:ProjectState& =projects[self_.lease-1];assert(state.owner==self_.owner_id);
@@ -405,7 +416,7 @@ reusable[] var loader_visit_runs:Visit[>..]=[];
 reusable[] var loader_frame_runs:Frame[>..]=[];
 struct Loader<P> {
     may_link:bool=false,
-    previous:const Project?=null, verified_symbols:i64=0, stable_prefix:bool=true, parser_seed:i64=0, remap:WordBuffer=WordBuffer{}, reading_entry:bool=false,
+    previous:const Project?=null, previous_seed_symbols:i64=0, verified_symbols:i64=0, stable_prefix:bool=true, parser_seed:i64=0, remap:WordBuffer=WordBuffer{}, reading_entry:bool=false,
     parse_batch:ParseBatch=ParseBatch{},options:Options,canonical_std_root:const u8[:]=default<const u8[:]>(),project:Project,inputs:P&,files:LoaderFiles,visits:LoaderVisits,stack:LoaderStack,prelude_ready:bool=false,
 }
 fn starts(text: const u8[:], prefix: const u8[:]) -> bool {return prefix.len<=text.len&&text[..prefix.len]==prefix;}
@@ -1026,7 +1037,7 @@ fn walk<P>(self_:Loader<P>&,root:UnitId)->Error {
     return Error.none;
 }
 struct LoadContext {
-    previous:const Project?=null,parse_workers:u8=1,link_names:bool=true,entrypath:const u8[:],result:opt::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:opt::Option<const bool[:]>,library:bool=false,provided:bool=false,
+    previous:const Project?=null,previous_seed_symbols:i64=0,parse_workers:u8=1,link_names:bool=true,entrypath:const u8[:],result:opt::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:opt::Option<const bool[:]>,library:bool=false,provided:bool=false,
 }
 fn publishLoaded(context:LoadContext&,project:const Project&,modules:const squid_reuse_frozen_dependency::Module[:]) {
  if context.reuse.present {context.result=opt::some<Project>(canonicalLoaded(project,modules,context.reuse.value));}
@@ -1043,7 +1054,7 @@ fn withLoader<P,F>(options:Options,inputs:P&,context:LoadContext&)->Error {
             canonical_std_root=copySource(canonical_std_buf[..]);
         }
     }
-    var loader=Loader<P> {may_link:context.parse_workers!=1 && context.link_names && options.input_mode==InputMode.project,previous:context.previous,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
+    var loader=Loader<P> {may_link:context.parse_workers!=1 && context.link_names && options.input_mode==InputMode.project,previous:context.previous,previous_seed_symbols:context.previous_seed_symbols,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
     var failure=Error.none;
     let prior .= context.previous;
     if prior {
@@ -1091,8 +1102,8 @@ fn loadWithInputsAndPrevious<P>(entrypath:const u8[:],options:Options,inputs:P&,
     let error=withLoader(options,inputs,context,loadSource);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),Error.none;
 }
-fn loadWithParseWorkers<P>(entrypath:const u8[:],options:Options,inputs:P&,workers:u8,previous:const Project?)->Project,Error {
-    var context=LoadContext {previous:previous,parse_workers:workers,entrypath:entrypath,provided:true, ..};
+fn loadWithParseWorkers<P>(entrypath:const u8[:],options:Options,inputs:P&,workers:u8,previous:const Project?,previous_seed_symbols:i64=0)->Project,Error {
+    var context=LoadContext {previous:previous,previous_seed_symbols:previous_seed_symbols,parse_workers:workers,entrypath:entrypath,provided:true, ..};
     let error=withLoader(options,inputs,context,loadSourceParallel);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),Error.none;
 }
@@ -1183,7 +1194,7 @@ fn sameSymbolPool(a:const squid_parse_symbols::Pool&,b:const squid_parse_symbols
 
 // A producer sees its entire dependency chain, including generated names.
 // Keep parser coordinates separately so unchanged syntax can serve both views.
-fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?)->Error {
+fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?,min_prefix:i64=0)->Error {
     let pool,error=squid_parse_symbols::initPooled();
     if error!=Error.none {return error;}
     let original .= projects[project.lease-1].parser_symbols;
@@ -1194,7 +1205,8 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
        projects[previous.lease-1].parser_symbols.lease!=0 {
         let prev_ps .= parserSymbols(previous);
         let old_map=projects[previous.lease-1].checking_ids;
-        let prev_end=previous.unit(entry).parse_start;
+        var prev_end=previous.unit(entry).parse_start;
+        if min_prefix>prev_end {prev_end=min_prefix;}
         if old_map.len==original.entries.len+1 && prev_end>0 && prev_end<=previous.symbols.entries.len &&
            sameSymbolPool(original,prev_ps) {
             var all_same=true;
@@ -1423,7 +1435,7 @@ fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId)->Error {
     let walked=loader.walk(entry);
     if walked!=Error.none {return walked;}
     if project.diagnostics.len==0 && loader.may_link && project.units.len>=16 {
-        let failure=linkCheckingNames(project,entry,prefix,loader.previous);
+        let failure=linkCheckingNames(project,entry,prefix,loader.previous,loader.previous_seed_symbols);
         if failure!=Error.none {return failure;}
     } else {
         let previous .= loader.previous;

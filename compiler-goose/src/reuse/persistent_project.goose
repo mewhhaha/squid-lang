@@ -12,7 +12,9 @@ import work_counters;
 import phase_profile;
 import direct.lambda_sets;
 
-fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Preparation,Error {
+fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{},
+                     raw_parsed_symbols:i64=0,full_order:const u32[:]=default<const u32[:]>(),
+                     seed_from_standard:bool=false)->Preparation,Error {
  // Plain #run reads checked Core at emission. Quoted code still uses the live
  // source checker; numeric validation is checked per-unit in parallel workers.
  for unit in source.units.items {
@@ -25,10 +27,11 @@ fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Pre
   squid_native::persist_close(handle);
   return prepared,failure;
  }
- let parsed=source.symbols.entries.len;
+ let seed_symbols=source.symbols.entries.len;
+ let parsed=if raw_parsed_symbols!=0 {raw_parsed_symbols} else {seed_symbols};
  var symbols,error=squid_parse_symbols::initPooled();
  if error!=Error.none {squid_native::persist_close(handle);return Preparation.inactive,error;}
- let allocation=project_check::replaySymbols(symbols,source.symbols,parsed);
+ let allocation=project_check::replaySymbols(symbols,source.symbols,seed_symbols);
  if allocation!=Error.none {symbols.deinit();squid_native::persist_close(handle);return Preparation.inactive,allocation;}
  var input=squid_reuse_project::canonicalLoaded(source,source.compiled_modules,source.compiled_reuse);
  input.symbols=squid_parse_symbols::canonical(symbols);
@@ -37,7 +40,23 @@ fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Pre
  let prepared,failure=runPersistent(input,handle,packets,debits,seed);
  squid_native::persist_close(handle);
  match prepared {
-  ready=>{retained.adoptPersistent(source,symbols,parsed,debits,packets);},
+  ready=>{
+   let modules=source.compiled_modules;
+   let reuse=source.compiled_reuse;
+   if modules.len!=0 {
+    let serr=retained.adoptSeed(seed,modules,reuse,seed_symbols,seed_from_standard);
+    if serr!=Error.none {
+     retained.deinit();
+     releaseRetainedPackets(packets);
+     project_check::releaseModuleDebits(debits);
+     var drop=prepared;
+     drop.deinit();
+     symbols.deinit();
+     return Preparation.inactive,serr;
+    }
+   }
+   retained.adoptPersistent(source,symbols,parsed,debits,packets,full_order);
+  },
   _=>{releaseRetainedPackets(packets);project_check::releaseModuleDebits(debits);},
  }
  symbols.deinit();
@@ -84,6 +103,7 @@ fn registerGraph(source:const Project&,handle:u64)->bool {
 
 fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:ModuleDebit[:],seed:Owner)->Preparation,Error {
  if !registerGraph(source,handle) {return Preparation.inactive,Error.none;}
+ let seed_symbols=source.symbols.entries.len;
  let names,error=project_check::preparePersistentNames(source);
  if error!=Error.none || !names {return Preparation.inactive,error;}
  let width=min(16,min(source.order.len,source.checking.workers as i64));
@@ -97,6 +117,7 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  if origins.failure!=Error.none {ready.deinit();return Preparation.inactive,origins.failure;}
  var engine,error=project_check::initPersistentWorker(source);
  if error!=Error.none {ready.deinit();return Preparation.inactive,error;}
+ if source.compiled_modules.len!=0 {engine.seed_symbols=seed_symbols;}
  var pids:i64[16]=[0;16];
  squid_native::persist_set_workers(handle,width as u32);
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
@@ -233,6 +254,9 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if module.resolution_used>(resolution as u64) || module.associated_used>(associated as u64) {return Error.invalid_artifact;}
   resolution-=module.resolution_used as i64;
   associated-=module.associated_used as i64;
+  if stored.len!=0 {
+   debits[index]=ModuleDebit{module.resolution_used as i64,module.associated_used as i64,source.symbols.entries.len};
+  }
   if module.identity.prelude {counts.verified_preludes++;}
   let path,error=ready.catalog_owner.copy(source.filename(id));
   if error!=Error.none {return error;}

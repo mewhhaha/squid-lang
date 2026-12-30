@@ -141,11 +141,16 @@ fn prepare(entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,optio
 // A borrowed module view cannot authorize publication. Check that the loader
 // used this exact seed before retaining any of its tables.
 fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,
-                  dependency:const OwnedFrozen?=null,retained:Retained?=null)->Preparation,Error {
+                  dependency:const OwnedFrozen?=null,retained:Retained?=null,
+                  seed_in:Owner=Owner{},raw_parsed_symbols:i64=0,
+                  full_order:const u32[:]=default<const u32[:]>(),
+                  seed_from_standard:bool=false)->Preparation,Error {
  var seed=Owner{};
  if dependency {
   if !opt::same_slice_identity(source.compiled_modules,dependency.value.modules) {return Preparation.inactive,Error.invalid_artifact;}
   seed=dependency.owner;
+ } else if seed_in.valid() {
+  seed=seed_in;
  } else if source.compiled_modules.len!=0 {return Preparation.inactive,Error.invalid_artifact;}
  if source.diagnostics.len!=0 {
   let issue=source.diagnostics.items[0];
@@ -158,15 +163,16 @@ fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Op
   let diagnostic,error=squid_reuse_dependency_consumer::init(issue.unit,"load",issue.codeName(),issue.span,issue.message());if error!=Error.none {return Preparation.inactive,error;}return reject(source,entry_path,diagnostic);
  }
  if output_identity.present {for unit in source.units.items {if output_identity.value==source.symbols.get(unit.filename) {return Preparation.inactive,Error.output_is_source;}}}
- if source.checking.workers>1 && source.checking.io && source.order.items.len>=16 && (source.compiled_modules.len==0 || retained==null) && source.input_mode==project::InputMode.project {
-  let prepared,error=preparePersistent(source,retained,seed);
+ let seed_symbols=source.symbols.entries.len;
+ let base_parsed=if raw_parsed_symbols!=0 {raw_parsed_symbols} else {seed_symbols};
+ if source.checking.workers>1 && source.checking.io && source.units.len>=16 && source.order.items.len!=0 && source.input_mode==project::InputMode.project {
+  let prepared,error=preparePersistent(source,retained,seed,base_parsed,full_order,seed_from_standard);
   if error==Error.out_of_memory {return Preparation.inactive,error;}
   match prepared {ready=>{return prepared,Error.none;},_=>{}}
  }
  let mat_err=source.materializeAllDeferred();
  if mat_err!=Error.none {return Preparation.inactive,mat_err;}
  // Checking stops at the first module that reports a diagnostic.
- let parsed_symbols=source.symbols.entries.len;
  var debits=default<ModuleDebit[:]>();
  var checked=CheckedProject{..};
  var error=Error.none;
@@ -182,7 +188,23 @@ fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Op
  let value,failure=prepareChecked(source,entry_path,checked,seed);
  if retained {
   match value {
-   ready payload=>{retained.adopt(source,checked,parsed_symbols,debits);debits=default<ModuleDebit[:]>();},
+   ready payload=>{
+    let modules=source.compiled_modules;
+    let reuse=source.compiled_reuse;
+    if modules.len!=0 {
+     let serr=retained.adoptSeed(seed,modules,reuse,seed_symbols,seed_from_standard);
+     if serr!=Error.none {
+      retained.deinit();
+      project_check::releaseModuleDebits(debits);
+      var drop=value;
+      drop.deinit();
+      checked.deinit();
+      return Preparation.inactive,serr;
+     }
+    }
+    retained.adopt(source,checked,base_parsed,debits,full_order);
+    debits=default<ModuleDebit[:]>();
+   },
    _=>{},
   }
  }
@@ -248,6 +270,11 @@ fn projectOrigins<T>(owner:Owner&,items:T[:]&,core:const Core&,
    names.append(name);
   }
   if !copied {
+   if !owner.valid() {
+    let created,oerr=payload::init();
+    if oerr!=Error.none {return oerr;}
+    owner=created;
+   }
    let records,error=payload::copy<T>(owner,items);
    if error!=Error.none {return error;}
    items=records;
@@ -265,15 +292,24 @@ fn installCompiled(ready:Prepared&,source:const Project&,id:u32,core:const Core&
  var mapped:squid_check_core::Name[>..]=[];
  mapped.resize(origins.entries.len,squid_check_core::Name{..});
  var names:u8[>..]=[];
- let nominal_error=projectOrigins(ready.catalog_owner,ir.nominals,core,origins,mapped[..],names);
- if nominal_error!=Error.none {return nominal_error;}
- let operation_error=projectOrigins(ready.catalog_owner,ir.operation_names,core,origins,mapped[..],names);
- if operation_error!=Error.none {return operation_error;}
+ var unit_owner=Owner{};
+ let nominal_error=projectOrigins(unit_owner,ir.nominals,core,origins,mapped[..],names);
+ if nominal_error!=Error.none {unit_owner.release();return nominal_error;}
+ let operation_error=projectOrigins(unit_owner,ir.operation_names,core,origins,mapped[..],names);
+ if operation_error!=Error.none {unit_owner.release();return operation_error;}
  if names.len!=0 {
-  let bytes,error=ready.catalog_owner.copy(names[..]);
-  if error!=Error.none {return error;}
+  if !unit_owner.valid() {
+   let created,oerr=payload::init();
+   if oerr!=Error.none {return oerr;}
+   unit_owner=created;
+  }
+  let bytes,error=unit_owner.copy(names[..]);
+  if error!=Error.none {unit_owner.release();return error;}
   ir.names=bytes;
   ir.owner_id=squid_native::fresh_owner_id();
+ }
+ if unit_owner.valid() {
+  ready.unit_owners[id-1].tables=unit_owner;
  }
  ready.units[id-1]=ir;
  ready.borrowed[id-1]=true;

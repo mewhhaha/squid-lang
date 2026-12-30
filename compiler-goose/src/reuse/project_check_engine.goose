@@ -35,6 +35,7 @@ struct Engine {
  persistent_previous:const u8[:][:]=default<const u8[:][:]>(),
  persistent_candidate:const u8[:][:]=default<const u8[:][:]>(),
  persistent_changed:const bool[:]=default<const bool[:]>(),
+ seed_symbols:i64=0,
  source_validation:bool=false,prepare_names:bool=false,resolution_remaining:i64=1000000,associated_remaining:i64=1000000,editor:Editor=Editor.none,
  source_modules:opt::Option<SourceModule>[:]=default<opt::Option<SourceModule>[:]>(),compiled_catalogs:CompiledCatalog[:]=default<CompiledCatalog[:]>(),
 }
@@ -150,7 +151,11 @@ fn checkRetainedModules(source:Project,retained:const CheckedProject&,rebuild:Re
  engine.retained .= retained;
  engine.compact_associated=true;
  engine.initTypedValues(changed.len);
- if changed.len!=0 && !changed[0] && retained.used_embedded_prelude {
+ if source.compiled_modules.len!=0 {
+  let cerr=engine.initCompiledCatalogs();
+  if cerr!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},cerr;}
+ }
+ if changed.len!=0 && !changed[0] && retained.used_embedded_prelude && source.compiledModule(1)==null {
   let ok,_,_,perr=engine.tryLoadEmbeddedPrelude();
   if perr!=Error.none || !ok {engine.deinit();timing.exit();return CheckedProject{..},if perr!=Error.none {perr} else {Error.invalid_artifact};}
   engine.result.used_embedded_prelude=true;
@@ -161,6 +166,19 @@ fn checkRetainedModules(source:Project,retained:const CheckedProject&,rebuild:Re
   }
  }
  if engine.prelude_methods_slot==0 {engine.populateSerialPreludeMethods();}
+ var in_order:bool[>..]=[];
+ in_order.resize(changed.len,false);
+ for u in source.order.items {if u!=0 && u<=in_order.len {in_order[u-1]=true;}}
+ for _,idx in source.compiled_modules {
+  if in_order[idx] || source.compiledModule(idx+1)==null {continue;}
+  let debit=debits[idx];
+  if debit.resolution>engine.resolution_remaining || debit.associated>engine.associated_remaining {
+   engine.deinit();timing.exit();return CheckedProject{..},Error.invalid_artifact;
+  }
+  engine.resolution_remaining-=debit.resolution;
+  engine.associated_remaining-=debit.associated;
+  candidate_debits[idx]=debit;
+ }
  let error=checkChangedModules(engine,retained,rebuild,changed,debits,candidate_debits,symbols);
  if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}
  let result=finishProject(engine);

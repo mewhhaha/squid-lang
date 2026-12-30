@@ -435,11 +435,15 @@ fn readStandard(mapping:u64,offset:i64,length:i64,buf:u8[>..<]&) {
 fn useStandard(source:project::Project&,
                owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&) {
     let count=source.units.len;
+    let has_compiled_prelude=source.compiled_modules.len!=0;
+    if !has_compiled_prelude {
+        if source.prelude_unit!=1 || source.entry==1 || !squid_reuse_project_check::standardPrelude(source) {return;}
+    }
     // Keep application modules live. Only a closed set of standard
     // imports can be removed from the dependency-first checking order.
     var any=false;
     for unit,i in source.units.items {
-        let cached=i+1!=source.entry && unit.is_std;
+        let cached=if i==0 {has_compiled_prelude} else {i+1!=source.entry && unit.is_std};
         reuse.push(cached);
         if cached && i!=0 {any=true;}
     }
@@ -456,11 +460,20 @@ fn useStandard(source:project::Project&,
     ids.resize(total,0);
     ids[0]=1;
     for i in count {modules.push(default<Module>());owners.push(payload::Owner{});}
-    modules[0]=source.compiled_modules[0];
+    var resolution:u64=0;
+    var associated:u64=0;
+    if has_compiled_prelude {
+        modules[0]=source.compiled_modules[0];
+        resolution=modules[0].resolution_used;
+        associated=modules[0].associated_used;
+    } else {
+        let ok_p,p_res,p_assoc=squid_reuse_project_check::embeddedPreludeDebit();
+        if !ok_p {return;}
+        resolution=p_res;
+        associated=p_assoc;
+    }
     var metadata:u8[>..]=[];
     var first=size as i64;
-    var resolution=modules[0].resolution_used;
-    var associated=modules[0].associated_used;
     let budget=squid_inference_limits::configured();
     var unpacked:u8[>..]=[];
     var digests:u8[32][>..]=[];
@@ -986,10 +999,13 @@ fn retainStandard(source:project::Project&,owners:payload::Owner[>..]&,seed:payl
     }
     let headers,failure=payload::alloc<Module>(seed,source.compiled_modules.len);
     if failure!=ok {return failure;}
-    var prelude,err=closure::copyModule(source.compiled_modules[0]);
-    if err!=ok {return err;}
-    let first=closure::publishOwnedModule(seed,headers,0,prelude);
-    if first!=ok {prelude.deinit();return first;}
+    for &h in headers {h=default<Module>();}
+    if source.compiled_reuse.len==0 || source.compiled_reuse[0] {
+        var prelude,err=closure::copyModule(source.compiled_modules[0]);
+        if err!=ok {return err;}
+        let first=closure::publishOwnedModule(seed,headers,0,prelude);
+        if first!=ok {prelude.deinit();return first;}
+    }
     for module,i in source.compiled_modules {
         if i==0 || source.compiledModule(i+1)==null {continue;}
         if !owners[i].valid() {
@@ -1000,6 +1016,11 @@ fn retainStandard(source:project::Project&,owners:payload::Owner[>..]&,seed:payl
         let result=closure::publishOwnedModule(seed,headers,i,owned);
         if result!=ok {return result;}
         owners[i]=payload::Owner{};
+    }
+    if source.compiled_reuse.len!=0 {
+        let reuse_copy,rerr=payload::copy<bool>(seed,source.compiled_reuse);
+        if rerr!=ok {return rerr;}
+        source.compiled_reuse=reuse_copy;
     }
     source.compiled_modules=headers;
     return ok;

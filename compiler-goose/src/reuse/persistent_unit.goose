@@ -81,7 +81,7 @@ fn initPersistentWorker(source:Project)->Engine,Error {
 // so every check worker inherits the decoded producer and PreludeMethods via COW.
 fn predecodeEmbeddedPrelude(self_:Engine&) {
     if self_.persistent_cache==0 || self_.source.prelude_unit!=1 || self_.source.entry==1 ||
-       self_.source.compiled_modules.len!=0 || !standardPrelude(self_.source) ||
+       self_.source.compiledModule(1)!=null || !standardPrelude(self_.source) ||
        squid_inference_limits::configured()<1000000 {
         return;
     }
@@ -396,9 +396,17 @@ fn readEmbeddedCorePrefix(out_debit:i64&,out_candidates:i64&)->bool,Error {
     return true,Error.none;
 }
 
+fn embeddedPreludeDebit()->bool,u64,u64 {
+    var debit:i64=0;
+    var candidates:i64=0;
+    let ok,err=readEmbeddedCorePrefix(debit,candidates);
+    if err!=Error.none || !ok {return false,0,0;}
+    return true,debit as u64,candidates as u64;
+}
+
 fn tryLoadEmbeddedPrelude(self_:Engine&)->bool,i64,i64,Error {
     if self_.source_validation || self_.source.input_mode!=squid_reuse_project::InputMode.project ||
-       self_.source.compiled_modules.len!=0 || self_.source.prelude_unit!=1 || self_.source.entry==1 ||
+       self_.source.compiledModule(1)!=null || self_.source.prelude_unit!=1 || self_.source.entry==1 ||
        !standardPrelude(self_.source) || squid_inference_limits::configured()<1000000 {
         return false,0,0,Error.none;
     }
@@ -482,6 +490,7 @@ fn selectUnitNames(self_:Engine&,unit:u32) {
     if unit!=source.entry && squid_reuse_project::entryPacket(source).len!=0 {
         end=source.unit(unit).visible_names;
         if end==0 {end=source.unit(source.entry).parse_start;}
+        if source.compiled_modules.len!=0 && self_.seed_symbols>end {end=self_.seed_symbols;}
     }
     source.symbols.restrictView(end);
 }

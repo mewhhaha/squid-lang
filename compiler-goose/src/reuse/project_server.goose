@@ -22,6 +22,8 @@ import reuse.dependency_payload;
 import reuse.frozen_dependency;
 import reuse.editor_completion;
 import reuse.editor_cache;
+import driver.prelude_image;
+import inference_limits;
 import backend.native_assets;
 import check.wire_schema;
 import check.diagnostic_code;
@@ -152,10 +154,21 @@ fn configure(self_:const OpenProject&,source:project::Project&) {
 // the bundle's unchanged modules are taken as checked; a rejection there is
 // reported by the fresh check of every module.
 fn prepare(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,candidate:Retained&,allow_reuse:bool,reused:bool&,reused_syntax:i64&)->Preparation,Error {
-    if self_.seed.present {let seeded,error=prepareSeeded(self_,snapshot);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}match seeded {ready payload=>{return seeded,Error.none;},_=>{var unused=seeded;unused.deinit();}}}
+    if self_.seed.present {
+        let seeded,error=prepareSeeded(self_,snapshot,candidate,allow_reuse,reused);
+        if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}
+        match seeded {ready payload=>{return seeded,Error.none;},_=>{var unused=seeded;unused.deinit();candidate.deinit();reused=false;}}
+    }
+    var library:Owner[>..]=[];
+    var modules:squid_reuse_frozen_dependency::Module[>..]=[];
+    var reuse:bool[>..]=[];
     var previous:const project::Project?=null;
-    if allow_reuse && !self_.seed.present && self_.checked.source.lease!=0 {previous .= self_.checked.source;}
-    var provider=snapshot.provider();provider.record_imports=false;let loaded,error=project::loadWithParseWorkers(self_.entry,snapshot.options(),provider,self_.policy.frontend_workers,previous);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}var source=loaded;self_.configure(source);
+    var previous_seed_symbols:i64=0;
+    if allow_reuse && !self_.seed.present && self_.checked.source.lease!=0 {
+        previous .= self_.checked.source;
+        if self_.checked.compiled_modules.len!=0 {previous_seed_symbols=self_.checked.seed_symbols;}
+    }
+    var provider=snapshot.provider();provider.record_imports=false;let loaded,error=project::loadWithParseWorkers(self_.entry,snapshot.options(),provider,self_.policy.frontend_workers,previous,previous_seed_symbols);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}var source=loaded;self_.configure(source);
     reused_syntax=source.reused_syntax;
     if self_.seed.present {
         let value,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>());source.deinit();return value,failure;
@@ -163,16 +176,105 @@ fn prepare(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,ca
     if allow_reuse && self_.core.units.len!=0 {
         let retained,failure=squid_reuse_partial_dependency::prepareRetainedProject(source,self_.checked,self_.core,candidate);
         if failure!=Error.none {source.deinit();return squid_reuse_partial_dependency::Preparation.inactive,failure;}
-        match retained {ready=>{reused=true;source.deinit();return retained,Error.none;},_=>{var unused=retained;unused.deinit();}}
+        match retained {ready=>{reused=true;source.deinit();return retained,Error.none;},_=>{var unused=retained;unused.deinit();candidate.deinit();}}
+    }
+    if source.diagnostics.len==0 && source.input_mode==project::InputMode.project &&
+       source.prelude_unit==1 && source.entry!=1 && source.units.len>2 &&
+       snapshot.options().std_root.present && squid_inference_limits::configured()>=1000000 &&
+       squid_reuse_project_check::standardPrelude(source) {
+        let raw_parsed=source.symbols.entries.len;
+        var full_order:u32[>..]=[];
+        for u in source.order.items {full_order.push(u);}
+        squid_prelude_image::useStandard(source,library,modules,reuse);
+        if source.compiled_modules.len!=0 {
+            var seed=Owner{};
+            let rerr=squid_prelude_image::retainStandard(source,library,seed);
+            for &owner in library {owner.deinit();}
+            if rerr==Error.none {
+                let value,failure=squid_reuse_partial_dependency::prepareRetainableSeededProject(
+                    source,self_.entry,seed,candidate,raw_parsed,full_order[..],true);
+                seed.deinit();
+                source.deinit();
+                return value,failure;
+            }
+            seed.deinit();
+            source.compiled_modules=default<const squid_reuse_frozen_dependency::Module[:]>();
+            source.compiled_reuse=default<const bool[:]>();
+            project::restoreOrder(source,full_order[..]);
+            if rerr==Error.out_of_memory {source.deinit();return squid_reuse_partial_dependency::Preparation.inactive,rerr;}
+        } else {
+            for &owner in library {owner.deinit();}
+        }
     }
     let value,failure=squid_reuse_partial_dependency::prepareRetainableProject(source,self_.entry,candidate);source.deinit();return value,failure;
 }
+// Fast unchanged check for explicit dependency bundles: `reusableModules` has
+// already validated every cached bundle module, so verify only the entry path,
+// optional non-cached prelude path, and non-cached units' bytes and imports.
+fn unchangedSeeded(self_:const OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,reuse:const bool[:])->bool,Error {
+    if self_.core.units.len==0 || self_.checked.source.lease==0 {return false,Error.none;}
+    let prev .= self_.checked;
+    let src .= prev.source;
+    if prev.inference_limit!=squid_inference_limits::configured() ||
+       src.input_mode!=snapshot.options().input_mode ||
+       src.checking.workers!=emitWorkerCount(self_,src.units.len,src.source_bytes) ||
+       !squid_reuse_partial_dependency::sameSeedMask(prev,self_.seed.value.value.modules,reuse) {
+        return false,Error.none;
+    }
+    let entry_canon,eerr=snapshot.canonical(self_.entry);
+    if eerr==Error.out_of_memory {return false,eerr;}
+    if eerr!=Error.none || entry_canon!=src.filename(src.entry) {return false,Error.none;}
+    if src.prelude_unit!=0 && prev.compiledModule(src.prelude_unit)==null {
+        if !snapshot.options().prelude_path.present {return false,Error.none;}
+        let p_canon,perr=snapshot.canonical(snapshot.options().prelude_path.value);
+        if perr==Error.out_of_memory {return false,perr;}
+        if perr!=Error.none || p_canon!=src.filename(src.prelude_unit) {return false,Error.none;}
+    }
+    for index in 0..src.units.len {
+        let id=(index+1) as u32;
+        if prev.compiledModule(id)!=null {continue;}
+        let path=src.filename(id);
+        let canon,cerr=snapshot.canonical(path);
+        if cerr==Error.out_of_memory {return false,cerr;}
+        if cerr!=Error.none || canon!=path {return false,Error.none;}
+        let bytes,rerr=snapshot.read(path);
+        if rerr==Error.out_of_memory {return false,rerr;}
+        if rerr!=Error.none || !squid_native::sameBytes(bytes,src.unit(id).source) {return false,Error.none;}
+        for edge in src.unitImports(id) {
+            let resolved,res_err=snapshot.resolve(path,src.symbols.get(edge.path));
+            if res_err==Error.out_of_memory {return false,res_err;}
+            if res_err!=Error.none {return false,Error.none;}
+            let target_canon,tc_err=snapshot.canonical(resolved);
+            if tc_err==Error.out_of_memory {return false,tc_err;}
+            if tc_err!=Error.none || target_canon!=src.filename(edge.target) {return false,Error.none;}
+        }
+    }
+    return true,Error.none;
+}
 // Inactive when the bundle cannot be used for this revision; only running out
 // of memory is an error.
-fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&)->Preparation,Error {
+fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,candidate:Retained&,allow_reuse:bool,reused:bool&)->Preparation,Error {
     var canonical,error=squid_reuse_dependency_cli::initCanonical(snapshot.options());if error!=Error.none {if error==Error.out_of_memory {return squid_reuse_partial_dependency::Preparation.inactive,error;}return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
     let same=self_.seed_settings==squid_reuse_dependency_cli::settings(canonical.view(snapshot.options()));canonical.deinit();if !same {return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
     let reuse,error=snapshot.reusableModules(self_.seed.value.value);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}if !reuse.present {return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
+    if allow_reuse {
+        let identical,uerr=unchangedSeeded(self_,snapshot,reuse.value);
+        if uerr==Error.out_of_memory {squid_reuse_revision_inputs::releaseMask(reuse.value);return Preparation.inactive,uerr;}
+        if identical {
+            let unchanged,rerr=squid_reuse_partial_dependency::prepareUnchangedRetained(self_.checked,self_.core);
+            if rerr==Error.out_of_memory {squid_reuse_revision_inputs::releaseMask(reuse.value);return Preparation.inactive,rerr;}
+            if rerr==Error.none {
+                match unchanged {
+                    ready=>{
+                        squid_reuse_revision_inputs::releaseMask(reuse.value);
+                        reused=true;
+                        return unchanged,Error.none;
+                    },
+                    _=>{var unused=unchanged;unused.deinit();},
+                }
+            }
+        }
+    }
     var provider=snapshot.provider();
     let loaded,error=project::loadCompiledMixedReadOnly(self_.entry,snapshot.options(),self_.seed.value.value,
         provider,reuse.value,self_.policy.frontend_workers);
@@ -187,7 +289,26 @@ fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapsh
     var result=Preparation.inactive;
     var failure=Error.none;
     if source.diagnostics.len==0 {
-        result,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value);
+        if allow_reuse && self_.core.units.len!=0 {
+            let retained,rerr=squid_reuse_partial_dependency::prepareRetainedProject(source,self_.checked,self_.core,candidate);
+            if rerr==Error.out_of_memory {
+                source.deinit();
+                squid_reuse_revision_inputs::releaseMask(reuse.value);
+                return Preparation.inactive,rerr;
+            }
+            if rerr==Error.none {
+                match retained {
+                    ready=>{
+                        reused=true;
+                        source.deinit();
+                        squid_reuse_revision_inputs::releaseMask(reuse.value);
+                        return retained,Error.none;
+                    },
+                    _=>{var unused=retained;unused.deinit();candidate.deinit();},
+                }
+            }
+        }
+        result,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value,candidate);
     }
     source.deinit();
     squid_reuse_revision_inputs::releaseMask(reuse.value);
