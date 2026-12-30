@@ -98,6 +98,22 @@ func grid_checks (): Unit ! { test.Test } =>
   use test.eq "connected_region A" 4u32 (island.connected_region 0 0).length
   use test.eq "flood_fill top-right dots" 3u32 (island.flood_fill 0 2 (func b => b == '.')).length
   use test.eq "flood_fill bottom-left dots" 2u32 (island.flood_fill 2 0 (func b => b == '.')).length
+  // Invalid starting coordinates and zero-sized dimensions yield no neighbors.
+  let empty_w = grid.from_fn 0 2 (func _ -> _ => 0u32)
+  let empty_h = grid.from_fn 2 0 (func _ -> _ => 0u32)
+  let small = grid.from_fn 2 2 (func r -> c => r * 2 + c)
+  use test.eq "neighbors4 empty width" 0u32 (empty_w.neighbors4 0 0).length
+  use test.eq "each_neighbor4 empty width" 0u32 #[p | p <- empty_w.each_neighbor4 0 0].length
+  use test.eq "neighbors4 empty height" 0u32 (empty_h.neighbors4 0 0).length
+  use test.eq "each_neighbor4 empty height" 0u32 #[p | p <- empty_h.each_neighbor4 0 0].length
+  use test.eq "neighbors4 oob row" 0u32 (small.neighbors4 2 0).length
+  use test.eq "each_neighbor4 oob row" 0u32 #[p | p <- small.each_neighbor4 2 0].length
+  use test.eq "neighbors4 oob col" 0u32 (small.neighbors4 0 2).length
+  use test.eq "each_neighbor4 oob col" 0u32 #[p | p <- small.each_neighbor4 0 2].length
+  use test.eq "neighbors4 max row" 0u32 (small.neighbors4 0xffffffffu32 0).length
+  use test.eq "each_neighbor4 max row" 0u32 #[p | p <- small.each_neighbor4 0xffffffffu32 0].length
+  use test.eq "neighbors4 max col" 0u32 (small.neighbors4 0 0xffffffffu32).length
+  use test.eq "each_neighbor4 max col" 0u32 #[p | p <- small.each_neighbor4 0 0xffffffffu32].length
   return ()
 
 io test_grid (): test.Report => test.run grid_checks
