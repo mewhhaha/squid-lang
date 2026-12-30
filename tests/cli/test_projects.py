@@ -2659,6 +2659,74 @@ io answer (n: U32): U32 => return do:
                 outcomes[w] = (bad1.diagnostics, repaired.wasm)
         self.assertEqual(outcomes[1], outcomes[8])
 
+        # First exhausted module with an independent import error must NOT be
+        # marked budget-only: a downstream importer still reports dependency_failed.
+        first_fail_idx = int(Path(outcomes[1][0][0]["filename"]).stem[1:])
+        first_fail = self.tmp / f"m{first_fail_idx}.sq"
+        orig_first = first_fail.read_text()
+        try:
+            first_fail.write_text('import { missing } from "./healthy.sq"\n' + orig_first)
+            entry.write_text(f'import * as first from "./m{first_fail_idx}.sq"\n'
+                             "pub func run (x: U32): U32 => x\n")
+            proc = subprocess.run([COMPILER, "check-project", entry, "--std-root", ROOT / "std",
+                                   "--prelude", ROOT / "std/prelude.sq", "--inference-budget", "20000"],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1)
+            rows = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
+            diag_rows = [r for r in rows if r["kind"] == "diagnostic"]
+            codes = sorted(r["code"] for r in diag_rows)
+            self.assertEqual(codes, ["associated_limit", "dependency_failed", "unknown_export"])
+            self.assertTrue(any(r["code"] == "dependency_failed" and Path(r["filename"]).name == "main.sq" for r in diag_rows))
+        finally:
+            first_fail.write_text(orig_first)
+
+        # Parallel batch exhaustion must not leak worker-owned budget_units.
+        entry.write_text(heavy_entry)
+        serial_proc = subprocess.run([COMPILER, "check-project", entry, "--std-root", ROOT / "std",
+                                      "--prelude", ROOT / "std/prelude.sq", "--inference-budget", "20000",
+                                      "--frontend-workers", "1"],
+                                     capture_output=True, text=True, timeout=60)
+        par_proc = subprocess.run([COMPILER, "check-project", entry, "--std-root", ROOT / "std",
+                                   "--prelude", ROOT / "std/prelude.sq", "--inference-budget", "20000",
+                                   "--frontend-workers", "4"],
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(serial_proc.returncode, 1)
+        self.assertEqual(par_proc.returncode, 1)
+        serial_rows = [json.loads(line) for line in serial_proc.stdout.splitlines() if line.startswith("{")]
+        par_rows = [json.loads(line) for line in par_proc.stdout.splitlines() if line.startswith("{")]
+        self.assertEqual([r for r in par_rows if r["kind"] == "diagnostic"],
+                         [r for r in serial_rows if r["kind"] == "diagnostic"])
+        par_stats = [r for r in par_rows if r["kind"] == "compilation"][-1]
+        self.assertIn(par_stats["memory"]["live_bytes"], (None, 0))
+
+        # Tight shared budget exhausting inside associatedStep / implementationOrder
+        # still emits the full shared-budget detail and collapses later modules.
+        (self.tmp / "tr.sq").write_text(
+            "pub type A is data = $A\n"
+            "pub type B is data = $B\n"
+            "pub type C is data = $C\n"
+            "pub type D is data = $D\n"
+            "pub type Ping a is trait = { ping: a -> A }\n"
+            "pub const A.Ping: Ping A = { ping: func x => x }\n"
+            "pub const B.Ping: Ping B = { ping: func _ => $A }\n"
+            "pub const C.Ping: Ping C = { ping: func _ => $A }\n"
+            "pub const D.Ping: Ping D = { ping: func _ => $A }\n")
+        (self.tmp / "u1.sq").write_text('import * as t from "./tr.sq"\npub func run (x: t.A): t.A => t.Ping.ping x\n')
+        (self.tmp / "u2.sq").write_text('import * as t from "./tr.sq"\npub func run (x: t.B): t.A => t.Ping.ping x\n')
+        entry.write_text('import * as a from "./u1.sq"\nimport * as b from "./u2.sq"\nimport * as t from "./tr.sq"\n'
+                         "pub func both (x: t.A) -> (y: t.B): t.A => b.run y\n")
+        for tiny_budget in (1, 5, 10, 15, 18):
+            with self.subTest(tiny_budget=tiny_budget):
+                proc = subprocess.run([COMPILER, "check-project", entry, "--prelude", "none",
+                                       "--inference-budget", str(tiny_budget)],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(proc.returncode, 1)
+                rows = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines() if line.startswith("{")]
+                diag_rows = [r for r in rows if r["kind"] == "diagnostic"]
+                self.assertEqual([r["code"] for r in diag_rows], ["associated_limit"])
+                self.assertIn(f"shared budget of {tiny_budget} steps", diag_rows[0]["message"])
+                self.assertIn("3 later modules were left unchecked", diag_rows[0]["message"])
+
     def test_empty_guard_invalidated_by_helper_edit(self):
         helper = self.tmp / "guard.sq"
         source = "pub func empty (xs: #[U32]): Bool => xs.length == 0\n"

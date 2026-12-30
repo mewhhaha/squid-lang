@@ -3016,7 +3016,7 @@ fn implementationOrder(self_:Engine&)->Error {
     squid_check_source_sort::sortContext(0,self_.order_entries.len,context);
     let sort_exhausted:bool=self_.types.projection_exhausted;
     self_.types.projection_exhausted=old_projection_exhausted || sort_exhausted;
-    if sort_exhausted {return self_.diagnostic(Code.associated_limit,0);}
+    if sort_exhausted {return self_.associatedBudgetDiagnostic(0,true);}
     for entry in self_.order_entries {self_.implementation_order.push(entry.index);}
     self_.rebuildImplementationIndex();
     return Error.none;
@@ -3513,7 +3513,50 @@ recursive fn resolveContractPredicates(self_:Engine&,index:u32,contract:Contract
 fn resolveNonzeroPredicateRoots(self_:Engine&,before:types::Obligation,roots:IdBuffer&)->types::Obligation,Error {var result=before;for ordinal in 0..4 {var root=before.ty;if ordinal==1 {root=before.other;}else if ordinal==2 {root=before.result;}else if ordinal==3 {root=before.signature;}if root==0 {continue;}let value,err=self_.types.resolve(root,0);if err!=Error.none {return result,err;}if ordinal==0 {result.ty=value;}else if ordinal==1 {result.other=value;}else if ordinal==2 {result.result=value;}else {result.signature=value;}let err=roots.append(value);if err!=Error.none {return result,err;}}return result,Error.none;}
 fn squid_support_pooled_buffer::append(self_:check::IdBuffer&,value:u32)->Error {return buffers::push(self_,value,check::equation_type_ids);}
 fn squid_support_pooled_buffer::append(self_:check::PredicateBuffer&,value:types::Obligation)->Error {return buffers::push(self_,value,check::equation_values);}
-fn associatedStep(self_:Engine&,source:u32)->bool,Error {if self_.inference_transitions+self_.types.projection_steps>=self_.inference_limit {let err=self_.diagnostic(Code.associated_limit,source);return false,err;}let err=self_.types.chargeProjection();if err==Error.type_limit {let issue=self_.diagnostic(Code.associated_limit,source);if self_.shared_associated_budget && self_.diagnostics.len!=0 {self_.diagnostics[self_.diagnostics.len-1].shared_associated_budget=true;}return false,issue;}return err==Error.none,err;}
+fn appendAssociatedBudgetDetail(detail:u8[>..]&,pool:const squid_parse_symbols::Pool&,limit:i64,exhausted_limit:i64,shared:i64,name:u32,shared_exhausted:bool) {
+ if shared_exhausted {
+  detail.append(str("Associated type normalization used up the project's shared budget of ",limit," steps, of which ",shared," were left for this module"));
+ }else {
+  detail.append(str("Associated type normalization exceeded its work budget of ",exhausted_limit," steps"));
+ }
+ if name!=0 {detail.append(str(" while checking `",pool.get(name),"`"));}
+ detail.append(". `settings.inferenceBudget` in squid.json or `--inference-budget` sets the limit");
+}
+fn associatedBudgetDiagnostic(self_:Engine&,source:u32,allow_shared:bool)->Error {
+ let err=self_.diagnostic(Code.associated_limit,source);
+ if err!=Error.none || self_.diagnostics.len==0 {return err;}
+ let shared_exhausted=allow_shared && self_.shared_associated_budget && (self_.inference_transitions==0 || self_.types.projection_steps<self_.inference_limit-self_.inference_transitions);
+ let exhausted_limit=if allow_shared {self_.types.projection_limit} else {self_.inference_limit};
+ var binding=self_.root_global;
+ if self_.dependency_owner.present {binding=self_.dependency_owner.value;}
+ else if self_.active.len!=0 {binding=self_.active[self_.active.len-1];}
+ else if self_.current!=0 {binding=self_.current;}
+ var name:u32=0;
+ if binding<self_.bindings.len {name=self_.bindings[binding].name;}
+ var detail:u8[>..]=[];
+ appendAssociatedBudgetDetail(detail,self_.pool,self_.inference_limit,exhausted_limit,self_.types.projection_limit,name,shared_exhausted);
+ let issue .= self_.diagnostics[self_.diagnostics.len-1];
+ issue.detail=opt::some<const u8[:]>(ownDiagnosticText(detail[..]));
+ issue.shared_associated_budget=shared_exhausted;
+ return Error.none;
+}
+fn associatedStep(self_:Engine&,source:u32)->bool,Error {
+ if self_.types.projection_steps>=self_.types.projection_limit {
+  let _=self_.types.chargeProjection();
+  let err=self_.associatedBudgetDiagnostic(source,true);
+  return false,err;
+ }
+ if self_.inference_transitions+self_.types.projection_steps>=self_.inference_limit {
+  let err=self_.associatedBudgetDiagnostic(source,false);
+  return false,err;
+ }
+ let err=self_.types.chargeProjection();
+ if err==Error.type_limit {
+  let issue=self_.associatedBudgetDiagnostic(source,true);
+  return false,issue;
+ }
+ return err==Error.none,err;
+}
 fn memberIndex(self_:const Engine&,contract:Contract,name:u32)->opt::Option<u32> {for index in contract.members.start..contract.members.start+contract.members.len {if self_.contract_members[index].name==name {return opt::some(index as u32);}}return opt::none<u32>();}
 recursive fn resolveMember(self_:Engine&,index:u32)->Error {let member=self_.contract_members[index];if member.contract.unit!=self_.unit || member.kind==iface::ContractMemberKind.abstract_type {return Error.none;}if self_.member_states.contains(index) {return Error.none;}self_.member_states.insert(index,Engine_member_states_state.visiting);let ordinal_ref:u32={let scalar_lookup_39 .= self_.catalogs.contract_identities.get(member.contract);assert(scalar_lookup_39!=null);let scalar_value_39:u32=scalar_lookup_39;scalar_value_39};let ordinal:u32=ordinal_ref;let contract=self_.contracts[ordinal];let source_ref:u32={let scalar_lookup_40 .= self_.member_sources.get(index);assert(scalar_lookup_40!=null);let scalar_value_40:u32=scalar_lookup_40;scalar_value_40};let source:u32=source_ref;let saved_types=self_.type_env;let saved_rows=self_.row_env;let saved_closed=self_.closed_type_variables;let saved_implicit=self_.implicit_row_parameters;let saved_defer=self_.defer_associated;self_.type_env=TypeEnvironment{..};self_.row_env=RowEnvironment{..};self_.closed_type_variables=true;self_.implicit_row_parameters=false;self_.defer_associated=true;let err=resolveMemberBody(self_,index,member,contract,source);self_.type_env.deinit();self_.row_env.deinit();self_.type_env=canonicalTypeEnvironment(saved_types);self_.row_env=canonicalRowEnvironment(saved_rows);self_.closed_type_variables=saved_closed;self_.implicit_row_parameters=saved_implicit;self_.defer_associated=saved_defer;return err;}
 recursive fn resolveMemberBody(self_:Engine&,index:u32,member:ContractMember,contract:Contract,source:u32)->Error {let type_span_28=checkedTypeList(self_.types,contract.parameter_names);for ordinal in 0..(type_span_28.len as i64) {let name=self_.types.list(type_span_28)[ordinal];let err=self_.type_env.append(Engine_type_env{name:name,ty:self_.types.list(contract.variables)[ordinal], ..});if err!=Error.none {return err;}}let type_span_29=checkedTypeList(self_.types,contract.row_parameter_names);for ordinal in 0..(type_span_29.len as i64) {let name=self_.types.list(type_span_29)[ordinal];let err=self_.row_env.append(Engine_row_env{name:name,row:self_.types.list(contract.row_parameters)[ordinal], ..});if err!=Error.none {return err;}}if member.kind==iface::ContractMemberKind.value {let cparams=equation_type_ids.alloc_slice(contract.parameters.len);for pi in 0..contract.parameters.len {cparams[pi]=self_.types.list(contract.parameters)[pi];}for cm in self_.contract_members[contract.members.start..contract.members.start+contract.members.len] {if cm.kind==iface::ContractMemberKind.abstract_type {let proj,perr=self_.types.projection(contract.identity,cm.name,cparams);if perr!=Error.none {equation_type_ids.free_slice(cparams);return perr;}self_.types.has_projections=true;self_.has_associated_types=true;let err=self_.type_env.append(Engine_type_env{name:cm.name,ty:proj, ..});if err!=Error.none {equation_type_ids.free_slice(cparams);return err;}}}equation_type_ids.free_slice(cparams);}let root,err=self_.annotation(self_.tree.node(source).b);if err!=Error.none {return err;}self_.contract_members[index].root=root;self_.member_states.insert(index,Engine_member_states_state.ready);return Error.none;}
@@ -17223,11 +17266,19 @@ fn checkModule(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:con
 fn checkModuleWithOptions(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],catalogs:const ImportedCatalog[:],unit:u32,options:ModuleOptions)->Checked,Error {if unit==0 {return default<Checked>(),Error.invalid_unit;}return checkInternal(tree,pool,imports,[],catalogs,[],unit,true,options,false);}
 fn checkInternal(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool)->Checked,Error {if !source_validation && hasNumericFailure(tree) {return rejectNumericSource(tree,pool,imports,catalogs,unit,options);}return checkInternalUnchecked(tree,pool,imports,headers,catalogs,source_catalogs,unit,allow_imports,options,source_validation);}
 fn checkInternalUnchecked(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool)->Checked,Error {var exhaustion=BudgetExhaustion{..};var shared:i64=-1;let remaining .= options.associated_remaining;if remaining {shared=remaining;}let result,error=checkEngine(tree,pool,imports,headers,catalogs,source_catalogs,unit,allow_imports,options,source_validation,exhaustion);if error!=Error.type_limit || !exhaustion.exhausted {return result,error;}return rejectExhaustedBudget(pool,unit,inferenceBudget(options),shared,exhaustion);}
-fn rejectExhaustedBudget(pool:const squid_parse_symbols::Pool&,unit:u32,limit:i64,shared:i64,exhaustion:BudgetExhaustion)->Checked,Error {var label:const u8[:]="Type inference exceeded this module's budget";var exhausted_limit=limit;var code=Code.inference_budget;if exhaustion.associated {label="Associated type normalization exceeded its work budget";exhausted_limit=exhaustion.associated_limit;code=Code.associated_limit;}var detail:u8[>..]=str(label," of ",exhausted_limit," steps");
- let shared_exhausted=exhaustion.associated && shared>=0 && shared<=exhausted_limit;
- if shared_exhausted {detail=str("Associated type normalization used up the project's shared budget of ",limit," steps, of which ",shared," were left for this module");}
- if exhaustion.name!=0 {detail.append(str(" while checking `",pool.get(exhaustion.name),"`"));}
- detail.append(". `settings.inferenceBudget` in squid.json or `--inference-budget` sets the limit");
+fn rejectExhaustedBudget(pool:const squid_parse_symbols::Pool&,unit:u32,limit:i64,shared:i64,exhaustion:BudgetExhaustion)->Checked,Error {
+ var detail:u8[>..]=[];
+ var code=Code.inference_budget;
+ var shared_exhausted=false;
+ if exhaustion.associated {
+  code=Code.associated_limit;
+  shared_exhausted=shared>=0 && shared<=exhaustion.associated_limit;
+  appendAssociatedBudgetDetail(detail,pool,limit,exhaustion.associated_limit,shared,exhaustion.name,shared_exhausted);
+ }else {
+  detail.append(str("Type inference exceeded this module's budget of ",limit," steps"));
+  if exhaustion.name!=0 {detail.append(str(" while checking `",pool.get(exhaustion.name),"`"));}
+  detail.append(". `settings.inferenceBudget` in squid.json or `--inference-budget` sets the limit");
+ }
  let result,error=rejectedSource([Diagnostic{code:code,span:exhaustion.span,node:exhaustion.node,symbol:exhaustion.name,detail:opt::some<const u8[:]>(detail[..]),shared_associated_budget:shared_exhausted, ..}]);if error!=Error.none {return default<Checked>(),error;}var checked=result;checked.unit=unit;return checked,Error.none;}
 
 fn validateModuleSource(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,headers:const SourceHeader[:],catalogs:const SourceCatalog[:],unit:u32,options:ModuleOptions)->SourceValidation,Error {if unit==0 {return default<SourceValidation>(),Error.invalid_unit;}let value,error=checkInternalUnchecked(tree,pool,[],headers,[],catalogs,unit,true,options,true);if error!=Error.none {return default<SourceValidation>(),error;}var checked=value;var declarations:SourceDeclaration[>..]=[];for binding in checked.bindings {declarations.push(sourceDeclaration(binding));}let owned=ownChecked_declarations(checked.owner,declarations);var result=ownedSourceValidation(checked,owned);if checked.editor.present && checked.editor.value.context.present {checked.editor.value.context.value.deinit();}releaseCheckedBodies(checked.owner);checked.owner=CheckedOwner{..};return result,Error.none;}

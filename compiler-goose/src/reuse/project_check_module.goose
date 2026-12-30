@@ -19,11 +19,11 @@ fn importExport(self_:Engine&,imports:check::ImportedBinding[>..]&,headers:check
  return self_.appendCatalog(catalogs,source_catalogs,producer,name,namespace_,kind,exported.catalog,origin);
 }
 fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const check::Diagnostic[:])->Error {
- let starved=self_.budget_issue>=0;
+ let already_starved=self_.budget_issue>=0;
  for source in diagnostics {
  // Without shared work left, every later module that needs some fails here.
  // The first report counts them.
- if starved && source.shared_associated_budget {self_.budget_blocked=true;continue;}
+ if self_.budget_issue>=0 && source.shared_associated_budget {if already_starved {self_.budget_blocked=true;}continue;}
  var origin=unit;if source.origin_unit!=0 {origin=source.origin_unit;}var item=Diagnostic{unit:origin,span:source.span,code:Code.semantic,semantic:opt::some(source.code),type_application:source.type_application,symbol:source.symbol,implicit_type_witness:source.implicit_type_witness,source_terminator:source.source_terminator,numeric_literal:source.numeric_literal,contexts:source.contexts,context_len:source.context_len, ..};
  if source.purity.present {var witness=source.purity.value;if witness.operation_name.present {witness.operation_name=opt::some<const u8[:]>(copyOwned(witness.operation_name.value));}item.purity=opt::Option<check::PurityWitness>{true,witness};}
  if source.detail.present {item.detail=opt::some<const u8[:]>(copyOwned(source.detail.value));}
@@ -36,9 +36,12 @@ fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const check::Diagnostic[
  let error=self_.diagnostics.push(item);if error!=Error.none {item.deinit();return error;}
  if self_.budget_issue<0 && source.shared_associated_budget && source.detail.present {
   self_.budget_issue=self_.diagnostics.items.len-1;
-  self_.markBudgetUnit(unit);
  }
  }return Error.none;
+}
+fn noteBudgetUnit(self_:Engine&,unit:u32,before:i64,had_budget_issue:bool) {
+ if self_.budget_blocked && self_.diagnostics.items.len==before {self_.markBudgetUnit(unit);}
+ else if !had_budget_issue && self_.budget_issue>=0 && self_.diagnostics.items.len==before+1 {self_.markBudgetUnit(unit);}
 }
 fn reportBlockedModules(self_:Engine&) {
  if self_.budget_modules==0 || self_.budget_issue<0 {return;}
@@ -73,7 +76,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  return error;
 }
 fn checkModuleSource(self_:Engine&,unit:u32,options_core:const squid_check_core::Module?,skip_root:const bool[:],selective:check::Checked?)->Error {
- let before=self_.diagnostics.items.len;let source=self_.source.unit(unit);let tree:const ast::Tree& =source.tree;
+ let before=self_.diagnostics.items.len;let had_budget_issue=self_.budget_issue>=0;let source=self_.source.unit(unit);let tree:const ast::Tree& =source.tree;
  var namespaces:NamespaceImport[>..]=[];
  var occupied=dictionary<u32,bool>{};var occupied_ctors=dictionary<u32,bool>{};var forwarded:Export[>..]=[];var imports:check::ImportedBinding[>..]=[];var headers:check::SourceHeader[>..]=[];var catalogs:check::ImportedCatalog[>..]=[];var source_catalogs:check::SourceCatalog[>..]=[];
  for root in tree.roots.items {let node=tree.node(root);if node.tag==ast::tag_value_decl || node.tag==ast::tag_entry_kernel_decl || node.tag==ast::tag_entry_process_decl || node.tag==ast::tag_data_decl || node.tag==ast::tag_type_alias_decl || node.tag==ast::tag_contract_decl || node.tag==ast::tag_implementation_decl || node.tag==ast::tag_effect_type_decl || node.tag==ast::tag_effect_decl {occupied.insert(node.a,true);}if node.tag==ast::tag_data_decl {let constructor_count=tree.children(node.b).len;for index in 0..constructor_count {let constructor=tree.children(node.b)[index];let name=tree.node(constructor).a;occupied_ctors.insert(name,true);}}
@@ -180,7 +183,7 @@ fn checkModuleSource(self_:Engine&,unit:u32,options_core:const squid_check_core:
  if self_.source_validation {
  let value,error=check::validateModuleSource(tree,self_.source.symbols,headers[..],source_catalogs[..],unit,options);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }var validation=value;
  if check::hasNumericFailure(tree) && validation.diagnostics.len==0 {validation.deinit();return Error.numeric_validation_incomplete;}
- let exports,error=self_.moduleExports(unit,check::declarationCatalog(validation),validation.declarations,validation.diagnostics,forwarded[..]);if error!=Error.none {validation.deinit();return error;}if self_.budget_blocked && self_.diagnostics.items.len==before {self_.markBudgetUnit(unit);}self_.source_modules[unit-1]=opt::Option<SourceModule>{true,SourceModule{validation,exports,self_.diagnostics.items.len==before && !self_.budget_blocked, ..}};return Error.none;
+ let exports,error=self_.moduleExports(unit,check::declarationCatalog(validation),validation.declarations,validation.diagnostics,forwarded[..]);if error!=Error.none {validation.deinit();return error;}self_.noteBudgetUnit(unit,before,had_budget_issue);self_.source_modules[unit-1]=opt::Option<SourceModule>{true,SourceModule{validation,exports,self_.diagnostics.items.len==before && !self_.budget_blocked, ..}};return Error.none;
  }
  options.retained_core .= options_core;
  options.skip_root=skip_root;
@@ -192,9 +195,9 @@ fn checkModuleSource(self_:Engine&,unit:u32,options_core:const squid_check_core:
   return Error.none;
  }
  accountEditorBudget(self_.editor,checked.counters.inference_steps as i64,checked.initializer_rejected,checked.diagnostics);
- if checked.initializer_rejected {let error=self_.appendDiagnostics(unit,checked.diagnostics);if self_.budget_blocked && self_.diagnostics.items.len==before {self_.markBudgetUnit(unit);}checked.deinit();return error;}
+ if checked.initializer_rejected {let error=self_.appendDiagnostics(unit,checked.diagnostics);self_.noteBudgetUnit(unit,before,had_budget_issue);checked.deinit();return error;}
  let exports,error=self_.moduleExports(unit,check::declarationCatalog(checked),checked.bindings,checked.diagnostics,forwarded[..]);if error!=Error.none {checked.deinit();return error;}
- if self_.budget_blocked && self_.diagnostics.items.len==before {self_.markBudgetUnit(unit);}
+ self_.noteBudgetUnit(unit,before,had_budget_issue);
  if batch.sent && !batch.confirm(self_.source.prelude_unit,tree,checked,exports) {
   checked.deinit();
   releaseOwned(exports);
