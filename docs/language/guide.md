@@ -3953,12 +3953,15 @@ the module with the edit. Effects are still inferred when the signature has no
 index proofs can also follow the body of an imported function.
 
 `squidc check-exports FILE...` reports each `pub` value without a complete
-written type. A named function writes its parameters and result. `const` and
-`let`, also when they only name another function, write the type of the whole
-declaration. A unit parameter spells its own type. `--all` also checks
-module-level values without `pub`, which other modules can import too. The
-command only parses. It accepts forwarded names and local functions, and does
-not look at imports or bodies. An ordinary build does not require any of this.
+written type (including any `_` inference placeholder). A named function
+writes its parameters (including stream inputs such as `(xs: [U32])`) and
+result. `const` and `let` either write the type of the whole declaration or
+initialize with an annotated lambda (including a grouped lambda). A unit
+parameter spells its own type. `--all` also checks module-level values without
+`pub`, which other modules can import too. The command parses the file
+(including bodies for syntax) without typechecking bodies or resolving imports.
+It accepts forwarded names and local functions, and an ordinary build does not
+require any of this.
 
 `#run expression` evaluates a pure expression during compilation. Parentheses
 delimit it inside a larger expression. Scalar results become Wasm constants. A staged function can build

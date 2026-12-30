@@ -82,6 +82,52 @@ struct Stats {
  emit_us:i64=0,
  checker:squid_check_check::Counters=squid_check_check::Counters{..},
 }
+recursive fn hasTypeHole(tree: const ast::Tree&, names: const squid_parse_symbols::Pool&, id: u32, depth: i64 = 0) -> bool {
+ if id == 0 || depth >= 128 { return false; }
+ let n = tree.node(id);
+ if n.tag == ast::tag_type_name { return names.get(n.a) == "_"; }
+ if n.tag == ast::tag_group { return hasTypeHole(tree, names, n.a, depth + 1); }
+ if n.tag == ast::tag_type_usage || n.tag == ast::tag_type_binder { return hasTypeHole(tree, names, n.b, depth + 1); }
+ if n.tag == ast::tag_type_apply || n.tag == ast::tag_type_effect {
+  return hasTypeHole(tree, names, n.a, depth + 1) || hasTypeHole(tree, names, n.b, depth + 1);
+ }
+ if n.tag == ast::tag_type_function {
+  return hasTypeHole(tree, names, n.a, depth + 1) || hasTypeHole(tree, names, n.b, depth + 1) || hasTypeHole(tree, names, n.c, depth + 1);
+ }
+ if n.tag == ast::tag_effect_row {
+  for label in tree.list(ast::List { n.a, n.b, .. }) {
+   if hasTypeHole(tree, names, label, depth + 1) { return true; }
+  }
+  return hasTypeHole(tree, names, n.c, depth + 1);
+ }
+ if n.tag == ast::tag_type_product || n.tag == ast::tag_type_array || n.tag == ast::tag_type_union {
+  for child in tree.children(id) {
+   if hasTypeHole(tree, names, child, depth + 1) { return true; }
+  }
+  return false;
+ }
+ if n.tag == ast::tag_type_record {
+  for child in tree.children(id) {
+   let f = tree.node(child);
+   if f.b == 0 || hasTypeHole(tree, names, f.b, depth + 1) { return true; }
+  }
+  return false;
+ }
+ return false;
+}
+fn streamParameterType(tree: const ast::Tree&, lambda_expr: u32, param_id: u32) -> u32 {
+ var body = lambda_expr;
+ while tree.node(body).tag == ast::tag_lambda { body = tree.node(body).b; }
+ if tree.node(body).tag != ast::tag_block { return 0; }
+ let point = tree.span(param_id).start;
+ for child in tree.children(body) {
+  let stmt = tree.node(child);
+  if stmt.tag != ast::tag_let_stmt { break; }
+  let ann = tree.binding(child).annotation;
+  if ann != 0 && tree.span(child).start == point { return ann; }
+ }
+ return 0;
+}
 // Compare public-only and whole-module signature policies without executing
 // initializers, resolving imports or inferring types from function bodies.
 fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,all:bool)->bool,Error {
@@ -92,17 +138,29 @@ fn checkExportSignatures(writer:squid_io::Writer,filename:const u8[:],tree:const
   if tree.testMeta(id).present || (!all && !ast::declaration_traits(tree,id).published) {continue;}
   checked++;
   let declaration=tree.value_decl(id);
-  if declaration.annotation!=0 {continue;}
+  if declaration.annotation!=0 && !hasTypeHole(tree,names,declaration.annotation) {continue;}
   var expr=declaration.body;
   var complete=false;
   var problem=id;
-  while tree.node(expr).tag==ast::tag_group {expr=tree.node(expr).a;}
-  while tree.node(expr).tag==ast::tag_lambda {
-   let lambda=tree.node(expr);
-   let parameter=tree.parameter(lambda.a);
-   if !parameter.is_unit && parameter.annotation==0 {problem=lambda.a;break;}
-   if lambda.c!=0 {complete=true;break;}
-   expr=lambda.b;
+  if declaration.annotation==0 {
+   while tree.node(expr).tag==ast::tag_group {expr=tree.node(expr).a;}
+   let outer=expr;
+   while tree.node(expr).tag==ast::tag_lambda {
+    let lambda=tree.node(expr);
+    let parameter=tree.parameter(lambda.a);
+    let is_stream=(tree.extra.items[tree.node(lambda.a).c] & ast::stream_parameter)!=0;
+    if is_stream {
+     let stream_ty=streamParameterType(tree,outer,lambda.a);
+     if hasTypeHole(tree,names,stream_ty) {problem=lambda.a;break;}
+    } else if !parameter.is_unit && (parameter.annotation==0 || hasTypeHole(tree,names,parameter.annotation)) {
+     problem=lambda.a;break;
+    }
+    if lambda.c!=0 {
+     if hasTypeHole(tree,names,lambda.c) {problem=lambda.c;break;}
+     complete=true;break;
+    }
+    expr=lambda.b;
+   }
   }
   if complete {continue;}
   missing++;

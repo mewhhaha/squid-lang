@@ -80,6 +80,45 @@ io run (n: U32): U32 =>
         self.assertIsNone(rej8)
         self.assertEqual(r1_codes, r8_codes)
 
+    def test_check_exports_placeholders_streams_and_lambdas(self):
+        src = self.tmp / "sigs.sq"
+        src.write_text("""pub func ok_stream (xs: [U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+
+pub func ok_unit (): U32 => 1
+pub const ok_typed: U32 = 1
+pub const ok_lambda = (func (x: U32): U32 => x)
+pub func bad_hole (xs: own _): U32 => xs.length
+pub func bad_stream_hole (xs: [_]): U32 => 0
+pub func bad_result (x: U32): _ => x
+pub const bad_const: _ = 1
+pub const bad_plain = 1
+func private_missing x => x
+""")
+        def run_check(*extra):
+            proc = subprocess.run([COMPILER, "check-exports", *extra, src],
+                                  capture_output=True, text=True, timeout=30)
+            records = [json.loads(line) for line in (proc.stdout + proc.stderr).splitlines()]
+            return proc.returncode, records
+
+        code, recs = run_check()
+        self.assertNotEqual(code, 0)
+        summary = [r for r in recs if r["kind"] == "signatures"][0]
+        diags = [r for r in recs if r["kind"] == "diagnostic"]
+        self.assertEqual(summary["checked"], 9)
+        self.assertEqual(summary["missing"], 5)
+        self.assertEqual(len(diags), 5)
+        self.assertTrue(all(d["code"] == "missing_signature" for d in diags))
+
+        code_all, recs_all = run_check("--all")
+        self.assertNotEqual(code_all, 0)
+        summary_all = [r for r in recs_all if r["kind"] == "signatures"][0]
+        self.assertEqual(summary_all["checked"], 10)
+        self.assertEqual(summary_all["missing"], 6)
+
     def test_retained_edits(self):
         for path in (HERE / "fixtures/edits").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
