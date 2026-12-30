@@ -43,6 +43,26 @@ func continued (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]
   let (answer, entries) = pair
   return (answer + run, entries)
 
+func chained (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use body.handle log
+    .run ()
+
+func grouped (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  use (answer, entries) <- (body.handle log).run ()
+  return (answer + 1, entries.push 4)
+
 func work (): U32 ! { Log } =>
   use Log.write 2
   use Log.write 3
@@ -65,3 +85,12 @@ test "the result of the installation can be named or unpacked":
   let (sum, kept) = continued #[1u32] work
   use test.eq "later code keeps its own names" 47u32 sum
   use test.eq "continued entries" #[1u32, 2u32, 3u32] kept
+
+@[test.suite]
+test "a chain on a function parameter installs the handler in the same way":
+  let (answer, entries) = chained #[1u32] work
+  use test.eq "chained answer" 42u32 answer
+  use test.eq "chained entries" #[1u32, 2u32, 3u32] entries
+  let (next, more) = grouped #[1u32] work
+  use test.eq "grouped answer" 43u32 next
+  use test.eq "grouped entries" #[1u32, 2u32, 3u32, 4u32] more

@@ -2788,6 +2788,60 @@ fn bind_thunk(p:Parser&,tokens:const Token[:],install:Id,thunk:Id,start:u32) {
  p.tree.nodes.items[owner.b].a=range.start;
  p.tree.nodes.items[owner.b].b=range.len;
 }
+fn ungrouped(p:Parser&,id:Id)->Id {
+ var inside=id;
+ while p.tree.node(inside).tag==a_group&&p.tree.node(inside).b==0 {inside=p.tree.node(inside).a;}
+ return inside;
+}
+// The name of the handler that `value` installs, and the function it handles:
+// `@handle h body`, or `(body.handle h).run ()` where `body` is a function.
+fn installed_parts(p:Parser&,source:const u8[:],tokens:const Token[:],value:Id,start:u32)->Symbol,Id {
+ let outer=p.tree.node(ungrouped(p,value));
+ if outer.tag!=a_apply {return 0,0;}
+ let callee=p.tree.node(outer.a);
+ if callee.tag==a_apply {
+  let op=p.tree.node(callee.a);
+  let handler=p.tree.node(callee.b);
+  if op.tag!=a_intrinsic||p.pool.get(op.a)!="@handle"||handler.tag!=a_name {return 0,0;}
+  return handler.a,outer.b;
+ }
+ if callee.tag!=a_field_access||p.pool.get(callee.b)!="run"||p.tree.node(outer.b).tag!=a_unit {return 0,0;}
+ let handled=p.tree.node(ungrouped(p,callee.a));
+ if handled.tag!=a_apply||p.tree.node(handled.a).tag!=a_name||p.tree.node(handled.b).tag!=a_name {return 0,0;}
+ let path=p.pool.get(p.tree.node(handled.a).a);
+ if !path.ends_with(".handle") {return 0,0;}
+ let name=path[..path.len-".handle".len];
+ if !function_parameter(p,source,tokens,start,name) {return 0,0;}
+ return p.tree.node(handled.b).a,add(p,tokens,a_name,intern(p,tokens,name),0,0,start);
+}
+// Whether the declaration that contains byte `end` has a parameter `(name: A -> B)`
+// and does not write the name again before `end`, so that it is still that function.
+fn function_parameter(p:Parser&,source:const u8[:],tokens:const Token[:],end:u32,name:const u8[:])->bool {
+ var index=min(p.index,tokens.len);
+ while index>0&&tokens[index-1].start>=end {index--;}
+ while index>0 {
+  index--;
+  let token=tokens[index];
+  let spelling=text(source,token);
+  if token.tag==t_template_string {
+   for at in 0..spelling.len-name.len+1 {if spelling[at..at+name.len]==name {return false;}}
+  }
+  if spelling==name {
+   if index==0||tokens[index-1].tag!=t_l_paren||index+1>=tokens.len||tokens[index+1].tag!=t_colon {return false;}
+   var depth:i64=0;
+   for at in index+2..tokens.len {
+    let tag=tokens[at].tag;
+    if tag==t_l_paren||tag==t_l_brace||tag==t_l_bracket {depth++;}
+    else if tag==t_r_paren||tag==t_r_brace||tag==t_r_bracket {if depth==0 {return false;}depth--;}
+    else if tag==t_arrow&&depth==0 {return true;}
+   }
+   return false;
+  }
+  // A declaration starts in the first column.
+  if spelling.len>0&&token.tag!=t_newline&&(token.start==0||source[token.start-1]=='\n') {return false;}
+ }
+ return false;
+}
 fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id,tail:bool) {
  let decl=p.tree.node(let_);
  if decl.tag!=a_let_stmt {return;}
@@ -2800,17 +2854,12 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
  if extra_[decl.c+2]!=0||extra_[decl.c+3]!=0 {return;}
  let call=p.tree.node(use_);
  if call.tag!=a_use_stmt||p.pool.get(pattern.a)=="_" {return;}
- let outer=p.tree.node(call.b);
- if outer.tag!=a_apply {return;}
- let inner=p.tree.node(outer.a);
- if inner.tag!=a_apply {return;}
- let op=p.tree.node(inner.a);
- let arg=p.tree.node(inner.b);
- let body=p.tree.node(outer.b);
- if op.tag!=a_intrinsic||p.pool.get(op.a)!="@handle"||arg.tag!=a_name||arg.a!=pattern.a {return;}
+ let start=p.tree.spans.items[use_].start;
+ let handler,body_=installed_parts(p,source,tokens,call.b,start);
+ if handler==0||body_==0||handler!=pattern.a {return;}
+ let body=p.tree.node(body_);
  if body.tag!=a_name||body.a==pattern.a {return;}
  for ch in p.pool.get(body.a) {if ch=='.' {return;}}
- let start=p.tree.spans.items[use_].start;
  if written_names(p,source,tokens,start,p.pool.get(pattern.a))!=1 {return;}
  if !tail&&leaves_early(p,source,tokens,p.tree.spans.items[let_].start,start) {return;}
  // The suites of the handler are not in the loop that is around it.
@@ -2827,7 +2876,7 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
  bind_thunk(p,tokens,field.b,thunk,start);
  if p.failure!=Error.none {return;}
  p.tree.nodes.items[decl.a].a=thunk;
- p.tree.nodes.items[let_].b=outer.b;
+ p.tree.nodes.items[let_].b=body_;
  p.tree.nodes.items[use_].b=install.b;
  p.tree.nodes.items[exit].tag=a_return_stmt;
 }

@@ -1858,7 +1858,9 @@ AbortStmt      = "abort" Expression
   statement installs it with `use result <- @handle h body` and `h` is not
   named again. The result can also be unpacked by a pattern, discarded or
   returned with `return use`. Here `h` names that binding and `body` is a
-  separate, unqualified thunk name. This installation is single-use and
+  separate, unqualified thunk name. `(body.handle h).run ()`, also written as a
+  chain over several lines, counts as `@handle h body` when `body` is a parameter
+  with a written function type. This installation is single-use and
   executes in the enclosing frame. Unless it is returned directly, its setup
   cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
   a targeted return. A handler
