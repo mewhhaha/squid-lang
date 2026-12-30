@@ -3431,6 +3431,674 @@ io run (i: U32): U32 =>
                 self.assertEqual(rejected.diagnostics, cold.build(sources=tightened).diagnostics)
             self.assertEqual(server.build().wasm, first.wasm)
 
+    def test_strict_f32_imported_function_and_multihop_chains(self):
+        # 1. Imported function returning bounded F32 via `min`: edits to the
+        # defining function's literal must re-run strict checking, while
+        # unrelated caller F32 edits still restore (borrowed-caller persistent
+        # mode is covered in test_strict_f32_persistent_16plus_modules_and_staged_inputs).
+        helper = self.tmp / "cap_helper.sq"
+        hsrc = "pub func cap (x: F32): F32 => min x 3.5\n"
+        msrc = """import { cap } from "./cap_helper"
+io run (x: F32): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return xs[F32.to_u32 (cap x)]
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        helper.write_text(hsrc)
+        self.entry.write_text(msrc)
+        with self.session() as server:
+            self.check_strict_literal_dependency(
+                server, helper, hsrc.replace("3.5", "3.6"),
+                hsrc.replace("3.5", "5.5"), "index_proof_required",
+            )
+            edits = {self.entry: msrc.replace("0.058", "0.057")}
+            reloc = server.build(sources=edits)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=edits).wasm)
+
+        # 2. Three-module chain: scalar (F32) -> mid (U32 = F32.to_u32 K) -> main.
+        # Only scalar.sq owns the read F32 literal; unrelated F32 in mid.sq restores.
+        scalar = self.tmp / "chain_scalar.sq"
+        mid = self.tmp / "chain_mid.sq"
+        ssrc = "pub const K: F32 = 0.5\n"
+        mid_src = (
+            'import { K } from "./chain_scalar"\n'
+            "pub const U: U32 = F32.to_u32 K\n"
+            "pub func mid_scale (x: F32): F32 => x * 0.25\n"
+        )
+        caller_src = """import { U, mid_scale } from "./chain_mid"
+io run (x: F32): U32 =>
+  let xs = #[1u32, 2]
+  return xs[U + 1] + F32.to_bits (mid_scale x)
+"""
+        scalar.write_text(ssrc)
+        mid.write_text(mid_src)
+        self.entry.write_text(caller_src)
+        with self.session() as server:
+            self.check_strict_literal_dependency(
+                server, scalar, "pub const K: F32 = 0.6\n",
+                "pub const K: F32 = 1.5\n", "index_proof_required",
+            )
+            mid_edit = {mid: mid_src.replace("0.25", "0.26")}
+            reloc = server.build(sources=mid_edit)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=mid_edit).wasm)
+
+        # 3. Three-module folded float invariant chain: leaf (K) -> mid (K + 0.1) -> main.
+        leaf = self.tmp / "inv_leaf.sq"
+        inv_mid = self.tmp / "inv_mid.sq"
+        lsrc = "pub const K: F32 = 4.5\n"
+        imsrc = 'import { K } from "./inv_leaf"\npub const M: F32 = K + 0.1\n'
+        icaller = """import { M } from "./inv_mid"
+@[invariant(abs x <= 4.9)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: M }
+  return F32.to_bits b.x + i
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        leaf.write_text(lsrc)
+        inv_mid.write_text(imsrc)
+        self.entry.write_text(icaller)
+        with self.session() as server:
+            self.check_strict_literal_dependency(
+                server, leaf, "pub const K: F32 = 4.6\n",
+                "pub const K: F32 = 4.85\n", "array_bounds",
+            )
+            bad_mid = {inv_mid: imsrc.replace("0.1", "0.5")}
+            rejected = server.build(sources=bad_mid)
+            self.assertFalse(rejected.success)
+            self.assertEqual(rejected.diagnostics[0]["code"], "array_bounds")
+            with self.session() as cold:
+                self.assertEqual(rejected.diagnostics, cold.build(sources=bad_mid).diagnostics)
+            main_edit = {self.entry: icaller.replace("0.058", "0.057")}
+            reloc = server.build(sources=main_edit)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=main_edit).wasm)
+
+        # 4. Multi-pass caller-requirement inference: OFFSET is read during Pass 1
+        # when checking main's call to pick. Unrelated F32 edits in helper and main restore.
+        p_scalar = self.tmp / "pass_scalar.sq"
+        p_helper = self.tmp / "pass_helper.sq"
+        p_scalar.write_text("pub const OFFSET: F32 = 3.5\n")
+        ph_src = (
+            "pub func pick (xs: #[U32]) -> (i: U32): U32 => xs[i]\n"
+            "pub func hscale (x: F32): F32 => x * 0.25\n"
+        )
+        p_helper.write_text(ph_src)
+        pm_src = """import { OFFSET } from "./pass_scalar"
+import { pick, hscale } from "./pass_helper"
+io run (x: F32): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return pick xs (F32.to_u32 OFFSET) + F32.to_bits (hscale x)
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        self.entry.write_text(pm_src)
+        with self.session() as server:
+            self.check_strict_literal_dependency(
+                server, p_scalar, "pub const OFFSET: F32 = 2.5\n",
+                "pub const OFFSET: F32 = 4.5\n", "index_proof_required",
+            )
+            both = {p_helper: ph_src.replace("0.25", "0.26"),
+                    self.entry: pm_src.replace("0.058", "0.057")}
+            reloc = server.build(sources=both)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=both).wasm)
+
+        # 5. Skipped std_root module exporting an F32 constant read by the application.
+        std_dir = self.tmp / "custom_std"
+        std_dir.mkdir()
+        std_consts = std_dir / "consts.sq"
+        std_consts.write_text("pub const LIMIT: F32 = 3.5\n")
+        std_caller = """import { LIMIT } from "./custom_std/consts"
+io run (): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return xs[F32.to_u32 LIMIT]
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        self.entry.write_text(std_caller)
+        with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                           executable=COMPILER, frontend_workers=1) as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            checked_src = {std_consts: "pub const LIMIT: F32 = 2.5\n"}
+            checked = server.build(sources=checked_src)
+            self.assertTrue(checked.success, checked.diagnostics)
+            self.assertFalse(checked.stats["analysis"]["proofsRestored"])
+            with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(checked.wasm, cold.build(sources=checked_src).wasm)
+            bad_std = {std_consts: "pub const LIMIT: F32 = 4.5\n"}
+            rejected = server.build(sources=bad_std)
+            self.assertFalse(rejected.success)
+            self.assertEqual(rejected.revision, checked.revision)
+            self.assertEqual(rejected.diagnostics[0]["code"], "index_proof_required")
+            with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(rejected.diagnostics, cold.build(sources=bad_std).diagnostics)
+            reloc_src = {std_consts: "pub const LIMIT: F32 = 2.5\n",
+                         self.entry: std_caller.replace("0.058", "0.057")}
+            reloc = server.build(sources=reloc_src)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with ProjectClient(entry=self.entry, std_root=std_dir, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=reloc_src).wasm)
+
+    def test_strict_f32_speculative_non_f32_and_staged_reads(self):
+        # 1. Failed speculative float bound (1.0e20 fails f32BitsFloorU32 inside min)
+        # still records reads_f32 on the defining module.
+        scalar = self.tmp / "spec_scalar.sq"
+        scalar.write_text("pub const BIG: F32 = 1.0e20\n")
+        spec_src = """import { BIG } from "./spec_scalar"
+io run (): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return xs[F32.to_u32 (min BIG 3.5)]
+"""
+        self.entry.write_text(spec_src)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            edited = {scalar: "pub const BIG: F32 = 2.0e20\n"}
+            second = server.build(sources=edited)
+            self.assertTrue(second.success, second.diagnostics)
+            self.assertEqual(second.stats["analysis"]["inputs"], "literals")
+            self.assertFalse(second.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(second.wasm, cold.build(sources=edited).wasm)
+
+        # 2. Non-F32 literal edits (U32, low-word F64, Bool) hit matchInputs ==
+        # "literals" yet never restore strict proofs, while non-relocatable
+        # unrelated F32 edits (0.0, 1.0, 2.0, 1.0e30) do restore.
+        lit_src = """io pick (i: U32): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return xs[i & 3]
+io scale (x: F32): F32 => x * 0.5
+io k_u32 (): U32 => 42u32
+io k_f64 (): F64 => 1.0000000000000002f64
+io k_bool (): Bool => true
+"""
+        self.entry.write_text(lit_src)
+        with self.session() as server:
+            base = server.build()
+            self.assertTrue(base.success, base.diagnostics)
+            for old, new in (
+                ("42u32", "43u32"),
+                ("1.0000000000000002f64", "1.0000000000000004f64"),
+                ("true", "false"),
+            ):
+                self.assertEqual(server.build().wasm, base.wasm)
+                edits = {self.entry: lit_src.replace(old, new)}
+                res = server.build(sources=edits)
+                self.assertTrue(res.success, res.diagnostics)
+                self.assertEqual(res.stats["analysis"]["inputs"], "literals", f"{old}->{new}")
+                self.assertFalse(res.stats["analysis"]["proofsRestored"], f"{old}->{new}")
+                with self.session() as cold:
+                    self.assertEqual(res.wasm, cold.build(sources=edits).wasm)
+            # Restore baseline so the F32 edits below change only the F32 literal.
+            self.assertEqual(server.build().wasm, base.wasm)
+            for val in ("0.0", "1.0", "2.0", "1.0e30"):
+                edits = {self.entry: lit_src.replace("0.5", val)}
+                res = server.build(sources=edits)
+                self.assertTrue(res.success, res.diagnostics)
+                self.assertEqual(res.stats["analysis"]["inputs"], "literals", f"0.5->{val}")
+                self.assertTrue(res.stats["analysis"]["proofsRestored"], f"0.5->{val}")
+                with self.session() as cold:
+                    self.assertEqual(res.wasm, cold.build(sources=edits).wasm)
+
+        # 3. Folded division by +0.0 and -0.0 violates is_finite; -2.0 succeeds.
+        div_scalar = self.tmp / "div_scalar.sq"
+        div_scalar.write_text("pub const DEN: F32 = 2.0\n")
+        div_src = """import { DEN } from "./div_scalar"
+@[invariant(is_finite x)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: 1.0 / DEN }
+  return F32.to_bits b.x + i
+"""
+        self.entry.write_text(div_src)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            for bad in ("0.0", "-0.0"):
+                edits = {div_scalar: f"pub const DEN: F32 = {bad}\n"}
+                rej = server.build(sources=edits)
+                self.assertFalse(rej.success)
+                self.assertEqual(rej.diagnostics[0]["code"], "array_bounds")
+                with self.session() as cold:
+                    self.assertEqual(rej.diagnostics, cold.build(sources=edits).diagnostics)
+            neg_edit = {div_scalar: "pub const DEN: F32 = -2.0\n"}
+            ok = server.build(sources=neg_edit)
+            self.assertTrue(ok.success, ok.diagnostics)
+            with self.session() as cold:
+                self.assertEqual(ok.wasm, cold.build(sources=neg_edit).wasm)
+
+        # 4. #run staged evaluation reading an imported F32 constant under an invariant.
+        run_scalar = self.tmp / "run_scalar.sq"
+        run_scalar.write_text("pub const OFFSET: F32 = 4.5\n")
+        run_src = """import { OFFSET } from "./run_scalar"
+@[invariant(abs x <= 4.9)]
+type Sample is data = $Sample { x: F32 }
+const baked: Sample = #run ($Sample { x: OFFSET })
+io run (i: U32): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return F32.to_bits baked.x + xs[i & 3]
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        self.entry.write_text(run_src)
+        with self.session() as server:
+            self.assertTrue(server.build().success)
+            valid = {run_scalar: "pub const OFFSET: F32 = 4.6\n"}
+            r2 = server.build(sources=valid)
+            self.assertTrue(r2.success, r2.diagnostics)
+            with self.session() as cold:
+                self.assertEqual(r2.wasm, cold.build(sources=valid).wasm)
+            bad = {run_scalar: "pub const OFFSET: F32 = 5.5\n"}
+            r3 = server.build(sources=bad)
+            self.assertFalse(r3.success)
+            with self.session() as cold:
+                self.assertEqual(r3.diagnostics, cold.build(sources=bad).diagnostics)
+            reloc_src = {run_scalar: "pub const OFFSET: F32 = 4.6\n",
+                         self.entry: run_src.replace("0.058", "0.057")}
+            r4 = server.build(sources=reloc_src)
+            self.assertTrue(r4.success, r4.diagnostics)
+            self.assertTrue(r4.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(r4.wasm, cold.build(sources=reloc_src).wasm)
+
+    def test_strict_f32_receipt_replacement_and_rollback(self):
+        # 1. Structural replay (path == "replay", proofSites == 0) transfers the F32
+        # dependency from main.sq to scalar.sq and updates proof_kinds transactionally.
+        scalar = self.tmp / "rep_scalar.sq"
+        scalar.write_text("pub const VAL: F32 = 4.5\n")
+        esrc1 = """import { VAL } from "./rep_scalar"
+@[invariant(x >= -4.9 and x <= 4.9)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: 1.5 }
+  return F32.to_bits b.x + i
+io keep (): F32 => VAL
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        esrc2 = esrc1.replace("let b = $Box { x: 1.5 }", "let b = $Box { x: VAL }")
+        self.entry.write_text(esrc1)
+        with self.session() as server:
+            r1 = server.build()
+            self.assertTrue(r1.success, r1.diagnostics)
+            r1b = server.build(sources={scalar: "pub const VAL: F32 = 4.6\n"})
+            self.assertTrue(r1b.success, r1b.diagnostics)
+            self.assertTrue(r1b.stats["analysis"]["proofsRestored"])
+            r2 = server.build(sources={scalar: "pub const VAL: F32 = 4.6\n", self.entry: esrc2})
+            self.assertTrue(r2.success, r2.diagnostics)
+            self.assertEqual(r2.stats["analysis"]["path"], "replay")
+            # Now scalar.sq IS tracked, so 5.5 must reject.
+            bad = {scalar: "pub const VAL: F32 = 5.5\n", self.entry: esrc2}
+            r3 = server.build(sources=bad)
+            self.assertFalse(r3.success)
+            self.assertEqual(r3.revision, r2.revision)
+            self.assertEqual(r3.diagnostics[0]["code"], "array_bounds")
+            with self.session() as cold:
+                self.assertEqual(r3.diagnostics, cold.build(sources=bad).diagnostics)
+            # And main.sq is no longer tainted, so 0.058 -> 0.057 restores.
+            main_reloc = {scalar: "pub const VAL: F32 = 4.6\n",
+                          self.entry: esrc2.replace("0.058", "0.057")}
+            r4 = server.build(sources=main_reloc)
+            self.assertTrue(r4.success, r4.diagnostics)
+            self.assertTrue(r4.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(r4.wasm, cold.build(sources=main_reloc).wasm)
+
+        # 2. Operator edit (HALF - HALF -> HALF + HALF) rechecks and updates receipt.
+        op_scalar = self.tmp / "op_scalar.sq"
+        op_scalar.write_text("pub const HALF: F32 = 1.5e38\n")
+        op_src = """import { HALF } from "./op_scalar"
+@[invariant(is_finite x)]
+type Box is data = $Box { x: F32 }
+io run (i: U32): U32 =>
+  let b = $Box { x: HALF - HALF }
+  return F32.to_bits b.x + i
+"""
+        self.entry.write_text(op_src)
+        with self.session() as server:
+            self.assertTrue(server.build().success)
+            plus_src = op_src.replace("HALF - HALF", "HALF + HALF")
+            r2 = server.build(sources={self.entry: plus_src})
+            self.assertTrue(r2.success, r2.diagnostics)
+            self.assertFalse(r2.stats["analysis"]["proofsRestored"])
+            bad = {op_scalar: "pub const HALF: F32 = 2.0e38\n", self.entry: plus_src}
+            r3 = server.build(sources=bad)
+            self.assertFalse(r3.success)
+            self.assertEqual(r3.diagnostics[0]["code"], "array_bounds")
+            with self.session() as cold:
+                self.assertEqual(r3.diagnostics, cold.build(sources=bad).diagnostics)
+
+        # 3. response_limit rollback during relocate AND replayEdits preserves
+        # opened.core, image bytes, and receipt proof_kinds cleanly.
+        blobs = [self.tmp / f"rb_blob{i}.bin" for i in range(4)]
+        for i, blob in enumerate(blobs):
+            blob.write_bytes(bytes([i]))
+        scalar.write_text("pub const VAL: F32 = 4.5\n")
+        self.entry.write_text(esrc1)
+        native_assets = dict(
+            imports=[{"path": b.name, "module": b.name + ".sq", "kind": "reference",
+                      "type": "Content", "export": "content"} for b in blobs],
+            roots=[],
+        )
+        with self.session(native_assets=native_assets) as server:
+            r1 = server.build()
+            self.assertTrue(r1.success, r1.diagnostics)
+            for blob in blobs:
+                with blob.open("wb") as stream:
+                    stream.truncate(16 * 1024 * 1024)
+            fail_reloc = server.build(sources={scalar: "pub const VAL: F32 = 4.6\n"})
+            self.assertFalse(fail_reloc.success)
+            self.assertEqual(fail_reloc.diagnostics[0]["code"], "response_limit")
+            self.assertEqual(fail_reloc.revision, r1.revision)
+            fail_replay = server.build(sources={self.entry: esrc2})
+            self.assertFalse(fail_replay.success)
+            self.assertEqual(fail_replay.diagnostics[0]["code"], "response_limit")
+            self.assertEqual(fail_replay.revision, r1.revision)
+            for i, blob in enumerate(blobs):
+                blob.write_bytes(bytes([i]))
+            rec = server.build()
+            self.assertTrue(rec.success, rec.diagnostics)
+            self.assertEqual(rec.wasm, r1.wasm)
+            # Rolled-back replay left main.sq using 1.5 (tainted) and scalar.sq unread.
+            bad_main = server.build(sources={self.entry: esrc1.replace("1.5", "5.5")})
+            self.assertFalse(bad_main.success)
+            self.assertEqual(bad_main.diagnostics[0]["code"], "array_bounds")
+            ok_scalar = server.build(sources={scalar: "pub const VAL: F32 = 5.5\n"})
+            self.assertTrue(ok_scalar.success, ok_scalar.diagnostics)
+            self.assertTrue(ok_scalar.stats["analysis"]["proofsRestored"])
+            with self.session(native_assets=native_assets) as cold:
+                self.assertEqual(ok_scalar.wasm, cold.build(sources={scalar: "pub const VAL: F32 = 5.5\n"}).wasm)
+
+        # 4. Interleaved editor check RPC requests (failing and passing) do not
+        # clobber strict proof tracking on the open session.
+        chk_scalar = self.tmp / "chk_scalar.sq"
+        chk_scalar.write_text("pub const OFFSET: F32 = 3.5\n")
+        chk_src = """import { OFFSET } from "./chk_scalar"
+io run (): U32 =>
+  let xs = #[1u32, 2, 3, 4]
+  return xs[F32.to_u32 OFFSET]
+io scale (i: U32): F32 => U32.to_f32 i * 0.058
+"""
+        self.entry.write_text(chk_src)
+        with self.session() as server:
+            self.assertTrue(server.build().success)
+            for target_path, payload, expected_ok, expected_code in (
+                (chk_scalar, b"pub const OFFSET: F32 = 5.5\n", False, "index_proof_required"),
+                (self.entry, b"io run (): U32 => 42\n", True, None),
+            ):
+                req = server._request("check")
+                req["sources"] = [{"path": str(target_path), "start": 0,
+                                   "length": len(payload), "deleted": False}]
+                server._next_id += 1
+                reply, _ = server._exchange(req, [payload])
+                self.assertEqual(reply["kind"], "check")
+                self.assertEqual(reply["success"], expected_ok)
+                if expected_code is None:
+                    self.assertEqual(reply.get("diagnostics", []), [])
+                else:
+                    self.assertEqual(reply["diagnostics"][0]["code"], expected_code)
+            bad = server.build(sources={chk_scalar: "pub const OFFSET: F32 = 5.5\n"})
+            self.assertFalse(bad.success)
+            self.assertEqual(bad.diagnostics[0]["code"], "index_proof_required")
+            reloc_src = {self.entry: chk_src.replace("0.058", "0.057")}
+            reloc = server.build(sources=reloc_src)
+            self.assertTrue(reloc.success, reloc.diagnostics)
+            self.assertTrue(reloc.stats["analysis"]["proofsRestored"])
+            with self.session() as cold:
+                self.assertEqual(reloc.wasm, cold.build(sources=reloc_src).wasm)
+
+        # 5. Process step with imported F32 index bound + unrelated F32 relocation.
+        proc_scalar = self.tmp / "proc_scalar.sq"
+        proc_scalar.write_text("pub const OFFSET: F32 = 3.5\n")
+        proc_src = """import { OFFSET } from "./proc_scalar"
+func start (n: U32): U32 => n
+func next (st: own U32) -> (i: U32): (U32, F32) =>
+  let xs = #[1u32, 2, 3, 4]
+  let _ = xs[F32.to_u32 OFFSET]
+  return (st, U32.to_f32 i * 0.058)
+#process const frame: Process [U32, U32, F32] = { init: start, step: next }
+io other (n: U32): U32 => n + 5
+"""
+        self.entry.write_text(proc_src)
+        with self.session() as server:
+            self.assertTrue(server.build().success)
+            reloc_edit = {self.entry: proc_src.replace("0.058", "0.057")}
+            r2 = server.build(sources=reloc_edit)
+            self.assertTrue(r2.success, r2.diagnostics)
+            self.assertTrue(r2.stats["analysis"]["proofsRestored"])
+            self.assertEqual(r2.stats["relocatedOperands"], 1)
+            with self.session() as cold:
+                self.assertEqual(r2.wasm, cold.build(sources=reloc_edit).wasm)
+            bad_proc = {proc_scalar: "pub const OFFSET: F32 = 5.5\n", **reloc_edit}
+            bad = server.build(sources=bad_proc)
+            self.assertFalse(bad.success)
+            self.assertEqual(bad.revision, r2.revision)
+            self.assertEqual(bad.diagnostics[0]["code"], "index_proof_required")
+            with self.session() as cold:
+                self.assertEqual(bad.diagnostics, cold.build(sources=bad_proc).diagnostics)
+
+    def test_strict_f32_persistent_16plus_modules_and_staged_inputs(self):
+        # 1. 19-module project exercises persistent worker mode (>= 16 modules),
+        # revisedScalarLiteral inside imported function bodies, selective splicing,
+        # trivia edits, and w=1 == w=4 determinism.
+        pdir = self.tmp / "persist19"
+        pdir.mkdir()
+        for idx in range(15):
+            (pdir / f"pad_{idx}.sq").write_text(f"pub func p{idx} (x: U32): U32 => x + {idx}u32\n")
+        scalar = pdir / "scalar.sq"
+        helper = pdir / "helper.sq"
+        entry = pdir / "main.sq"
+        scalar.write_text("pub const VAL: F32 = 4.5\n")
+        hsrc = (
+            "pub func cap (x: F32): F32 => min x 3.5\n"
+            "pub func hscale (x: F32): F32 => x * 0.25\n"
+        )
+        helper.write_text(hsrc)
+        pad_imports = "".join(f'import {{ p{i} }} from "./pad_{i}"\n' for i in range(15))
+        pad_sum = " + ".join(f"p{i} i" for i in range(15))
+        esrc1 = (
+            pad_imports
+            + 'import { VAL } from "./scalar"\n'
+            + 'import { cap, hscale } from "./helper"\n'
+            + """@[invariant(x >= -4.9 and x <= 4.9)]
+type Box is data = $Box { x: F32 }
+io run (x: F32): U32 =>
+  let i = F32.to_u32 (cap x)
+  let xs = #[1u32, 2, 3, 4]
+  let b = $Box { x: 1.5 }
+  return xs[i] + F32.to_bits b.x + """ + pad_sum + """
+io keep (): F32 => VAL
+io scale (x: F32): F32 => x * 0.058 + hscale x
+"""
+        )
+        esrc2 = esrc1.replace("let b = $Box { x: 1.5 }", "let b = $Box { x: VAL }")
+        esrc3 = esrc2.replace("0.058", "0.057")
+        entry.write_text(esrc1)
+
+        wasms = {}
+        for workers in (1, 4):
+            def make_pclient(w=workers):
+                return ProjectClient(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                                     prelude=ROOT / "std/prelude.sq", frontend_workers=w)
+            with make_pclient() as server:
+                r1 = server.build()
+                self.assertTrue(r1.success, r1.diagnostics)
+                valid_h = hsrc.replace("3.5", "3.6")
+                r2 = server.build(sources={helper: valid_h})
+                self.assertTrue(r2.success, r2.diagnostics)
+                self.assertEqual(r2.stats["analysis"]["inputs"], "literals")
+                self.assertFalse(r2.stats["analysis"]["proofsRestored"])
+                if workers == 4:
+                    # revisedScalarLiteral unborrows helper.sq while main.sq and all pads stay borrowed.
+                    self.assertEqual(r2.stats["cachedModules"], 18)
+                with make_pclient() as cold:
+                    self.assertEqual(r2.wasm, cold.build(sources={helper: valid_h}).wasm)
+                bad_h = {helper: hsrc.replace("3.5", "5.5")}
+                r3 = server.build(sources=bad_h)
+                self.assertFalse(r3.success)
+                self.assertEqual(r3.revision, r2.revision)
+                self.assertEqual(r3.diagnostics[0]["code"], "index_proof_required")
+                with make_pclient() as cold:
+                    self.assertEqual(r3.diagnostics, cold.build(sources=bad_h).diagnostics)
+                r4_src = {helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n"}
+                r4 = server.build(sources=r4_src)
+                self.assertTrue(r4.success, r4.diagnostics)
+                self.assertTrue(r4.stats["analysis"]["proofsRestored"])
+                with make_pclient() as cold:
+                    self.assertEqual(r4.wasm, cold.build(sources=r4_src).wasm)
+                r5 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n", entry: esrc2})
+                self.assertTrue(r5.success, r5.diagnostics)
+                r6 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 5.5\n", entry: esrc2})
+                self.assertFalse(r6.success)
+                self.assertEqual(r6.revision, r5.revision)
+                self.assertEqual(r6.diagnostics[0]["code"], "array_bounds")
+                reloc_src = {helper: valid_h, scalar: "pub const VAL: F32 = 4.6\n", entry: esrc3}
+                r7 = server.build(sources=reloc_src)
+                self.assertTrue(r7.success, r7.diagnostics)
+                self.assertTrue(r7.stats["analysis"]["proofsRestored"])
+                with make_pclient() as cold:
+                    self.assertEqual(r7.wasm, cold.build(sources=reloc_src).wasm)
+                r8 = server.build(sources={helper: valid_h, scalar: "pub const VAL: F32 = 4.6 // ok\n", entry: esrc3})
+                self.assertTrue(r8.success, r8.diagnostics)
+                self.assertTrue(r8.stats["analysis"]["proofsRestored"])
+                self.assertEqual(r8.wasm, r7.wasm)
+                wasms[workers] = (r1.wasm, r2.wasm, r4.wasm, r5.wasm, r7.wasm, r8.wasm)
+        self.assertEqual(wasms[1], wasms[4])
+
+        # 2. Safe helper under retargeted std_root gains/loses proof sites cleanly,
+        # and Kind.input staged Wasm reuse never bypasses a retargeted unsafe helper.
+        sdir = self.tmp / "sym_staged"
+        sdir.mkdir()
+        std_a = sdir / "std_a"
+        std_b = sdir / "std_b"
+        std_a.mkdir()
+        std_b.mkdir()
+        (std_a / "build.sq").symlink_to(ROOT / "std/build.sq")
+        (std_b / "build.sq").symlink_to(ROOT / "std/build.sq")
+        (std_a / "safe.sq").write_text("pub func pick (i: U32): U32 =>\n  let xs = #[1u32, 2, 3, 4]\n  return xs[i & 3]\n")
+        (std_a / "unsafe.sq").write_text("pub func pick (i: U32): U32 =>\n  let xs = #[1u32, 2, 3]\n  return xs[i]\n")
+        (sdir / "data.bin").write_bytes(b"\x01\x02")
+        safe_entry = sdir / "safe_main.sq"
+        safe_entry.write_text('import { pick } from "./std_a/safe"\nio run (i: U32): U32 => pick i\n')
+        std_link = sdir / "std_link"
+        std_link.symlink_to(std_a)
+        with ProjectClient(entry=safe_entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                           executable=COMPILER, frontend_workers=1) as server:
+            r1 = server.build()
+            self.assertTrue(r1.success, r1.diagnostics)
+            self.assertEqual(r1.stats["analysis"]["proofSites"], 0)
+            std_link.unlink()
+            std_link.symlink_to(std_b)
+            r2 = server.build()
+            self.assertTrue(r2.success, r2.diagnostics)
+            self.assertEqual(r2.stats["analysis"]["proofSites"], 1)
+            with ProjectClient(entry=safe_entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1) as cold:
+                self.assertEqual(r2.wasm, cold.build().wasm)
+            std_link.unlink()
+            std_link.symlink_to(std_a)
+            self.assertEqual(server.build().wasm, r1.wasm)
+
+        staged_entry = sdir / "staged_main.sq"
+        staged_entry.write_text(
+            'import { pick } from "./std_a/unsafe"\n'
+            'import { file } from "./data.bin"\n'
+            'import * as build from "std/build"\n'
+            "const payload: #[U32] = #run (build.include file)\n"
+            "io run (i: U32): U32 => pick i + payload.length\n"
+        )
+        na_input = dict(imports=[{"path": "data.bin", "module": "data.bin.sq", "kind": "input"}], roots=[])
+        with ProjectClient(entry=staged_entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                           executable=COMPILER, frontend_workers=1, native_assets=na_input) as server:
+            r1 = server.build()
+            self.assertTrue(r1.success, r1.diagnostics)
+            r1b = server.build()
+            self.assertTrue(r1b.success, r1b.diagnostics)
+            self.assertTrue(r1b.stats.get("reusedStagedWasm"))
+            std_link.unlink()
+            std_link.symlink_to(std_b)
+            rej = server.build()
+            self.assertFalse(rej.success)
+            self.assertEqual(rej.revision, r1b.revision)
+            self.assertEqual(rej.diagnostics[0]["code"], "index_proof_required")
+            with ProjectClient(entry=staged_entry, std_root=std_link, prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1, native_assets=na_input) as cold:
+                self.assertEqual(rej.diagnostics, cold.build().diagnostics)
+            std_link.unlink()
+            std_link.symlink_to(std_a)
+            self.assertEqual(server.build().wasm, r1.wasm)
+
+        # 3. Zero-.sq-edit Kind.input asset update after a runEpoch replay reset
+        # (candidate.source.lease == 0 + emitTrackedWithAnalysis) keeps replay rooted.
+        zdir = self.tmp / "zero_sq_asset"
+        zdir.mkdir()
+        (zdir / "data.bin").write_bytes(b"\x01\x02\x03")
+        zstaged = zdir / "zstaged.sq"
+        zentry = zdir / "main.sq"
+        zstaged.write_text(
+            'import { file } from "./data.bin"\n'
+            'import * as build from "std/build"\n'
+            "pub const payload: #[U32] = #run (build.include file)\n"
+        )
+        zsrc1 = (
+            'import { payload } from "./zstaged"\n'
+            "io run (i: U32): U32 => i + payload.length\n"
+            "io extra (n: U32): U32 => n + 2\n"
+        )
+        zsrc2 = zsrc1 + "io extra2 (n: U32): U32 => n + 5\n"
+        zsrc3 = zsrc2.replace("n + 2", "n * 3")
+        zentry.write_text(zsrc1)
+        with ProjectClient(entry=zentry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                           executable=COMPILER, frontend_workers=1, native_assets=na_input) as server:
+            self.assertTrue(server.build().success)
+            # Fresh emit resets replay so the next zero-.sq-edit build enters emitTrackedWithAnalysis.
+            r2 = server.build(sources={zentry: zsrc2})
+            self.assertTrue(r2.success, r2.diagnostics)
+            self.assertEqual(r2.stats["analysis"]["path"], "fresh")
+            r3 = server.build(sources={zentry: zsrc2}, asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"})
+            self.assertTrue(r3.success, r3.diagnostics)
+            self.assertEqual(r3.stats["cachedModules"], 5)
+            self.assertEqual(r3.stats["freshModules"], 0)
+            self.assertEqual(r3.stats["analysis"]["path"], "fresh")
+            self.assertEqual(r3.stats["analysis"]["inputs"], "identical")
+            self.assertTrue(r3.stats["analysis"]["proofsRestored"])
+            self.assertGreater(r3.stats["analysis"]["summaryBytes"], 40)
+            with ProjectClient(entry=zentry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1, native_assets=na_input) as cold:
+                self.assertEqual(
+                    r3.wasm,
+                    cold.build(sources={zentry: zsrc2}, asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"}).wasm,
+                )
+            r4 = server.build(sources={zentry: zsrc2}, asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"})
+            self.assertTrue(r4.success, r4.diagnostics)
+            self.assertTrue(r4.stats.get("reusedStagedWasm"))
+            self.assertEqual(r4.wasm, r3.wasm)
+            # Subsequent .sq edit after the zero-.sq-edit commit still matches clean
+            # build (@build.read marks the project value_observer, so any .sq edit
+            # takes the fresh path cleanly).
+            r5 = server.build(sources={zentry: zsrc3},
+                              asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"})
+            self.assertTrue(r5.success, r5.diagnostics)
+            with ProjectClient(entry=zentry, std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                               executable=COMPILER, frontend_workers=1, native_assets=na_input) as cold:
+                self.assertEqual(
+                    r5.wasm,
+                    cold.build(sources={zentry: zsrc3},
+                               asset_sources={"data.bin": b"\x01\x02\x03\x04\x05"}).wasm,
+                )
+
     def test_f32_relocation_in_a_process_step(self):
         source = """func start (n: U32): U32 => n
 func next (st: own U32) -> (i: U32): (U32, F32) =>
