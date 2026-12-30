@@ -2023,13 +2023,17 @@ function checkGolfLamps(points, indices) {
   }
 }
 
-// Match the two-lamp GTI photographs. The red line follows the
-// grille above the bumper and the letters sit clear of both lamps.
+// Volkswagen Classic B2025NR00401 and the 1984 show car. The two
+// round H4 surrounds project below the curved red grille insert.
 function checkGolfGrille(points, indices, distant) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const border = [],
-    inscription = [];
+    inscription = [],
+    glass = [[], []],
+    cups = [[], []];
   const ends = [0, 0];
+  let outer = 0,
+    top = 0;
   for (const index of new Set(indices)) {
     const off = index * 8;
     const x = points[off],
@@ -2042,14 +2046,37 @@ function checkGolfGrille(points, indices, distant) {
       const i = Number(x > 0);
       ends[i] = Math.max(ends[i], Math.abs(x));
     }
-    if (kind !== 0 || z < 1.92 || y < 0.54 || y > 0.76) continue;
-    if (red > 190 && green < 64) border.push(y);
+    if (z < 1.92 || y < 0.51 || y > 0.76) continue;
+    const side = Number(x > 0);
+    if (kind === 21) {
+      const radius = Math.hypot(Math.abs(x) - 0.595, y - 0.631);
+      assert(radius <= 0.0891, "GTI glass outside the retaining ring");
+      glass[side].push(radius);
+    }
+    if (kind !== 0) continue;
+    if (red === 36 && green === 37 && Math.abs(z - 1.9615) < 0.0001) cups[side].push(y);
+    if (red > 190 && green < 64) {
+      border.push(y);
+      outer = Math.max(outer, Math.abs(x));
+      if (y > 0.727) top = Math.max(top, Math.abs(x));
+    }
     if (z > 1.968 && x > 0.23 && x < 0.48 && green > 165) inscription.push(x);
   }
   assert(
-    Math.abs(Math.max(...border) - 0.749) < 0.002 && Math.abs(Math.min(...border) - 0.551) < 0.002,
+    Math.abs(Math.max(...border) - 0.734) < 0.002 && Math.abs(Math.min(...border) - 0.554) < 0.002,
     "GTI grille insert",
   );
+  assert(outer > 0.709 && outer < 0.712 && top > 0.67 && top < outer - 0.016, "GTI grille turn");
+  for (const lens of glass) {
+    assert(
+      Math.min(...lens) < 0.0001 && Math.abs(Math.max(...lens) - 0.089) < 0.0001,
+      "GTI H4 seat",
+    );
+  }
+  for (const rim of cups) {
+    assert(Math.abs(Math.min(...rim) - (distant ? 0.527 : 0.524)) < 0.0001, "GTI lower lamp lip");
+    assert(Math.abs(Math.max(...rim) - (distant ? 0.735 : 0.732)) < 0.0001, "GTI upper lamp lip");
+  }
   for (const end of ends) assert(end > 0.79 && end < 0.833, "GTI lip ends short of the front arch");
   if (!distant) {
     const from = Math.min(...inscription),
@@ -6364,9 +6391,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     if (id === 0) assert(Math.abs(lampsOut - 0.533) < 1e-4);
     if (id === 1) assert(Math.abs(lampsOut - 0.582) < 1e-4);
+    if (id === 2) assert(Math.abs(lampsOut - 0.595) < 1e-4);
     if (id === 4) assert(Math.abs(lampsOut - 0.514) < 1e-4);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.688, 0.642, 0.64, 0.616, 0.629, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.688, 0.642, 0.631, 0.616, 0.629, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);

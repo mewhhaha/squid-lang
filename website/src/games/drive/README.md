@@ -1355,11 +1355,23 @@ shows the early nose in B2025NR00397 and B2025NR00401 and dates the
 extra high beams, red bumper strips and twin tailpipes to the 1985 update.
 The launch description and both two-lamp photographs show a fine red
 line inside the grille. The same history also mentions a red rim in
-the 1985 update. Here the bumper strips stay black. Using the lamp
-centres and dark VW emblem as landmarks, the photographs put the
-centre of the raised GTI letters about 350 mm to the right as seen
-from the front. The seven slats sit about 26 mm apart. The valance
-rolls under the intake and the black spoiler widens to meet the arches.
+the 1985 update. Here the bumper strips stay black.
+
+The red line curves around the two lamps in B2025NR00401 and
+[this front view of a 1984 GTI](https://commons.wikimedia.org/wiki/File:1984_Volkswagen_Golf_GTI_%2854189534712%29.jpg).
+Both show a thin silver retaining ring, a dark circular lower lip
+below the red line and a short vertical panel seam down to the
+bumper. The [wing](coach.sq) wraps around the insert. The bonnet
+turns down above it. The [red bead](golf.sq) shares both edges
+with the grille and curves in towards the bonnet at the top.
+
+For this fit the 178 mm lenses sit 1190 mm apart, 631 mm above
+the road. The lower black lips extend 107 mm below the lens
+centres and stop just above the bumper. The seven slats sit 24 mm
+apart and the GTI badge sits 350 mm to the right of the dark VW
+emblem as seen from in front. These measurements are estimates
+from the two pictures. The valance rolls under the intake and
+the black spoiler widens to meet the arches.
 
 The two round lamps, slim bumpers, front quarter windows, steep hatch,
 rear wiper and sloping tail lamp edges in [golf.sq](golf.sq) follow

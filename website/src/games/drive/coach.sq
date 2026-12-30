@@ -1090,6 +1090,37 @@ func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
     let chord = rim - wing_turn car way z below
     n.y := (0.0-n.x*chord.x-n.z*chord.z)/chord.y
   return (edge,n)
+// The front wing wraps the end of the two-lamp insert. Its leading
+// radius continues into the narrow painted shelf beneath the lamps.
+// Tuck the middle of the stamping behind the grille, then fold the
+// bonnet lip forward over its upper edge.
+func golf_return (pt: Vec3) -> (way: F32) -> (k: U32) -> (i: U32) -> (z: F32): Vec3 =>
+  if i < 10 or k == 0: return pt
+  let turn = case k of
+    1 => 0.013
+    2 => 0.022
+    3 => 0.028
+    _ => 0.030
+  let inset = case k of
+    1 => 0.0025
+    2 => 0.005
+    3 => 0.004
+    _ => 0.0
+  let across = fraction k
+  let face = 1.0-smoothstep 0.842 1.0 across
+  let depth = smoothstep 0.539 0.578 pt.y*(1.0-smoothstep 0.667 0.738 pt.y)
+  let cove = depth*(1.0-smoothstep 0.906 0.981 across)
+  let bow = 0.005*(1.0-across*across)
+  let forward = z+turn+bow
+  let lip = case i of
+    20 => 0.005
+    21 => 0.003
+    _ => 0.0
+  let corner = vec (pt.x+way*inset) pt.y (forward+face*lip)
+  let point = corner + (pt-corner)*cove
+  let fill = smoothstep 0.484 0.521 pt.y
+  return pt + (point-pt)*fill
+
 // The valance tucks under the bumper. The steel immediately around
 // the lamps projects farther forward and rolls back under the bonnet.
 func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32) -> (i: U32): Vec3 =>
@@ -1187,7 +1218,9 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     h := self + 0.037*(1.0-smoothstep 0.025 0.075 gap)*(1.0-smoothstep 0.294 0.362 h)
   let point = vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
   if car.id == fleet.trueno and z > 1.99: point := step_down self
-  if car.id == fleet.golf and z < 0.0: return golf_tail.press point way k i
+  if car.id == fleet.golf:
+    if z > 0.0: return golf_return point way k i z
+    return golf_tail.press point way k i
   if car.id == fleet.escort and z < 0.0 and k > 0:
     if i > middle: return escort_fold point z t i
     return escort_apron car point z t i

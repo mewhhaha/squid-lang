@@ -456,9 +456,9 @@ func tail_out (car: Chassis): F32 => case car.id of
 
 func head_out (car: Chassis): F32 =>
   if car.id == fleet.trueno: return recess.centre
+  if car.id == fleet.golf: return golf.span
   let inset = case car.id of
     1 => 0.2405
-    2 => 0.228
     4 => 0.272
     5 => 0.161
     _ => 0.215
@@ -466,6 +466,7 @@ func head_out (car: Chassis): F32 =>
 
 func head_up (p: Profile) -> (id: U32): F32 =>
   if id == fleet.bmw: return p.nose - 0.097
+  if id == fleet.golf: return p.nose - golf.drop
   if id == fleet.escort: return p.nose - escort_grille.drop
   if id == fleet.peugeot: return p.nose - 0.102
   return p.nose + (if id == fleet.trueno then 0.064 else if id == fleet.trabant then -0.112 else -0.115)
@@ -669,7 +670,9 @@ func beams (out: own Shape) -> (car: Chassis) -> (y: F32) -> (simple: Bool): Sha
   for way in #[-1.0,1.0]:
     let x = way * head_out car
     if car.id == fleet.golf:
-      out := round_lamp self (vec x y (end - 0.055)) 0.089 trim simple
+      let p = vec x y (end - 0.055)
+      out := golf.cup self p simple
+      out := cover self (p + vec 0.0 0.0 0.022) golf.radius 0.022 simple false
     else if car.id == fleet.escort:
       out := round_lamp self (vec x y (end - coach.escort_front - 0.018)) 0.090 steel simple
     else if car.id == fleet.trabant:

@@ -628,6 +628,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float join_at = mix(0.582,0.590,smoothstep(0.476,0.649,q.y));
       joint(edge,side,join_at,0.00114*step(0.424,q.y));
     }
+    if (golf && q.z > 0.734) {
+      // The bonnet turns down over the grille. Keep the shut line
+      // continuous onto the upright lip at each end of the opening.
+      float seam = 0.674 + 0.028*smoothstep(0.79,1.87,q.z);
+      float curl = 1.0-smoothstep(0.737,0.768,q.y);
+      joint(edge,side,seam-0.017*curl,0.003*smoothstep(0.727,0.730,q.y));
+      if (q.z > 1.922) joint(edge,side,0.703+0.12*(0.565-q.y),0.0026*step(0.493,q.y)*step(q.y,0.564));
+    }
     if (golf && q.z > 1.80 && q.y < 0.430) {
       // The seam curves under the end of each narrow bumper and
       // separates the pressed lower intake from the front wing.
@@ -676,8 +684,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = max(strip, (1.0-smoothstep(-0.002,0.001,vent)) * (0.86+0.14*slot));
       } else if (golf && q.y > 0.63) {
         float seam = 0.674 + 0.028*smoothstep(0.79,1.87,q.z);
-        joint(edge,side,seam,0.003*step(0.734,q.z)*step(q.z,1.933));
-        joint(edge,q.z,1.941-0.03*q.x*q.x,0.003*step(side,0.698));
         float plenum = 0.976 - 0.135*q.x*q.x;
         float intake = box(vec2(side, q.z-plenum),vec2(0.355,-0.047),vec2(0.182,0.045),0.018);
         float slot = side*93.0;
