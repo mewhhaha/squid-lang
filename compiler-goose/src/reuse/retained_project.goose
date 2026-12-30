@@ -559,10 +559,10 @@ fn sameTriviaSyntax(old:const Unit&,next:const Unit&,old_syms:const squid_parse_
  for i in 0..ot.nodes.len {
   let a=ot.nodes.items[i];
   let b=nt.nodes.items[i];
-  if a.tag!=b.tag || a.a!=b.a || a.b!=b.b || a.c!=b.c {return false;}
+  let sa=ot.spans.items[i];
+  let sb=nt.spans.items[i];
+  if a.tag!=b.tag || a.a!=b.a || a.b!=b.b || a.c!=b.c || sa.start!=sb.start || sa.end!=sb.end {return false;}
   if a.tag==ast::tag_string {
-   let sa=ot.spans.items[i];
-   let sb=nt.spans.items[i];
    if sa.end>old.source.len || sb.end>next.source.len || old.source[sa.start..sa.end]!=next.source[sb.start..sb.end] {return false;}
   }
  }
