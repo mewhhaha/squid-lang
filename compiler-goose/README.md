@@ -192,8 +192,10 @@ For a retained edit on the bundled Drive game, run
 `python3 scripts/integration/time_drive_edits.py --cycles 3`. It changes
 a grille dimension in memory, undoes the edit, and checks both Wasm images
 against fresh builds. Each build reports the backend path, patched operand
-count, backend time (including validation), and wall time from request
-through response. The script uses one frontend worker by default and stops
+count, proven sites, proof reuse, retained analysis bytes, backend time
+(including validation), and wall time from request through response.
+The summary includes median validation time across edits and undos.
+Use `--require-restored` to check strict proof reuse on every edit and undo. The script uses one frontend worker by default and stops
 if the frontend cannot provide a retained literal edit. Compare binaries with
 `--compiler PATH` using the same build flags and `--frontend-workers` count.
 

@@ -19,6 +19,7 @@ import reuse.principal_interface;
 import reuse.project;
 import direct.direct;
 import direct.proven;
+import driver.index_proofs;
 import direct.emit;
 import direct.fork_reach;
 import direct.leaving_closures;
@@ -39,6 +40,8 @@ type Emission=squid_reuse_partial_dependency::Result;
 struct LayoutReceipt {
     analysis_version:u32=0,
     proof_sites:u32[:]=default<u32[:]>(),
+    // Options are immutable for this session. Runtime checks store local
+    // proof kinds, strict checks store the skip and F32 read flags per unit.
     proof_kinds:u32[:]=default<u32[:]>(),
     valid:bool=false,
     non_staged:squid_check_wire_schema::NonStagedReceipt=squid_check_wire_schema::NonStagedReceipt{},
@@ -58,7 +61,7 @@ fn deinitLayoutReceipt(receipt:LayoutReceipt&) {
 // coordinates are valid only after comparing every non-borrowed Core module,
 // including types, call edges, captures, handler evidence and layouts. LSS
 // and finite storage walks ignore scalar payloads. Bounds proofs do not.
-let analysis_version:u32=2;
+let analysis_version:u32=3;
 enum Match { incompatible, identical, literals, operators }
 
 // The flow visitor sees the same two children and result type for these
@@ -93,6 +96,22 @@ fn matchInputs(previous:const Prepared&,next:const Prepared&)->Match {
         }
     }
     return result;
+}
+
+// Called only after matchInputs found a literal-only change. The proof
+// pass would take the same branches up to the first changed word it read.
+// Reject the entire unit if it read any F32 word, including through imports.
+fn canRestoreStrict(flags:const u32[:],previous:const Prepared&,next:const Prepared&,skip:const bool[:])->bool {
+    if flags.len!=next.units.len || skip.len!=flags.len {return false;}
+    for unit,i in next.units {
+        if ((flags[i] & squid_index_proofs::skipped_unit)!=0)!=skip[i] {return false;}
+        if next.borrowed[i] {continue;}
+        for node,j in unit.nodes {
+            if node.a==previous.units[i].nodes[j].a {continue;}
+            if node.tag!=core::Tag.constant || node.ty!=types::f32_type || (flags[i] & squid_index_proofs::reads_f32)!=0 {return false;}
+        }
+    }
+    return true;
 }
 
 fn sameCore(old:const Core&,next:const Core&)->bool {

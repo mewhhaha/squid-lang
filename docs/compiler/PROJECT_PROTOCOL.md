@@ -435,15 +435,21 @@ compilers.
   counts discarded summaries, `storageWalks` counts new walks in the tracked
   emitter, and `storageEntries` counts summaries available for later requests.
   Work in an untracked fallback or a discarded attempt is excluded.
-- `proofSites` counts runtime bounds checks proved redundant. `proofsRestored`
-  indicates reuse of the previous proof map, which can be empty.
+- `proofSites` counts Core nodes with a bounds or invariant proof.
+  `proofsRestored` indicates reuse of the previous proof map, which can be
+  empty. Strict builds can restore it across F32 literal edits when all
+  other Core inputs and the set of checked modules match, and the previous
+  proof pass read no F32 literal in any edited module. This includes reads
+  through imports. Changing a comparison sentinel or an index bound that
+  the pass used requires a new check, even for equal rounded ranges.
+  With runtime index checks, only identical inputs restore the whole map.
   `proofUnitsReused` counts modules that kept their own proofs after an edit
   elsewhere. A module does so only when its checked code, and that of every
   module it imports, directly or not, is the same as in the last revision.
 - With `profileBackend`, `validationUs` times the backend's input comparison,
   proof preparation, staged input checks and wire validation up to the image
   eligibility check. It is zero when profiling is off. `summaryBytes` counts
-  retained proof coordinates, storage table rows and lambda analysis tables,
+  retained proof coordinates and per-module flags, storage rows and lambda tables,
   including allocated hash slots. It excludes allocator slack, the checked
   project, emitted bytes and other code generation state.
 

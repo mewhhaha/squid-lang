@@ -355,7 +355,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
                 let on = m.node(other_id);
                 if on.tag == core::Tag.constant {
                     let compare = if left == binding { bound.comparison } else { reversedComparison(bound.comparison) };
-                    let kv = (on.b as u64) << 32 | (on.a as u64);
+                    let kv = (on.b as u64) << 32 | (literalWord(m, on) as u64);
                     value = constrainInterval(value, Interval {kv, kv}, compare);
                 }
             }
@@ -372,7 +372,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
             let on = m.node(other_id);
             if on.tag == core::Tag.constant {
                 let compare = if left == binding { g.op } else { reversedComparison(g.op) };
-                let kv = (on.b as u64) << 32 | (on.a as u64);
+                let kv = (on.b as u64) << 32 | (literalWord(m, on) as u64);
                 value = constrainInterval(value, Interval {kv, kv}, compare);
             }
         }
@@ -500,7 +500,7 @@ recursive fn floatUpperBoundU32(units: const Module[:], m: const Module&, defini
         return 0, false;
     }
     if n.tag == core::Tag.constant && n.ty == types::f32_type {
-        return f32BitsFloorU32(n.a);
+        return f32BitsFloorU32(literalWord(m, n));
     }
     if n.tag == core::Tag.scalar || n.tag == core::Tag.associated {
         let op = scalarOperator(units, m, n);
@@ -638,7 +638,7 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
     let unknown = if is_unsigned_dom { Interval {dom_lo, dom_hi} } else { Interval {0, limit} };
     if id == 0 || (limit == 0 && !is_unsigned_dom) { return unknown; }
     if n.tag == core::Tag.constant {
-        let value = (n.b as u64) << 32 | (n.a as u64);
+        let value = (n.b as u64) << 32 | (literalWord(m, n) as u64);
         return Interval {value, value};
     }
     if budget <= 0 { return unknown; }
