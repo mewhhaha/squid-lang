@@ -1140,6 +1140,8 @@ function checkPillars(points, indices, car, front, distant) {
   const seam = [];
   const extent = [0, 0];
   const jamb = [0, 0];
+  const jambNormals = new Map();
+  let returns = 0;
   // The seam from sill to eave must share the same edges.
   // A vertex partway along an unsplit triangle can leak light.
   const onJamb = (i) => {
@@ -1173,7 +1175,7 @@ function checkPillars(points, indices, car, front, distant) {
       return Math.abs(z - points[i + 2]) < 0.0001;
     }
     const below = 1.347 - points[i + 1];
-    const z = front ? 0.458 + (0.323 / 0.442) * below : -0.754 - (0.255 / 0.441) * below;
+    const z = front ? 0.458 + (0.323 / 0.442) * below : -0.761 - (0.259 / 0.441) * below;
     return Math.abs(z - points[i + 2]) < 0.0001;
   };
   for (let i = 0; i < indices.length; i += 3) {
@@ -1197,6 +1199,33 @@ function checkPillars(points, indices, car, front, distant) {
       if (onJamb(a) && onJamb(b)) {
         jamb[Number(points[a] > 0)] += Math.max(0, points[b + 1] - points[a + 1]);
         seam.push(last + "/" + start);
+        if (car === 5) {
+          // From the rear three-quarter view the narrow strip between
+          // the post and the gasket must never fold behind the jamb.
+          if (!front && !points[a + 4] && !points[b + 4]) {
+            const c = indices[i + ((k + 2) % 3)] * 8;
+            const delta = (q) => [0, 1, 2].map((d) => points[q + d] - points[a + d]);
+            const face = cross3(delta(b), delta(c));
+            const view = [
+              Math.sign(points[a]) * 2.588 - points[a],
+              1.483 - points[a + 1],
+              -2.864 - points[a + 2],
+            ];
+            assert(
+              dot3(face, view) > 0.28 * Math.hypot(...face) * Math.hypot(...view),
+              "601 rear window return hidden by pillar",
+            );
+            returns++;
+          }
+          // A shared position can still leave a highlight seam along
+          // the 601 pressing. Check the packed normal at both ends.
+          for (const q of [a, b]) {
+            const key = pointTag(points, q);
+            if (jambNormals.has(key))
+              assert.equal(packed[q + 3], jambNormals.get(key), "601 window frame normal");
+            jambNormals.set(key, packed[q + 3]);
+          }
+        }
       }
       if (points[a + 5] !== 2 || points[b + 5] !== 2) continue;
       const rise = Math.abs(points[a + 1] - points[b + 1]);
@@ -1248,6 +1277,8 @@ function checkPillars(points, indices, car, front, distant) {
     assert.equal(seam.length, (distant ? 6 : 16) * 6);
     return;
   }
+  assert.equal(jambNormals.size, 2 * (distant ? 7 : 17));
+  if (!front) assert.equal(returns, 2 * (distant ? 6 : 16));
   for (const rise of jamb) assert(rise > 0.44 && rise < 0.443, "601 jamb height " + rise);
   for (const reach of extent) assert(reach > 0.46 && reach < 0.49, "601 pillar height " + reach);
 }
@@ -1483,16 +1514,18 @@ function doorDepth(x, y, z) {
 // to one flat pane. Measure height along its normal, on either side.
 function quarterDepth(x, y, z) {
   return (
-    (Math.abs(x) - 0.6 - 0.019 * (z + 0.536) + 0.287 * (y - 1.142)) / Math.hypot(1, 0.019, 0.287)
+    (Math.abs(x) - 0.5905 - 0.042 * (z + 0.536) + 0.195 * (y - 1.142)) / Math.hypot(1, 0.042, 0.195)
   );
 }
 
 function checkQuarterLights(points, indices) {
   const { traits } = meshNormals(points);
+  // Centres of the three 601 S fixings on the flat glass. Test the
+  // domes against the drilling centres, independently of the seal.
   const pins = [
-    [0.63, 1.056, -0.255],
-    [0.58, 1.23, -0.253],
-    [0.596, 1.136, -0.815],
+    [0.6189, 1.05474, -0.26498],
+    [0.58528, 1.22715, -0.26498],
+    [0.58125, 1.12926, -0.81539],
   ];
   for (const sign of [-1, 1]) {
     const radius = [0, 0, 0],
@@ -1514,7 +1547,8 @@ function checkQuarterLights(points, indices) {
       const k = z < -0.5 ? 2 : Number(y > 1.14);
       const [a, b, c] = pins[k];
       const r = Math.hypot(x - a, y - b, z - c);
-      assert(r < 0.012 && h > 0.001 && h < 0.007, "601 quarter light button");
+      assert(r < 0.0114 && h > 0.001 && h < 0.007, "601 quarter light button");
+      if (h > 0.006) assert(r * r - h * h < 0.0003 ** 2, "601 button centred over hole");
       radius[k] = Math.max(radius[k], r);
       rise[k] = Math.max(rise[k], h);
     }
@@ -3833,8 +3867,14 @@ function checkApertures(car, points, indices, raw) {
     else if (car === 5 && k >= 2) {
       // The two 601 S profiles measure 0.442 and 0.445 m² in side
       // projection. The inclined panes have a larger surface area.
-      assert(Math.abs(sideArea - 0.444) < 0.006);
-      assert(Math.abs(source[k][3] - sideArea - 0.016) < 0.003);
+      assert(Math.abs(sideArea - 0.444) < 0.003);
+      // The forward pane and the quarter light incline independently.
+      // Compare the true area with the sum of their inclined projections.
+      const doorArea = 0.23957;
+      const expected =
+        doorArea * Math.hypot(1, 0.229, 0.038) +
+        (sideArea - doorArea) * Math.hypot(1, 0.195, 0.042);
+      assert(Math.abs(source[k][3] - expected) < 0.00001);
     } else if (car === 5 && k === 0) {
       // Short front pane of the 601 S, measured inside the rubber.
       assert(Math.abs(source[k][3] - 0.426) < 0.006);
@@ -3842,7 +3882,7 @@ function checkApertures(car, points, indices, raw) {
     for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
   }
   // The wide-pillar 601 has a 680 mm pane with both ends under the rubber.
-  if (car === 5) assert(Math.abs(quarterFront - quarterBack - 0.669) < 0.004);
+  if (car === 5) assert(Math.abs(quarterFront - quarterBack - 0.669) < 0.002);
   assert(Math.abs(measured[2][3] - measured[3][3]) < 1e-6);
   let projected = 0,
     imageY = 0,

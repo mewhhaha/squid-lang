@@ -606,8 +606,7 @@ pub func post (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (
   let s = frame fleet.trabant base top sign
   let x = vec way 0.0 0.0
   let z = vec 0.0 0.0 sign
-  let n = if front then x + vec 0.0 0.14 0.0
-    else (x + vec 0.0 sideglass.lean (0.0-sideglass.taper)).normalized
+  let n = sideglass.post_normal way front
   let first = out.count
   let i = if way*sign > 0.0 then cols else 0u32
   for j in 0u32..rows+1:

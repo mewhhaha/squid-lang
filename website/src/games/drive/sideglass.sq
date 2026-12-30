@@ -35,7 +35,7 @@ pub func cut (id: U32): Cut => case id of
     door: $Radii (0.007,0.020,0.007,0.069), quarter: $Radii (0.047,0.046,0.107,0.011) }
   3 => $Cut { foot: -0.232, head: -0.229, wide: 0.394, thin: 0.299, door: $Setback 0.035, quarter: $Setback 0.079 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.558, thin: 0.076, door: $Radii (0.024,0.010,0.009,0.184), quarter: $Radii (0.010,0.091,0.106,0.011) }
-  5 => $Cut { foot: -0.207, head: -0.183, wide: 0.269, thin: 0.192, door: $Radii (0.006,0.006,0.065,0.255), quarter: $Radii (0.070,0.049,0.127,0.062) }
+  5 => $Cut { foot: -0.207, head: -0.183, wide: 0.258, thin: 0.185, door: $Radii (0.006,0.006,0.065,0.255), quarter: $Radii (0.070,0.053,0.146,0.059) }
   _ => $Cut { foot: -0.523, head: -0.447, wide: 0.066, thin: 0.108, door: $Setback 0.048, quarter: $Setback 0.042 }
 
 // The vent and jamb have to meet at exactly the same stations.
@@ -129,18 +129,39 @@ func fillet (at: Vec3) -> (bend: Bend) -> (i: U32) -> (left: Vec3) -> (right: Ve
       let centre = (a+b)*(reach/(1.0+cosine))
       return (at+offset,(offset-centre).normalized)
 
+// Match the normal on the other pressing where the painted
+// window surround meets the adjacent panel.
+type Border is data = $Separate | $PeugeotBelt | $Saloon Bool
+
+pub func post_normal (way: F32) -> (front: Bool): Vec3 =>
+  return if front then vec way 0.14 0.0 else (vec way lean (0.0-taper)).normalized
+
+// Connect each edge of the 601 rear seal to its matching station
+// along the C pillar. The two rows were fitted separately, keeping
+// the diagonals short and the triangles facing out of the return.
+// Long fans from the sill would pull its shadow into the pillar.
+const along_post: #[U32] = #[0,0,2,4,5,5,6,6,9,12,12,14,15,16,16,16,16]
+const mirror_post: #[U32] = #[0,2,2,3,4,6,6]
+
 // The outer edges meet the pillars. The clear opening is a smaller
 // polygon, with a quadratic bend cut into each corner. Walk it once
 // for the frame and again for the glass so both use the same vertices.
-func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: Bend) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool) -> (joined: Bool): Shape =>
+func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: Bend) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool) -> (joint_type: Border): Shape =>
   let x = vec way 0.0 0.0
   let far = clear.length
   if far < 3 or rim.length < far: return out
   let n = (clear[1] - clear[0]).cross (clear[far-1] - clear[0])
   let normal = n.normalized * way
-  let finish = (func (p: Vec3): Vec3 =>
-    if joined and abs (p.y-(peugeot_belt p.z).y) < 0.00001: return peugeot_return way p.z
-    return normal)
+  let finish = (func (p: Vec3): Vec3 => case joint_type of
+    $Separate => normal
+    $PeugeotBelt => if abs (p.y-(peugeot_belt p.z).y) < 0.00001 then peugeot_return way p.z else normal
+    $Saloon front =>
+      // Both paths start at the foot of the B pillar, turn along
+      // the sill and then follow all the knots on the outer post.
+      // The top of the B pillar closes each rim outside that path.
+      let k = knot path p
+      if k == 0 or k == path.length: return vec way 0.21 0.0
+      return if k == 1 then normal else post_normal way front)
   let first = out.count
   if not pane:
     for point in path:
@@ -158,6 +179,10 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
   let steps = case rounding of
     $Setback _ => if simple then 3u32 else 5u32
     $Radii (_,_,rear,front) => if not simple then 9u32 else if min rear front >= 0.050 then 4u32 else 3u32
+  let deeper = case joint_type of
+    $Saloon front => not front
+    _ => false
+  let previous = rim[0]
   for row in 0u32..far * steps + 1:
     let i = (row / steps) % far
     let s = U32.to_f32 (row % steps) / U32.to_f32 (steps-1)
@@ -187,11 +212,24 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
           let room = (rim[k] - edge).dot across
           reach := min self (max 0.003 (room*0.49))
       let band = outside * reach
-      let border = edge + band + x * 0.009
-      let strip = edge + band * 0.667 + x * 0.013
-      let inset = edge + band * 0.333 + x * 0.011
+      // The rear seal of the 601 gets deeper near the foot of the
+      // C pillar. Carry the pressing out to the top of the rebate
+      // before rolling the rubber back towards the edge of the glass.
+      let depth = 0.0065 - 0.0035*smoothstep 1.040 1.270 edge.y
+      let lift = if deeper then depth*smoothstep 0.0 0.7 (0.0-outside.z) else 0.0
+      let border = edge + band + x * (0.009+lift)
+      let strip = edge + band * 0.667 + x * (0.013+lift*0.79)
+      let inset = edge + band * 0.333 + x * (0.011+lift*0.44)
+      let anchor = rim[i]
+      if deeper and row > steps and row < 3*steps:
+        let edge_id = row - steps - 1
+        let ties = if simple then mirror_post else along_post
+        // The two sill knots precede the foot of the pillar.
+        if edge_id < ties.length:
+          let post = 2 + ties[edge_id]
+          if post < path.length: anchor := path[post]
       let k = out.count
-      out := corner self rim[i] (finish rim[i]) 0.0 0.0 metal
+      out := corner self anchor (finish anchor) 0.0 0.0 metal
       out := corner self border (normal - outside * 0.21) 0.0 0.0 metal
       if simple:
         out := corner self border normal 0.0 0.0 seal
@@ -208,12 +246,13 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
         for j in 0u32..groups:
           let c = k + j * 2
           let d = c - groups*2
-          // At a bend the metal turns about one fixed outer corner.
-          if j > 0 or row % steps == 0:
+          // Consecutive points on the seal may share a single
+          // anchor in the sheet metal at a tight bend.
+          if j > 0 or previous.y != anchor.y or previous.z != anchor.z or previous.x != anchor.x:
             let at = d
             if j == 0:
-              let start = knot path rim[(i + far - 1) % far]
-              let stop = knot path rim[i]
+              let start = knot path previous
+              let stop = knot path anchor
               if start < path.length and stop < path.length:
                 // Split this face at every point along the pillar.
                 for h in min start stop + 1..max start stop:
@@ -222,6 +261,7 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
                   at := point
             out := if way > 0.0 then triangle self at c (d+1) else triangle self at (d+1) c
           out := if way > 0.0 then triangle self c (c+1) (d+1) else triangle self c (d+1) (c+1)
+      previous := anchor
   return out
 
 func between (low: Vec3) -> (high: Vec3) -> (t: F32): Vec3 =>
@@ -469,21 +509,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
         lower := self.push p
       trail := lower
       out := sill self way #[a,lip,foot,heel_edge,d,vec (way*0.606) 0.908 (-1.229)] stations
-    out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple false
+    out := light self lead #[a,foot,head,b] (saloon_glass.door way) c.door way paint false pane simple ($Saloon true)
     // The short rear light uses the wide B pillar from 1984 onward.
     // Its rubber grips both ends and starts above the door scraper.
-    // The hinges follow the window frame. Its foot is 14 mm
-    // forward of the cut between the door and the rear wing.
-    let post = between base back ((base.z - (c.foot+0.014)) / (base.z - back.z))
-    let lower = 0.067 / (hi.y - post.y)
-    let upper_edge = 1.0 - 0.035 / (hi.y - post.y)
-    let upright = saloon_glass.rebate (between post hi lower - z * 0.044) way
-    let arch = saloon_glass.rebate (between post hi upper_edge - z * 0.048) way
-    let heel = saloon_glass.rebate (between back end lower + z * 0.250) way
-    let peak = saloon_glass.rebate (between back end upper_edge + z * 0.205) way
+    let fixed = saloon_glass.quarter way
     if not pane and not simple:
-      out := saloon_glass.fittings self way upright heel peak arch
-    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple false
+      out := saloon_glass.fittings self way fixed[0] fixed[1] fixed[2] fixed[3]
+    return light out trail #[foot, d, e, head] fixed c.quarter way paint false pane simple ($Saloon false)
   if id == fleet.peugeot:
     // The top edge arches over the centre post. At the lower
     // corners the fixed pane turns towards the two GTI inserts.
@@ -494,13 +526,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let high = point 0.598 1.283 (-0.505)
     let last = point 0.698 0.877 (-1.038)
     let crown = point 0.602 1.258 (-0.992)
-    out := light self lead #[a,foot,head,b] #[q,low+z*0.026,high+z*0.024,r] c.door way black false pane simple false
+    out := light self lead #[a,foot,head,b] #[q,low+z*0.026,high+z*0.024,r] c.door way black false pane simple $Separate
     let base_row = #[foot]
     for point in stations:
       base_row := self.push (vec (way*point.x) point.y point.z)
     for point in trail:
       base_row := self.push point
-    return light out base_row #[foot,d,e,head] #[low-z*0.016,last,crown,high-z*0.018] c.quarter way paint false pane simple true
+    return light out base_row #[foot,d,e,head] #[low-z*0.016,last,crown,high-z*0.018] c.quarter way paint false pane simple $PeugeotBelt
   let bottom = 0.009 / (hi.y - lo.y)
   let top = 1.0 - 0.078 / (hi.y - lo.y)
   let post = 0.051
@@ -526,12 +558,12 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       let cap = nose - z*0.016 + x*0.015 + vec 0.0 0.034 0.0
       out := shape.beading self bar cap 0.013 0.013 8 black
       out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
-    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.022) way metal true pane simple false
-    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.042,head_edge] c.door way metal true pane simple false
+    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.022) way metal true pane simple $Separate
+    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.042,head_edge] c.door way metal true pane simple $Separate
   let rear = low - z * post
   let crown = high - z * post
   // The Mk I upper pressing turns down over the fixed quarter.
   // Keep the datum for the glass on the nominal header line.
   let last = between d rear_datum bottom + z * 0.072 - x * 0.012
   let high_back = between d rear_datum top + z * 0.068 - x * 0.012
-  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way metal bright pane simple false
+  return light out trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way metal bright pane simple $Separate

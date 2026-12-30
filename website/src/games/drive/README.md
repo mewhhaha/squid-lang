@@ -869,7 +869,7 @@ The saloon received a wider B pillar in 1984. The
 measures 680 mm across. The
 [earlier pane](https://www.trabantwelt.de/Seitenscheibe-hinten-fuer-schmale-B-Saeule-TW1-Trabant-601-Limousine/22044)
 was 700 mm wide. Based on the two side views, [sideglass.sq](sideglass.sq)
-exposes about 669 mm of the later pane. That leaves an estimated 5–6 mm
+exposes about 670 mm of the later pane. That leaves an estimated 5 mm
 under the seal at each end. The
 [wind-up door glass](https://www.trabantwelt.de/Seitenscheibe-vorn-Kurbelfenster-Tuer-Trabant-601-1.1/27219)
 has tight lower corners and a much longer arc at the windscreen. The
@@ -877,7 +877,7 @@ corner radii are estimates from the photographs. Each piece of side
 glass is flat. The winding glass turns in towards the A pillar. Its four
 corners were fitted to the side and both three-quarter photographs,
 the car in motion and a [second profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg).
-Together the two openings cover about 0.440 m² in side elevation.
+Together the two openings cover about 0.443 m² in side elevation.
 The front legs of the cage turn inwards to clear the moving glass.
 
 The game fits the optional pop-out rear windows seen on the road car.
@@ -889,6 +889,22 @@ mount on the centre post. The [closed catch](https://www.trabantwelt.de/Ausstell
 and its [extended linkage](https://www.trabantwelt.de/Ausstellfensterscharnier-einzeln-Trabant-601-1.1-Lim./28916)
 show where the handle pivots. [trabant_window.sq](trabant_window.sq)
 models the fittings with the glass closed for the wet stage.
+
+The outline and tilt of the quarter light come from the two
+profiles, the cream saloon from behind, the moving car and the
+[1989 saloon seen from above](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_IV.jpg).
+The top of the glass sits about 67 mm inboard of the foot at the
+centre pillar. The lower edge turns in about 29 mm towards the boot.
+The drilled pane suggests the hinge centres sit 27 mm behind the
+front edge, about 176 mm apart along the glass. The catch centre
+is about 31 mm from the sloping rear edge. These are estimates from
+photographs. The mounting holes in the road photograph fit a slightly
+open window, which would move the catch outwards.
+
+The metal between the glass and extractor follows the same stations
+as the rear pillar. The tests check the shared edges and normals at
+both levels of detail, then look back at the return from the position
+of the rear three-quarter photograph.
 
 The black [Trabant script](https://www.trabantwelt.de/Schriftzug-Trabant-Trabant-601-Original-IFA/22329)
 and the [601 S badge](https://www.trabantwelt.de/Schriftzug-601-S-Trabant-Original-IFA/21384)
