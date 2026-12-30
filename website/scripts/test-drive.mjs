@@ -565,6 +565,19 @@ function meshNormals(points) {
 // each sector catches extra openings away from the nominal centreline,
 // including gaps where two neighbouring sectors should meet.
 function rimVents(id, points, indices, distant) {
+  // Check the E30 envelope used for the high lip above the rear hub.
+  // The centre cap projects beyond even the widest part of the tyre.
+  if (id === 1) {
+    const half = sections[id] / 2;
+    const r = Math.hypot(outerRadii[id], half - 0.022);
+    for (let i = 0; i < points.length; i += 8) {
+      assert(Math.abs(points[i]) <= half + 0.007001, "E30 wheel width");
+      assert(
+        Math.hypot(points[i], points[i + 1], points[i + 2]) <= r + 0.000001,
+        "E30 wheel sweep",
+      );
+    }
+  }
   const { checkFacing } = meshNormals(points);
   for (let i = 0; i < indices.length; i += 3)
     checkFacing(indices[i] * 8, indices[i + 1] * 8, indices[i + 2] * 8);
@@ -929,6 +942,15 @@ function checkArches(points, indices, car) {
       // axle, the opposite end can be no higher than its stop, and
       // this hub must be within one tyre radius of the triangle.
       const x = Math.max(0, Math.min(xa, xb, xc) - hub);
+      // The E30 rear hub cannot reach this high part of the wing at
+      // 10 mm of rebound or more. Above that travel the semi-trailing
+      // arm leans in by 1.27 to 4.64 degrees and never steers. Project
+      // to the axle using the smallest vertical and lateral components
+      // independently. Include the centre cap and the same 3 mm guard.
+      if (side < 0 && car === 1 && low > r - 0.01 + room) {
+        const out = x * Math.cos(Math.PI / 36) + (low - centre) * Math.sin(Math.PI / 144);
+        if (out > half + 0.007 + 0.003) continue;
+      }
       const lean = car === 5 ? Math.sin(Math.PI / 40) : (centre + room - low) / (2 * hub);
       if (side < 0 && (car === 3 || car === 5) && x > half + 0.003 + r * lean + 0.003) continue;
       const y = Math.max(0, (points[a + 1] + points[b + 1] + points[c + 1]) / 3 - centre);
@@ -2352,7 +2374,7 @@ function checkWingSpans(points, indices, car) {
   if (car === 1) {
     // The early saloon covers more of the tyre behind the door.
     for (const [j, height] of openings.entries())
-      assert(Math.abs(height - (j < 2 ? 669 : 655)) < 1, "E30 arch height " + height);
+      assert(Math.abs(height - (j < 2 ? 666 : 640)) < 1, "E30 arch height " + height);
   }
   if (stations)
     for (const [j, span] of widths.entries())

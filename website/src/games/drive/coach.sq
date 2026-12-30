@@ -124,7 +124,7 @@ type Die is data = $Die {
 }
 
 func die (id: U32): Die => case id of
-  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: (0.0231,0.02515), reach: 0.113, crown: 0.023 }
+  1 => $Die { seam: 0.134, roll: 0.063, tuck: 0.085, taper: 0.061, waist: 0.021, flare: (0.0231,0.02527), reach: 0.113, crown: 0.023 }
   2 => $Die { seam: 0.150, roll: 0.066, tuck: 0.057, taper: 0.063, waist: 0.027, flare: (0.021,0.021), reach: 0.112, crown: 0.025 }
   3 => $Die { seam: 0.174, roll: 0.085, tuck: 0.083, taper: 0.068, waist: 0.022, flare: (0.0137,0.0209), reach: 0.123, crown: 0.033 }
   4 => $Die { seam: 0.078, roll: 0.050, tuck: 0.056, taper: 0.056, waist: 0.028, flare: (0.0217,0.0210), reach: 0.094, crown: 0.030 }
@@ -171,23 +171,32 @@ func turn_depth (id: U32) -> (z: F32) -> (top: F32) -> (d: Die): F32 =>
 // both ends at the original sill and apron stations.
 func e30_hem (front: Bool) -> (k: F32): F32 =>
   let t = max 0.0 (1.0-k*k)
-  if not front: return (0.004*k-0.014)*t*t
-  let slope = lerp (0.022*t) (0.057+0.030*k) (smoothstep (-0.22) 0.22 k)
-  return slope*k*(1.0-smoothstep 0.720 1.0 k)
+  if not front: return (0.016*k-0.029)*t*t
+  // Draw the whole lip through one curve. The figures come from
+  // five views scaled at the hubs. The aft part turns down towards
+  // the door while the leading side rises over the bumper.
+  return t*(k*(0.026 + k*(0.037+0.182*k))-0.003)
 
 // Distance between the wheel opening and the shoulder of the
 // pressing. The shoulder leans towards the nose on the front wing.
 // Its outside crease is much wider than the short folded return.
 func e30_press (front: Bool) -> (offset: F32) -> (rise: F32) -> (arch_radius: F32): F32 =>
-  let k = offset/arch_radius
-  let h = max 0.0 (rise - e30_hem front k)
-  let d = sqrt (h*h + offset*offset) - arch_radius
   let r = sqrt (rise*rise + offset*offset)
-  let u = offset / max 0.16 r
+  if r >= 0.52: return 0.0
+  if r < 0.24: return 1.0
+  // Follow the radius through the hem. Subtracting the rise at
+  // the current station leaves a vertical line across the flare.
+  let u = offset / r
+  let v = rise / r
+  let edge = arch_radius
+  for _ in 0..3:
+    let h = e30_hem front (edge*u/arch_radius)
+    edge := h*v + sqrt (arch_radius*arch_radius - h*h*u*u)
   let reach = if front then 0.433 + u*(0.050-0.012*u) else 0.418-0.020*u*u
-  let remaining = reach-r
-  let t = smoothstep 0.009 (max 0.064 (d+remaining+0.007)) d
-  return 1.0-t
+  let span = reach-edge+0.007
+  let fillet = max 0.0 (0.024-abs (span-0.064))
+  let end = max 0.064 span + fillet*fillet/0.096
+  return 1.0-smoothstep 0.009 end (r-edge)
 
 // Bright ridge below the narrow fold in the AE86 door. The raised
 // portion follows the paint break into both wings and dies away at
@@ -400,10 +409,15 @@ func level (id: U32) -> (z: F32) -> (top: F32) -> (low: F32) -> (d: Die) -> (i: 
         _ => lerp toe (line-0.013) r
       return lerp (lerp low seam k) aim weight
     if id == fleet.bmw:
-      // Towards a vertical end of a wheel opening, successive
-      // columns can sit barely 2 mm apart. Let the rows meet the
-      // same heights across the flare to avoid long diagonal folds.
-      return lerp low seam k + (1.0-k)*max 0.0 (0.353-low)*smoothstep 0.0 0.336 k
+      // Follow both sides of the crease across every column.
+      // Keep the remaining rows together where the stations
+      // crowd towards the vertical ends of the wheel openings.
+      if i == 17: return seam
+      if i == 16: return seam-0.011
+      if i == 15: return seam-0.025
+      let t = k/(0.91-0.77/12.0)
+      let toe = low+max 0.0 (0.353-low)*smoothstep 0.0 0.336 t
+      return lerp toe (seam-0.035) t
     return lerp low seam k
   let r = case i - middle of
     1 => 0.29
@@ -1821,6 +1835,10 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
           out := corner self place normal 0.0 0.0 skin
       for (up,down) in #[(10u32,ranks-1),(middle+1,middle+1),(ranks-1,10)]:
         let row = if way < 0.0 then up else down
+        // Keep one row on the E30 flare even in the mirror. The
+        // painted lip sits below the inner wheelhouse at the rear.
+        if car.id == fleet.bmw and housing and row == 10:
+          row := 10 - F32.to_u32 (7.0*smoothstep 0.312 0.494 y)
         let joined = car.id == fleet.peugeot and j >= apron+6 and j <= centre_post true and row == ranks-1
         let (a,b) = if joined then quarter_edge way j z true else jamb car p d way z y row
         out := corner self a b hinge shut skin

@@ -1192,11 +1192,14 @@ and both pillars share their edges with the screen flanges and the
 window frames, including in the mirrors.
 
 The [front and rear openings](coach.sq) follow separate profiles on
-the early two-door. With the wheels used here, aligning the side views
+the early two-door. With the wheels used here, aligning five views
 at the hubs suggests about 670 mm from the road to the front lip
-and 640 mm to the rear. The game uses 669 and 655 mm respectively to
-allow full bump travel. The front opening rises towards the bumper.
-The rear pressing broadens above the tyre, then narrows towards the sill.
+and 640 mm to the rear. The game uses 666 and 640 mm at the axles.
+The front opening rises towards the bumper. The lower rear lip
+wraps over the tyre and turns in towards a higher wheelhouse. The
+[semi-trailing arms](wheels.sq) tilt the top of each rear wheel in
+as the suspension compresses. The [clearance test](../../../scripts/test-drive.mjs)
+checks both meshes through the travel, including the centre caps.
 The painted returns are distinct from the shoulder of each flare.
 The body spans 1,632 and 1,640 mm at the axles, reaching 1,645 mm
 ahead of the rear wheels ([A-5292, items 203 and 204](https://historicdb.fia.com/car/bmw-325-i-0)).

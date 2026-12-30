@@ -441,6 +441,7 @@ pub func outer (car: Chassis): F32 =>
 // The stop acts on hub travel relative to the body. Under full load
 // the tread can deflect another 33 mm, giving 80 mm in all.
 pub const bump: F32 = 0.047
+pub const squash: F32 = 0.033
 const shoulder: F32 = 0.022
 
 // The coarse tyre has the broadest corners. Its shoulder radius
@@ -590,7 +591,9 @@ pub func rear_plane (car: Chassis) -> (press: F32) -> (height: F32) -> (other: F
     let length = sqrt (span*span + rise*rise)
     return (rise/length,span/length)
   let inclination = case car.id of
-    1 => (if car.cup then -1.6 else -2.0) - 33.0*press
+    // Beyond the combined hub and tyre travel the force can keep
+    // increasing, but the arm has reached the stop.
+    1 => (if car.cup then -1.6 else -2.0) - 33.0*min (bump+squash) press
     2 => if car.cup then -1.45 else -1.0-40.0/60.0
     4 => -0.75
     _ => if car.cup then -0.65 - 48.0*press else trabant_camber car false press

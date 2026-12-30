@@ -3168,6 +3168,18 @@ func check_alignment (): Unit ! { test.Test } =>
   for i in 0u32..fleet.count:
     for cup in #[true,false]:
       let car = if cup then fleet.cup i else fleet.spec i
+      if i == fleet.bmw:
+        // Above 10 mm of droop the wheel always leans into the
+        // rear wing. The arm stops rotating even on a hard landing.
+        let (low,_) = wheels.rear_plane car (-0.010) (-0.010) 0.0
+        let (top,flat) = wheels.rear_plane car 0.080 0.047 0.0
+        let (beyond,_) = wheels.rear_plane car 0.180 0.047 0.0
+        let entry = if cup then -1.27 else -1.67
+        let limit = if cup then -4.24 else -4.64
+        use test.near "E30 rear camber at 10 mm rebound" 0.000002 (sin (entry*rad)) low
+        use test.near "E30 rear camber at the stop" 0.000002 (sin (limit*rad)) top
+        use test.near "E30 rear hub at the stop" 0.000002 (cos (limit*rad)) flat
+        use test.near "E30 rear camber beyond the stop" 0.000002 top beyond
       for press in #[-0.06,0.0,0.026,0.055]:
         let (initial,level) = wheels.front_plane car 1.0 press 0.0 1.0
         for turn in #[-0.52,-0.23,0.0,0.23,0.52]:
