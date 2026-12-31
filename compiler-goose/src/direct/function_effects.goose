@@ -85,7 +85,9 @@ fn finishOperations(g: Generator&) {
         let place = emit::numberedOperation(item.key.id);
         targets.push(operations::Target { operation: item.function, called: called, table: place.effect * 4, entry: frameOffset(g, place.index) });
     }
-    operations::run(g.module, g.s.rt.effect_context, targets[..]);
+    var uniform: bool[>..<] = [];
+    for kind in g.s.effect_env_kind { uniform.push(kind == 1); }
+    operations::run(g.module, g.s.rt.effect_context, targets[..], uniform[..]);
 }
 fn stateAccess(g: const Generator&, instance: u32) -> bool {
     let kind = g.s.instances[instance].key.kind;
@@ -94,20 +96,20 @@ fn stateAccess(g: const Generator&, instance: u32) -> bool {
 
 // A literal arm may capture a mutable cell. Its adapter is still fixed
 // even when general closure specialization cannot propagate its captures.
-recursive fn providerImplementation(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
+recursive fn providerImplementation(g: Generator&, f: Fn&, id: u32, target: u32&, env_origin: u32&) -> Val, Error {
     let m .= g.units[f.unit - 1];
     if m.node(id).tag != squid_check_core::Tag.closure { return expr(g, f, id); }
-    let value, error = closureNode(g, f, id, target);
+    let value, error = closureNode(g, f, id, target, env_origin);
     if error == Error.none { refine(g, f, m.typeOf(id), value.ty); }
     return value, error;
 }
 
 // `@effect.provider Operation implementation`: the implementation closure.
-recursive fn effectProvider(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
+recursive fn effectProvider(g: Generator&, f: Fn&, id: u32, target: u32&, env_origin: u32&) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     let ty, error = typeOf(g, f, id);
     if error != Error.none { return neverVal(), error; }
-    let implementation, error = providerImplementation(g, f, n.b, target);
+    let implementation, error = providerImplementation(g, f, n.b, target, env_origin);
     if error != Error.none { return implementation, error; }
     if implementation.ty == wasmty::never { return implementation, Error.none; }
     let merr = materializeVal(g, f, implementation);
@@ -731,7 +733,8 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let cn = g.units[f.unit - 1].node(child);
         if cn.tag == squid_check_core::Tag.effect_provider {
             var target: u32 = 0;
-            let prov, perr = effectProvider(g, f, child, target);
+            var env_origin: u32 = 0xffffffff;
+            let prov, perr = effectProvider(g, f, child, target, env_origin);
             if perr != Error.none {
                 for ci in 0..cell_count {
                     bindPut(g, f, outer_bs[ci], prev_vals[ci]);
@@ -770,7 +773,8 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 enc_slot = es;
                 dec_slot = ds;
             }
-            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, prov, 0), environment: w(g, prov, 1), enc_slot: enc_slot, dec_slot: dec_slot, target: target });
+            let env_local = w(g, prov, 1);
+            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, prov, 0), environment: env_local, env_origin: if env_origin != 0xffffffff { env_origin } else { env_local }, enc_slot: enc_slot, dec_slot: dec_slot, target: target });
         }
     }
     installProviders(g, f, saved, made);
@@ -863,7 +867,7 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let pmerr = materializeVal(g, f, provider);
             if pmerr != Error.none { return neverVal(), pmerr; }
             let made = g.s.provider_entry_count;
-            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, provider, 0), environment: w(g, provider, 1) });
+            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, provider, 0), environment: w(g, provider, 1), env_origin: w(g, provider, 1) });
             installProviders(g, f, saved, made);
         },
         state_provider => {
@@ -882,8 +886,8 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let set, set_target, error = stateAccessor(g, f, emit::InstanceKind.state_set, state, id);
             if error != Error.none { return neverVal(), error; }
             let made = g.s.provider_entry_count;
-            prepareProvider(g, emit::ProviderEntry { operation: get_operation, slot: get, environment: address, target: get_target });
-            prepareProvider(g, emit::ProviderEntry { operation: set_operation, slot: set, environment: address, target: set_target });
+            prepareProvider(g, emit::ProviderEntry { operation: get_operation, slot: get, environment: address, env_origin: address, target: get_target });
+            prepareProvider(g, emit::ProviderEntry { operation: set_operation, slot: set, environment: address, env_origin: address, target: set_target });
             installProviders(g, f, saved, made);
         },
         _ => {
@@ -1185,6 +1189,14 @@ fn prepareProvider(g: Generator&, entry: emit::ProviderEntry) {
     else { g.s.provider_entries.push(entry); }
     g.s.provider_entry_count += 1;
 }
+fn sameEffectEnv(g: const Generator&, orig0: u32, t0: u32, orig1: u32, t1: u32) -> bool {
+    if orig0 == orig1 { return true; }
+    if t0 == 0 || t1 == 0 { return false; }
+    let i0 .= g.s.instances[t0];
+    let i1 .= g.s.instances[t1];
+    return i0.key.kind == emit::InstanceKind.lambda && i1.key.kind == emit::InstanceKind.lambda &&
+        i0.captures.len == 0 && i1.captures.len == 0;
+}
 // Makes one frame for each effect that the provider entries from `first_entry` on
 // belong to, and makes them the effect context. All of them run in the context `saved`.
 fn installProviders(g: Generator&, f: Fn&, saved: u32, first_entry: u32) {
@@ -1198,6 +1210,7 @@ fn installProviders(g: Generator&, f: Fn&, saved: u32, first_entry: u32) {
     let context = local32(g, f);
     var places: emit::OperationSlot[>..<] = [];
     var frames: u32[>..<] = [];
+    var targets: u32[>..<] = [];
     for entry, at in entries {
         let place = g.operationSlot(entry.operation);
         var frame: u32 = 0xffffffff;
@@ -1216,6 +1229,7 @@ fn installProviders(g: Generator&, f: Fn&, saved: u32, first_entry: u32) {
             let known = findKnownClosure(f, entry.slot, entry.environment);
             if known >= 0 { target = f.known_closures[known].instance_id; }
         }
+        targets.push(target);
         g.recordProvider(emit::operationNumber(place), target);
         let offset = frameOffset(g, place.index);
         lget(g, frame); lget(g, entry.slot); memoryOp(g, OP_i32_store, offset);
@@ -1227,6 +1241,26 @@ fn installProviders(g: Generator&, f: Fn&, saved: u32, first_entry: u32) {
         }
         if f.lexical_len < 16 { f.lexical[f.lexical_len] = LexicalFrame { entry.operation, frame, offset, target }; }
         f.lexical_len += 1;
+    }
+    for place, at in places {
+        var first = true;
+        for before in places[..at] { first = first && before.effect != place.effect; }
+        if !first { continue; }
+        var supplied: u32 = 0;
+        var uniform = true;
+        for other, j in places[at..] {
+            if other.effect != place.effect { continue; }
+            supplied += 1;
+            let idx = at + j;
+            if idx != at {
+                if !sameEffectEnv(g, entries[at].env_origin, targets[at], entries[idx].env_origin, targets[idx]) { uniform = false; }
+                for prev in at..idx {
+                    if places[prev].effect == place.effect && places[prev].index == other.index { uniform = false; break; }
+                }
+            }
+        }
+        if supplied != place.count { uniform = false; }
+        g.recordEffectEnv(place.effect, uniform);
     }
     noteAllocation(f);
     lget(g, saved);

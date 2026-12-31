@@ -593,6 +593,8 @@ root struct State {
     contents_memory: u8[>..] = [],
     // Effects, by the lowered type of their first operation, and their place in the table of providers from 1 on.
     effect_ids: U64Map = U64Map {},
+    // Per effect index (0-based): 0=unseen, 1=every installation supplies all ops with one shared env, 2=non-uniform.
+    effect_env_kind: u8[>..] = [],
     // The closures installed for each operation. An instance of 0 stands for one that is not known.
     operation_providers: OperationProvider[>..] = [],
     operation_provider_set: U64Map = U64Map {},
@@ -1829,6 +1831,9 @@ struct ProviderEntry {
     operation: Ty = 0,
     slot: u32 = 0,
     environment: u32 = 0,
+    // Source Wasm local holding the runtime environment address in the current
+    // function when known (e.g. a shared handler cell); defaults to `environment`.
+    env_origin: u32 = 0,
     // The adapters of a `Sys` handler, only if `std/sys_wire` is loaded.
     enc_slot: u32 = 0,
     dec_slot: u32 = 0,
@@ -1884,6 +1889,16 @@ fn recordProvider(g: Generator&, operation: u32, instance: u32) {
     }
     if !g.s.operation_provider_set.put(key64(operation, instance), 1) { return; }
     g.s.operation_providers.push(OperationProvider { operation, instance });
+}
+fn recordEffectEnv(g: Generator&, effect: u32, uniform: bool) {
+    if g.s.parallel_readonly {
+        parallelStage(g, PAR_EV_EFFECT_ENV, key64(effect, if uniform { 1 } else { 0 }));
+        return;
+    }
+    let idx = effect as i64;
+    while g.s.effect_env_kind.len <= idx { g.s.effect_env_kind.push(0); }
+    if !uniform { g.s.effect_env_kind[idx] = 2; }
+    else if g.s.effect_env_kind[idx] == 0 { g.s.effect_env_kind[idx] = 1; }
 }
 // The place of the effect whose first operation is `operation` in the table of providers, from 1 on.
 fn effectId(g: Generator&, operation: Ty) -> u32 {
@@ -3003,6 +3018,7 @@ let PAR_EV_TRACE: u8 = 15;
 let PAR_EV_REFUSED_SPEC: u8 = 16;
 let PAR_EV_USUAL_WIDTHS: u8 = 17;
 let PAR_EV_PROVIDER: u8 = 18;
+let PAR_EV_EFFECT_ENV: u8 = 19;
 let PAR_BODY: u8 = 1;
 let PAR_WORKER_BODY: u8 = 2;
 // The job itself found that its instance needs a specialized worker.
@@ -5520,6 +5536,13 @@ fn replayParallelEvents(
             let instance, known = replayedInstance(ev_insts[..], value as! u32);
             if !known { return false, Error.none; }
             recordProvider(g, (value >> 32) as u32, instance);
+            ev_vals.push(0);
+            ev_insts.push(0);
+        } else if tag == PAR_EV_EFFECT_ENV {
+            if pos + 8 > ev_slice.len { return false, Error.none; }
+            let value = squid_bytes::get_u64(ev_slice, pos);
+            pos += 8;
+            recordEffectEnv(g, (value >> 32) as u32, (value as! u32) != 0);
             ev_vals.push(0);
             ev_insts.push(0);
         } else if tag == PAR_EV_TABLE {

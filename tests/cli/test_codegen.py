@@ -488,8 +488,8 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(prefix.count("i32.load"), 3)
                 body, exit_code = loop.split("br 0", 1)
                 # Only the failing branch publishes state and switches context.
-                # There it also finds the abort's handler, which keeps the error.
-                self.assertEqual(body.count("i32.load"), 3)
+                # The abort handler's environment is already in a promoted global.
+                self.assertEqual(body.count("i32.load"), 1)
                 self.assertEqual(body.count("i32.store"), 3)
                 self.assertRegex(
                     body,

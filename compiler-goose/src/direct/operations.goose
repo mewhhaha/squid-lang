@@ -88,11 +88,30 @@ fn findUsers(module: const wasm::Module&, context: u32, targets: const Target[:]
     }
 }
 
+struct Promoted { table: u32, global: u32, is_env: bool }
+
 fn load(out: u8[>..<]&, offset: u32) { out.push(wasm::OP_i32_load); wasm::uleb(out, 2); wasm::uleb(out, offset); }
 fn indexed(out: u8[>..<]&, opcode: u8, index: u32) { out.push(opcode); wasm::uleb(out, index); }
-fn writeOperation(module: const wasm::Module&, context: u32, target: Target, sees_context: bool, out: u8[>..<]&) {
+fn findPromoted(promoted: const Promoted[:], table: u32) -> i64 {
+    for p, i in promoted { if p.table == table { return i; } }
+    return none;
+}
+fn writeOperation(module: const wasm::Module&, context: u32, target: Target, sees_context: bool,
+    promoted: const Promoted[:], sync_fn: u32, out: u8[>..<]&) {
     let signature = module.functions[target.operation - module.imports.len].signature;
     let params = module.signatures[signature].params.len as! u32;
+    let pi = if !sees_context { findPromoted(promoted, target.table) } else { none };
+    if pi != none {
+        let p = promoted[pi];
+        out.clear();
+        wasm::uleb(out, 0);
+        indexed(out, wasm::OP_global_get, p.global);
+        if !p.is_env { load(out, target.entry + 4); }
+        for param in 1..params { indexed(out, wasm::OP_local_get, param); }
+        indexed(out, wasm::OP_call, target.called);
+        out.push(wasm::OP_end);
+        return;
+    }
     // The context to come back to, and the frame.
     let saved = params;
     let frame = params + 1;
@@ -105,7 +124,8 @@ fn writeOperation(module: const wasm::Module&, context: u32, target: Target, see
     if sees_context {
         indexed(out, wasm::OP_local_tee, frame);
         load(out, target.entry + 8);
-        indexed(out, wasm::OP_global_set, context);
+        if sync_fn != 0 { indexed(out, wasm::OP_call, sync_fn); }
+        else { indexed(out, wasm::OP_global_set, context); }
         indexed(out, wasm::OP_local_get, frame);
     }
     load(out, target.entry + 4);
@@ -114,8 +134,49 @@ fn writeOperation(module: const wasm::Module&, context: u32, target: Target, see
     indexed(out, wasm::OP_call, target.called);
     if sees_context {
         indexed(out, wasm::OP_local_get, saved);
-        indexed(out, wasm::OP_global_set, context);
+        if sync_fn != 0 { indexed(out, wasm::OP_call, sync_fn); }
+        else { indexed(out, wasm::OP_global_set, context); }
     }
+    out.push(wasm::OP_end);
+}
+
+fn writeSyncContext(context: u32, promoted: const Promoted[:], out: u8[>..<]&) {
+    var has_env = false;
+    for p in promoted { if p.is_env { has_env = true; break; } }
+    out.clear();
+    wasm::uleb(out, if has_env { 1 } else { 0 });
+    if has_env { wasm::uleb(out, 1); out.push(wasm::VT_i32); }
+    indexed(out, wasm::OP_local_get, 0);
+    indexed(out, wasm::OP_global_set, context);
+    indexed(out, wasm::OP_local_get, 0);
+    out.push(wasm::OP_if_);
+    out.push(0x40);
+    for p in promoted {
+        indexed(out, wasm::OP_local_get, 0);
+        load(out, p.table);
+        if p.is_env {
+            indexed(out, wasm::OP_local_tee, 1);
+            out.push(wasm::OP_if_);
+            out.push(0x40);
+            indexed(out, wasm::OP_local_get, 1);
+            load(out, 4);
+            indexed(out, wasm::OP_global_set, p.global);
+            out.push(wasm::OP_else_);
+            out.push(wasm::OP_i32_const);
+            out.push(0);
+            indexed(out, wasm::OP_global_set, p.global);
+            out.push(wasm::OP_end);
+        } else {
+            indexed(out, wasm::OP_global_set, p.global);
+        }
+    }
+    out.push(wasm::OP_else_);
+    for p in promoted {
+        out.push(wasm::OP_i32_const);
+        out.push(0);
+        indexed(out, wasm::OP_global_set, p.global);
+    }
+    out.push(wasm::OP_end);
     out.push(wasm::OP_end);
 }
 
@@ -144,17 +205,45 @@ fn findSwitch(steps: const Step[:], first: i64, context: u32, uses: const bool[:
     return none;
 }
 
-fn run(module: wasm::Module&, context: u32, targets: const Target[:]) {
+fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_effects: const bool[:] = []) {
     var steps: Step[>..<] = [];
     var uses: bool[>..<] = [];
     var out: u8[>..<] = [];
+    let orig_count = module.functions.len;
     findUsers(module, context, targets, uses, steps);
+    // Only promote effect globals if every function body parses cleanly so every global.set context is caught.
+    var all_readable = targets.len != 0;
+    if all_readable {
+        for i in 0..orig_count {
+            if !read(wasm::text(module, module.functions[i].body), steps) { all_readable = false; break; }
+        }
+    }
+    var promoted: Promoted[>..<] = [];
+    var sync_fn: u32 = 0;
+    if all_readable {
+        for target in targets {
+            if uses[target.called] || findPromoted(promoted[..], target.table) != none { continue; }
+            let effect = (target.table / 4) as i64;
+            let is_env = effect < uniform_effects.len && uniform_effects[effect];
+            let g = wasm::addGlobal(module, wasm::VT_i32, true, 0);
+            promoted.push(Promoted { table: target.table, global: g, is_env: is_env });
+        }
+        if promoted.len != 0 {
+            let sync_sig = wasm::signature(module, [wasm::VT_i32], []);
+            sync_fn = wasm::addFunction(module, sync_sig);
+            module.functions[sync_fn - module.imports.len].separate = true;
+            wasm::setName(module, sync_fn, "runtime.set_effect_context");
+            writeSyncContext(context, promoted[..], out);
+            wasm::setBody(module, sync_fn, out[..]);
+            uses.push(true);
+        }
+    }
     for target in targets {
-        writeOperation(module, context, target, uses[target.called], out);
+        writeOperation(module, context, target, uses[target.called], promoted[..], sync_fn, out);
         wasm::setBody(module, target.operation, out[..]);
     }
     var cuts: Cut[>..<] = [];
-    for i in 0..module.functions.len {
+    for i in 0..orig_count {
         let body = module.functions[i].body;
         if !uses[module.imports.len + i] || !read(wasm::text(module, body), steps) { continue; }
         cuts.clear();
@@ -174,5 +263,27 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:]) {
         }
         out.append(wasm::text(module, body)[from..]);
         wasm::setBody(module, (module.imports.len + i) as! u32, out[..]);
+    }
+    if sync_fn != 0 {
+        for i in 0..orig_count {
+            let body = module.functions[i].body;
+            if !uses[module.imports.len + i] || !read(wasm::text(module, body), steps) { continue; }
+            var found = false;
+            for step in steps {
+                if step.opcode == wasm::OP_global_set && step.operand == context { found = true; break; }
+            }
+            if !found { continue; }
+            let text = wasm::text(module, body);
+            out.clear();
+            var from: i64 = 0;
+            for step, k in steps {
+                if step.opcode != wasm::OP_global_set || step.operand != context { continue; }
+                out.append(text[from..step.at]);
+                indexed(out, wasm::OP_call, sync_fn);
+                from = if k + 1 < steps.len { steps[k + 1].at } else { text.len };
+            }
+            out.append(text[from..]);
+            wasm::setBody(module, (module.imports.len + i) as! u32, out[..]);
+        }
     }
 }
