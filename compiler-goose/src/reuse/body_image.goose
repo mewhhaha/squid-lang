@@ -989,6 +989,54 @@ fn invalidateStorage(s:emit::State&,unit:u32,edited:const u32[:],dirty:const u8[
     return before-keep;
 }
 
+fn sameUnitCallCounts(old_units:const Core[:],old_m:const Module&,new_units:const Core[:],m:const Module&)->bool {
+    var counts=emit::U64Map{};
+    var distinct:u64[>..<]=[];
+    for node,nid in old_m.nodes {
+        if node.tag!=core::Tag.call && node.tag!=core::Tag.reference { continue; }
+        let ref=if node.tag==core::Tag.call { old_m.calls[node.a].target } else { old_m.reference(nid as u32) };
+        if ref.binding==0 { continue; }
+        if ref.unit==0 {
+            if (ref.binding as i64)>=old_m.bindings.len { continue; }
+            let kind=old_m.bindings[ref.binding].kind;
+            if kind==iface::Kind.local || kind==iface::Kind.parameter { continue; }
+        }
+        let resolved=resolveRef(old_units,old_m,ref);
+        if resolved.binding==0 || resolved.unit==0 || (resolved.unit as i64)>old_units.len { continue; }
+        let owner .= old_units[resolved.unit-1];
+        let body .= owner.body(resolved.binding);
+        if !body || !body.is_function || body.root==0 { continue; }
+        let k=emit::key64(resolved.unit,resolved.binding);
+        let prev,found=counts.get(k);
+        if !found { distinct.push(k); }
+        counts.put(k,prev+1);
+    }
+    for node,nid in m.nodes {
+        if node.tag!=core::Tag.call && node.tag!=core::Tag.reference { continue; }
+        let ref=if node.tag==core::Tag.call { m.calls[node.a].target } else { m.reference(nid as u32) };
+        if ref.binding==0 { continue; }
+        if ref.unit==0 {
+            if (ref.binding as i64)>=m.bindings.len { continue; }
+            let kind=m.bindings[ref.binding].kind;
+            if kind==iface::Kind.local || kind==iface::Kind.parameter { continue; }
+        }
+        let resolved=resolveRef(new_units,m,ref);
+        if resolved.binding==0 || resolved.unit==0 || (resolved.unit as i64)>new_units.len { continue; }
+        let owner .= new_units[resolved.unit-1];
+        let body .= owner.body(resolved.binding);
+        if !body || !body.is_function || body.root==0 { continue; }
+        let k=emit::key64(resolved.unit,resolved.binding);
+        let prev,found=counts.get(k);
+        if !found || prev==0 { return false; }
+        counts.put(k,prev-1);
+    }
+    for k in distinct {
+        let rem,_=counts.get(k);
+        if rem!=0 { return false; }
+    }
+    return true;
+}
+
 fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
     if !replay.valid || image.bytes.len==0 { return false; }
     if previous.entry!=next.entry || previous.units.len!=next.units.len { return false; }
@@ -1021,6 +1069,7 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
 
     let m .= next.units[changed_unit-1];
     let old_m .= previous.units[changed_unit-1];
+    if !sameUnitCallCounts(previous.units,old_m,next.units,m) { return false; }
     let s .= replay.state;
     let w .= replay.module;
     // Export wrappers and runtime globals belong to the image prefix. An
@@ -1217,6 +1266,28 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
         return true;
     }
 
+    // Snapshot prior inlining eligibility masks for edited bindings before
+    // resetting unit caches so we can detect if an out-of-line function shrunk
+    // into eligibility and would now inline into un-replayed callers. Compute
+    // uncached masks against `previous.units` so callers that bailed before
+    // `canInlineTarget` (e.g. max inline depth or parallel emit) do not
+    // look newly eligible on literal-only edits.
+    var old_inline_masks:u8[16]=[0; 16];
+    let old_uid=(changed_unit-1) as i64;
+    var prev_g=emit::Generator{types:replay.types,module:w,s:s,units:previous.units};
+    for eb,ei in edited {
+        if ei>=16 { break; }
+        let eb_body .= old_m.body(eb);
+        if !eb_body || !eb_body.is_function || eb_body.exported { continue; }
+        let _=squid_direct_function::canInlineTarget(prev_g,core::BindingRef{unit:changed_unit,binding:eb, ..},0);
+        if old_uid<s.inline_ok_base.len && s.inline_ok_base[old_uid]!=0xffffffff {
+            let obase=s.inline_ok_base[old_uid] as i64;
+            if obase+(eb as i64)<s.inline_ok_vals.len {
+                old_inline_masks[ei]=s.inline_ok_vals[obase+(eb as i64)];
+            }
+        }
+    }
+
     // Speculative replay mutates retained state; invalidate until verified.
     replay.valid=false;
     replay.types.units=next.catalog_owner.mutable(next.units);
@@ -1237,6 +1308,25 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
         s.replaying=false;
         reloc::abortReplay();
         return false;
+    }
+    for eb,ei in edited {
+        if ei>=16 { break; }
+        let eb_body .= m.body(eb);
+        if !eb_body || !eb_body.is_function || eb_body.exported { continue; }
+        let _=squid_direct_function::canInlineTarget(g,core::BindingRef{unit:changed_unit,binding:eb, ..},0);
+        var new_mask:u8=0;
+        if old_uid<s.inline_ok_base.len && s.inline_ok_base[old_uid]!=0xffffffff {
+            let nbase=s.inline_ok_base[old_uid] as i64;
+            if nbase+(eb as i64)<s.inline_ok_vals.len { new_mask=s.inline_ok_vals[nbase+(eb as i64)]; }
+        }
+        let prev_mask=old_inline_masks[ei];
+        let gained_tier=(new_mask & ~prev_mask & 0x0f)!=0;
+        let denied_wide=(prev_mask & 0x40)!=0 && (prev_mask & 0x20)==0;
+        if gained_tier || denied_wide {
+            s.replaying=false;
+            reloc::abortReplay();
+            return false;
+        }
     }
     var lam_worklist:u32[64]=[0; 64];
     for id in to_replay {

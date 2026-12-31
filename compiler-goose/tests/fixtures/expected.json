@@ -330,11 +330,11 @@
      "syntax_nodes": 34372,
      "type_nodes": 3595,
      "type_versions": 227,
-     "wasm_bytes": 8965
+     "wasm_bytes": 8880
     }
    ],
-   "wasm_bytes": 8965,
-   "wasm_sha256": "11f1e32af196f20d05cfbf48216a089bb6038a4d0fc7e3bb1babbaea914fe984"
+   "wasm_bytes": 8880,
+   "wasm_sha256": "50891a62e0b0289fcce44b115987a32b6ae860035f0fcc7b72147b37c83e6c7f"
   },
   "byte_stream/rounds.sq": {
    "exit": 1,
@@ -5279,7 +5279,7 @@
      },
      "core_nodes": 5757,
      "effect_rows": 82,
-     "emitted_functions": 21,
+     "emitted_functions": 22,
      "filename": "implicit_views/main.sq",
      "files": 3,
      "imported_schemes": 12,
@@ -5292,11 +5292,11 @@
      "syntax_nodes": 228,
      "type_nodes": 546,
      "type_versions": 61,
-     "wasm_bytes": 8027
+     "wasm_bytes": 7477
     }
    ],
-   "wasm_bytes": 8027,
-   "wasm_sha256": "f0eb2fb7648ea63a2f15adb0e2818ef5ef00d90113de9ad8403115963f37a9d5"
+   "wasm_bytes": 7477,
+   "wasm_sha256": "0fee2f0297274f45c80ce8e9b8ff5f4925bec2936c92483ff1c9ce1839a50afb"
   },
   "implicit_views/readers.sq": {
    "exit": 1,
