@@ -30,8 +30,8 @@ from project_client import ProjectClient
 BUDGETS = ["--stack-mb", "1024", "--heap-mb", "1024", "--transport-mb", "512"]
 LIMIT = 100_000_000
 TSC = Path("src/tsc.sq")
-TAGS = (*VARIANTS, "off", "four", "bare", "rebuild", "literal", "trim", "substitute")
-GRAPH_TAGS = ("rebuild", "literal", "substitute")
+GRAPH_TAGS = ("rebuild", "literal", "substitute", "bodies", "regions")
+TAGS = (*VARIANTS, "off", "four", "bare", "trim", *GRAPH_TAGS)
 COMPARISONS = ["stock", "four", "slice", "buffered", "three", "full"]
 CUTS = ("no-collections", "no-cases", "both-deleted", "no-unroll")
 
@@ -42,17 +42,26 @@ def flags(tag):
     return [] if tag in ("stock", "bare", "trim", "off", *CUTS) else ["--squid-four"]
 
 
+def add_compilers(cli):
+    cli.add_argument("--main", type=Path, required=True)
+    cli.add_argument("--compiler", type=Path, default=COMPILER)
+    cli.add_argument("--rebuilt", type=Path, help="compiler for bare, rebuild and literal, defaults to --compiler")
+    cli.add_argument("--trim", type=Path, help="compiler with the old specializations removed")
+    cli.add_argument("--bodies", type=Path, help="graph compiler with region attempts removed")
+    cli.add_argument("--regions", type=Path, help="graph compiler with whole-body attempts removed")
+
+
 def compiler_for(args, tag):
     if tag == "stock":
         return args.main
     if tag in ("bare", "rebuild", "literal") and args.rebuilt:
         return args.rebuilt
-    if tag in ("trim", "substitute"):
-        if not args.trim:
-            raise ValueError(f"{tag} needs --trim EXECUTABLE")
-        return args.trim
-    if tag in CUTS:
-        return getattr(args, tag.replace("-", "_"))
+    if tag in ("trim", "substitute", "bodies", "regions", *CUTS):
+        key = "trim" if tag == "substitute" else tag
+        path = getattr(args, key.replace("-", "_"))
+        if not path:
+            raise ValueError(f"{tag} needs --{key} EXECUTABLE")
+        return path
     return args.compiler
 
 
@@ -480,10 +489,7 @@ if __name__ == "__main__":
     cli.add_argument("kind", choices=("cold", "retained", "suite", "audit", "verify"))
     cli.add_argument("controls", type=Path)
     cli.add_argument("out", type=Path)
-    cli.add_argument("--main", type=Path, required=True)
-    cli.add_argument("--compiler", type=Path, default=COMPILER)
-    cli.add_argument("--rebuilt", type=Path, help="compiler for bare and rebuild, defaults to --compiler")
-    cli.add_argument("--trim", type=Path, help="compiler with the old specializations removed")
+    add_compilers(cli)
     cli.add_argument("--sample-memory", action="store_true", help="untimed Linux group PSS sampling")
     cli.add_argument("--memusage", type=Path, help="path to glibc libmemusage.so for single-worker allocation counts")
     cli.add_argument("--workers", type=int, default=0, help="zero uses the standard adaptive policy")

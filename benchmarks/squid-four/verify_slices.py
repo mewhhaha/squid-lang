@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from common import HERE, digest, write_json
-from measure import COMPARISONS, TAGS, cold, variant
+from measure import COMPARISONS, TAGS, add_compilers, cold, compiler_for, variant
 from ports import prepare
 
 
@@ -17,7 +17,7 @@ def check(args):
     for tag in args.tags:
         dest = out / tag
         dest.mkdir(exist_ok=True)
-        executable = (args.main if tag == "stock" else args.compiler).resolve()
+        executable = compiler_for(args, tag).resolve()
         builds = {}
         with tempfile.TemporaryDirectory() as work:
             root = Path(work) / "client"
@@ -37,7 +37,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("ts", type=Path)
     cli.add_argument("out", type=Path)
-    cli.add_argument("--main", type=Path, required=True)
-    cli.add_argument("--compiler", type=Path, required=True)
+    add_compilers(cli)
     cli.add_argument("--tags", choices=TAGS, nargs="+", default=COMPARISONS)
     check(cli.parse_args())

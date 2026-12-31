@@ -69,7 +69,8 @@ def ablate(dest, remove, revision=BASE):
     entry = direct / "function_entry.goose"
     dispatch = direct / "direct.goose"
     cases = direct / "known_cases.goose"
-    files = (control, entry, dispatch, cases, direct / "function_values.goose")
+    function = direct / "function.goose"
+    files = (control, entry, dispatch, cases, function, direct / "function_values.goose")
     old = {f: f.read_text() for f in files}
     if "collections" in remove:
         s = old[control]
@@ -99,6 +100,15 @@ def ablate(dest, remove, revision=BASE):
             "        squid_direct_known_cases::run(g.module);\n", ""))
     if "graph" in remove:
         substitute(direct)
+    if "regions" in remove:
+        # Try only complete bodies. Keep the planner and emitter intact.
+        function.write_text(without(function.read_text(),
+                            "    if wasm::threeEnabled() && !first_statement_done", "    match n.tag {"))
+    if "bodies" in remove:
+        # Run ordinary control flow first and only try the nested regions.
+        e = entry.read_text()
+        entry.write_text(without(e, "    if wasm::threeEnabled() {\n        let value, ok, err = tryThree(",
+                                 "    if f.worker_spec < 0 {"))
     counts = {}
     for path in files:
         new = path.read_text() if path.exists() else ""
@@ -110,9 +120,11 @@ def ablate(dest, remove, revision=BASE):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("dest", type=Path)
-    cli.add_argument("remove", choices=("collections", "cases", "unroll", "graph"), nargs="+")
+    cli.add_argument("remove", choices=("collections", "cases", "unroll", "graph", "bodies", "regions"), nargs="+")
     cli.add_argument("--revision", default=BASE, help="use the experimental source revision for graph substitution")
     args = cli.parse_args()
     if "graph" in args.remove and (args.revision == BASE or "collections" in args.remove):
         cli.error("graph requires an experimental revision and the shared collection proof")
+    if set(args.remove) & {"bodies", "regions"} and (args.revision == BASE or len(args.remove) != 1):
+        cli.error("remove one graph entry point at a time from the experimental revision")
     ablate(args.dest, args.remove, args.revision)
