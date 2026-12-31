@@ -4520,14 +4520,21 @@ fn wireCall(g: Generator&, m: const Module&, id: u32) -> bool {
     return true;
 }
 
-recursive fn wireSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32, dest: u32, left: i64&) -> bool {
+recursive fn wireSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32, dest: u32, left: i64&, scalar_only: bool = false) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
+    // A discarded stream payload admits only closed primitive dispatch on
+    // U32/Bool. Do not extend the store proof for projections or helper calls
+    // to the case where the value itself disappears.
+    if scalar_only && ((n.ty != types::u32_type && n.ty != types::boolean) ||
+        (n.tag != core::Tag.constant && n.tag != core::Tag.reference &&
+         n.tag != core::Tag.scalar && n.tag != core::Tag.associated)) { return false; }
     match n.tag {
         constant => { return true; },
         reference => {
+            if scalar_only { return isLocalOrParamRef(m, id); }
             if !isLocalOrParamRef(m, id) { return isCoreScalar(m, id) && totalFillValue(g, m, id, left); }
             let b = localRef(m, id);
             let _, cell = withCellType(g, f, b);
@@ -4547,7 +4554,7 @@ recursive fn wireSafe(g: Generator&, f: const Fn&, m: const Module&, id: u32, de
         },
         scalar, associated => {
             return core::isSafeNonTrappingOp(wirePrimitive(g, f, m, n)) &&
-                wireSafe(g, f, m, n.a, dest, left) && wireSafe(g, f, m, n.b, dest, left);
+                wireSafe(g, f, m, n.a, dest, left, scalar_only) && wireSafe(g, f, m, n.b, dest, left, scalar_only);
         },
         product => {
             if m.children(id).len != 4 { return false; }
@@ -14408,55 +14415,62 @@ recursive fn usesAppendOwner(m: const Module&, id: u32, set: const u32[64]&, len
         _ => { return true; },
     }
 }
-fn matchPushOnSet(
-    g: Generator&,
-    m: const Module&,
-    target_ty: Ty,
-    node_id: u32,
-    set: const u32[64]&,
-    set_len: i64,
-) -> bool, u32 {
-    let n = m.node(node_id);
+// A stream step has one payload. Match the receiver and prove primitive
+// forwarding before the consumer decides whether it needs that payload.
+// The fast range emitter can additionally reverse a sequence and handle
+// an associated method. It records the target only after its full proof.
+fn resolvePush(g: Generator&, m: const Module&, ty: Ty, id: u32, owners: const u32[64]&, count: i64,
+    fast_range: bool) -> u32, bool, BindingRef {
+    let n = m.node(id);
+    let none = BindingRef { 0, 0 };
+    let seq = fast_range && tagOf(g, ty) == wasmty::Tag.seq;
     if n.tag == core::Tag.storage {
-        let op_k, dec = ops::opFromCode(n.c);
-        let ch = m.children(node_id);
-        if dec == err::Error.none && op_k == ops::Op.push && ch.len == 2 &&
-            inBindingSet(set, set_len, localRef(m, ch[0])) {
-            return true, ch[1];
-        }
-        return false, 0;
+        let kind, error = ops::opFromCode(n.c);
+        let args = m.children(id);
+        if error != err::Error.none || args.len != 2 || !inBindingSet(owners, count, localRef(m, args[0])) ||
+            (kind != ops::Op.push && !(seq && kind == ops::Op.push_front)) { return 0, false, none; }
+        return args[1], kind == ops::Op.push_front, none;
     }
-    if n.tag == core::Tag.apply {
-        let proj = m.node(n.a);
-        if proj.tag != core::Tag.project { return false, 0; }
-        let recv_b = localRef(m, proj.a);
-        if !inBindingSet(set, set_len, recv_b) { return false, 0; }
-        let identity, has_id = g.receiverIdentity(target_ty);
-        if !has_id { return false, 0; }
-        let target, has_target = g.dispatchTarget(m, identity, m.projection(proj.b).field, types::Operator.none);
-        if !has_target || !g.hasUnit(target.unit) { return false, 0; }
-        let tm .= g.units[target.unit - 1];
-        let tbody .= tm.body(target.binding);
-        if !tbody || !forwardsStorageOp(tm, tbody, ops::Op.push, 2) { return false, 0; }
-        g.recordInlined(target.unit, target.binding);
-        return true, n.b;
-    }
+    var target = none;
+    var item = n.b;
     if n.tag == core::Tag.call {
-        let cinfo = m.call(node_id);
-        if cinfo.arguments.len != 2 || !inBindingSet(set, set_len, localRef(m, cinfo.arguments[0])) {
-            return false, 0;
+        let call = m.call(id);
+        if call.arguments.len != 2 || !inBindingSet(owners, count, localRef(m, call.arguments[0])) { return 0, false, none; }
+        target = g.resolve(m, call.target);
+        item = call.arguments[1];
+    } else {
+        var receiver = n.a;
+        var field = n.c;
+        if n.tag == core::Tag.apply {
+            let proj = m.node(n.a);
+            if proj.tag != core::Tag.project { return 0, false, none; }
+            receiver = proj.a;
+            field = m.projection(proj.b).field;
+        } else if !fast_range || n.tag != core::Tag.associated || n.op != core::Op.none || n.b == 0 {
+            return 0, false, none;
         }
-        let target = g.resolve(m, cinfo.target);
-        if !g.hasUnit(target.unit) { return false, 0; }
-        let tm .= g.units[target.unit - 1];
-        let tbody .= tm.body(target.binding);
-        if !tbody || !forwardsStorageOp(tm, tbody, ops::Op.push, 2) { return false, 0; }
-        g.recordInlined(target.unit, target.binding);
-        return true, cinfo.arguments[1];
+        let binding = localRef(m, receiver);
+        if binding == 0 || !inBindingSet(owners, count, binding) { return 0, false, none; }
+        let identity, known = g.receiverIdentity(ty);
+        if !known { return 0, false, none; }
+        let method, found = g.dispatchTarget(m, identity, field, types::Operator.none);
+        if !found { return 0, false, none; }
+        target = method;
     }
-    return false, 0;
+    if !g.hasUnit(target.unit) { return 0, false, none; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body { return 0, false, none; }
+    if forwardsStorageOp(tm, body, ops::Op.push, 2) { return item, false, target; }
+    if seq && forwardsStorageOp(tm, body, ops::Op.push_front, 2) { return item, true, target; }
+    return 0, false, none;
 }
 
+fn matchPushOnSet(g: Generator&, m: const Module&, ty: Ty, id: u32, owners: const u32[64]&, count: i64) -> bool, u32 {
+    let item, _, target = resolvePush(g, m, ty, id, owners, count, false);
+    if target.unit != 0 { g.recordInlined(target.unit, target.binding); }
+    return item != 0, item;
+}
 
 // A conditional append may advance the live length by zero or one.
 // Restrict the predicate and element to scalar operations on other locals.
@@ -14605,25 +14619,31 @@ fn collectionDecision(g: Generator&, f: Fn&, site: u32, count: u32, destination:
     line.push('\n'); wasm::emitAllocReport(line[..]);
 }
 
-// Even a discarded element must be total. A resolved scalar operator can
-// dispatch to user code, so storage facts alone are insufficient.
-recursive fn totalCollectionExpr(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
-    if id == 0 || left <= 0 { return false; }
-    left--;
-    let n = m.node(id);
-    if n.ty != types::u32_type && n.ty != types::boolean { return false; }
-    if n.tag == core::Tag.constant { return true; }
-    if n.tag == core::Tag.reference { return isLocalOrParamRef(m, id); }
-    return core::isSafeNonTrappingOp(wirePrimitive(g, f, m, n)) &&
-        totalCollectionExpr(g, f, m, n.a, left) && (n.b == 0 || totalCollectionExpr(g, f, m, n.b, left));
-}
-
 fn totalCollectionValue(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let facts = storageFacts(g, f, m, id);
     if facts.unknown || facts.may_trap || facts.may_allocate || facts.effectful || facts.callback ||
         facts.reads || facts.writes || facts.grows || facts.indirect || facts.open_row { return false; }
     var left: i64 = 128;
-    return totalCollectionExpr(g, f, m, id, left);
+    return wireSafe(g, f, m, id, 0, left, true);
+}
+
+// Read the stream produced by one append. The predicate is its clock
+// (zero denotes every iteration). Capacity consumers require an exact clock.
+fn appendStream(g: Generator&, m: const Module&, stmt: u32, ty: Ty, owner: u32, backedge: u32,
+    exact: bool = false) -> u32, u32, const u8[:] {
+    if stmt == 0 { return 0, 0, "loop-body"; }
+    let step = m.collectionStep(stmt, owner, backedge);
+    if step.operation == 0 || (exact && step.predicate != 0) { return 0, 0, "owner-update"; }
+    var same: u32[64] = [0; 64];
+    same[0] = step.receiver;
+    let ok, item = matchPushOnSet(g, m, ty, step.operation, same, 1);
+    if !ok { return 0, 0, "unresolved-push"; }
+    return item, step.predicate, "";
+}
+
+fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, backedge: u32) -> u32 {
+    let item, _, _ = appendStream(g, m, unwrapSingleBody(m, body), ty, owner, backedge, true);
+    return item;
 }
 
 // Consume either a private do-block (comprehension) or the equivalent
@@ -14678,18 +14698,13 @@ fn scalarProducer(g: Generator&, f: Fn&, m: const Module&, statements: const u32
             !selectLeaf(g, f, m, info.end) { return "range-source"; }
         p.end = info.end;
     } else if info.kind != core::LoopKind.array || localRef(m, info.first) != source { return "nonlocal-source"; }
-    let stmt = m.singleLoopStatement(info.body);
-    if stmt == 0 { return "loop-body"; }
-    let step = m.collectionStep(stmt, carry.iteration, carry.backedge);
-    if step.operation == 0 { return "owner-update"; }
-    var receivers: u32[64] = [0; 64];
-    receivers[0] = step.receiver;
-    let push, element = matchPushOnSet(g, m, ty, step.operation, receivers, 1);
-    if !push || element == 0 || m.typeOf(element) != types::u32_type { return "unresolved-push"; }
+    let element, clock, reason = appendStream(g, m, m.singleLoopStatement(info.body), ty, carry.iteration, carry.backedge);
+    if reason.len != 0 { return reason; }
+    if m.typeOf(element) != types::u32_type { return "unresolved-push"; }
     if !totalCollectionValue(g, f, m, element) { return "non-total-element"; }
-    if step.predicate != 0 && !totalCollectionValue(g, f, m, step.predicate) { return "non-total-predicate"; }
+    if clock != 0 && !totalCollectionValue(g, f, m, clock) { return "non-total-predicate"; }
     p.item = m.pattern(info.pattern).a;
-    p.predicate = step.predicate;
+    p.predicate = clock;
     p.element = element;
     return "";
 }
@@ -14724,7 +14739,12 @@ recursive fn emitCollectionReduction(g: Generator&, f: Fn&, first: ScalarProduce
     let end, err = expr(g, f, first.end);
     if err != Error.none { return neverVal(), err; }
     let stop = w(g, end, 0);
-    if !count { lget(g, stop); i32Const(g, limit); op(g, OP_i32_gt_u); trap(g, f); }
+    if first.predicate == 0 {
+        lget(g, stop); i32Const(g, limit); op(g, OP_i32_gt_u); trap(g, f);
+        // length(map(f, s)) observes only the clock. On a zero-based range
+        // every tick occurs, so the end is already the final count.
+        if count { return end, Error.none; }
+    }
     let acc = local32(g, f);
     let index = local32(g, f);
     i32Const(g, 0); lset(g, acc);
@@ -14754,33 +14774,41 @@ recursive fn emitCollectionReduction(g: Generator&, f: Fn&, first: ScalarProduce
 
 recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, root: u32) -> Val, bool, Error {
     if !f.exported || f.allocates || mayFork(g, f) || m.loops.len == 0 ||
-        m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 || m.node(root).b != 1 ||
         m.typeOf(root) != types::u32_type { return neverVal(), false, Error.none; }
-    let outer = m.node(m.children(root)[0]);
-    if outer.tag != core::Tag.return_ || outer.b != root || outer.c != 0 || m.node(outer.a).tag != core::Tag.block_ ||
-        m.node(outer.a).c != 0 { return neverVal(), false, Error.none; }
-    let stmts = m.children(outer.a);
-    if stmts.len == 0 || stmts.len > 7 { return neverVal(), false, Error.none; }
-    let ret = m.node(stmts[stmts.len - 1]);
-    if ret.tag != core::Tag.return_ || ret.b != root || ret.c != 0 { return neverVal(), false, Error.none; }
-    let result = m.node(ret.a);
-    var producer_block: u32 = 0;
-    if stmts.len == 1 && result.tag == core::Tag.project { producer_block = result.a; }
+    // A direct expression and a block ending in return can observe the
+    // same producer. In a block both returns must exit this function.
+    var result = m.node(root);
+    var stmts = m.children(root);
+    if result.tag == core::Tag.block_ && result.c == 0 && result.b == 1 {
+        let outer = m.node(stmts[0]);
+        if outer.tag != core::Tag.return_ || outer.b != root || outer.c != 0 || m.node(outer.a).tag != core::Tag.block_ ||
+            m.node(outer.a).c != 0 { return neverVal(), false, Error.none; }
+        stmts = m.children(outer.a);
+        if stmts.len == 0 || stmts.len > 7 { return neverVal(), false, Error.none; }
+        let ret = m.node(stmts[stmts.len - 1]);
+        if ret.tag != core::Tag.return_ || ret.b != root || ret.c != 0 { return neverVal(), false, Error.none; }
+        result = m.node(ret.a);
+    } else if !wasm::squidFourEnabled() || result.tag != core::Tag.project {
+        return neverVal(), false, Error.none;
+    }
+    let producer_block = if stmts.len <= 1 && result.tag == core::Tag.project { result.a } else { 0 };
     var first = ScalarProducer {};
     var second = ScalarProducer {};
     var at: i64 = 0;
     var reason = scalarProducer(g, f, m, stmts, at, producer_block, 0, first);
     if first.site == 0 { return neverVal(), false, Error.none; }
-    let count = first.predicate != 0;
-    if reason.len == 0 && count {
-        if at + 1 != stmts.len || result.tag != core::Tag.project ||
-            (producer_block == 0 && localRef(m, result.a) != first.owner) ||
-            !readsLength(g, m, result.a, m.projection(result.b).field, f.env) { reason = "not-length"; }
-    } else if reason.len == 0 {
-        if stmts.len > at + 3 { reason = scalarProducer(g, f, m, stmts, at, 0, first.owner, second); }
-        let owner = if second.site != 0 { second.owner } else { first.owner };
-        if reason.len == 0 && (second.predicate != 0 || !collectionSum(g, m, stmts[at..], owner)) { reason = "not-sum"; }
+    let count = first.predicate != 0 || (wasm::squidFourEnabled() && result.tag == core::Tag.project);
+    let tail: i64 = if count { 1 } else { 3 };
+    if reason.len == 0 && first.predicate == 0 && stmts.len > at + tail {
+        reason = scalarProducer(g, f, m, stmts, at, 0, first.owner, second);
     }
+    let owner = if second.site != 0 { second.owner } else { first.owner };
+    if reason.len == 0 && second.predicate != 0 { reason = if count { "filtered-map" } else { "not-sum" }; }
+    if reason.len == 0 && count {
+        if result.tag != core::Tag.project ||
+            (producer_block == 0 && (at + 1 != stmts.len || localRef(m, result.a) != owner)) ||
+            !readsLength(g, m, result.a, m.projection(result.b).field, f.env) { reason = "not-length"; }
+    } else if reason.len == 0 && !collectionSum(g, m, stmts[at..], owner) { reason = "not-sum"; }
     // Restrict the budget proof to a whole scalar entry. There must be no
     // live input owners, speculative allocation or parallel partition.
     let key = g.s.instances[f.instance_id].key;
@@ -14799,24 +14827,12 @@ recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, roo
         collectionDecision(g, f, second.site, 1, "array", reason);
         return neverVal(), false, Error.none;
     }
-    collectionDecision(g, f, first.site, 0, if count { "count" } else { "sum" }, "single-use");
-    collectionDecision(g, f, second.site, 0, "sum", "single-use");
-    let limit = if count || second.site != 0 { heap / 8 } else { heap / 4 };
+    let destination = if count { "count" } else { "sum" };
+    collectionDecision(g, f, first.site, 0, destination, "single-use");
+    collectionDecision(g, f, second.site, 0, destination, "single-use");
+    let limit = if first.predicate != 0 || second.site != 0 { heap / 8 } else { heap / 4 };
     let value, error = emitCollectionReduction(g, f, first, second, count, limit);
     return value, true, error;
-}
-
-// The value of a body that only pushes to the carried array.
-fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, backedge: u32) -> u32 {
-    let stmt = unwrapSingleBody(m, body);
-    if stmt == 0 { return 0; }
-    let step = m.collectionStep(stmt, owner, backedge);
-    if step.operation == 0 || step.predicate != 0 { return 0; }
-    var same: u32[64] = [0; 64];
-    same[0] = owner;
-    let ok, value = matchPushOnSet(g, m, ty, step.operation, same, 1);
-    if !ok { return 0; }
-    return value;
 }
 
 // The capacity of an empty array that a binding makes, with the intrinsic or a function that only calls it.
@@ -34455,22 +34471,18 @@ fn matchParRowProducer(g: Generator&, m: const Module&, env: Env, prod_node: u32
     if leaf_step != 0 { step_stmt = leaf_step; }
     var rb_step: i64 = 256;
     if nodeContainsReturn(pm, step_stmt, rb_step) { return false; }
-    let step = pm.collectionStep(step_stmt, carries[0].iteration, carries[0].backedge);
-    if step.operation == 0 { return false; }
-    var recvs: u32[64] = [0; 64];
-    recvs[0] = step.receiver;
-    let is_push, elem_expr = matchPushOnSet(g, pm, arr_ty, step.operation, recvs, 1);
-    if !is_push || elem_expr == 0 { return false; }
+    let elem_expr, clock, _ = appendStream(g, pm, step_stmt, arr_ty, carries[0].iteration, carries[0].backedge);
+    if elem_expr == 0 { return false; }
 
     var b_e1: i64 = 256; var b_e2: i64 = 256;
     if countBindingRefsIn(pm, elem_expr, seed_n.a, b_e1) != 0 ||
         countBindingRefsIn(pm, elem_expr, carries[0].iteration, b_e2) != 0 ||
         mayWorkerAllocate(g, p_unit, p_env, elem_expr) { return false; }
-    if step.predicate != 0 {
+    if clock != 0 {
         var b_p1: i64 = 256; var b_p2: i64 = 256;
-        if countBindingRefsIn(pm, step.predicate, seed_n.a, b_p1) != 0 ||
-            countBindingRefsIn(pm, step.predicate, carries[0].iteration, b_p2) != 0 ||
-            mayWorkerAllocate(g, p_unit, p_env, step.predicate) { return false; }
+        if countBindingRefsIn(pm, clock, seed_n.a, b_p1) != 0 ||
+            countBindingRefsIn(pm, clock, carries[0].iteration, b_p2) != 0 ||
+            mayWorkerAllocate(g, p_unit, p_env, clock) { return false; }
     }
 
     out_p = ParRowProducer {
@@ -34488,7 +34500,7 @@ fn matchParRowProducer(g: Generator&, m: const Module&, env: Env, prod_node: u32
         iter_binding: pm.pattern(linfo.pattern).a,
         start_expr: linfo.first,
         end_expr: linfo.end,
-        predicate: step.predicate,
+        predicate: clock,
         elem_expr: elem_expr,
         elem_ty: elem_ty,
     };

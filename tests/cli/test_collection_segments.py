@@ -1,5 +1,6 @@
 """Collection syntax and direct writes agree on order, ownership and results."""
 
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -156,6 +157,62 @@ const address = guest.escaped(4);
 assert.deepEqual([...new Uint32Array(guest["squid:memory"].buffer, address, 6)],
                  [5, 60, 8, 10, 16, 26]);
 """, output], check=True, timeout=30)
+
+    def test_squid_four_length(self):
+        source = ROOT / "benchmarks/squid-four/clock.sq"
+        self.assertEqual(cli("run", source, "exact", "37", "--squid-four"), "37")
+        with tempfile.TemporaryDirectory() as work:
+            sample = Path(work) / "length.sq"
+            sample.write_text('test "length" => #[i + 1u32 | i <- 0u32..7u32].length == 7u32\n')
+            self.assertEqual(json.loads(cli("test", sample, "--squid-four", "--json"))["testsPassed"], 1)
+            output = Path(work) / "clock.wasm"
+            results = {}
+            for tag, flags in (("normal", []), ("four", ["--squid-four"])):
+                report = build_collections(source, output, "--heap-mb", "32", *flags)
+                wat = subprocess.check_output(["wasm2wat", output], text=True)
+                for name in ("direct", "exact", "twice", "explicit"):
+                    body = emitted_body(wat, name)
+                    if flags:
+                        self.assertNotRegex(body, r"\b(call|loop)\b|i32\.(load|store)")
+                        self.assertIn("unreachable", body)
+                    else:
+                        self.assertIn("loop", body)
+                self.assertIn("reason=non-total-element", report)
+                self.assertIn("loop", emitted_body(wat, "selected"))
+                self.assertIn("call $runtime.create_empty", emitted_body(wat, "filtered_map"))
+                results[tag] = subprocess.check_output(["node", "-e", """
+const assert = require("node:assert/strict");
+const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
+function invoke(name, n) {
+  const guest = new WebAssembly.Instance(mod).exports;
+  const result = guest[name](n);
+  guest["squid:finish_invocation"]();
+  return result;
+}
+for (const n of [0, 1, 3, 8, 63, 4096]) {
+  assert.equal(invoke("selected", n), Math.ceil(n / 2));
+  assert.equal(invoke("reused", n), 2 * n);
+  assert.equal(invoke("filtered_map", n), Math.ceil(n / 3));
+}
+for (const name of ["discarded", "discarded_map"]) {
+  assert.equal(invoke(name, 0), 0);
+  assert.throws(() => invoke(name, 3), /divide by zero/);
+}
+for (const [name, limit] of [["direct", 8388608], ["exact", 8388608], ["twice", 4194304], ["explicit", 4194304]]) {
+  for (const n of [0, 1, 3, 64, limit - 1, limit]) {
+    const value = invoke(name, n);
+    assert.equal(value, n);
+    console.log(name, value);
+  }
+  assert.throws(() => invoke(name, limit + 1), WebAssembly.RuntimeError);
+  assert.throws(() => invoke(name, 0xffffffff), WebAssembly.RuntimeError);
+}
+""", output], timeout=30)
+            self.assertEqual(results["normal"], results["four"])
+            report = build_collections(source, output, "--heap-mb", "1", "--squid-four")
+            self.assertIn("reason=resource-budget", report)
+            wat = subprocess.check_output(["wasm2wat", output], text=True)
+            self.assertIn("loop", emitted_body(wat, "exact"))
 
     def test_collection_forms_and_edits(self):
         push = """

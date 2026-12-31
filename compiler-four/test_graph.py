@@ -199,6 +199,23 @@ class Machines(unittest.TestCase):
                     v = v[1]
                 self.assertIs(v, F)
 
+    def test_shared_seed(self):
+        # A literal DAG with 2**1024 leaves should cost one pair per level.
+        seed = F
+        for _ in range(1024):
+            seed = seed, seed
+        g = Graph()
+        x = g.delay(seed, g.input("x"))
+        plan = g.finish(dict(x=x))
+        for mode in TARGETS:
+            m = evaluator(plan, mode)
+            self.assertLess(len(m.plan.order), 1040)
+            t = m.tick(dict(x=seed))["x"]
+            for _ in range(1024):
+                self.assertIs(t[0], t[1])
+                t = t[0]
+            self.assertIs(t, F)
+
     def test_simultaneous_and_unselected(self):
         g = Graph()
         x, y = g.state(F), g.state(T)

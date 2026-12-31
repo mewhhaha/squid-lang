@@ -50,6 +50,9 @@ var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
 var opt_single_shot: bool = false;
 var opt_parallel_dispatch: bool = true;
+var opt_squid_four: bool = false;
+fn squidFourEnabled() -> bool { return opt_squid_four; }
+fn setSquidFour() { opt_squid_four = true; }
 var opt_report_alloc: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }

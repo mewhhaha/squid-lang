@@ -57,3 +57,26 @@ alternating feedback. These use the scalar implementation.
 The experiment adds no grammar. Existing Squid still owns storage, checked
 accesses, host effects, rollback, error delivery and the ABI. Tree evaluation
 does not model these boundaries or replace general Squid inference.
+
+## Squid integration
+
+After `just build`, try the opt-in rule with existing syntax.
+
+```sh
+build/squid run benchmarks/squid-four/clock.sq exact 37 --squid-four
+build/squid build benchmarks/squid-four/clock.sq /tmp/clock.wasm --heap-mb 32 --squid-four
+wasm-objdump -x -j Code /tmp/clock.wasm
+```
+
+`--squid-four` also works with `squid test` and the compiler's
+`build`, `build-project` and `serve-project` commands. It enables one
+automatic observation rule at a proven single-use U32 entry. An exact
+zero-based range contributes once per tick, including after a total map.
+Its length needs only the end and a check for the heap limit the original
+arrays would have reached. The two-array case needs both allocations live.
+The existing filtered count keeps its predicate. Trapping or unresolved
+expressions, escaping owners, unproved budgets and additional consumers
+retain ordinary lowering. The flag participates in the compiler identity.
+
+The [experiment harness](../benchmarks/squid-four) measures this rule
+independently of the manual translations.

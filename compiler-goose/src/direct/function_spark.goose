@@ -13411,81 +13411,13 @@ fn analyzeFastPushRangeLoop(
     if body_node == 0 { return plan; }
     let step = m.collectionStep(body_node, carry.iteration, carry.backedge);
     if step.operation == 0 || step.predicate != 0 { return plan; }
-    let push_id = step.operation;
-    let bn = m.node(push_id);
-    var recv_b: u32 = 0;
-    if bn.tag == core::Tag.storage {
-        let op_kind, ok = ops::opFromCode(bn.c);
-        if ok != squid_error::Error.none || (op_kind != ops::Op.push && !(op_kind == ops::Op.push_front && plan.dtag == wasmty::Tag.seq)) {
-            return plan;
-        }
-        plan.is_push_front = op_kind == ops::Op.push_front;
-        let ch = m.children(push_id);
-        if ch.len != 2 { return plan; }
-        recv_b = localRef(m, ch[0]);
-        plan.val_expr_id = ch[1];
-    } else if bn.tag == core::Tag.apply {
-        if m.node(bn.a).tag != core::Tag.project { return plan; }
-        let proj = m.node(bn.a);
-        recv_b = localRef(m, proj.a);
-        if recv_b == 0 { return plan; }
-        let identity, has_id = g.receiverIdentity(plan.dest.ty);
-        if !has_id { return plan; }
-        let target, has_target = g.dispatchTarget(m, identity, m.projection(proj.b).field, types::Operator.none);
-        if !has_target || !g.hasUnit(target.unit) { return plan; }
-        let tm .= g.units[target.unit - 1];
-        let tbody .= tm.body(target.binding);
-        if !tbody { return plan; }
-        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
-            plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
-            plan.is_push_front = true;
-        } else {
-            return plan;
-        }
-        plan.method_target = target;
-        plan.val_expr_id = bn.b;
-    } else if bn.tag == core::Tag.associated && bn.op == core::Op.none && bn.b != 0 {
-        recv_b = localRef(m, bn.a);
-        if recv_b == 0 { return plan; }
-        let identity, has_id = g.receiverIdentity(plan.dest.ty);
-        if !has_id { return plan; }
-        let target, has_target = g.dispatchTarget(m, identity, bn.c, types::Operator.none);
-        if !has_target || !g.hasUnit(target.unit) { return plan; }
-        let tm .= g.units[target.unit - 1];
-        let tbody .= tm.body(target.binding);
-        if !tbody { return plan; }
-        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
-            plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
-            plan.is_push_front = true;
-        } else {
-            return plan;
-        }
-        plan.method_target = target;
-        plan.val_expr_id = bn.b;
-    } else if bn.tag == core::Tag.call {
-        let cinfo = m.call(push_id);
-        if cinfo.arguments.len != 2 { return plan; }
-        let target = g.resolve(m, cinfo.target);
-        if !g.hasUnit(target.unit) { return plan; }
-        let tm .= g.units[target.unit - 1];
-        let tbody .= tm.body(target.binding);
-        if !tbody { return plan; }
-        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
-            plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
-            plan.is_push_front = true;
-        } else {
-            return plan;
-        }
-        recv_b = localRef(m, cinfo.arguments[0]);
-        plan.val_expr_id = cinfo.arguments[1];
-        plan.method_target = target;
-    } else {
-        return plan;
-    }
-    if recv_b != carry.iteration || plan.val_expr_id == 0 { return plan; }
+    var owners: u32[64] = [0; 64];
+    owners[0] = step.receiver;
+    let item, front, target = resolvePush(g, m, plan.dest.ty, step.operation, owners, 1, true);
+    if item == 0 { return plan; }
+    plan.is_push_front = front;
+    plan.val_expr_id = item;
+    plan.method_target = target;
 
     let ety, eerr = elementOf(g, f, plan.dest.ty, loop_id);
     if eerr != Error.none { g.dropFailure(); return plan; }
