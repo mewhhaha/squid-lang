@@ -3161,7 +3161,8 @@ func one (p: Inputs) -> (n: U32): U32 =>
   return p.xs[0]
 
 io single (n: U32): U32 =>
-  let xs = #[3u32, 7]
+  // Use a dynamic length so localized caller proofs keep `p.xs[0]` checked after `if n == 0: return 3`.
+  let xs = @array.fill n 3u32
   return one ($Inputs { xs, ys: &xs[0..0], unused: #[19u32] }) n
 
 @[noinline]
