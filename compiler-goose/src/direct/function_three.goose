@@ -130,6 +130,45 @@ fn threeShape(g: Generator&, t: Ty) -> u32, Ty {
     }
     return 0, wasmty::never;
 }
+fn threeUnwrapArraySink(g: Generator&, t: Ty) -> Ty {
+    if t <= wasmty::never { return wasmty::never; }
+    let layout, lerr = g.types.layout(t);
+    if lerr != Error.none || layout.len != 2 || layout[0] != VT_i32 || layout[1] != VT_i32 {
+        return wasmty::never;
+    }
+    var cur = t;
+    for _ in 0..4 {
+        if cur <= wasmty::never { return wasmty::never; }
+        let info = g.types.node(cur);
+        if info.tag == wasmty::Tag.array {
+            if three::width(info.a) != 0 { return cur; }
+            return wasmty::never;
+        }
+        let boxed, berr = g.types.boxed(cur);
+        if berr != Error.none || boxed { return wasmty::never; }
+        if info.tag == wasmty::Tag.nominal {
+            let packed, _, perr = g.types.packedBitfieldCarrier(cur);
+            if packed || perr != Error.none { return wasmty::never; }
+            let cases, cerr = g.types.variants(cur);
+            if cerr != Error.none || cases.len != 1 || g.types.meta[cur].recursive_.present {
+                return wasmty::never;
+            }
+            let payload = g.types.variant_payloads[cases.payloads];
+            if payload == wasmty::unit || payload == wasmty::never { return wasmty::never; }
+            cur = payload;
+        } else if info.tag == wasmty::Tag.record {
+            if info.b != 1 { return wasmty::never; }
+            cur = g.types.recordField(cur, 0).ty;
+        } else if info.tag == wasmty::Tag.tuple {
+            if info.b != 1 { return wasmty::never; }
+            cur = g.types.tupleItems(cur)[0];
+        } else {
+            return wasmty::never;
+        }
+    }
+    return wasmty::never;
+}
+
 // A two-way sum with one nullary alternative is presence plus payload.
 // Only admit the explicit tag layout, never a pointer or a niche encoding.
 fn threeOptional(g: Generator&, t: Ty) -> Ty, u32, u32 {
@@ -635,6 +674,9 @@ recursive fn threeProduct(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&
             fields[0] = three::literal(n, wasmty::u32_, tag);
         } else {
             fields[0] = threeWalk(g, f, m, p, n, node.b, depth + 1);
+            if p.sink.port != 0 && count == 1 && fields[0] == p.sink.port && threeUnwrapArraySink(g, t) == p.sink.ty {
+                return p.sink.port;
+            }
             if n.words[fields[0]].ty != payload { return threeReject(p, id, "payload"); }
         }
     } else {
@@ -651,6 +693,9 @@ recursive fn threeProduct(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&
             }
             if pos < 0 || pos >= count || fields[pos] != 0 { return threeReject(p, id, "field-order"); }
             let value = threeWalk(g, f, m, p, n, child, depth + 1);
+            if p.sink.port != 0 && count == 1 && value == p.sink.port && threeUnwrapArraySink(g, t) == p.sink.ty {
+                return p.sink.port;
+            }
             if value == 0 || n.words[value].ty != threeMember(g, t, payload, pos) { return threeReject(p, id, "product-field"); }
             fields[pos] = value;
         }
@@ -866,7 +911,11 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
                 }
             }
             let value = threeLocal(g, f, m, p, n, id, local);
-            if n.words[value].ty != threeConcrete(g, m, p.env, m.typeOf(id)) { return threeReject(p, id, "local-type"); }
+            let expected_ref = threeConcrete(g, m, p.env, m.typeOf(id));
+            if n.words[value].ty != expected_ref &&
+                !(p.sink.port != 0 && value == p.sink.port && threeUnwrapArraySink(g, expected_ref) == p.sink.ty) {
+                return threeReject(p, id, "local-type");
+            }
             return value;
         },
         scalar, associated => {
@@ -2700,6 +2749,340 @@ recursive fn threeSimdEmitExpr(g: Generator&, f: const Fn&, n: const three::Net&
     }
 }
 
+fn threeV128ConstBytes(g: Generator&, bytes: const u8[:], base: i64 = 0) {
+    var words: u32[4] = [0; 4];
+    for wi in 0..4 {
+        let off = base + (wi as i64) * 4;
+        words[wi] = (bytes[off] as u32) |
+            ((bytes[off + 1] as u32) << 8) |
+            ((bytes[off + 2] as u32) << 16) |
+            ((bytes[off + 3] as u32) << 24);
+    }
+    v128ConstWords(g, words[0], words[1], words[2], words[3]);
+}
+
+// Classify a 256-bit byte membership table `bits[0..32]` (bit `b & 7` of `bits[b >> 3]`):
+//   0 = all false (0 ops), 1 = all true (0 ops),
+//   2 = b >= 128 (0 ops for bitmask, 1 op for full mask),
+//   3 = b < 128  (1 op),
+//   4 = ASCII-only (hi == 0, 6 ops), 5 = complement of ASCII-only (hi == 0xff, 6 ops),
+//   6 = high-only (lo == 0, 7 ops), 7 = complement of high-only (lo == 0xff, 7 ops),
+//   8 = arbitrary 256-bit set (9 ops).
+fn threeAnalyzeByteSet256(bits: const u8[:], base: i64 = 0) -> u8, u32 {
+    var lo_zero = true;
+    var lo_one = true;
+    var hi_zero = true;
+    var hi_one = true;
+    for i in 0..16 {
+        let b = bits[base + i];
+        if b != 0 { lo_zero = false; }
+        if b != 0xff { lo_one = false; }
+    }
+    for i in 16..32 {
+        let b = bits[base + i];
+        if b != 0 { hi_zero = false; }
+        if b != 0xff { hi_one = false; }
+    }
+    if lo_zero && hi_zero { return 0, 0; }
+    if lo_one && hi_one { return 1, 0; }
+    if lo_zero && hi_one { return 2, 0; }
+    if lo_one && hi_zero { return 3, 1; }
+    if hi_zero { return 4, 6; }
+    if hi_one { return 5, 6; }
+    if lo_zero { return 6, 7; }
+    if lo_one { return 7, 7; }
+    return 8, 9;
+}
+
+fn threeHoistByteSetShared(g: Generator&, f: Fn&, need_swizzle: bool, need_s16: bool,
+                           pow2_loc: u32&, m7_loc: u32&, s16_loc: u32&) {
+    if need_swizzle && pow2_loc == three::missing {
+        pow2_loc = local(g, f, VT_v128);
+        let pow2: u8[16] = [1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+        threeV128ConstBytes(g, pow2[..], 0);
+        lset(g, pow2_loc);
+        m7_loc = local(g, f, VT_v128);
+        v128Const4(g, 0x07070707);
+        lset(g, m7_loc);
+    }
+    if need_s16 && s16_loc == three::missing {
+        s16_loc = local(g, f, VT_v128);
+        v128Const4(g, 0x10101010);
+        lset(g, s16_loc);
+    }
+}
+
+fn threeHoistByteSetTables(g: Generator&, f: Fn&, kind: u8, bits: const u8[:], base: i64,
+                           lo_loc: u32&, hi_loc: u32&) {
+    lo_loc = three::missing;
+    hi_loc = three::missing;
+    if kind == 4 || kind == 8 {
+        lo_loc = local(g, f, VT_v128);
+        threeV128ConstBytes(g, bits, base);
+        lset(g, lo_loc);
+    } else if kind == 5 {
+        var inv: u8[16] = [0; 16];
+        for i in 0..16 { inv[i] = ~bits[base + i]; }
+        lo_loc = local(g, f, VT_v128);
+        threeV128ConstBytes(g, inv[..], 0);
+        lset(g, lo_loc);
+    }
+    if kind == 6 || kind == 8 {
+        hi_loc = local(g, f, VT_v128);
+        threeV128ConstBytes(g, bits, base + 16);
+        lset(g, hi_loc);
+    } else if kind == 7 {
+        var inv: u8[16] = [0; 16];
+        for i in 0..16 { inv[i] = ~bits[base + 16 + i]; }
+        hi_loc = local(g, f, VT_v128);
+        threeV128ConstBytes(g, inv[..], 0);
+        lset(g, hi_loc);
+    }
+}
+
+fn threeEmitByteSetMask(g: Generator&, f: Fn&, byte_vec: u32, kind: u8,
+                        lo_loc: u32, hi_loc: u32, pow2_loc: u32, m7_loc: u32, s16_loc: u32,
+                        for_bitmask: bool) {
+    if kind == 0 {
+        i32Const(g, 0); simdOp(g, SIMD_i8x16_splat); return;
+    }
+    if kind == 1 {
+        i32Const(g, 0xff); simdOp(g, SIMD_i8x16_splat); return;
+    }
+    if kind == 2 {
+        lget(g, byte_vec);
+        if !for_bitmask {
+            i32Const(g, 0); simdOp(g, SIMD_i8x16_splat); simdOp(g, SIMD_i8x16_lt_s);
+        }
+        return;
+    }
+    if kind == 3 {
+        lget(g, byte_vec);
+        if for_bitmask {
+            simdOp(g, SIMD_v128_not);
+        } else {
+            i32Const(g, 0); simdOp(g, SIMD_i8x16_splat); simdOp(g, SIMD_i8x16_ge_s);
+        }
+        return;
+    }
+    let bit_tmp = local(g, f, VT_v128);
+    if kind == 4 || kind == 5 {
+        lget(g, lo_loc);
+        lget(g, byte_vec); i32Const(g, 3); simdOp(g, SIMD_i8x16_shr_u);
+        simdOp(g, SIMD_i8x16_swizzle);
+        lget(g, pow2_loc);
+        lget(g, byte_vec); lget(g, m7_loc); simdOp(g, SIMD_v128_and);
+        simdOp(g, SIMD_i8x16_swizzle);
+        ltee(g, bit_tmp);
+        simdOp(g, SIMD_v128_and);
+        lget(g, bit_tmp);
+        simdOp(g, if kind == 4 { SIMD_i8x16_eq } else { SIMD_i8x16_ne });
+        return;
+    }
+    if kind == 6 || kind == 7 {
+        lget(g, hi_loc);
+        lget(g, byte_vec); i32Const(g, 3); simdOp(g, SIMD_i8x16_shr_u);
+        lget(g, s16_loc); simdOp(g, SIMD_i8x16_sub);
+        simdOp(g, SIMD_i8x16_swizzle);
+        lget(g, pow2_loc);
+        lget(g, byte_vec); lget(g, m7_loc); simdOp(g, SIMD_v128_and);
+        simdOp(g, SIMD_i8x16_swizzle);
+        ltee(g, bit_tmp);
+        simdOp(g, SIMD_v128_and);
+        lget(g, bit_tmp);
+        simdOp(g, if kind == 6 { SIMD_i8x16_eq } else { SIMD_i8x16_ne });
+        return;
+    }
+    // Kind 8: arbitrary 256-bit predicate.
+    let q_tmp = local(g, f, VT_v128);
+    lget(g, byte_vec); i32Const(g, 3); simdOp(g, SIMD_i8x16_shr_u); lset(g, q_tmp);
+    lget(g, lo_loc); lget(g, q_tmp); simdOp(g, SIMD_i8x16_swizzle);
+    lget(g, hi_loc); lget(g, q_tmp); lget(g, s16_loc); simdOp(g, SIMD_i8x16_sub); simdOp(g, SIMD_i8x16_swizzle);
+    simdOp(g, SIMD_v128_or);
+    lget(g, pow2_loc);
+    lget(g, byte_vec); lget(g, m7_loc); simdOp(g, SIMD_v128_and);
+    simdOp(g, SIMD_i8x16_swizzle);
+    ltee(g, bit_tmp);
+    simdOp(g, SIMD_v128_and);
+    lget(g, bit_tmp);
+    simdOp(g, SIMD_i8x16_eq);
+}
+
+// Check if boolean word `id` is a pure function of a single byte stream slot (`0..30`)
+// plus compile-time literals (and interior-proven constants), collecting marked nodes in `mark`.
+recursive fn threeCollectSingleBytePred(n: const three::Net&, id: u32,
+                                        interior: const u8[:], read_delta: const i32[:],
+                                        hist_lag: const i32[:], hist_lag_wide: const i32[:],
+                                        mark: u8[>..]&, slot_out: i32&, op_count: u32&, depth: u32) -> bool {
+    if depth > 48 || id == 0 { return false; }
+    if mark[id] != 0 { return true; }
+    let w .= n.words[id];
+    if w.ty == wasmty::boolean && interior[id] < 2 {
+        mark[id] = 1;
+        return true;
+    }
+    if w.ty != wasmty::boolean && w.ty != wasmty::u8_ && w.ty != wasmty::i8_ { return false; }
+    if w.form == three::Form.literal {
+        mark[id] = 1;
+        return true;
+    }
+    if read_delta[id] != 100 {
+        let s = read_delta[id] + 15;
+        if slot_out >= 0 && slot_out != s { return false; }
+        slot_out = s;
+        mark[id] = 1;
+        return true;
+    }
+    if hist_lag[id] > 0 {
+        let s = 15 - hist_lag[id];
+        if slot_out >= 0 && slot_out != s { return false; }
+        slot_out = s;
+        mark[id] = 1;
+        return true;
+    }
+    match w.form {
+        choose => {
+            if interior[w.a] == 1 {
+                if !threeCollectSingleBytePred(n, w.b, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if interior[w.a] == 0 {
+                if !threeCollectSingleBytePred(n, w.c, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if !threeCollectSingleBytePred(n, w.a, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) ||
+                !threeCollectSingleBytePred(n, w.b, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) ||
+                !threeCollectSingleBytePred(n, w.c, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) {
+                return false;
+            }
+            op_count += 1;
+            mark[id] = 1;
+            return true;
+        },
+        operation => {
+            let wh_ok, wh_lag, _, _ = threeMatchWideHistCmp(n, id, hist_lag_wide);
+            if wh_ok {
+                let s = 15 - wh_lag;
+                if slot_out >= 0 && slot_out != s { return false; }
+                slot_out = s;
+                op_count += 1;
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.and_ && interior[w.a] == 1 {
+                if !threeCollectSingleBytePred(n, w.b, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.and_ && interior[w.b] == 1 {
+                if !threeCollectSingleBytePred(n, w.a, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.or_ && interior[w.a] == 0 {
+                if !threeCollectSingleBytePred(n, w.b, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.or_ && interior[w.b] == 0 {
+                if !threeCollectSingleBytePred(n, w.a, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if !threeSimdSupportedOp(w.op, n.words[w.a].ty) { return false; }
+            if !threeCollectSingleBytePred(n, w.a, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+            if w.b != 0 && !threeCollectSingleBytePred(n, w.b, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, depth + 1) { return false; }
+            op_count += 1;
+            mark[id] = 1;
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Try to compress a single-byte boolean predicate into a 256-bit `i8x16.swizzle` table.
+// Returns `true` only when strictly cheaper than evaluating the predicate directly.
+fn threeTryCompressBytePred(n: const three::Net&, root: u32, invert: bool, for_bitmask: bool,
+                            interior: const u8[:], read_delta: const i32[:],
+                            hist_lag: const i32[:], hist_lag_wide: const i32[:],
+                            bits_out: u8[:], base: i64, slot_out: i32&, kind_out: u8&) -> bool {
+    let count = n.words.len;
+    var mark: u8[>..] = [];
+    for _ in 0..count { mark.push(0); }
+    slot_out = -1;
+    var op_count: u32 = 0;
+    if !threeCollectSingleBytePred(n, root, interior, read_delta, hist_lag, hist_lag_wide, mark, slot_out, op_count, 0) {
+        return false;
+    }
+    if slot_out < 0 { return false; }
+    if invert { op_count += 1; }
+    var order: u32[>..] = [];
+    for id in 1..count {
+        if mark[id] != 0 { order.push(id as u32); }
+    }
+    var vals: u64[>..] = [];
+    for _ in 0..count { vals.push(0); }
+    for i in 0..32 { bits_out[base + i] = 0; }
+    for bv in 0..256 {
+        let b = bv as u64;
+        for wid in order[..] {
+            let w .= n.words[wid];
+            if w.ty == wasmty::boolean && interior[wid] < 2 {
+                vals[wid] = interior[wid] as u64;
+                continue;
+            }
+            if w.form == three::Form.literal {
+                vals[wid] = three::literalU64(n, wid);
+                continue;
+            }
+            if read_delta[wid] != 100 || hist_lag[wid] > 0 {
+                vals[wid] = b;
+                continue;
+            }
+            if w.form == three::Form.choose {
+                if interior[w.a] == 1 { vals[wid] = vals[w.b]; }
+                else if interior[w.a] == 0 { vals[wid] = vals[w.c]; }
+                else { vals[wid] = if (vals[w.a] & 1) != 0 { vals[w.b] } else { vals[w.c] }; }
+                continue;
+            }
+            let wh_ok, _, wh_op, wh_val = threeMatchWideHistCmp(n, wid, hist_lag_wide);
+            if wh_ok {
+                let res, ok = three::evalScalarOp(wh_op, wasmty::u8_, wasmty::boolean, b, wh_val as u64);
+                if !ok { return false; }
+                vals[wid] = res;
+                continue;
+            }
+            if w.op == core::Op.and_ && interior[w.a] == 1 { vals[wid] = vals[w.b]; continue; }
+            if w.op == core::Op.and_ && interior[w.b] == 1 { vals[wid] = vals[w.a]; continue; }
+            if w.op == core::Op.or_ && interior[w.a] == 0 { vals[wid] = vals[w.b]; continue; }
+            if w.op == core::Op.or_ && interior[w.b] == 0 { vals[wid] = vals[w.a]; continue; }
+            let vb = if w.b != 0 { vals[w.b] } else { 0 };
+            let res, ok = three::evalScalarOp(w.op, n.words[w.a].ty, w.ty, vals[w.a], vb);
+            if !ok { return false; }
+            vals[wid] = res;
+        }
+        var bit = (vals[root] & 1) != 0;
+        if invert { bit = !bit; }
+        if bit {
+            bits_out[base + (bv >> 3)] |= (1 as u8) << ((bv & 7) as u8);
+        }
+    }
+    let kind, sw_cost = threeAnalyzeByteSet256(bits_out, base);
+    let eff_cost = if !for_bitmask && (kind == 2 || kind == 3) { 2 } else { sw_cost };
+    if op_count <= eff_cost { return false; }
+    kind_out = kind;
+    return true;
+}
+
+fn threeFindSwizzle(sw_word: const u32[8]&, sw_inv: const bool[8]&, sw_count: i64, word: u32, inv: bool) -> i64 {
+    for i in 0..sw_count {
+        if sw_word[i] == word && sw_inv[i] == inv { return i; }
+    }
+    return -1;
+}
+
 fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 preloop: const bool[:], loop_uses: const u32[:],
                 uses_read: const bool[:], outputs: const u32[:], result_count: i64,
@@ -2908,34 +3291,114 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         if read.invalid != 0 && interior[read.invalid] != 0 { return false, Error.none; }
     }
 
-    // 6. Check that every observer predicate is 100% vectorizable into i8x16 SIMD.
+    // 6. Check that every observer predicate is 100% vectorizable into i8x16 SIMD
+    //    (compressing multi-op single-byte predicates into 256-bit i8x16.swizzle tables).
     var used_deltas: bool[31] = [false; 31];
     var simd_uses: u32[>..] = [];
     var checked: u8[>..] = [];
     for _ in 0..count { simd_uses.push(0); checked.push(0); }
+    var sw_word: u32[8] = [0; 8];
+    var sw_inv: bool[8] = [false; 8];
+    var sw_slot: i32[8] = [0; 8];
+    var sw_kind: u8[8] = [0; 8];
+    var sw_bits: u8[256] = [0; 256];
+    var sw_count: i64 = 0;
+
     if stop_pred != 0 {
-        if !threeSimdCheckExpr(n, stop_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+        var s_slot: i32 = -1;
+        var s_kind: u8 = 0;
+        if sw_count < 8 && threeTryCompressBytePred(n, stop_pred, stop_inverted, true, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, s_slot, s_kind) {
+            sw_word[sw_count] = stop_pred;
+            sw_inv[sw_count] = stop_inverted;
+            sw_slot[sw_count] = s_slot;
+            sw_kind[sw_count] = s_kind;
+            sw_count += 1;
+            if s_kind >= 2 { used_deltas[s_slot as i64] = true; }
+        } else if !threeSimdCheckExpr(n, stop_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
             return false, Error.none;
         }
     }
     for id in 1..count {
         if is_counter[id] {
-            if !threeSimdCheckExpr(n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+            var s_slot: i32 = -1;
+            var s_kind: u8 = 0;
+            if threeFindSwizzle(sw_word, sw_inv, sw_count, counter_pred[id], counter_inv[id]) >= 0 {
+                // Already compressed.
+            } else if sw_count < 8 && threeTryCompressBytePred(n, counter_pred[id], counter_inv[id], true, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, s_slot, s_kind) {
+                sw_word[sw_count] = counter_pred[id];
+                sw_inv[sw_count] = counter_inv[id];
+                sw_slot[sw_count] = s_slot;
+                sw_kind[sw_count] = s_kind;
+                sw_count += 1;
+                if s_kind >= 2 { used_deltas[s_slot as i64] = true; }
+            } else if !threeSimdCheckExpr(n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
                 return false, Error.none;
             }
         }
         if latch_kind[id] != 0 {
-            if !threeSimdCheckExpr(n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
-                return false, Error.none;
-            }
-            if latch_skip[id] != 0 &&
-                !threeSimdCheckExpr(n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
-                return false, Error.none;
+            if latch_pred[id] == p.yes && latch_skip[id] != 0 {
+                var s_slot: i32 = -1;
+                var s_kind: u8 = 0;
+                if threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], true) >= 0 {
+                    // Already compressed.
+                } else if sw_count < 8 && threeTryCompressBytePred(n, latch_skip[id], true, true, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, s_slot, s_kind) {
+                    sw_word[sw_count] = latch_skip[id];
+                    sw_inv[sw_count] = true;
+                    sw_slot[sw_count] = s_slot;
+                    sw_kind[sw_count] = s_kind;
+                    sw_count += 1;
+                    if s_kind >= 2 { used_deltas[s_slot as i64] = true; }
+                } else if !threeSimdCheckExpr(n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+                    return false, Error.none;
+                }
+            } else {
+                let for_bm = latch_skip[id] == 0;
+                var s_slot: i32 = -1;
+                var s_kind: u8 = 0;
+                if threeFindSwizzle(sw_word, sw_inv, sw_count, latch_pred[id], false) >= 0 {
+                    // Already compressed.
+                } else if sw_count < 8 && threeTryCompressBytePred(n, latch_pred[id], false, for_bm, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, s_slot, s_kind) {
+                    sw_word[sw_count] = latch_pred[id];
+                    sw_inv[sw_count] = false;
+                    sw_slot[sw_count] = s_slot;
+                    sw_kind[sw_count] = s_kind;
+                    sw_count += 1;
+                    if s_kind >= 2 { used_deltas[s_slot as i64] = true; }
+                } else if !threeSimdCheckExpr(n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+                    return false, Error.none;
+                }
+                if latch_skip[id] != 0 {
+                    var ks_slot: i32 = -1;
+                    var ks_kind: u8 = 0;
+                    if threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], false) >= 0 {
+                        // Already compressed.
+                    } else if sw_count < 8 && threeTryCompressBytePred(n, latch_skip[id], false, false, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, ks_slot, ks_kind) {
+                        sw_word[sw_count] = latch_skip[id];
+                        sw_inv[sw_count] = false;
+                        sw_slot[sw_count] = ks_slot;
+                        sw_kind[sw_count] = ks_kind;
+                        sw_count += 1;
+                        if ks_kind >= 2 { used_deltas[ks_slot as i64] = true; }
+                    } else if !threeSimdCheckExpr(n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+                        return false, Error.none;
+                    }
+                }
             }
         }
     }
     if p.sink.port != 0 {
-        if !threeSimdCheckExpr(n, p.sink.present, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+        var s_slot: i32 = -1;
+        var s_kind: u8 = 0;
+        if threeFindSwizzle(sw_word, sw_inv, sw_count, p.sink.present, false) >= 0 {
+            // Already compressed.
+        } else if sw_count < 8 && threeTryCompressBytePred(n, p.sink.present, false, true, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, s_slot, s_kind) {
+            sw_word[sw_count] = p.sink.present;
+            sw_inv[sw_count] = false;
+            sw_slot[sw_count] = s_slot;
+            sw_kind[sw_count] = s_kind;
+            sw_count += 1;
+            if s_kind >= 2 { used_deltas[s_slot as i64] = true; }
+        } else if !threeSimdCheckExpr(n, p.sink.present, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
             return false, Error.none;
         }
     }
@@ -3069,6 +3532,23 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     for slot in 0..31 {
         if used_deltas[slot] { chunk_locs[slot] = local(g, f, VT_v128); }
     }
+    var sw_lo: u32[8] = [three::missing; 8];
+    var sw_hi: u32[8] = [three::missing; 8];
+    var sw_pow2: u32 = three::missing;
+    var sw_m7: u32 = three::missing;
+    var sw_s16: u32 = three::missing;
+    if sw_count > 0 {
+        var need_sw = false;
+        var need_s16 = false;
+        for si in 0..sw_count {
+            if sw_kind[si] >= 4 { need_sw = true; }
+            if sw_kind[si] >= 6 { need_s16 = true; }
+        }
+        threeHoistByteSetShared(g, f, need_sw, need_s16, sw_pow2, sw_m7, sw_s16);
+        for si in 0..sw_count {
+            threeHoistByteSetTables(g, f, sw_kind[si], sw_bits[..], si * 32, sw_lo[si], sw_hi[si]);
+        }
+    }
     // Allocate v128 locals for shared interior vector subexpressions (uses > 1).
     for id in 1..count {
         if checked[id] == 1 && vlocals[id] == three::missing && !preloop[id] &&
@@ -3127,8 +3607,13 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     }
     // Early-exit search check (before updating counters/latches/sink on full block).
     if stop_pred != 0 {
-        threeSimdEmitExpr(g, f, n, stop_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-        if stop_inverted { simdOp(g, SIMD_v128_not); }
+        let stop_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, stop_pred, stop_inverted);
+        if stop_sw >= 0 {
+            threeEmitByteSetMask(g, f, chunk_locs[sw_slot[stop_sw] as i64], sw_kind[stop_sw], sw_lo[stop_sw], sw_hi[stop_sw], sw_pow2, sw_m7, sw_s16, true);
+        } else {
+            threeSimdEmitExpr(g, f, n, stop_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+            if stop_inverted { simdOp(g, SIMD_v128_not); }
+        }
         simdOp(g, SIMD_i8x16_bitmask);
         ltee(g, hits_loc);
         let hit_if = open(g, f, OP_if_);
@@ -3152,8 +3637,13 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 lset(g, pref_loc);
                 for id in 1..count {
                     if is_counter[id] {
-                        threeSimdEmitExpr(g, f, n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-                        if counter_inv[id] { simdOp(g, SIMD_v128_not); }
+                        let c_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, counter_pred[id], counter_inv[id]);
+                        if c_sw >= 0 {
+                            threeEmitByteSetMask(g, f, chunk_locs[sw_slot[c_sw] as i64], sw_kind[c_sw], sw_lo[c_sw], sw_hi[c_sw], sw_pow2, sw_m7, sw_s16, true);
+                        } else {
+                            threeSimdEmitExpr(g, f, n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                            if counter_inv[id] { simdOp(g, SIMD_v128_not); }
+                        }
                         simdOp(g, SIMD_i8x16_bitmask);
                         lget(g, pref_loc);
                         op(g, OP_i32_and);
@@ -3168,12 +3658,27 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                     }
                     if latch_kind[id] != 0 {
                         if latch_pred[id] == p.yes && latch_skip[id] != 0 {
-                            threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-                            simdOp(g, SIMD_v128_not);
-                        } else {
-                            threeSimdEmitExpr(g, f, n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-                            if latch_skip[id] != 0 {
+                            let l_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], true);
+                            if l_sw >= 0 {
+                                threeEmitByteSetMask(g, f, chunk_locs[sw_slot[l_sw] as i64], sw_kind[l_sw], sw_lo[l_sw], sw_hi[l_sw], sw_pow2, sw_m7, sw_s16, true);
+                            } else {
                                 threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                                simdOp(g, SIMD_v128_not);
+                            }
+                        } else {
+                            let lp_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_pred[id], false);
+                            if lp_sw >= 0 {
+                                threeEmitByteSetMask(g, f, chunk_locs[sw_slot[lp_sw] as i64], sw_kind[lp_sw], sw_lo[lp_sw], sw_hi[lp_sw], sw_pow2, sw_m7, sw_s16, latch_skip[id] == 0);
+                            } else {
+                                threeSimdEmitExpr(g, f, n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                            }
+                            if latch_skip[id] != 0 {
+                                let ls_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], false);
+                                if ls_sw >= 0 {
+                                    threeEmitByteSetMask(g, f, chunk_locs[sw_slot[ls_sw] as i64], sw_kind[ls_sw], sw_lo[ls_sw], sw_hi[ls_sw], sw_pow2, sw_m7, sw_s16, false);
+                                } else {
+                                    threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                                }
                                 simdOp(g, SIMD_v128_andnot);
                             }
                         }
@@ -3229,8 +3734,13 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     // Update Kind-C additive counters via i8x16.bitmask + i32.popcnt.
     for id in 1..count {
         if !is_counter[id] { continue; }
-        threeSimdEmitExpr(g, f, n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-        if counter_inv[id] { simdOp(g, SIMD_v128_not); }
+        let c_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, counter_pred[id], counter_inv[id]);
+        if c_sw >= 0 {
+            threeEmitByteSetMask(g, f, chunk_locs[sw_slot[c_sw] as i64], sw_kind[c_sw], sw_lo[c_sw], sw_hi[c_sw], sw_pow2, sw_m7, sw_s16, true);
+        } else {
+            threeSimdEmitExpr(g, f, n, counter_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+            if counter_inv[id] { simdOp(g, SIMD_v128_not); }
+        }
         simdOp(g, SIMD_i8x16_bitmask);
         op(g, OP_i32_popcnt);
         let c_loc = n.words[id].local;
@@ -3248,12 +3758,27 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     for id in 1..count {
         if latch_kind[id] == 0 { continue; }
         if latch_pred[id] == p.yes && latch_skip[id] != 0 {
-            threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-            simdOp(g, SIMD_v128_not);
-        } else {
-            threeSimdEmitExpr(g, f, n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
-            if latch_skip[id] != 0 {
+            let l_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], true);
+            if l_sw >= 0 {
+                threeEmitByteSetMask(g, f, chunk_locs[sw_slot[l_sw] as i64], sw_kind[l_sw], sw_lo[l_sw], sw_hi[l_sw], sw_pow2, sw_m7, sw_s16, true);
+            } else {
                 threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                simdOp(g, SIMD_v128_not);
+            }
+        } else {
+            let lp_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_pred[id], false);
+            if lp_sw >= 0 {
+                threeEmitByteSetMask(g, f, chunk_locs[sw_slot[lp_sw] as i64], sw_kind[lp_sw], sw_lo[lp_sw], sw_hi[lp_sw], sw_pow2, sw_m7, sw_s16, latch_skip[id] == 0);
+            } else {
+                threeSimdEmitExpr(g, f, n, latch_pred[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+            }
+            if latch_skip[id] != 0 {
+                let ls_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, latch_skip[id], false);
+                if ls_sw >= 0 {
+                    threeEmitByteSetMask(g, f, chunk_locs[sw_slot[ls_sw] as i64], sw_kind[ls_sw], sw_lo[ls_sw], sw_hi[ls_sw], sw_pow2, sw_m7, sw_s16, false);
+                } else {
+                    threeSimdEmitExpr(g, f, n, latch_skip[id], preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                }
                 simdOp(g, SIMD_v128_andnot);
             }
         }
@@ -3270,7 +3795,12 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     }
     // Drain ThreeSink conditional position pushes via bitmask + ctz loop.
     if p.sink.port != 0 {
-        threeSimdEmitExpr(g, f, n, p.sink.present, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+        let sk_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, p.sink.present, false);
+        if sk_sw >= 0 {
+            threeEmitByteSetMask(g, f, chunk_locs[sw_slot[sk_sw] as i64], sw_kind[sk_sw], sw_lo[sk_sw], sw_hi[sk_sw], sw_pow2, sw_m7, sw_s16, true);
+        } else {
+            threeSimdEmitExpr(g, f, n, p.sink.present, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+        }
         simdOp(g, SIMD_i8x16_bitmask);
         ltee(g, hits_loc);
         let has_hit = open(g, f, OP_if_);
@@ -3918,9 +4448,10 @@ fn threeResult(g: Generator&, f: Fn&, n: const three::Net&, word: u32, known_tru
 fn threePublish(g: Generator&, f: Fn&, n: const three::Net&, sink: ThreeSink, known_true: u32 = 0, need_bool_norm: bool = false) -> Error {
     if sink.port == 0 { return Error.none; }
     threeObserve(g, f, n, sink.present, known_true, need_bool_norm);
-    let _ = open(g, f, OP_if_);
+    let push_if = open(g, f, OP_if_);
     let value = threeResult(g, f, n, sink.payload, known_true, need_bool_norm);
     let _, err = emitStoragePushVal(g, f, sink.handle, value, sink.stmt, true);
+    popCheckedArraysAt(f, push_if);
     close(g, f);
     return err;
 }
@@ -3999,9 +4530,10 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
     var word: u32 = 0;
     var reduction = ReductionPlan {};
     let loop_region = !body && m.node(root).tag == core::Tag.loop_;
-    if body && eligible && !mayFork(g, f) && !wasm::parallelStorage() && !wasm::singleShotEnabled() {
+    if body && eligible && !wasm::singleShotEnabled() {
         let out = g.s.instances[f.instance_id].result;
-        if tagOf(g, out) == wasmty::Tag.array && three::width(g.types.node(out).a) != 0 { p.sink.ty = out; }
+        let sink_arr = threeUnwrapArraySink(g, out);
+        if sink_arr != wasmty::never { p.sink.ty = sink_arr; }
     }
     if body && eligible && matchCollection(g, f, m, root, reduction, true) {
         word = threeReduction(g, f, m, p, n, reduction);
@@ -4018,7 +4550,9 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         if n.clock == 0 || p.breaks.len != m.loopCarries(root).len { let _ = threeReject(p, root, "loop-result"); }
         for value in p.breaks[..] { threeLeaves(n, value, outputs); }
     } else if p.sink.port != 0 {
-        if word != p.sink.port || p.sink.payload == 0 || n.clock == 0 { let _ = threeReject(p, root, "collector-result"); }
+        if word != p.sink.port || p.sink.payload == 0 || n.clock == 0 || threeUnwrapArraySink(g, expected) != p.sink.ty {
+            let _ = threeReject(p, root, "collector-result");
+        }
         outputs.push(p.sink.present);
         outputs.push(p.sink.payload);
     } else {
@@ -4182,7 +4716,7 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         if info.kind == core::LoopKind.forever && !info.can_exit { return neverVal(), true, Error.none; }
         return unitVal(), true, Error.none;
     }
-    if p.sink.port != 0 { return p.sink.handle, true, Error.none; }
+    if p.sink.port != 0 { return Val { expected, p.sink.handle.start, p.sink.handle.len }, true, Error.none; }
     let out_val = threeResult(g, f, n, word, 0, need_bool_norm);
     // Preserve scalar range/mask/constant facts for enclosing ordinary bounds proofs.
     if !body && !loop_region && !wasm::threeBits() && out_val.len == 1 && out_val.ty == wasmty::u32_ {
@@ -4202,4 +4736,1150 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         }
     }
     return out_val, true, Error.none;
+}
+
+// ---------------------------------------------------------------------------
+// Compile-time constant byte LUT evaluation & escaping-return SIMD fast-forward
+// ---------------------------------------------------------------------------
+
+// Evaluate a pure, loop-free scalar word in `n` with a single symbolic input `in_word = in_val`.
+fn threeEvalNetPure(n: const three::Net&, root: u32, in_word: u32, in_val: u64) -> bool, u64 {
+    if root == 0 || root >= n.words.len || n.words.len > 512 { return false, 0; }
+    var vals: u64[512] = [0; 512];
+    for id in 1..((root as i64) + 1) {
+        let w .= n.words[id];
+        match w.form {
+            literal => { vals[id] = three::literalU64(n, id as u32); },
+            input => {
+                if id as u32 == in_word { vals[id] = in_val; }
+                else { vals[id] = 0; }
+            },
+            choose => {
+                if w.a >= id as u32 || w.b >= id as u32 || w.c >= id as u32 { return false, 0; }
+                vals[id] = if (vals[w.a] & 1) != 0 { vals[w.b] } else { vals[w.c] };
+            },
+            operation => {
+                if w.a >= id as u32 || (w.b != 0 && w.b >= id as u32) { return false, 0; }
+                let vb = if w.b != 0 { vals[w.b] } else { 0 };
+                let out, ok = three::evalScalarOp(w.op, n.words[w.a].ty, w.ty, vals[w.a], vb);
+                if !ok { return false, 0; }
+                vals[id] = out;
+            },
+            _ => { vals[id] = 0; },
+        }
+    }
+    return true, vals[root];
+}
+
+// Verify `root` depends only on literals and `in_word` (no other inputs, past registers, or pairs).
+recursive fn threePureDependsOnlyOn(n: const three::Net&, id: u32, in_word: u32, seen: u8[512]&, depth: u32) -> bool {
+    if depth > 48 || id == 0 || id >= 512 { return false; }
+    if seen[id] != 0 { return true; }
+    let w .= n.words[id];
+    if three::width(w.ty) == 0 { return false; }
+    match w.form {
+        literal => { seen[id] = 1; return true; },
+        input => {
+            if id != in_word { return false; }
+            seen[id] = 1;
+            return true;
+        },
+        choose => {
+            if !threePureDependsOnlyOn(n, w.a, in_word, seen, depth + 1) ||
+                !threePureDependsOnlyOn(n, w.b, in_word, seen, depth + 1) ||
+                !threePureDependsOnlyOn(n, w.c, in_word, seen, depth + 1) { return false; }
+            seen[id] = 1;
+            return true;
+        },
+        operation => {
+            if !threePureDependsOnlyOn(n, w.a, in_word, seen, depth + 1) { return false; }
+            if w.b != 0 && !threePureDependsOnlyOn(n, w.b, in_word, seen, depth + 1) { return false; }
+            seen[id] = 1;
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Unwrap single-statement suites, ordinary blocks, and plain returns to the inner expression.
+fn threeUnwrapExprBody(m: const Module&, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..8 {
+        if cur == 0 { return 0; }
+        let n = m.node(cur);
+        if (n.tag == core::Tag.suite || (n.tag == core::Tag.block_ && n.c == 0)) && n.b == 1 {
+            cur = m.children(cur)[0];
+        } else if n.tag == core::Tag.return_ && n.c == 0 {
+            cur = n.a;
+        } else { break; }
+    }
+    return cur;
+}
+
+fn threeIsUnitConst(m: const Module&, id: u32) -> bool {
+    if id == 0 || m.typeOf(id) != types::unit { return false; }
+    let n = m.node(id);
+    return n.tag == core::Tag.constant || (n.tag == core::Tag.product && m.children(id).len == 0);
+}
+
+// Resolve an immutable pool-backed `#[U8]` (or full `[..]` view of one) to its exact
+// compile-time byte table `lut_out[0..len]` (`1 <= len <= 256`).
+// Supports literal byte arrays and pure 0..N range comprehensions (directly or via a pure
+// nullary/unit-argument helper function).
+fn threeResolveConstByteLut(g: Generator&, f: Fn&, container: Val,
+                            consts_out: ThreeLiteral[>..]&, deps_out: BindingRef[>..]&,
+                            lut_out: u8[256]&) -> bool, u32 {
+    let ctag = tagOf(g, container.ty);
+    if ctag != wasmty::Tag.array && ctag != wasmty::Tag.view { return false, 0; }
+    if g.types.node(container.ty).a != wasmty::u8_ { return false, 0; }
+    if container.len < 2 { return false, 0; }
+    if ctag == wasmty::Tag.view && viewMemKind(g, f, container) != 0 { return false, 0; }
+    let cp_idx = findCheckedPoolByHandle(f, w(g, container, 0), w(g, container, 1));
+    if cp_idx < 0 { return false, 0; }
+    let cp = f.checked_pools[cp_idx];
+    if !g.hasUnit(cp.unit) || cp.binding == 0 { return false, 0; }
+    let pm .= g.units[cp.unit - 1];
+    let pbody .= pm.body(cp.binding);
+    if !pbody || pbody.is_function || pbody.root == 0 { return false, 0; }
+
+    var cur_unit = cp.unit;
+    var root = threeUnwrapExprBody(pm, pbody.root);
+    if root == 0 { return false, 0; }
+    var maker_dep = BindingRef { 0, 0 };
+
+    // Follow a single nullary/unit-argument helper call (e.g. `const tbl = make_tbl ()`).
+    let rn = pm.node(root);
+    var callee = BindingRef { 0, 0 };
+    if rn.tag == core::Tag.call {
+        let call = pm.call(root);
+        if call.arguments.len == 0 || (call.arguments.len == 1 && threeIsUnitConst(pm, call.arguments[0])) {
+            callee = recordAliasChain(g, g.resolve(pm, call.target));
+        }
+    } else if rn.tag == core::Tag.apply && threeIsUnitConst(pm, rn.b) &&
+        pm.node(rn.a).tag == core::Tag.reference && localRef(pm, rn.a) == 0 {
+        callee = recordAliasChain(g, g.resolve(pm, pm.reference(rn.a)));
+    }
+    if callee.unit != 0 && callee.binding != 0 && g.hasUnit(callee.unit) {
+        let fm .= g.units[callee.unit - 1];
+        if callee.binding >= fm.bindings.len ||
+            ast::isNoInlineHint(fm.binding(callee.binding).capability_parameters.inline_hint) {
+            return false, 0;
+        }
+        let fbody .= fm.body(callee.binding);
+        if !fbody || !fbody.is_function || fbody.runtime || fbody.is_kernel || fbody.exported || fbody.root == 0 {
+            return false, 0;
+        }
+        let params = fm.bodyParameters(fbody);
+        if params.len > 1 || (params.len == 1 && params[0].ty != types::unit) { return false, 0; }
+        cur_unit = callee.unit;
+        root = threeUnwrapExprBody(fm, fbody.root);
+        maker_dep = callee;
+    }
+    if root == 0 { return false, 0; }
+
+    let um .= g.units[cur_unit - 1];
+    let uroot = um.node(root);
+
+    // Case 1: Literal byte array `#[b0, b1, ...]`.
+    if uroot.tag == core::Tag.array {
+        let children = um.children(root);
+        if children.len == 0 || children.len > 256 { return false, 0; }
+        for child, i in children {
+            let cn = um.node(child);
+            if cn.tag != core::Tag.constant || threeType(um, child) != wasmty::u8_ { return false, 0; }
+            lut_out[i] = (cn.a & 0xff) as u8;
+        }
+        for child in children { consts_out.push(ThreeLiteral { cur_unit, child }); }
+        deps_out.push(BindingRef { cp.unit, cp.binding });
+        if maker_dep.unit != 0 { deps_out.push(maker_dep); }
+        return true, children.len as u32;
+    }
+
+    // Case 2: Pure comprehension `#[elem(i) | i <- 0..N]` (3-stmt block/suite: seed, loop, return).
+    if !((uroot.tag == core::Tag.block_ && (uroot.c == 0 || uroot.c == 2)) || uroot.tag == core::Tag.suite) || uroot.b != 3 {
+        return false, 0;
+    }
+    let bch = um.children(root);
+    let seed = um.node(bch[0]);
+    let loop_id = bch[1];
+    let ret = um.node(bch[2]);
+    if seed.tag != core::Tag.bind || seed.c != 0 || um.node(seed.b).tag != core::Tag.array ||
+        um.children(seed.b).len != 0 || um.node(loop_id).tag != core::Tag.loop_ { return false, 0; }
+    let arr_ty, arr_ok = lowerInEnv(g, um, um.typeOf(seed.b), Env {});
+    if !arr_ok || tagOf(g, arr_ty) != wasmty::Tag.array || g.types.node(arr_ty).a != wasmty::u8_ {
+        return false, 0;
+    }
+    let linfo = um.loopInfo(loop_id);
+    let lcarries = um.loopCarries(loop_id);
+    if linfo.kind != core::LoopKind.range || linfo.can_exit || lcarries.len != 1 ||
+        lcarries[0].incoming != seed.a || linfo.pattern == 0 ||
+        um.pattern(linfo.pattern).tag != core::PatternTag.bind { return false, 0; }
+    let carry = lcarries[0];
+    if ret.tag != core::Tag.return_ || ret.c != 0 || localRef(um, ret.a) != carry.outgoing {
+        return false, 0;
+    }
+    if um.typeOf(linfo.first) != types::u32_type || um.typeOf(linfo.end) != types::u32_type { return false, 0; }
+    let n_first = um.node(linfo.first);
+    let n_end = um.node(linfo.end);
+    if n_first.tag != core::Tag.constant || n_first.a != 0 || n_end.tag != core::Tag.constant ||
+        n_end.a == 0 || n_end.a > 256 { return false, 0; }
+    let lut_len = n_end.a;
+    let elem_node, pred_node, why = appendStream(g, um, um.singleLoopStatement(linfo.body), arr_ty, carry.iteration, carry.backedge, true);
+    if why.len != 0 || pred_node != 0 || um.typeOf(elem_node) != types::u8_type { return false, 0; }
+
+    var lp = ThreePlan {};
+    var ln = three::Net {};
+    ln.packed = true;
+    three::start(ln);
+    lp.yes = three::literal(ln, wasmty::boolean, 1);
+    lp.no = three::literal(ln, wasmty::boolean, 0);
+    lp.path = lp.yes;
+    let i_word = three::input(ln, wasmty::u32_, 0);
+    threeBind(lp, um.pattern(linfo.pattern).a, i_word);
+    let elem_word = threeWalk(g, f, um, lp, ln, elem_node, 0);
+    if lp.reason.len != 0 || ln.broken || ln.clock != 0 || ln.failure != 0 ||
+        lp.reads.len != 0 || lp.streams.len != 0 || lp.exits.len != 0 ||
+        elem_word == 0 || ln.words[elem_word].ty != wasmty::u8_ {
+        return false, 0;
+    }
+    var seen: u8[512] = [0; 512];
+    if !threePureDependsOnlyOn(ln, elem_word, i_word, seen, 0) { return false, 0; }
+    for iv in 0..(lut_len as i64) {
+        let ok, val = threeEvalNetPure(ln, elem_word, i_word, iv as u64);
+        if !ok { return false, 0; }
+        lut_out[iv] = (val & 0xff) as u8;
+    }
+    consts_out.push(ThreeLiteral { cur_unit, linfo.first });
+    consts_out.push(ThreeLiteral { cur_unit, linfo.end });
+    for c in lp.constants[..] { consts_out.push(c); }
+    deps_out.push(BindingRef { cp.unit, cp.binding });
+    if maker_dep.unit != 0 { deps_out.push(maker_dep); }
+    return true, lut_len;
+}
+
+// Pure structural check that `path == true` implies `idx_w < lim_w` (never mutates `n`
+// and never depends on `n.word_map` CSE population).
+fn threeIsLtPair(n: const three::Net&, id: u32, idx_w: u32, lim_w: u32) -> bool {
+    if id == 0 { return false; }
+    let w .= n.words[id];
+    if w.form != three::Form.operation { return false; }
+    if w.op == core::Op.less && w.a == idx_w && w.b == lim_w { return true; }
+    if w.op == core::Op.greater && w.a == lim_w && w.b == idx_w { return true; }
+    if w.op == core::Op.not_ && w.a != 0 {
+        let iw .= n.words[w.a];
+        if iw.form == three::Form.operation {
+            if iw.op == core::Op.greater_equal && iw.a == idx_w && iw.b == lim_w { return true; }
+            if iw.op == core::Op.less_equal && iw.a == lim_w && iw.b == idx_w { return true; }
+        }
+    }
+    return false;
+}
+fn threeIsGePair(n: const three::Net&, id: u32, idx_w: u32, lim_w: u32) -> bool {
+    if id == 0 { return false; }
+    let w .= n.words[id];
+    if w.form != three::Form.operation { return false; }
+    if w.op == core::Op.greater_equal && w.a == idx_w && w.b == lim_w { return true; }
+    if w.op == core::Op.less_equal && w.a == lim_w && w.b == idx_w { return true; }
+    return false;
+}
+recursive fn threePathImpliesLt(n: const three::Net&, path: u32, idx_w: u32, lim_w: u32, depth: u32 = 0) -> bool {
+    if depth > 12 || path == 0 || idx_w == 0 || lim_w == 0 { return false; }
+    if threeIsLtPair(n, path, idx_w, lim_w) { return true; }
+    let w .= n.words[path];
+    if w.form == three::Form.operation && w.op == core::Op.and_ {
+        return threePathImpliesLt(n, w.a, idx_w, lim_w, depth + 1) || threePathImpliesLt(n, w.b, idx_w, lim_w, depth + 1);
+    }
+    if w.form == three::Form.operation && w.op == core::Op.or_ {
+        return threePathImpliesLt(n, w.a, idx_w, lim_w, depth + 1) && threePathImpliesLt(n, w.b, idx_w, lim_w, depth + 1);
+    }
+    if w.form == three::Form.choose {
+        if three::isLitZero(n, w.b) {
+            return threeIsGePair(n, w.a, idx_w, lim_w) || threePathImpliesLt(n, w.c, idx_w, lim_w, depth + 1);
+        }
+        if three::isLitZero(n, w.c) {
+            return threePathImpliesLt(n, w.a, idx_w, lim_w, depth + 1) || threePathImpliesLt(n, w.b, idx_w, lim_w, depth + 1);
+        }
+        return threePathImpliesLt(n, w.b, idx_w, lim_w, depth + 1) && threePathImpliesLt(n, w.c, idx_w, lim_w, depth + 1);
+    }
+    return false;
+}
+
+// Lookup a binding in `p.bindings` first, then in `f.bindings` (for preloop scalars).
+fn threeFFLocal(g: Generator&, f: const Fn&, m: const Module&, p: ThreePlan&, n: three::Net&,
+                id: u32, binding: u32) -> u32 {
+    if binding == 0 { return threeReject(p, id, "ff-nonlocal"); }
+    var end = p.bindings.len;
+    while end > p.base {
+        end -= 1;
+        if p.bindings[end].binding == binding { return p.bindings[end].word; }
+    }
+    if p.base != 0 || m.unit != f.unit { return threeReject(p, id, "ff-unbound"); }
+    let v, known = bindGet(g, f, binding);
+    let _, cell = withCellType(g, f, binding);
+    if cell || !known || handlerStateRoot(g, f, m, id) != 0 { return threeReject(p, id, "ff-port"); }
+    if three::width(v.ty) == 0 || v.len != 1 { return threeReject(p, id, "ff-nonscalar"); }
+    let loc = w(g, v, 0);
+    if isShadowWord(loc) || localType(g, f, loc) != (if three::isWide(v.ty) { VT_i64 } else { VT_i32 }) {
+        return threeReject(p, id, "ff-local-type");
+    }
+    // Reuse an existing preloop input word referencing the same Wasm local.
+    for wid in 1..n.words.len {
+        let ew .= n.words[wid];
+        if ew.form == three::Form.input && ew.ty == v.ty && ew.a == loc {
+            threeBind(p, binding, wid as u32);
+            return wid as u32;
+        }
+    }
+    let made = three::input(n, v.ty, loc);
+    threeBind(p, binding, made);
+    return made;
+}
+
+// Resolve a local container node in `f` (excluding loop carries).
+fn threeFFContainer(g: Generator&, f: const Fn&, m: const Module&, p: const ThreePlan&,
+                    loop_id: u32, src_node: u32) -> bool, Val {
+    if p.base != 0 || m.unit != f.unit { return false, neverVal(); }
+    let b = localRef(m, src_node);
+    if b == 0 { return false, neverVal(); }
+    for carry in m.loopCarries(loop_id) {
+        if carry.iteration == b { return false, neverVal(); }
+    }
+    let v, ok = bindGet(g, f, b);
+    let _, cell = withCellType(g, f, b);
+    if !ok || cell || handlerStateRoot(g, f, m, src_node) != 0 { return false, neverVal(); }
+    let tag = tagOf(g, v.ty);
+    if tag != wasmty::Tag.array && tag != wasmty::Tag.view { return false, neverVal(); }
+    if tag == wasmty::Tag.array && findDirectArrayBySlot(f, w(g, v, 0)) >= 0 { return false, neverVal(); }
+    return true, v;
+}
+
+// Resolve the existing Wasm local holding a container's length (without emitting code).
+fn threeFFKnownLenLocal(g: const Generator&, f: const Fn&, v: Val) -> u32 {
+    let tag = tagOf(g, v.ty);
+    if tag == wasmty::Tag.view { return w(g, v, 3); }
+    if tag == wasmty::Tag.array {
+        let s0 = w(g, v, 0);
+        let s1 = w(g, v, 1);
+        let wr = findWorkerR(g, f, s0, s1);
+        if wr >= 0 { return g.s.worker_facts[wr].length; }
+        let cp = findCheckedPoolByHandle(f, s0, s1);
+        if cp >= 0 && f.checked_pools[cp].length != 0xffffffff { return f.checked_pools[cp].length; }
+        let ca = findCheckedArray(f, s0, s1);
+        if ca >= 0 { return f.checked_arrays[ca].length; }
+    }
+    return three::missing;
+}
+
+// Ensure `stream` is registered in `p.streams[0]` (at most one byte stream).
+fn threeFFRegisterStream(g: Generator&, f: const Fn&, p: ThreePlan&, n: three::Net&,
+                         v: Val, site: u32, len_loc_out: u32&) -> bool, u32 {
+    let tag = tagOf(g, v.ty);
+    if tag != wasmty::Tag.array && tag != wasmty::Tag.view { return false, 0; }
+    let elem = g.types.node(v.ty).a;
+    if elem != wasmty::u8_ && elem != wasmty::i8_ { return false, 0; }
+    if tag == wasmty::Tag.view && viewMemKind(g, f, v) > 1 { return false, 0; }
+    if p.streams.len > 0 {
+        let st = p.streams[0];
+        if st.source.ty == v.ty && st.source.len == v.len &&
+            w(g, st.source, 0) == w(g, v, 0) && w(g, st.source, 1) == w(g, v, 1) &&
+            (tag != wasmty::Tag.view || (w(g, st.source, 2) == w(g, v, 2) && w(g, st.source, 3) == w(g, v, 3))) {
+            return true, st.length;
+        }
+        return false, 0;
+    }
+    let known_len = threeFFKnownLenLocal(g, f, v);
+    var len_word: u32 = 0;
+    if known_len != three::missing {
+        for wid in 1..n.words.len {
+            let ew .= n.words[wid];
+            if ew.form == three::Form.input && ew.ty == wasmty::u32_ && ew.a == known_len {
+                len_word = wid as u32;
+                break;
+            }
+        }
+    }
+    if len_word == 0 {
+        len_word = three::input(n, wasmty::u32_, known_len);
+    }
+    len_loc_out = known_len;
+    p.streams.push(ThreeStream { source: v, site: site, length: len_word, elem_ty: elem, stride: 1 });
+    return true, len_word;
+}
+
+// Pure expression walker for fast-continue loop prefix extraction.
+// Supports scalars, `.length`, single byte stream read `stream[idx]`, constant 256-byte LUT reads,
+// and inlined pure scalar helpers. Rejects any side-effecting, trapping, or non-scalar expression.
+recursive fn threeFFExpr(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&,
+                         loop_id: u32, id: u32, depth: u32,
+                         stream_byte: u32&, stream_idx: u32&, stream_len_loc: u32&,
+                         lut_active: bool&, lut_len: u32&, lut_bytes: u8[256]&,
+                         lut_word: u32&, lut_idx_word: u32&, lut_deps: BindingRef[>..]&) -> u32 {
+    if id == 0 || p.reason.len != 0 || n.broken { return 0; }
+    if depth > 48 || p.visited >= 512 { return threeReject(p, id, "ff-budget"); }
+    p.visited += 1;
+    let v = m.node(id);
+    let t = threeType(m, id);
+    if v.borrow != 0 && (m.freshResult(v.borrow) || v.borrow == core::read_plain ||
+        (v.tag != core::Tag.reference && v.tag != core::Tag.project)) {
+        return threeReject(p, id, "ff-ownership");
+    }
+    match v.tag {
+        constant => {
+            if t == wasmty::unit { return 0; }
+            if three::width(t) == 0 { return threeReject(p, id, "ff-lit"); }
+            p.constants.push(ThreeLiteral { m.unit, id });
+            return three::literal(n, t, v.a, v.b);
+        },
+        reference => {
+            let local = localRef(m, id);
+            if local == 0 && three::width(t) != 0 {
+                let target = recordAliasChain(g, g.resolve(m, m.reference(id)));
+                if g.hasUnit(target.unit) {
+                    let tm .= g.units[target.unit - 1];
+                    let body .= tm.body(target.binding);
+                    if body && !body.runtime && !body.is_function && body.root != 0 &&
+                        tm.node(body.root).tag == core::Tag.constant && threeType(tm, body.root) == t {
+                        g.recordInlined(target.unit, target.binding);
+                        p.constants.push(ThreeLiteral { tm.unit, body.root });
+                        return three::literal(n, t, tm.node(body.root).a, tm.node(body.root).b);
+                    }
+                }
+            }
+            let value = threeFFLocal(g, f, m, p, n, id, local);
+            if value == 0 || n.words[value].ty != threeConcrete(g, m, p.env, m.typeOf(id)) {
+                return threeReject(p, id, "ff-ref");
+            }
+            return value;
+        },
+        scalar, associated => {
+            let machine = wirePrimitive(g, f, m, v);
+            if machine == core::Op.none { return threeReject(p, id, "ff-dispatch"); }
+            let count = machine == core::Op.leading_zeros || machine == core::Op.trailing_zeros || machine == core::Op.popcnt;
+            let result = if count { wasmty::u32_ } else { t };
+            if three::width(result) == 0 { return threeReject(p, id, "ff-res"); }
+            let left = threeFFExpr(g, f, m, p, n, loop_id, v.a, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+            let right = if v.b != 0 { threeFFExpr(g, f, m, p, n, loop_id, v.b, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps) } else { 0 };
+            let value = three::operation(n, machine, result, left, right);
+            if value == 0 { return threeReject(p, id, "ff-op"); }
+            return value;
+        },
+        logical, if_value => {
+            let cond = threeFFExpr(g, f, m, p, n, loop_id, v.a, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+            if cond == 0 || n.words[cond].ty != wasmty::boolean { return threeReject(p, id, "ff-cond"); }
+            let before = p.path;
+            let pos = threeAnd(n, p, before, cond);
+            let neg = three::mux(n, cond, p.no, before);
+            if v.tag == core::Tag.logical {
+                let and_op = v.op == core::Op.and_;
+                p.path = if and_op { pos } else { neg };
+                let rhs = threeFFExpr(g, f, m, p, n, loop_id, v.b, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                p.path = before;
+                if rhs == 0 || n.words[rhs].ty != wasmty::boolean { return threeReject(p, id, "ff-logical"); }
+                return three::mux(n, cond, if and_op { rhs } else { p.yes }, if and_op { p.no } else { rhs });
+            }
+            var a: u32 = 0;
+            if pos != p.no {
+                p.path = pos;
+                a = threeFFExpr(g, f, m, p, n, loop_id, v.b, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if p.reason.len != 0 || n.broken { p.path = before; return 0; }
+            }
+            var b: u32 = 0;
+            if neg != p.no {
+                p.path = neg;
+                b = threeFFExpr(g, f, m, p, n, loop_id, v.c, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if p.reason.len != 0 || n.broken { p.path = before; return 0; }
+            }
+            p.path = before;
+            if pos == p.no { return b; }
+            if neg == p.no { return a; }
+            if a == 0 || b == 0 { return threeReject(p, id, "ff-ifval"); }
+            return three::mux(n, cond, a, b);
+        },
+        call, apply, project, array_op, storage => {
+            // 1. Indexed read `arr[idx]`.
+            if v.tag != core::Tag.project && (three::width(t) != 0 || v.tag == core::Tag.array_op || v.tag == core::Tag.storage) {
+                let read, source, index = matchArrayGetOrAt(g, m, id, p.env);
+                if read {
+                    let ok_c, cval = threeFFContainer(g, f, m, p, loop_id, source);
+                    if !ok_c { return threeReject(p, id, "ff-read-src"); }
+                    let idx_w = threeFFExpr(g, f, m, p, n, loop_id, index, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                    if idx_w == 0 || n.words[idx_w].ty != wasmty::u32_ { return threeReject(p, id, "ff-read-idx"); }
+                    // First try constant byte LUT lookup (e.g. `cls_tbl[idx]`).
+                    if findCheckedPoolByHandle(f, w(g, cval, 0), w(g, cval, 1)) >= 0 {
+                        var tmp_lut: u8[256] = [0; 256];
+                        var tmp_consts: ThreeLiteral[>..] = [];
+                        var tmp_deps: BindingRef[>..] = [];
+                        let ok_lut, l_len = threeResolveConstByteLut(g, f, cval, tmp_consts, tmp_deps, tmp_lut);
+                        if ok_lut {
+                            let lim_lit = three::literal(n, wasmty::u32_, l_len);
+                            let in_bounds = three::operation(n, core::Op.less, wasmty::boolean, idx_w, lim_lit);
+                            if !three::isLitOne(n, in_bounds) && !threePathImpliesLt(n, p.path, idx_w, lim_lit) {
+                                return threeReject(p, id, "ff-lut-bounds");
+                            }
+                            if lut_active {
+                                if lut_len != l_len || lut_idx_word != idx_w { return threeReject(p, id, "ff-multi-lut"); }
+                                for k in 0..(l_len as i64) { if lut_bytes[k] != tmp_lut[k] { return threeReject(p, id, "ff-multi-lut"); } }
+                                return lut_word;
+                            }
+                            lut_active = true;
+                            lut_len = l_len;
+                            lut_bytes = tmp_lut;
+                            lut_idx_word = idx_w;
+                            lut_word = three::input(n, wasmty::u8_, three::missing);
+                            for c in tmp_consts[..] { p.constants.push(c); }
+                            for d in tmp_deps[..] { lut_deps.push(d); }
+                            return lut_word;
+                        }
+                    }
+                    // Otherwise treat as the scanned byte stream read `text[idx]`.
+                    let ok_st, len_w = threeFFRegisterStream(g, f, p, n, cval, id, stream_len_loc);
+                    if !ok_st { return threeReject(p, id, "ff-stream"); }
+                    if stream_idx != 0 && stream_idx != idx_w { return threeReject(p, id, "ff-multi-idx"); }
+                    // Bounds safety: `p.path` must imply `idx_w < len_w` (or `idx_w < lim_w` with `lim <= len`).
+                    var bounds_ok = threePathImpliesLt(n, p.path, idx_w, len_w);
+                    if !bounds_ok && stream_len_loc != three::missing {
+                        for wid in 1..n.words.len {
+                            let ew .= n.words[wid];
+                            if ew.form == three::Form.input && ew.ty == wasmty::u32_ && ew.a != three::missing &&
+                                provesUnsignedLe(f, ew.a, stream_len_loc) &&
+                                threePathImpliesLt(n, p.path, idx_w, wid as u32) {
+                                p.streams[0].length = wid as u32;
+                                stream_len_loc = ew.a;
+                                bounds_ok = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !bounds_ok { return threeReject(p, id, "ff-read-bounds"); }
+                    stream_idx = idx_w;
+                    if stream_byte == 0 {
+                        stream_byte = three::input(n, p.streams[0].elem_ty, three::missing);
+                    }
+                    return stream_byte;
+                }
+            }
+            // 2. `.length` of LUT or scanned byte stream.
+            var len_recv: u32 = 0;
+            if (v.tag == core::Tag.storage || v.tag == core::Tag.array_op) && t == wasmty::u32_ && lengthReceiver(m, id) != 0 {
+                len_recv = m.children(id)[0];
+            } else if v.tag == core::Tag.project && t == wasmty::u32_ && threeType(m, v.a) == wasmty::never &&
+                readsLength(g, m, v.a, m.projection(v.b).field, p.env) {
+                len_recv = v.a;
+            }
+            if len_recv != 0 {
+                let ok_c, cval = threeFFContainer(g, f, m, p, loop_id, len_recv);
+                if !ok_c { return threeReject(p, id, "ff-len-src"); }
+                if findCheckedPoolByHandle(f, w(g, cval, 0), w(g, cval, 1)) >= 0 {
+                    var tmp_lut: u8[256] = [0; 256];
+                    var tmp_consts: ThreeLiteral[>..] = [];
+                    var tmp_deps: BindingRef[>..] = [];
+                    let ok_lut, l_len = threeResolveConstByteLut(g, f, cval, tmp_consts, tmp_deps, tmp_lut);
+                    if ok_lut {
+                        for c in tmp_consts[..] { p.constants.push(c); }
+                        for d in tmp_deps[..] { lut_deps.push(d); }
+                        return three::literal(n, wasmty::u32_, l_len);
+                    }
+                }
+                let ok_st, len_w = threeFFRegisterStream(g, f, p, n, cval, id, stream_len_loc);
+                if !ok_st { return threeReject(p, id, "ff-len-stream"); }
+                return len_w;
+            }
+            if v.tag == core::Tag.storage || v.tag == core::Tag.array_op {
+                return threeReject(p, id, "ff-storage");
+            }
+            // 3. Primitive alias / pure scalar helper call (e.g. `U8.to_u32`).
+            if three::width(t) == 0 { return threeReject(p, id, "ff-call-ty"); }
+            var target = BindingRef { 0, 0 };
+            var supplied: u32[8] = [0; 8];
+            var start_arg = supplied.len;
+            var head = id;
+            while m.node(head).tag == core::Tag.apply {
+                if start_arg == 0 { return threeReject(p, id, "ff-arity"); }
+                start_arg -= 1;
+                supplied[start_arg] = m.node(head).b;
+                head = m.node(head).a;
+            }
+            let hnode = m.node(head);
+            if hnode.tag == core::Tag.project {
+                target = threeMethod(g, m, p, head);
+                if target.unit == 0 || start_arg == 0 { return threeReject(p, id, "ff-method"); }
+                start_arg -= 1;
+                supplied[start_arg] = hnode.a;
+            } else if hnode.tag == core::Tag.call {
+                let call = m.call(head);
+                if call.arguments.len > start_arg { return threeReject(p, id, "ff-arity"); }
+                start_arg -= call.arguments.len;
+                for arg, at in call.arguments { supplied[start_arg + at] = arg; }
+                target = recordAliasChain(g, g.resolve(m, call.target));
+            } else if hnode.tag == core::Tag.reference && localRef(m, head) == 0 {
+                target = recordAliasChain(g, g.resolve(m, m.reference(head)));
+            } else { return threeReject(p, id, "ff-call"); }
+            if !g.hasUnit(target.unit) || target.binding == 0 { return threeReject(p, id, "ff-callee"); }
+            let argc = supplied.len - start_arg;
+            if argc == 0 { return threeReject(p, id, "ff-nullary"); }
+            var args: u32[8] = [0; 8];
+            for arg, at in supplied[start_arg..] {
+                args[at] = threeFFExpr(g, f, m, p, n, loop_id, arg, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if args[at] == 0 { return threeReject(p, id, "ff-arg"); }
+            }
+            let tm .= g.units[target.unit - 1];
+            if target.binding >= tm.bindings.len || ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
+                return threeReject(p, id, "ff-noinline");
+            }
+            let alias, primitive = primitiveAlias(tm, target.binding);
+            if primitive {
+                let machine = tm.primitive(alias);
+                if machine.kind == core::PrimitiveKind.scalar && machine.arity == argc && argc <= 2 {
+                    let value = three::operation(n, machine.op, t, args[0], args[1]);
+                    if value != 0 {
+                        lut_deps.push(target);
+                        return value;
+                    }
+                }
+                return threeReject(p, id, "ff-prim");
+            }
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.runtime || body.is_kernel || body.exported ||
+                body.root == 0 || body.parameters.len != argc || p.calls.len >= 4 {
+                return threeReject(p, id, "ff-opaque");
+            }
+            for frame in p.calls[..] { if frame == target { return threeReject(p, id, "ff-rec"); } }
+            let env = p.env;
+            let base = p.base;
+            let start = p.bindings.len;
+            let exits = p.exits.len;
+            let path = p.path;
+            p.calls.push(target);
+            p.bindings.push(ThreeBinding { 0, 0 });
+            p.base = start + 1;
+            p.env = Env {};
+            for param, at in tm.bodyParameters(body) {
+                g.types.match_(tm, param.ty, n.words[args[at]].ty, p.env);
+                if threeConcrete(g, tm, p.env, param.ty) != n.words[args[at]].ty {
+                    p.bindings.resize(start); p.calls.pop(); p.env = env; p.base = base; p.path = path;
+                    return threeReject(p, id, "ff-param");
+                }
+                threeBind(p, param.binding, args[at]);
+            }
+            let value = threeWalk(g, f, tm, p, n, body.root, depth + 1);
+            p.bindings.resize(start);
+            p.calls.pop();
+            p.env = env;
+            p.base = base;
+            p.path = path;
+            if p.reason.len != 0 || p.exits.len != exits || value == 0 || n.words[value].ty != t {
+                p.exits.resize(exits);
+                return threeReject(p, id, "ff-callee-res");
+            }
+            lut_deps.push(target);
+            return value;
+        },
+        _ => { return threeReject(p, id, "ff-expr"); },
+    }
+}
+
+// Statement walker for fast-continue loop prefix extraction.
+// Any branch arm that returns, breaks, or performs unsupported/side-effecting work is rolled back
+// and pruned from `p.path` (treated as a STOP arm that falls through to the scalar loop).
+recursive fn threeFFStmt(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&,
+                         loop_id: u32, id: u32, depth: u32,
+                         stream_byte: u32&, stream_idx: u32&, stream_len_loc: u32&,
+                         lut_active: bool&, lut_len: u32&, lut_bytes: u8[256]&,
+                         lut_word: u32&, lut_idx_word: u32&, lut_deps: BindingRef[>..]&) {
+    if id == 0 || p.path == p.no || p.reason.len != 0 || n.broken { return; }
+    if depth > 32 || p.visited >= 512 { let _ = threeReject(p, id, "ff-depth"); return; }
+    p.visited += 1;
+    let v = m.node(id);
+    match v.tag {
+        suite, block_ => {
+            if v.tag == core::Tag.block_ && v.c != 0 { let _ = threeReject(p, id, "ff-block"); return; }
+            for child in m.children(id) {
+                threeFFStmt(g, f, m, p, n, loop_id, child, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if p.path == p.no || p.reason.len != 0 || n.broken { return; }
+            }
+        },
+        bind => {
+            let val = threeFFExpr(g, f, m, p, n, loop_id, v.b, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+            if val == 0 { return; }
+            threeBind(p, v.a, val);
+        },
+        return_ => {
+            if v.c != 0 || m.branchMerges(id).len != 0 { let _ = threeReject(p, id, "ff-named-ret"); return; }
+            // Escaping return exits the loop; stop SIMD fast-forward on this path.
+            p.path = p.no;
+        },
+        break_ => {
+            if v.a == loop_id && v.op == core::Op.continue_ {
+                let _ = threeReject(p, id, "ff-continue");
+                return;
+            }
+            // Loop break (or outer break) exits the loop; stop SIMD fast-forward on this path.
+            p.path = p.no;
+        },
+        if_stmt => {
+            let cond = threeFFExpr(g, f, m, p, n, loop_id, v.a, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+            if cond == 0 || n.words[cond].ty != wasmty::boolean { let _ = threeReject(p, id, "ff-ifcond"); return; }
+            let before = p.path;
+            let pos = threeAnd(n, p, before, cond);
+            let neg = three::mux(n, cond, p.no, before);
+
+            // Speculatively walk `then` arm; rollback to STOP if unsupported.
+            let b_mark0 = p.bindings.len;
+            let c_mark0 = p.constants.len;
+            let s_mark0 = p.streams.len;
+            let slw0: u32 = if p.streams.len > 0 { p.streams[0].length } else { 0 };
+            let d_mark0 = lut_deps.len;
+            let sb0 = stream_byte; let si0 = stream_idx; let sl0 = stream_len_loc;
+            let la0 = lut_active; let ll0 = lut_len; let lw0 = lut_word; let li0 = lut_idx_word;
+            var then_path = p.no;
+            if pos != p.no {
+                p.path = pos;
+                threeFFStmt(g, f, m, p, n, loop_id, v.b, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if n.broken { return; }
+                if p.reason.len != 0 {
+                    p.reason = ""; p.failed = 0;
+                    p.bindings.resize(b_mark0);
+                    p.constants.resize(c_mark0);
+                    p.streams.resize(s_mark0);
+                    if p.streams.len > 0 { p.streams[0].length = slw0; }
+                    lut_deps.resize(d_mark0);
+                    stream_byte = sb0; stream_idx = si0; stream_len_loc = sl0;
+                    lut_active = la0; lut_len = ll0; lut_word = lw0; lut_idx_word = li0;
+                    then_path = p.no;
+                } else {
+                    then_path = p.path;
+                }
+            }
+
+            // Speculatively walk `else` arm; rollback to STOP if unsupported.
+            let b_mark1 = p.bindings.len;
+            let c_mark1 = p.constants.len;
+            let s_mark1 = p.streams.len;
+            let slw1: u32 = if p.streams.len > 0 { p.streams[0].length } else { 0 };
+            let d_mark1 = lut_deps.len;
+            let sb1 = stream_byte; let si1 = stream_idx; let sl1 = stream_len_loc;
+            let la1 = lut_active; let ll1 = lut_len; let lw1 = lut_word; let li1 = lut_idx_word;
+            var else_path = neg;
+            if neg != p.no && v.c != 0 {
+                p.path = neg;
+                threeFFStmt(g, f, m, p, n, loop_id, v.c, depth + 1, stream_byte, stream_idx, stream_len_loc, lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+                if n.broken { return; }
+                if p.reason.len != 0 {
+                    p.reason = ""; p.failed = 0;
+                    p.bindings.resize(b_mark1);
+                    p.constants.resize(c_mark1);
+                    p.streams.resize(s_mark1);
+                    if p.streams.len > 0 { p.streams[0].length = slw1; }
+                    lut_deps.resize(d_mark1);
+                    stream_byte = sb1; stream_idx = si1; stream_len_loc = sl1;
+                    lut_active = la1; lut_len = ll1; lut_word = lw1; lut_idx_word = li1;
+                    else_path = p.no;
+                } else {
+                    else_path = p.path;
+                }
+            }
+
+            if then_path == p.no && else_path == p.no {
+                p.path = p.no;
+                return;
+            }
+            p.path = if then_path == p.no { else_path }
+                     else if else_path == p.no { then_path }
+                     else { threeOr(n, p, then_path, else_path) };
+            for merge in m.branchMerges(id) {
+                if then_path != p.no && else_path == p.no {
+                    let left = threeFFLocal(g, f, m, p, n, id, merge.then_binding);
+                    if left == 0 { return; }
+                    threeBind(p, merge.result, left);
+                } else if else_path != p.no && then_path == p.no {
+                    let right = threeFFLocal(g, f, m, p, n, id, merge.else_binding);
+                    if right == 0 { return; }
+                    threeBind(p, merge.result, right);
+                } else {
+                    let left = threeFFLocal(g, f, m, p, n, id, merge.then_binding);
+                    let right = threeFFLocal(g, f, m, p, n, id, merge.else_binding);
+                    if left == 0 || right == 0 { return; }
+                    threeBind(p, merge.result, three::mux(n, cond, left, right));
+                }
+            }
+        },
+        _ => { let _ = threeReject(p, id, "ff-stmt"); },
+    }
+}
+
+// Extract a condition under which `word` equals `idx_word + 1`.
+fn threeFFExtractIncCond(n: const three::Net&, word: u32, idx_word: u32, clock: u32) -> bool, u32 {
+    let cur = threeUnwrapUnderClock(n, word, clock);
+    if threeIsAddOne(n, cur, idx_word) { return true, 0; }
+    let w .= n.words[cur];
+    if w.form == three::Form.choose {
+        if threeIsAddOne(n, w.b, idx_word) { return true, w.a; }
+        if threeIsAddOne(n, w.c, idx_word) {
+            return true, 0xffffffff;
+        }
+    }
+    return false, 0;
+}
+
+// Collect marked nodes of `root` for fast-forward 256-bit single-byte evaluation.
+recursive fn threeFFCollectPred(n: const three::Net&, id: u32, interior: const u8[:],
+                                stream_byte: u32, lut_active: bool, lut_word: u32, lut_idx_word: u32,
+                                mark: u8[>..]&, depth: u32) -> bool {
+    if depth > 48 || id == 0 { return false; }
+    if mark[id] != 0 { return true; }
+    let w .= n.words[id];
+    if w.ty == wasmty::boolean && interior[id] < 2 {
+        mark[id] = 1;
+        return true;
+    }
+    if three::width(w.ty) == 0 { return false; }
+    if w.form == three::Form.literal || id == stream_byte {
+        mark[id] = 1;
+        return true;
+    }
+    if lut_active && id == lut_word {
+        if !threeFFCollectPred(n, lut_idx_word, interior, stream_byte, false, 0, 0, mark, depth + 1) { return false; }
+        mark[id] = 1;
+        return true;
+    }
+    match w.form {
+        choose => {
+            if interior[w.a] == 1 {
+                if !threeFFCollectPred(n, w.b, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if interior[w.a] == 0 {
+                if !threeFFCollectPred(n, w.c, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if !threeFFCollectPred(n, w.a, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) ||
+                !threeFFCollectPred(n, w.b, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) ||
+                !threeFFCollectPred(n, w.c, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) {
+                return false;
+            }
+            mark[id] = 1;
+            return true;
+        },
+        operation => {
+            if w.op == core::Op.and_ && interior[w.a] == 1 {
+                if !threeFFCollectPred(n, w.b, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.and_ && interior[w.b] == 1 {
+                if !threeFFCollectPred(n, w.a, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.or_ && interior[w.a] == 0 {
+                if !threeFFCollectPred(n, w.b, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if w.op == core::Op.or_ && interior[w.b] == 0 {
+                if !threeFFCollectPred(n, w.a, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+                mark[id] = 1;
+                return true;
+            }
+            if !threeFFCollectPred(n, w.a, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+            if w.b != 0 && !threeFFCollectPred(n, w.b, interior, stream_byte, lut_active, lut_word, lut_idx_word, mark, depth + 1) { return false; }
+            mark[id] = 1;
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Emit a 16-byte v128 SIMD fast-forward prefix before an ordinary `LoopKind.forever` loop
+// when its fast-continue path advances a single U32 byte cursor by +1 under a pure byte predicate
+// (including escaping-return loops like `scan_plain`'s identifier scan and `utf8_view_valid`).
+// Halts strictly before the first non-matching byte (or <16-byte tail) and falls through to
+// `emitLoopCore` with the updated cursor local.
+fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
+                           iteration: Vals, incoming: Vals) -> Error {
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(id);
+    if carries.len == 0 || carries.len > 8 { return Error.none; }
+
+    var p = ThreePlan { env: f.env };
+    var n = three::Net {};
+    n.packed = true;
+    three::start(n);
+    p.yes = three::literal(n, wasmty::boolean, 1);
+    p.no = three::literal(n, wasmty::boolean, 0);
+    p.path = p.yes;
+
+    var carry_words: u32[8] = [0; 8];
+    var u32_carries: u32 = 0;
+    for carry, ci in carries {
+        let itv = g.s.vals[iteration.start + ci];
+        if itv.len == 1 && three::width(itv.ty) != 0 {
+            // Distinct sentinel `a` so preloop locals never alias loop carries.
+            let cw = three::input(n, itv.ty, three::missing);
+            carry_words[ci] = cw;
+            threeBind(p, carry.iteration, cw);
+            if itv.ty == wasmty::u32_ { u32_carries += 1; }
+        }
+    }
+    if u32_carries == 0 { return Error.none; }
+
+    var stream_byte: u32 = 0;
+    var stream_idx: u32 = 0;
+    var stream_len_loc: u32 = three::missing;
+    var lut_active = false;
+    var lut_len: u32 = 0;
+    var lut_bytes: u8[256] = [0; 256];
+    var lut_word: u32 = 0;
+    var lut_idx_word: u32 = 0;
+    var lut_deps: BindingRef[>..] = [];
+
+    threeFFStmt(g, f, m, p, n, id, info.body, 0, stream_byte, stream_idx, stream_len_loc,
+                lut_active, lut_len, lut_bytes, lut_word, lut_idx_word, lut_deps);
+    if p.reason.len != 0 || n.broken || p.path == p.no || p.streams.len != 1 || stream_byte == 0 || stream_idx == 0 {
+        return Error.none;
+    }
+
+    // Identify which U32 carry is `stream_idx`.
+    var idx_ci: i64 = -1;
+    for carry, ci in carries {
+        if carry_words[ci] == stream_idx && g.s.vals[iteration.start + ci].ty == wasmty::u32_ {
+            idx_ci = ci;
+            break;
+        }
+    }
+    if idx_ci < 0 { return Error.none; }
+    let idx_itv = g.s.vals[iteration.start + idx_ci];
+    let idx_inv = g.s.vals[incoming.start + idx_ci];
+    let idx_loc = w(g, idx_itv, 0);
+    if idx_itv.len != 1 || idx_loc == w(g, idx_inv, 0) || isAnyConstU32(f, idx_loc) {
+        return Error.none;
+    }
+    for ci in 0..carries.len {
+        if ci != idx_ci && hasWord(g, g.s.vals[iteration.start + ci], idx_loc) { return Error.none; }
+    }
+
+    // Verify `idx` backedge advances by `+1`, narrowing `cont_path` if needed, and all other
+    // carries remain strictly unchanged under `cont_path`.
+    var cont_path = p.path;
+    let idx_back = threeFFLocal(g, f, m, p, n, id, carries[idx_ci].backedge);
+    if idx_back == 0 || p.reason.len != 0 { return Error.none; }
+    let inc_ok, extra_cond = threeFFExtractIncCond(n, idx_back, stream_idx, cont_path);
+    if !inc_ok { return Error.none; }
+    if extra_cond == 0xffffffff {
+        let cur_b = threeUnwrapUnderClock(n, idx_back, cont_path);
+        cont_path = three::mux(n, n.words[cur_b].a, p.no, cont_path);
+    } else if extra_cond != 0 {
+        cont_path = threeAnd(n, p, cont_path, extra_cond);
+    }
+    if cont_path == p.no || !threeStepIncOnClock(n, idx_back, stream_idx, cont_path) { return Error.none; }
+    for carry, ci in carries {
+        if ci == idx_ci { continue; }
+        if carry.backedge == carry.iteration { continue; }
+        if carry_words[ci] == 0 { return Error.none; }
+        let back = threeFFLocal(g, f, m, p, n, id, carry.backedge);
+        if back == 0 || p.reason.len != 0 { return Error.none; }
+        if threeUnwrapUnderClock(n, back, cont_path) != carry_words[ci] { return Error.none; }
+    }
+
+    let len_word = p.streams[0].length;
+    if !threePathImpliesLt(n, cont_path, stream_idx, len_word) { return Error.none; }
+
+    // Evaluate `cont_path` over all 256 byte values under `stream_idx < len_word`.
+    let count = n.words.len;
+    var empty_wide: i32[>..] = [];
+    for _ in 0..count { empty_wide.push(0); }
+    var interior: u8[>..] = [];
+    threeEvalInterior(n, stream_idx, len_word, 0, 0, empty_wide[..], interior);
+    var mark: u8[>..] = [];
+    for _ in 0..count { mark.push(0); }
+    if !threeFFCollectPred(n, cont_path, interior[..], stream_byte, lut_active, lut_word, lut_idx_word, mark, 0) {
+        return Error.none;
+    }
+    var order: u32[>..] = [];
+    for wid in 1..count {
+        if mark[wid] != 0 { order.push(wid as u32); }
+    }
+    var vals: u64[>..] = [];
+    for _ in 0..count { vals.push(0); }
+    var stop_bits: u8[32] = [0; 32];
+    var any_continue = false;
+    for bv in 0..256 {
+        let b = bv as u64;
+        for wid in order[..] {
+            let w .= n.words[wid];
+            if w.ty == wasmty::boolean && interior[wid] < 2 {
+                vals[wid] = interior[wid] as u64;
+                continue;
+            }
+            if w.form == three::Form.literal {
+                vals[wid] = three::literalU64(n, wid);
+                continue;
+            }
+            if wid == stream_byte {
+                vals[wid] = b;
+                continue;
+            }
+            if lut_active && wid == lut_word {
+                let lidx = vals[lut_idx_word];
+                vals[wid] = if lidx < lut_len as u64 { lut_bytes[lidx as i64] as u64 } else { 0 };
+                continue;
+            }
+            if w.form == three::Form.choose {
+                if interior[w.a] == 1 { vals[wid] = vals[w.b]; }
+                else if interior[w.a] == 0 { vals[wid] = vals[w.c]; }
+                else { vals[wid] = if (vals[w.a] & 1) != 0 { vals[w.b] } else { vals[w.c] }; }
+                continue;
+            }
+            if w.op == core::Op.and_ && interior[w.a] == 1 { vals[wid] = vals[w.b]; continue; }
+            if w.op == core::Op.and_ && interior[w.b] == 1 { vals[wid] = vals[w.a]; continue; }
+            if w.op == core::Op.or_ && interior[w.a] == 0 { vals[wid] = vals[w.b]; continue; }
+            if w.op == core::Op.or_ && interior[w.b] == 0 { vals[wid] = vals[w.a]; continue; }
+            let vb = if w.b != 0 { vals[w.b] } else { 0 };
+            let res, ok = three::evalScalarOp(w.op, n.words[w.a].ty, w.ty, vals[w.a], vb);
+            if !ok { return Error.none; }
+            vals[wid] = res;
+        }
+        let cont = (vals[cont_path] & 1) != 0;
+        if cont {
+            any_continue = true;
+        } else {
+            stop_bits[bv >> 3] |= (1 as u8) << ((bv & 7) as u8);
+        }
+    }
+    if !any_continue { return Error.none; }
+
+    // Commit constant/dependency records and resolve stream length + base.
+    for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+    for dep in lut_deps[..] { g.recordInlined(dep.unit, dep.binding); }
+
+    var stream = p.streams[0];
+    var len_loc = stream_len_loc;
+    var guest_view = false;
+    let saved_ca_len = f.checked_arrays_len;
+    if tagOf(g, stream.source.ty) == wasmty::Tag.array {
+        let base, arr_len = ensureCheckedArray(g, f, stream.source);
+        let _ = recordStorageLengthLimit(g, f, stream.source, arr_len);
+        stream.base = base;
+        stream.mem_idx = 0;
+        if len_loc == three::missing { len_loc = arr_len; }
+        // Do not leak a newly added CheckedArray past emitLoopCore if a cold arm resizes the array.
+        if f.checked_arrays_len > saved_ca_len { f.checked_arrays_len = saved_ca_len; }
+    } else {
+        if len_loc == three::missing {
+            let l, lerr = lengthOf(g, f, stream.source, stream.site);
+            if lerr != Error.none { return lerr; }
+            len_loc = l;
+        }
+        let vm = viewMemKind(g, f, stream.source);
+        if vm == 1 {
+            let base_bytes, is_zero = hostRoViewBaseBytes(g, f, w(g, stream.source, 2), 1);
+            stream.base = base_bytes;
+            stream.zero_base = is_zero;
+            stream.mem_idx = 1;
+        } else if vm == 0 {
+            let slot = w(g, stream.source, 0);
+            let gen = w(g, stream.source, 1);
+            let worker = findWorkerV(g, f, slot, gen);
+            if worker >= 0 {
+                stream.base = g.s.worker_facts[worker].base;
+                stream.mem_idx = 0;
+            } else {
+                let cv = findCheckedView(f, slot, gen, w(g, stream.source, 2), w(g, stream.source, 3));
+                if cv >= 0 {
+                    stream.base = f.checked_views[cv].base;
+                    stream.mem_idx = 0;
+                } else {
+                    guest_view = true;
+                }
+            }
+        } else {
+            return Error.none;
+        }
+    }
+    if len_loc == idx_loc || (stream.base != three::missing && stream.base == idx_loc) { return Error.none; }
+
+    // Emit 16-byte SIMD fast-forward prefix updating `idx_loc` in place.
+    let stop_kind, _ = threeAnalyzeByteSet256(stop_bits[..], 0);
+    p.vectorized = true;
+    n.clock = cont_path;
+    threeReport(g, f, id, "fastforward", "ok", p, n);
+
+    lget(g, len_loc);
+    i32Const(g, 16);
+    op(g, OP_i32_ge_u);
+    let has_simd = open(g, f, OP_if_);
+
+    let simd_limit = local32(g, f);
+    lget(g, len_loc);
+    i32Const(g, 16);
+    op(g, OP_i32_sub);
+    lset(g, simd_limit);
+
+    lget(g, idx_loc);
+    lget(g, simd_limit);
+    op(g, OP_i32_le_u);
+    let has_rem = open(g, f, OP_if_);
+
+    if guest_view {
+        stream.base = ensureCheckedGuestView(g, f, stream.source, 1, stream.site);
+        stream.mem_idx = 0;
+    }
+
+    var lo_loc: u32 = three::missing;
+    var hi_loc: u32 = three::missing;
+    var pow2_loc: u32 = three::missing;
+    var m7_loc: u32 = three::missing;
+    var s16_loc: u32 = three::missing;
+    threeHoistByteSetShared(g, f, stop_kind >= 4, stop_kind >= 6, pow2_loc, m7_loc, s16_loc);
+    threeHoistByteSetTables(g, f, stop_kind, stop_bits[..], 0, lo_loc, hi_loc);
+
+    let ptr_loc = local32(g, f);
+    if stream.zero_base {
+        lget(g, idx_loc);
+    } else {
+        lget(g, stream.base);
+        lget(g, idx_loc);
+        op(g, OP_i32_add);
+    }
+    lset(g, ptr_loc);
+
+    let chunk_loc = local(g, f, VT_v128);
+    let hits_loc = local32(g, f);
+    let ff_done = open(g, f, OP_block);
+    let ff_again = open(g, f, OP_loop);
+
+    lget(g, ptr_loc);
+    simdMemOpMem(g, SIMD_v128_load, 0, 0, stream.mem_idx);
+    lset(g, chunk_loc);
+
+    if stop_kind != 0 {
+        threeEmitByteSetMask(g, f, chunk_loc, stop_kind, lo_loc, hi_loc, pow2_loc, m7_loc, s16_loc, true);
+        simdOp(g, SIMD_i8x16_bitmask);
+        ltee(g, hits_loc);
+        let hit_if = open(g, f, OP_if_);
+        lget(g, idx_loc);
+        lget(g, hits_loc);
+        op(g, OP_i32_ctz);
+        op(g, OP_i32_add);
+        lset(g, idx_loc);
+        br(g, f, OP_br, ff_done);
+        popCheckedArraysAt(f, hit_if);
+        close(g, f);
+    }
+
+    lget(g, ptr_loc); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_loc);
+    lget(g, idx_loc); i32Const(g, 16); op(g, OP_i32_add); ltee(g, idx_loc);
+    lget(g, simd_limit);
+    op(g, OP_i32_le_u);
+    br(g, f, OP_br_if, ff_again);
+    close(g, f);
+    close(g, f);
+
+    popCheckedArraysAt(f, has_rem);
+    close(g, f);
+    popCheckedArraysAt(f, has_simd);
+    close(g, f);
+    return Error.none;
 }

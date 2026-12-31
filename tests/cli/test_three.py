@@ -511,3 +511,417 @@ for (const c of cases) {
   assert.equal(mem64.invoke("dispatch", c) >>> 0, exp);
 }
 """, RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
+
+    def test_wave5_nominal_sink_swizzle_and_fastforward(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / "wave5.sq"
+            src.write_text("""type Lines is data = $Lines { starts: #[U32] }
+
+@[invariant(xs.length >= 2)]
+type NonEmpty is data = $NonEmpty { xs: #[U32] }
+
+const ident_class: #[U8] = make_ident_class ()
+
+func classify_ident_byte (i: U32): U8 =>
+  if i >= 0x80: return 2
+  let b = i.to_u8
+  let lb = b | 0x20u8
+  if (lb >= 'a' and lb <= 'z') or (b >= '0' and b <= '9') or b == '_' or b == '$': return 1
+  if b == 92u8: return 2
+  return 0
+
+func make_ident_class (): #[U8] => #[classify_ident_byte i | i <- 0..256u32]
+
+const small_lut: #[U8] = #[
+  1u8, 0u8, 1u8, 1u8, 0u8, 1u8, 0u8, 0u8,
+  1u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 1u8
+]
+
+@[noinline]
+func collect_lines (text: &[U8]): Lines =>
+  let starts: #[U32] = #[0]
+  for i in 0u32..text.length:
+    let ch = text.at i
+    let row = ch == 10u8 or (ch == 13u8 and (i + 1 == text.length or text.at (i + 1) != 10u8))
+    let sep = (ch == 168u8 or ch == 169u8) and i >= 2 and text.at (i - 1) == 128u8 and text.at (i - 2) == 226u8
+    if row or sep:
+      starts := self.push (i + 1)
+  return $Lines { starts: starts }
+
+@[noinline]
+func collect_nonempty (text: &[U8]): NonEmpty =>
+  let xs: #[U32] = #[0]
+  for i in 0u32..text.length:
+    if text.at i == 10u8:
+      xs := self.push (i + 1)
+  return $NonEmpty { xs: xs }
+
+@[noinline]
+func count_ident_ascii (text: &[U8]): U32 =>
+  let total: U32 = 0
+  for i in 0u32..text.length:
+    let b = text.at i
+    let lb = b | 0x20u8
+    if (lb >= 'a' and lb <= 'z') or (b >= '0' and b <= '9') or b == '_' or b == '$':
+      total := self + 1
+  return total
+
+@[noinline]
+func count_mixed_256 (text: &[U8]): U32 =>
+  let total: U32 = 0
+  for i in 0u32..text.length:
+    let b = text.at i
+    let lo = b == 0x09u8 or b == 0x20u8 or b == 0x3au8 or b == 0x7eu8
+    let hi = (b >= 0x80u8 and b <= 0x8fu8) or b == 0xa5u8 or b == 0xc3u8 or b == 0xfeu8
+    if lo or hi:
+      total := self + 1
+  return total
+
+@[noinline]
+func count_hi_only (text: &[U8]): U32 =>
+  let total: U32 = 0
+  for i in 0u32..text.length:
+    let b = text.at i
+    if (b >= 0x80u8 and b <= 0x8bu8) or b == 0xa1u8 or b == 0xb7u8 or b == 0xd0u8 or b == 0xffu8:
+      total := self + 1
+  return total
+
+@[noinline]
+func skip_non_hi_only (text: &[U8]) -> (start: U32): U32 =>
+  let i = start
+  while i < text.length:
+    let b = text.at i
+    if (b >= 0x80u8 and b <= 0x8bu8) or b == 0xa1u8 or b == 0xb7u8 or b == 0xd0u8 or b == 0xffu8:
+      break
+    i := self + 1
+  return i
+
+@[noinline]
+func count_signed_i8 (raw: &[U8]): U32 =>
+  let total: U32 = 0
+  for i in 0u32..raw.length:
+    let s = raw.at i |> U8.to_i8
+    if (s >= -12i8 and s <= -3i8) or s == -128i8 or s == 0i8 or s == 42i8 or s == 127i8:
+      total := self + 1
+  return total
+
+@[noinline]
+func scan_ident_lut (text: &[U8]) -> (start: U32): U32 =>
+  let end = start
+  let cls_tbl = ident_class[..]
+  while end < text.length:
+    let idx = text[end].to_u32
+    let cls = if idx < cls_tbl.length then cls_tbl[idx] else 2u8
+    if cls == 1u8:
+      end := self + 1
+    else:
+      if cls == 2u8: return 0xffffffffu32
+      break
+  return end
+
+@[noinline]
+func scan_subslice_lut (text: &[U8]) -> (start: U32): U32 =>
+  if ident_class.length < 50: return start
+  let end = start
+  let sub = ident_class[10..50]
+  while end < text.length:
+    let idx = text[end].to_u32
+    let cls = if idx < sub.length then sub[idx] else 0u8
+    if cls == 1u8:
+      end := self + 1
+    else:
+      break
+  return end
+
+@[noinline]
+func scan_small_lit_lut (text: &[U8]) -> (start: U32): U32 =>
+  let end = start
+  let tbl = small_lut[..]
+  while end < text.length:
+    let idx = text[end].to_u32
+    let cls = if idx < tbl.length then tbl[idx] else 0u8
+    if cls == 1u8:
+      end := self + 1
+    else:
+      if idx == 1u32: return 0xeeeeeee0u32
+      break
+  return end
+
+@[noinline]
+func scan_with_cold_flag (text: &[U8]) -> (start: U32): U32 =>
+  let i = start
+  let bang = false
+  for ever:
+    if i >= text.length:
+      break
+    let b = text[i]
+    if (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_':
+      i := self + 1
+    else:
+      if b == '!':
+        bang := true
+      break
+  return (i << 1) | (if bang then 1 else 0)
+
+@[noinline]
+func check_utf8_view (text: &[U8]): U32 =>
+  return case String.from_bytes_view text of
+    $Just _ => 1u32
+    $Nothing => 0u32
+
+@[noinline]
+func skip_ident_ascii (text: &[U8]) -> (start: U32): U32 =>
+  let i = start
+  while i < text.length:
+    let b = text.at i
+    let lb = b | 0x20u8
+    if (lb >= 'a' and lb <= 'z') or (b >= '0' and b <= '9') or b == '_' or b == '$':
+      i := self + 1
+    else:
+      break
+  return i
+
+@[noinline]
+func opaque_helper (x: U32): U32 => x ^ 0x5a5au32
+
+@[noinline]
+func scan_limit_rollback (text: &[U8]) -> (limit_in: U32): U32 =>
+  if limit_in > text.length: return 0
+  let i: U32 = 0
+  for ever:
+    if i >= limit_in:
+      break
+    let b = text[i]
+    if b == 'b':
+      if i < text.length:
+        let _ = opaque_helper i
+      break
+    else:
+      if b == 'a':
+        i := self + 1
+      else:
+        break
+  return i
+
+@[noinline]
+func scan_signed_ff (raw: &[U8]) -> (start: U32): U32 =>
+  let i = start
+  for ever:
+    if i >= raw.length:
+      return i
+    let s = raw[i] |> U8.to_i8
+    if (s >= -10i8 and s <= -1i8) or (s >= 65i8 and s <= 90i8):
+      i := self + 1
+    else:
+      if s == -128i8: return 0xdead0000u32 | i
+      break
+  return i
+
+@[noinline]
+func collect_lines_in_fork (text: &[U8]): Lines =>
+  let starts: #[U32] = #[0u32]
+  for i in 0u32..text.length:
+    let b = text.at i
+    if b == 10u8:
+      starts := self.push (i + 1)
+  return $Lines { starts }
+
+@[noinline]
+func collect_lines_fork (text: &[U8]) -> (do_bail: Bool): U32 =>
+  let out: #[U32] = #[99u32]
+  let res = fork out:
+    let lines = collect_lines_in_fork text
+    out := self.push lines.starts.length
+    if do_bail:
+      return lines.starts.length + out.length
+    return lines.starts.length
+  return res * 1000 + out.length * 10 + out[0]
+
+io dispatch (pkt: #[U8]): U32 =>
+  if pkt.length < 2: return 0
+  let mode = pkt[0].to_u32
+  let start = pkt[1].to_u32
+  let text = pkt[2..pkt.length]
+  if mode == 0:
+    let lines = collect_lines text
+    let h: U32 = lines.starts.length
+    for j in 0u32..lines.starts.length:
+      h := (self * 31) ^ lines.starts[j]
+    return h
+  if mode == 1: return count_ident_ascii text
+  if mode == 2: return count_mixed_256 text
+  if mode == 3: return count_hi_only text
+  if mode == 4: return skip_non_hi_only text start
+  if mode == 5: return count_signed_i8 text
+  if mode == 6: return scan_ident_lut text start
+  if mode == 7: return scan_subslice_lut text start
+  if mode == 8: return scan_small_lit_lut text start
+  if mode == 9: return scan_with_cold_flag text start
+  if mode == 10: return check_utf8_view text
+  if mode == 12: return skip_ident_ascii text start
+  if mode == 13: return scan_limit_rollback text start
+  if mode == 14: return scan_signed_ff text start
+  if mode == 15: return collect_lines_fork text (start != 0)
+  let ne = collect_nonempty text
+  return ne.xs.length
+""")
+            images = []
+            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+                img = Path(work) / (name + ".wasm")
+                rep = build(src, img, *flags).stderr
+                if name == "words":
+                    self.assertGreaterEqual(rep.count("collect=1"), 2, rep)
+                    self.assertGreaterEqual(rep.count("three: fastforward"), 5, rep)
+                    self.assertGreaterEqual(rep.count("simd=1"), 12, rep)
+                elif name == "mem64":
+                    self.assertEqual(rep.count("simd=1"), 0, rep)
+                    self.assertEqual(rep.count("three: fastforward"), 0, rep)
+                images.append(str(img))
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+const pkt = (mode, start, bytes) => Buffer.concat([Buffer.from([mode, start & 255]), Buffer.from(bytes)]);
+
+const all256 = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+const shifted512 = Buffer.concat([Buffer.from([0x00, 0x7f, 0x80]), all256, all256]);
+const cases = [];
+
+// Mode 0: $Lines { starts } collector (LF, CR, CRLF, UTF-8 U+2028/U+2029, boundaries).
+for (const bytes of [
+  [], [10], [13], [13, 10], [226, 128, 168], [226, 128, 169], [226, 128, 170],
+  Buffer.from("a".repeat(15) + "\\n" + "b".repeat(16) + "\\r\\n" + "c".repeat(17) + "\\r"),
+  Buffer.concat([Buffer.alloc(14, 0x61), Buffer.from([0xe2, 0x80, 0xa8]), Buffer.alloc(17, 0x62), Buffer.from([0x0d, 0x0a, 0xe2, 0x80, 0xa9])]),
+  all256,
+]) {
+  cases.push(pkt(0, 0, bytes));
+}
+
+// Modes 1-5: swizzle byte sets across all 256 byte values & alignments.
+for (const buf of [Buffer.alloc(0), Buffer.from([0, 0x7f, 0x80, 0xff]), all256, shifted512]) {
+  cases.push(pkt(1, 0, buf));
+  cases.push(pkt(2, 0, buf));
+  cases.push(pkt(3, 0, buf));
+  cases.push(pkt(5, 0, buf));
+}
+for (const st of [0, 1, 2, 15, 16, 17, 120, 128, 140, 255]) {
+  cases.push(pkt(4, st, all256));
+}
+cases.push(pkt(4, 0, Buffer.alloc(40, 0x41)));
+
+// Mode 6: ident_class 256-byte comprehension LUT fast-forward (stops at 0, 1, 2, 15, 16, 17, 32, 33, backslash, non-ASCII, EOF).
+for (const text of [
+  "", " ", "\\\\", "\\u00e9", "a", "abc ", "a".repeat(15) + " ", "a".repeat(16) + " ",
+  "a".repeat(17) + " ", "a".repeat(32) + ";", "a".repeat(33) + "\\\\rest",
+  "a".repeat(20) + "0123456789_$Z" + String.fromCharCode(0x80) + "x",
+  "HTMLCanvasElement_1234567890$extra",
+  "__".repeat(25),
+]) {
+  for (const st of [0, 1, 2, 15, 16, text.length]) {
+    if (st <= 255) cases.push(pkt(6, st, Buffer.from(text, "latin1")));
+  }
+}
+
+// Mode 7: subslice ident_class[10..50] must NOT be folded as full 256-byte LUT!
+for (const bytes of [
+  [38, 39, 40, 41, 42, 0],
+  Array.from({ length: 40 }, (_, i) => i < 20 ? 38 : 0),
+  Array.from({ length: 40 }, (_, i) => i < 20 ? 26 : 0),
+  all256,
+]) {
+  cases.push(pkt(7, 0, bytes));
+  cases.push(pkt(7, 2, bytes));
+}
+
+// Mode 8: small 16-byte literal LUT fast-forward + out-of-range fallback.
+for (const bytes of [
+  [], [0, 2, 3, 5, 8, 9, 11, 14, 15, 4],
+  [...Array(20).fill(2), 1, 0],
+  [...Array(16).fill(15), 16, 0],
+  [...Array(33).fill(8), 200, 1],
+  [...Array(25).fill(3)],
+]) {
+  cases.push(pkt(8, 0, bytes));
+  cases.push(pkt(8, 1, bytes));
+}
+
+// Mode 9: multi-carry fast-forward with cold-path flag mutation.
+for (const text of [
+  "", "!", ";", "abc!", "abc;", "a".repeat(16) + "!", "a".repeat(16) + ";",
+  "a".repeat(33) + "!", "a".repeat(33) + " ", "a".repeat(40),
+]) {
+  for (const st of [0, 1, 2, 15, 16, text.length]) {
+    cases.push(pkt(9, st, text));
+  }
+}
+
+// Mode 10: utf8_view_valid ASCII fast-forward + valid/invalid multi-byte UTF-8 at every boundary.
+for (const bytes of [
+  Buffer.alloc(0),
+  Buffer.from("hello"),
+  Buffer.alloc(16, 0x61),
+  Buffer.alloc(65, 0x7a),
+  Buffer.from("a".repeat(15) + "é" + "b".repeat(20) + "😀" + "c".repeat(18) + "日本語"),
+  Buffer.from("a".repeat(16) + "é"),
+  Buffer.from("a".repeat(17) + "😀"),
+  Buffer.concat([Buffer.alloc(15, 0x61), Buffer.from([0x80])]),
+  Buffer.concat([Buffer.alloc(16, 0x61), Buffer.from([0xc0, 0xaf])]),
+  Buffer.concat([Buffer.alloc(17, 0x61), Buffer.from([0xe0, 0x80, 0x80])]),
+  Buffer.concat([Buffer.alloc(32, 0x61), Buffer.from([0xed, 0xa0, 0x80])]),
+  Buffer.concat([Buffer.alloc(33, 0x61), Buffer.from([0xf4, 0x90, 0x80, 0x80])]),
+  Buffer.concat([Buffer.alloc(40, 0x61), Buffer.from([0xf0, 0x90, 0x80])]),
+]) {
+  cases.push(pkt(10, 0, bytes));
+}
+
+// Mode 11: constructor invariant guard — valid (>= 1 newline -> xs.length >= 2).
+cases.push(pkt(11, 0, "a".repeat(20) + "\\nb"));
+
+// Mode 12: kind == 5 (complement of ASCII-only, hi == 0xff) across all 256 byte values.
+for (const text of [
+  "", " ", "abc ", "a".repeat(16) + " ", "a".repeat(20) + String.fromCharCode(0x80) + "z",
+  "a".repeat(20) + String.fromCharCode(0xff) + "z", "HTML_09$x" + "a".repeat(25) + ";",
+]) {
+  for (const st of [0, 1, 2, 16, text.length]) cases.push(pkt(12, st, Buffer.from(text, "latin1")));
+}
+cases.push(pkt(12, 0, all256));
+
+// Mode 13: Blocker #1 regression — limit <= text.length with rolled-back speculative arm.
+for (const lim of [0, 1, 5, 10, 15, 16, 17, 32, 60, 100]) {
+  cases.push(pkt(13, lim, Buffer.alloc(60, 0x61)));
+}
+
+// Mode 14: signed I8 through tryThreeLoopFastForward (negative range, positive range, -128 escaping return).
+for (const bytes of [
+  Buffer.alloc(0),
+  Buffer.from([0x41, 0x5a, 0xf6, 0xff, 0x00]),
+  Buffer.concat([Buffer.alloc(20, 0xf6), Buffer.from([0x80, 0x41])]),
+  Buffer.concat([Buffer.alloc(17, 0x50), Buffer.alloc(17, 0xff), Buffer.from([0x7f])]),
+  Buffer.concat([Buffer.alloc(33, 0x42), Buffer.from([0x80])]),
+  all256,
+]) {
+  for (const st of [0, 1, 2, 15, 16]) {
+    if (st <= bytes.length) cases.push(pkt(14, st, bytes));
+  }
+}
+
+// Mode 15: $Lines collector called inside a fork/abort handler (mayFork == true).
+for (const bail of [0, 1]) {
+  cases.push(pkt(15, bail, "a".repeat(20) + "\\n" + "b".repeat(20) + "\\n"));
+}
+
+for (const c of cases) {
+  const exp = normal.invoke("dispatch", c) >>> 0;
+  assert.equal(words.invoke("dispatch", c) >>> 0, exp, `words mismatch mode=${c[0]} start=${c[1]}`);
+  assert.equal(bits.invoke("dispatch", c) >>> 0, exp, `bits mismatch mode=${c[0]} start=${c[1]}`);
+  assert.equal(mem64.invoke("dispatch", c) >>> 0, exp, `mem64 mismatch mode=${c[0]} start=${c[1]}`);
+}
+
+// Mode 11 negative: invariant violation (no newline -> xs.length == 1 < 2) MUST trap in all 4 modes!
+const trapPkt = pkt(11, 0, "no_newline_at_all_1234567890");
+for (const [label, mod] of [["normal", normal], ["words", words], ["bits", bits], ["mem64", mem64]]) {
+  let trapped = false;
+  try { mod.invoke("dispatch", trapPkt); } catch { trapped = true; }
+  assert.equal(trapped, true, `${label} failed to trap on $NonEmpty constructor invariant!`);
+}
+""", RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)

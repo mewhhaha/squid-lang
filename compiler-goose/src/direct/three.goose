@@ -505,101 +505,117 @@ fn trailingZeroBits(x: const Bits&, count: u32) -> u32 {
     while k < count && x[k] == 0 { k += 1; }
     return k;
 }
-fn foldConstOp(n: Net&, op: Op, t: Ty, result: Ty, a: u32, b: u32) -> u32, bool {
-    if !isLiteral(n, a) || (b != 0 && !isLiteral(n, b)) { return 0, false; }
+fn evalScalarOp(op: Op, t: Ty, result: Ty, ua: u64, ub: u64) -> u64, bool {
     let count = width(t);
     let rcount = width(result);
+    if count == 0 || rcount == 0 { return 0, false; }
     let mask = widthMask(count);
     let rmask = widthMask(rcount);
-    let ua = literalU64(n, a);
-    let ub = if b != 0 { literalU64(n, b) } else { 0 };
-    let sa = literalI64(n, a);
-    let sb = if b != 0 { literalI64(n, b) } else { 0 };
+    let a = ua & mask;
+    let b = ub & mask;
+    let sa_arith: i64 = if count < 64 && ((a >> (count - 1)) & 1) != 0 {
+        (a | ~mask) as! i64
+    } else {
+        a as! i64
+    };
+    let sa: i64 = if isSigned(t) { sa_arith } else { a as! i64 };
+    let sb: i64 = if isSigned(t) && count < 64 && ((b >> (count - 1)) & 1) != 0 {
+        (b | ~mask) as! i64
+    } else {
+        b as! i64
+    };
     var out: u64 = 0;
     match op {
-        equal => { out = if ua == ub { 1 } else { 0 }; },
-        not_equal => { out = if ua != ub { 1 } else { 0 }; },
-        less => { out = if (if isSigned(t) { sa < sb } else { ua < ub }) { 1 } else { 0 }; },
-        less_equal => { out = if (if isSigned(t) { sa <= sb } else { ua <= ub }) { 1 } else { 0 }; },
-        greater => { out = if (if isSigned(t) { sa > sb } else { ua > ub }) { 1 } else { 0 }; },
-        greater_equal => { out = if (if isSigned(t) { sa >= sb } else { ua >= ub }) { 1 } else { 0 }; },
+        equal => { out = if a == b { 1 } else { 0 }; },
+        not_equal => { out = if a != b { 1 } else { 0 }; },
+        less => { out = if (if isSigned(t) { sa < sb } else { a < b }) { 1 } else { 0 }; },
+        less_equal => { out = if (if isSigned(t) { sa <= sb } else { a <= b }) { 1 } else { 0 }; },
+        greater => { out = if (if isSigned(t) { sa > sb } else { a > b }) { 1 } else { 0 }; },
+        greater_equal => { out = if (if isSigned(t) { sa >= sb } else { a >= b }) { 1 } else { 0 }; },
         numeric_convert => {
             if isSigned(t) { out = (sa as! u64) & rmask; }
-            else { out = ua & rmask; }
+            else { out = a & rmask; }
         },
         leading_zeros => {
             var c: u32 = 0;
             var i: u32 = count;
             while i > 0 {
                 i -= 1;
-                if ((ua >> i) & 1) != 0 { break; }
+                if ((a >> i) & 1) != 0 { break; }
                 c += 1;
             }
             out = c;
         },
         trailing_zeros => {
             var c: u32 = 0;
-            while c < count && ((ua >> c) & 1) == 0 { c += 1; }
+            while c < count && ((a >> c) & 1) == 0 { c += 1; }
             out = c;
         },
         popcnt => {
             var c: u32 = 0;
-            for i in 0..count { if ((ua >> i) & 1) != 0 { c += 1; } }
+            for i in 0..count { if ((a >> i) & 1) != 0 { c += 1; } }
             out = c;
         },
-        not_ => { out = if ua == 0 { 1 } else { 0 }; },
-        bit_not => { out = (~ua) & rmask; },
-        neg => { out = (0 - ua) & rmask; },
-        add => { out = (ua + ub) & rmask; },
-        sub => { out = (ua - ub) & rmask; },
-        mul => { out = (ua * ub) & rmask; },
-        bit_and, and_ => { out = (ua & ub) & rmask; },
-        bit_or, or_ => { out = (ua | ub) & rmask; },
-        bit_xor => { out = (ua ^ ub) & rmask; },
-        bit_andnot => { out = (ua & ~ub) & rmask; },
+        not_ => { out = if a == 0 { 1 } else { 0 }; },
+        bit_not => { out = (~a) & rmask; },
+        neg => { out = (0 - a) & rmask; },
+        add => { out = (a + b) & rmask; },
+        sub => { out = (a - b) & rmask; },
+        mul => { out = (a * b) & rmask; },
+        bit_and, and_ => { out = (a & b) & rmask; },
+        bit_or, or_ => { out = (a | b) & rmask; },
+        bit_xor => { out = (a ^ b) & rmask; },
+        bit_andnot => { out = (a & ~b) & rmask; },
         shift_left => {
             let sh = (ub as u32) & (count - 1);
-            out = (ua << sh) & rmask;
+            out = (a << sh) & rmask;
         },
         shift_right => {
             let sh = (ub as u32) & (count - 1);
             if isSigned(t) { out = ((sa >> sh) as! u64) & rmask; }
-            else { out = (ua >> sh) & rmask; }
+            else { out = (a >> sh) & rmask; }
         },
         shift_right_signed => {
             let sh = (ub as u32) & (count - 1);
-            out = ((sa >> sh) as! u64) & rmask;
+            out = ((sa_arith >> sh) as! u64) & rmask;
         },
         rotl => {
             let sh = (ub as u32) & (count - 1);
-            out = if sh == 0 { ua } else { ((ua << sh) | (ua >> (count - sh))) & rmask };
+            out = if sh == 0 { a } else { ((a << sh) | (a >> (count - sh))) & rmask };
         },
         rotr => {
             let sh = (ub as u32) & (count - 1);
-            out = if sh == 0 { ua } else { ((ua >> sh) | (ua << (count - sh))) & rmask };
+            out = if sh == 0 { a } else { ((a >> sh) | (a << (count - sh))) & rmask };
         },
         div => {
-            if ub == 0 { return 0, false; }
+            if b == 0 { return 0, false; }
             if isSigned(t) {
                 let min_s: i64 = if count == 64 { ((1 as u64) << 63) as! i64 } else { -((1 as i64) << (count - 1)) };
                 if sa == min_s && sb == -1 { return 0, false; }
                 out = ((sa / sb) as! u64) & rmask;
             } else {
-                out = (ua / ub) & rmask;
+                out = (a / b) & rmask;
             }
         },
         rem => {
-            if ub == 0 { return 0, false; }
+            if b == 0 { return 0, false; }
             if isSigned(t) {
                 if sb == -1 { out = 0; }
                 else { out = ((sa % sb) as! u64) & rmask; }
             } else {
-                out = (ua % ub) & rmask;
+                out = (a % b) & rmask;
             }
         },
         _ => { return 0, false; },
     }
-    let _ = mask;
+    return out, true;
+}
+fn foldConstOp(n: Net&, op: Op, t: Ty, result: Ty, a: u32, b: u32) -> u32, bool {
+    if !isLiteral(n, a) || (b != 0 && !isLiteral(n, b)) { return 0, false; }
+    let ua = literalU64(n, a);
+    let ub = if b != 0 { literalU64(n, b) } else { 0 };
+    let out, ok = evalScalarOp(op, t, result, ua, ub);
+    if !ok { return 0, false; }
     return literal(n, result, (out & 0xffffffff) as u32, (out >> 32) as u32), true;
 }
 recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {

@@ -29475,6 +29475,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     } else if body_no_resize && info.kind == core::LoopKind.forever {
         counted_done = tryEmitCursorSum(g, f, id, info, iteration, carry_in_place);
     }
+    if !counted_done && wasm::threeEnabled() && !wasm::threeBits() && !wasm::memory64Enabled() &&
+        info.kind == core::LoopKind.forever {
+        let ff_err = tryThreeLoopFastForward(g, f, id, info, iteration, incoming);
+        if ff_err != Error.none { return neverVal(), ff_err; }
+    }
     if counted_done {
         let err = assign(g, f, iteration, outgoing, id);
         if err != Error.none { return neverVal(), err; }
