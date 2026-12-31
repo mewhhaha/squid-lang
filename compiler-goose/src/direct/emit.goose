@@ -460,6 +460,7 @@ struct ParWorkerTask {
     fused_init_stmt: u32 = 0,
     fused_row_binding: u32 = 0,
     fused_stage2: bool = false,
+    dps_fixed_row: bool = false,
 }
 
 // Outlined heterogeneous pure worker queued for a `<~` `Tag.use_batch`.
