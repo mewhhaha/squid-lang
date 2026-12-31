@@ -2084,10 +2084,10 @@ fn trap(g: Generator&, f: Fn&) {
     close(g, f);
 }
 // Bounds trap: identical to `trap` outside `--test`, records `squid:traps` kind=2 in `--test` mode.
-fn trapBounds(g: Generator&, f: Fn&, id: u32) {
+fn trapBounds(g: Generator&, f: Fn&, id: u32, source_unit: u32 = 0) {
     let opened = open(g, f, OP_if_);
     if wasm::testModeEnabled() {
-        emitTrapSite(g, f, 2, id, "index out of bounds");
+        emitTrapSite(g, f, 2, id, "index out of bounds", source_unit);
     }
     op(g, OP_unreachable_);
     close(g, f);

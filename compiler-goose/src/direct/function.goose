@@ -52,6 +52,7 @@ import .function_trace;
 import .function_kernels;
 import .function_lambda_sets;
 import .function_batch;
+import .function_three;
 
 type Ty = u32;
 type Error = wasmty::Error;
@@ -3377,6 +3378,12 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         }
     }
     if n.tag == core::Tag.apply && keepsInput(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_function_value, ""); }
+    if wasm::threeEnabled() && !first_statement_done && !flat_sum_here && !dest_here &&
+        (n.tag == core::Tag.scalar || n.tag == core::Tag.associated || n.tag == core::Tag.logical ||
+         n.tag == core::Tag.if_value || n.tag == core::Tag.loop_ || (n.tag == core::Tag.match_ && !m.matchInfo(id).statement)) {
+        let made, ok, err = tryThree(g, f, m, id, false);
+        if ok || err != Error.none { return made, err; }
+    }
     match n.tag {
         constant => { return constant(g, f, id, n.a, true, n.b); },
         staging, effect_reflection => { return stagedConstant(g, f, id); },
@@ -4068,22 +4075,23 @@ fn recordTrapEntry(g: Generator&, kind: u8, unit: u32, sp_start: u32, sp_end: u3
     g.s.trap_owner.push(g.s.active_instance);
     return g.s.traps.len as u32;
 }
-fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars) {
+fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars, source_unit: u32 = 0) {
     if !g.module.has_memory {
         if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
         g.module.has_memory = true;
         g.module.memory_pages = 1;
         g.module.memory_max_pages = 1;
     }
+    let unit = if source_unit == 0 { f.unit } else { source_unit };
     var sp_start: u32 = 0;
     var sp_end: u32 = 0;
     if wasm::testModeEnabled() {
-        let sp = emit::spanOf(g.units[f.unit - 1], id);
+        let sp = emit::spanOf(g.units[unit - 1], id);
         sp_start = sp.start;
         sp_end = sp.end;
     }
     if g.s.parallel_readonly {
-        let ev_idx = emit::recordParallelTrap(kind, g.units[f.unit - 1].unit, sp_start, sp_end, message);
+        let ev_idx = emit::recordParallelTrap(kind, g.units[unit - 1].unit, sp_start, sp_end, message);
         i32Const(g, rt::trap_site_offset);
         op(g, OP_i32_const);
         emit::recordParallelTrapPatch(g.s.code.len as u32, ev_idx);
@@ -4091,7 +4099,7 @@ fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars) {
         storeI32(g);
         return;
     }
-    let trap_id = recordTrapEntry(g, kind, g.units[f.unit - 1].unit, sp_start, sp_end, message);
+    let trap_id = recordTrapEntry(g, kind, g.units[unit - 1].unit, sp_start, sp_end, message);
     i32Const(g, rt::trap_site_offset);
     i32Const(g, trap_id);
     storeI32(g);

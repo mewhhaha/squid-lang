@@ -53,6 +53,17 @@ var opt_parallel_dispatch: bool = true;
 var opt_squid_four: bool = false;
 fn squidFourEnabled() -> bool { return opt_squid_four; }
 fn setSquidFour() { opt_squid_four = true; }
+var opt_three: bool = false;
+var opt_three_only: bool = false;
+var opt_three_bits: bool = false;
+fn threeEnabled() -> bool { return opt_three; }
+fn threeOnly() -> bool { return opt_three_only; }
+fn threeBits() -> bool { return opt_three_bits; }
+fn setThree(strict: bool, bits: bool) {
+    opt_three = true;
+    opt_three_only = opt_three_only || strict;
+    opt_three_bits = opt_three_bits || bits;
+}
 var opt_report_alloc: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }

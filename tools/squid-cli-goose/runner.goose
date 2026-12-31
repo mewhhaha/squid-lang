@@ -220,7 +220,7 @@ fn directives(s: Text, extra: u8[>..]&, codes: Text[>..]&, messages: Text[>..]&)
         } else if name == "flags" {
             for flag in split(value,' ') {
                 if flag.len == 0 { continue; }
-                if !one_of(flag,"--runtime-index-checks --wasm3 --relaxed-simd --tail-calls --memory64 --single-shot --require-index-proofs --squid-four") { return false; }
+                if !one_of(flag,"--runtime-index-checks --wasm3 --relaxed-simd --tail-calls --memory64 --single-shot --require-index-proofs --squid-four --squid-three --squid-three-only --squid-three-bits") { return false; }
                 format(extra,flag,"\0");
             }
         } else if name == "rejects" {
@@ -359,7 +359,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
             }
         } else if starts_with(a,"-") {
             if a == "--dependencies" { cache = false; }
-            if !project_value(a) && !one_of(a,"--runtime-index-checks --require-index-proofs --single-shot --report-alloc --relaxed-simd --tail-calls --memory64 --wasm3 --test --squid-four") {
+            if !project_value(a) && !one_of(a,"--runtime-index-checks --require-index-proofs --single-shot --report-alloc --relaxed-simd --tail-calls --memory64 --wasm3 --test --squid-four --squid-three --squid-three-only --squid-three-bits") {
                 return fail(str("Unknown option for squid test: ",a),2);
             }
             options.push(a);

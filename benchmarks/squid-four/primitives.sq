@@ -1,0 +1,232 @@
+io plus (n: U32): U32 => n + 3
+io mix (n: U32): U32 =>
+  let x = n ^ 99
+  let y = x + n * 31
+  return if n < y and n != 0 then x else y
+
+io swap (n: U32): U32 =>
+  let a = 19u32
+  let b = 73u32
+  for i in 0u32..n:
+    let tmp = a
+    a := b
+    b := tmp
+  return a * 100 + b
+
+io total (n: U32): U32 =>
+  let a = 0u32
+  for i in 0u32..n:
+    if i == 173:
+      break
+    if i & 1 == 0:
+      continue
+    a := self + i
+  return a
+
+io choose (n: U32): U32 =>
+  if n == 33:
+    return 17u32
+  if n > 40:
+    return n + 11
+  return 3u32
+
+io count (n: U32): U32 =>
+  let i = n
+  let x = 33u32
+  for ever:
+    if i == 0:
+      break
+    i := self - 1
+    x := self + 3
+  return x
+
+io narrow (n: U32): U32 =>
+  let x = n.to_u8
+  let y = (x + 211u8) >> n
+  return (x ^ y).to_u32
+
+io signed (n: I32): I32 =>
+  let x = n - 39
+  return if n < 0 then -x else (x >> 3)
+
+io mask (n: U32): U32 =>
+  let x = n * 4294967291
+  let y = (x << n) ^ (n >> x)
+  return y | (x & n)
+
+io merge (n: U32): U32 =>
+  let a = 0u32
+  let b = n + 4
+  if n & 1 == 0:
+    a := n - 3
+    b := a + 1
+  else:
+    a := n + 99
+  return a + b
+
+func is_lf (ch: U8): Bool => ch == 10u8
+func keep (ch: U8) -> (sum: U32): U32 =>
+  return if is_lf ch then sum + 1 else sum
+
+io count_lf (text: #[U8]): U32 =>
+  let total = 0u32
+  for ch in text:
+    total := keep ch total
+  return total
+
+io count_lines (text: #[U8]): U32 =>
+  let prev = 0u8
+  let older = 0u8
+  let total = 1u32
+  for ch in text:
+    if ch == 10 or (prev == 13 and ch != 10) or (older == 226 and prev == 128 and (ch == 168 or ch == 169)):
+      total := self + 1
+    older := prev
+    prev := ch
+  return if prev == 13 then total + 1 else total
+
+io count_only (text: #[U8]): U32 =>
+  let n = 0u32
+  for ch in text:
+    n := self + 1
+  return n
+
+io wide (n: U32): U32 =>
+  let x = n.to_u64
+  let mask = if n < 128 then 0xaaaaffff00001111u64 else 0x0123456789abcdefu64
+  let a = mask >> (n & 63).to_u64
+  let b = (x << n) + a * 0x01000001u64
+  return ((b >> 32) ^ b).to_u32
+
+io signed_wide (n: I32): I32 =>
+  let a = n.to_i64 * -0x11111111i64
+  let b = a >> 11
+  return if a < b then a.to_i32 else (b + 17).to_i32
+
+io ranges (n: U32): U32 =>
+  return case n of
+    0 | 3 | 7..=13 => 11u32
+    5..=14 => 9u32
+    _ => n + 4
+
+type Point is data = $Point { x: U32, y: U32 }
+type Mode is data = $Low | $High | $Other
+
+func split (n: U32): (Point, (U32, Bool)) =>
+  return ($Point { y: n + 4, x: n + 2 }, (n * 3, n > 16))
+
+func combine (v: (Point, (U32, Bool))): U32 =>
+  let (p, (tmp, big)) = v
+  return if big then tmp + p.x else tmp - p.y
+
+io products (n: U32): U32 =>
+  return combine (split n)
+
+io cyclic (n: U32): U32 =>
+  let state = (19u32, 73u32)
+  for i in 0u32..n:
+    let (a, b) = state
+    state := (b, a)
+  let (x, y) = state
+  return x * 100 + y
+
+io find (n: U32): U32 =>
+  let sum = 3u32
+  for i in 0u32..n:
+    if i == 19:
+      return sum * 2
+    sum := self + i
+  return sum + 1
+
+io modes (n: U32): U32 =>
+  let value = if n < 33 then $Low else $High
+  return case value of
+    $High => 18u32
+    _ => 91u32
+
+io points (n: U32): U32 =>
+  let x = $Point { x: n, y: n + 5 }
+  let y = $Point { y: n + 6, x: n + 3 }
+  let p = if n & 1 == 0 then x else y
+  return p.x * 2 + p.y
+
+io sample (bytes: #[U8]): U32 =>
+  let n = bytes.length
+  if n == 0:
+    return 17u32
+  return (bytes.at 0).to_u32 * 256 + (bytes.at (n - 1)).to_u32
+
+io count_crlf (bytes: #[U8]): U32 =>
+  let count = 0u32
+  for i in 0u32..bytes.length:
+    if bytes.at i == 13 and i + 1 < bytes.length and bytes.at (i + 1) == 10:
+      count := self + 1
+  return count
+
+io first_lf (text: #[U8]): U32 =>
+  for i in 0u32..text.length:
+    if text.at i == 10:
+      return i
+  return text.length
+
+io composite (text: #[U8]): U32 =>
+  let n = text.length
+  if n == 0:
+    return 999u32
+  let x = (text.at 0).to_u32
+  return (text.at x).to_u32
+
+io discarded (text: #[U8]): U32 =>
+  let _ = text.at 7
+  return 3u32
+
+io bits32 (n: U32): U32 =>
+  let x = U32.rotate_left n (n & 31)
+  return x.leading_zeros + 100 * x.trailing_zeros + 10000 * x.count_ones
+
+io bits64 (n: U32): U32 =>
+  let x = n.to_u64.rotate_right (n & 63).to_u64
+  return x.leading_zeros + 100 * x.trailing_zeros + 10000 * x.count_ones
+
+io magnitude (n: I32): I32 =>
+  return n.abs
+
+io quotient (n: U32): U32 =>
+  let d = (n >> 17) | 1
+  return n / d + n % 97
+
+io signed_parts (n: I32): I32 =>
+  return n / -11 + n % 7
+
+io high (n: U32): U32 =>
+  let x = n.to_u64 << 21
+  return (x / 1000003u64).to_u32
+
+io chain (x: U32): U32 =>
+  let n = 1u32
+  for i in 0u32..x:
+    if i == 30: break
+    n := self * 3 + i
+  if x == 19: return n
+  let a = n
+  for i in 0u32..(n & 31):
+    if i & 1 == 1: continue
+    a := self * 2 + i
+  let b = n + a
+  for i in 1u32..(a & 15):
+    if i == 7: return b
+    b := self - i
+  return b + 3
+
+io value (n: U32): U32 =>
+  let opt: Maybe U32 = if n < 7 then $Nothing else $Just (n - 2)
+  return case opt of
+    $Just x => x
+    $Nothing => 9u32
+
+io fallback (n: U32): U32 =>
+  let opt: Maybe U32 = if n < 7 then $Nothing else $Just (n - 2)
+  return opt |> Maybe.unwrap_or 9u32
+
+io get (bytes: #[U32]): U32 =>
+  return bytes.get 7 |> Maybe.unwrap_or 3u32

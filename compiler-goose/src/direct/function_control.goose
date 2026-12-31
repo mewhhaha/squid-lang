@@ -470,23 +470,28 @@ fn isPureSelectOp(op_: Op) -> bool {
         _ => { return false; },
     }
 }
-// True when `id` is a `Tag.project` method on a concrete numeric/boolean scalar
-// that resolves directly to a unary scalar primitive (e.g. `.to_u32`, `.to_u8`,
-// `.to_u64`, `.to_i64`, `.to_f32`, `.to_f64`, `.abs`). Such projections never
-// allocate, never mutate memory, and never resize storage.
-fn isPureScalarProject(g: const Generator&, m: const Module&, id: u32) -> bool {
+// Resolve a method on a concrete numeric or Boolean scalar.
+fn scalarProjectTarget(g: const Generator&, m: const Module&, id: u32) -> BindingRef {
+    let none = BindingRef { 0, 0 };
     let n = m.node(id);
-    if n.tag != core::Tag.project { return false; }
+    if n.tag != core::Tag.project { return none; }
     let proj = m.projection(n.b);
-    if m.projectionVariants(n.b).len != 0 { return false; }
+    if m.projectionVariants(n.b).len != 0 { return none; }
     let receiver_node = m.types.node(m.typeOf(n.a));
     if !types::isNumeric(receiver_node.tag) && receiver_node.tag != types::Tag.boolean {
-        return false;
+        return none;
     }
     let ident = types::receiverIdentity(receiver_node);
-    if !ident.present { return false; }
+    if !ident.present { return none; }
     let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
-    if !has_target || !g.hasUnit(target.unit) { return false; }
+    if !has_target || !g.hasUnit(target.unit) { return none; }
+    return target;
+}
+// Direct unary primitive projections never allocate, mutate memory or
+// resize storage. An ordinary method needs its own proof.
+fn isPureScalarProject(g: const Generator&, m: const Module&, id: u32) -> bool {
+    let target = scalarProjectTarget(g, m, id);
+    if target.unit == 0 { return false; }
     let tm .= g.units[target.unit - 1];
     let alias, is_prim = primitiveAlias(tm, target.binding);
     if !is_prim { return false; }
@@ -14772,9 +14777,16 @@ recursive fn emitCollectionReduction(g: Generator&, f: Fn&, first: ScalarProduce
     return valOf1(g, wasmty::u32_, acc), Error.none;
 }
 
-recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, root: u32) -> Val, bool, Error {
+struct ReductionPlan {
+    first: ScalarProducer = ScalarProducer {},
+    second: ScalarProducer = ScalarProducer {},
+    count: bool = false,
+    limit: u32 = 0
+}
+fn matchCollection(g: Generator&, f: Fn&, m: const Module&, root: u32, plan: ReductionPlan&, quiet: bool) -> bool {
+    let count_exact = wasm::squidFourEnabled() || wasm::threeEnabled();
     if !f.exported || f.allocates || mayFork(g, f) || m.loops.len == 0 ||
-        m.typeOf(root) != types::u32_type { return neverVal(), false, Error.none; }
+        m.typeOf(root) != types::u32_type { return false; }
     // A direct expression and a block ending in return can observe the
     // same producer. In a block both returns must exit this function.
     var result = m.node(root);
@@ -14782,22 +14794,22 @@ recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, roo
     if result.tag == core::Tag.block_ && result.c == 0 && result.b == 1 {
         let outer = m.node(stmts[0]);
         if outer.tag != core::Tag.return_ || outer.b != root || outer.c != 0 || m.node(outer.a).tag != core::Tag.block_ ||
-            m.node(outer.a).c != 0 { return neverVal(), false, Error.none; }
+            m.node(outer.a).c != 0 { return false; }
         stmts = m.children(outer.a);
-        if stmts.len == 0 || stmts.len > 7 { return neverVal(), false, Error.none; }
+        if stmts.len == 0 || stmts.len > 7 { return false; }
         let ret = m.node(stmts[stmts.len - 1]);
-        if ret.tag != core::Tag.return_ || ret.b != root || ret.c != 0 { return neverVal(), false, Error.none; }
+        if ret.tag != core::Tag.return_ || ret.b != root || ret.c != 0 { return false; }
         result = m.node(ret.a);
-    } else if !wasm::squidFourEnabled() || result.tag != core::Tag.project {
-        return neverVal(), false, Error.none;
+    } else if !count_exact || result.tag != core::Tag.project {
+        return false;
     }
     let producer_block = if stmts.len <= 1 && result.tag == core::Tag.project { result.a } else { 0 };
     var first = ScalarProducer {};
     var second = ScalarProducer {};
     var at: i64 = 0;
     var reason = scalarProducer(g, f, m, stmts, at, producer_block, 0, first);
-    if first.site == 0 { return neverVal(), false, Error.none; }
-    let count = first.predicate != 0 || (wasm::squidFourEnabled() && result.tag == core::Tag.project);
+    if first.site == 0 { return false; }
+    let count = first.predicate != 0 || (count_exact && result.tag == core::Tag.project);
     let tail: i64 = if count { 1 } else { 3 };
     if reason.len == 0 && first.predicate == 0 && stmts.len > at + tail {
         reason = scalarProducer(g, f, m, stmts, at, 0, first.owner, second);
@@ -14812,9 +14824,9 @@ recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, roo
     // Restrict the budget proof to a whole scalar entry. There must be no
     // live input owners, speculative allocation or parallel partition.
     let key = g.s.instances[f.instance_id].key;
-    if key.kind != emit::InstanceKind.named { return neverVal(), false, Error.none; }
+    if key.kind != emit::InstanceKind.named { return false; }
     let body .= m.body(key.id);
-    if !body { return neverVal(), false, Error.none; }
+    if !body { return false; }
     for param in m.bodyParameters(body) {
         if param.ty != types::u32_type && reason.len == 0 { reason = "non-u32-parameter"; }
     }
@@ -14823,15 +14835,22 @@ recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, roo
     if reason.len == 0 && (heap < 32 * 1024 * 1024 || heap > rt::max_heap_block || (heap & (heap - 1)) != 0 ||
         wasm::parallelStorage() || wasm::singleShotEnabled()) { reason = "resource-budget"; }
     if reason.len != 0 {
+        if quiet { return false; }
         collectionDecision(g, f, first.site, 1, "array", reason);
         collectionDecision(g, f, second.site, 1, "array", reason);
-        return neverVal(), false, Error.none;
+        return false;
     }
     let destination = if count { "count" } else { "sum" };
     collectionDecision(g, f, first.site, 0, destination, "single-use");
     collectionDecision(g, f, second.site, 0, destination, "single-use");
     let limit = if first.predicate != 0 || second.site != 0 { heap / 8 } else { heap / 4 };
-    let value, error = emitCollectionReduction(g, f, first, second, count, limit);
+    plan = ReductionPlan { first, second, count, limit };
+    return true;
+}
+recursive fn tryCollectionReduction(g: Generator&, f: Fn&, m: const Module&, root: u32) -> Val, bool, Error {
+    var plan = ReductionPlan {};
+    if !matchCollection(g, f, m, root, plan, false) { return neverVal(), false, Error.none; }
+    let value, error = emitCollectionReduction(g, f, plan.first, plan.second, plan.count, plan.limit);
     return value, true, error;
 }
 
@@ -18411,14 +18430,16 @@ fn tryEmitPureScalarUnroll4x(
             let _, serr = stmt(g, f, stmts[si]);
             if serr != Error.none { return serr; }
         }
-        var next_locs: u32[4] = [0; 4];
+        // A backedge can refer to any iteration local. Read the entire
+        // tuple before writing a destination, including in an unrolled swap.
         for ci in 0..carry_count {
             let bv, bok = bindGet(g, f, carry_back[ci]);
             assert(bok && bv.len == 1);
-            next_locs[ci] = w(g, bv, 0);
+            lget(g, w(g, bv, 0));
         }
-        for ci in 0..carry_count {
-            lget(g, next_locs[ci]);
+        var ci = carry_count;
+        while ci > 0 {
+            ci -= 1;
             lset(g, w(g, g.s.vals[iteration.start + ci], 0));
             bindPut(g, f, carry_iter[ci], g.s.vals[iteration.start + ci]);
         }

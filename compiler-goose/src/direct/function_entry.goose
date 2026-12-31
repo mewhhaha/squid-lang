@@ -5744,7 +5744,8 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         precheckContainerParams(g, f, m, root, body_parameters, inputs);
     }
     f.scratch_body = scratchBody(m, root);
-    let value, err = stmt(g, f, root);
+    let eligible = !spec.is_recursive && !has_tco_loop && !f.peel_active && spec.drop_param == 0xff;
+    let value, err = lowerCheckedBody(g, f, m, root, eligible);
     if err != Error.none {
         reloc::rewind(sites_mark);
         s.code.resize(code_mark); s.locals.resize(locals_mark); s.v128_shadows.resize(shadows_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
@@ -6117,6 +6118,20 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     return emitOrdinaryInstanceBody(g, id);
 }
 
+// A worker can expose a checked base/length pair instead of an owner
+// handle. Its ordinary wrapper is still responsible for checking the ABI.
+recursive fn lowerCheckedBody(g: Generator&, f: Fn&, m: const Module&, root: u32, eligible: bool) -> Val, Error {
+    if wasm::threeEnabled() {
+        let value, ok, err = tryThree(g, f, m, root, true, eligible);
+        if ok || err != Error.none { return value, err; }
+    }
+    if f.worker_spec < 0 {
+        let reduced, fused, err = tryCollectionReduction(g, f, m, root);
+        if fused || err != Error.none { return reduced, err; }
+    }
+    return stmt(g, f, root);
+}
+
 recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
     let key = g.s.instances[id].key;
     var unit = key.unit;
@@ -6423,14 +6438,10 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
                 f.direct_returns = true;
                 leadInto(f, m, root);
             }
-            let reduced, fused, fusion_error = tryCollectionReduction(g, f, m, root);
-            if fusion_error != Error.none { return fusion_error; }
-            if fused { value = reduced; }
-            else {
-                let made, error = stmt(g, f, root);
-                if error != Error.none { return error; }
-                value = made;
-            }
+            let eligible = !has_tco_loop && !g.s.instances[id].inferring && threaded.unit == 0;
+            let made, error = lowerCheckedBody(g, f, m, root, eligible);
+            if error != Error.none { return error; }
+            value = made;
         },
         partial, primitive, constructor => {
             let made, error = adapterBody(g, f, id, captures, g.s.vals[inputs.start]);

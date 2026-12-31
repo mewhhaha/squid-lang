@@ -288,6 +288,9 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    if args[at]=="--runtime-index-checks" {runtime_index_checks=true;at+=1;continue;}
    if args[at]=="--single-shot" {single_shot=true;at+=1;continue;}
    if args[at]=="--squid-four" {squid_config_state::configureSquidFour();at+=1;continue;}
+   if args[at]=="--squid-three" || args[at]=="--squid-three-only" || args[at]=="--squid-three-bits" {
+    squid_config_state::configureThree(args[at]=="--squid-three-only",args[at]=="--squid-three-bits");at+=1;continue;
+   }
    if args[at]=="--report-alloc" {report_alloc=true;at+=1;continue;}
    if args[at]=="--relaxed-simd" {relaxed_simd=true;at+=1;continue;}
    if args[at]=="--tail-calls" {tail_calls=true;at+=1;continue;}
@@ -339,6 +342,10 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    if arg=="--test" {if !isBuild(command) && command!=Command.dependencies {return false,Error.none;}test_mode=true;at+=1;continue;}
    if arg=="--single-shot" {if !isBuild(command) {return false,Error.none;}single_shot=true;at+=1;continue;}
    if arg=="--squid-four" {if !isBuild(command) {return false,Error.none;}squid_config_state::configureSquidFour();at+=1;continue;}
+   if arg=="--squid-three" || arg=="--squid-three-only" || arg=="--squid-three-bits" {
+    if !isBuild(command) {return false,Error.none;}
+    squid_config_state::configureThree(arg=="--squid-three-only",arg=="--squid-three-bits");at+=1;continue;
+   }
    if arg=="--report-alloc" {if !isBuild(command) {return false,Error.none;}report_alloc=true;at+=1;continue;}
    if arg=="--relaxed-simd" {if !isBuild(command) {return false,Error.none;}relaxed_simd=true;at+=1;continue;}
    if arg=="--tail-calls" {if !isBuild(command) {return false,Error.none;}tail_calls=true;at+=1;continue;}
