@@ -83,14 +83,19 @@ values = collect(events)
                 g.finish({})
 
     def test_dead_cycles(self):
-        for hidden in (False, True):
-            g = Graph()
+        for hidden, fold in itertools.product((False, True), repeat=2):
+            g = Graph(simplify=fold)
             with g.at("cycle.sq:7"):
                 x, nil = g.ref("x"), g.leaf()
                 bad = g.pair(x, nil)
                 g.define("x", g.choose(nil, bad, nil) if hidden else bad)
             with self.assertRaisesRegex(Invalid, "instantaneous cycle.*cycle.sq:7"):
                 g.finish(dict(unrelated=nil))
+        g = Graph(simplify=True)
+        x = g.ref("x", WORD)
+        g.define("x", g.op("sub", x, x))
+        with self.assertRaisesRegex(Invalid, "instantaneous cycle"):
+            g.finish({})
 
     def test_scope_and_seeds(self):
         g = Graph()
@@ -108,6 +113,10 @@ values = collect(events)
                 g.state(seed)
         with self.assertRaisesRegex(Invalid, "foreign"):
             g.pair(xs, Graph().leaf())
+        g = Graph(simplify=True)
+        nil = g.leaf()
+        with self.assertRaisesRegex(Invalid, "binder"):
+            g.case(nil, nil, lambda x, _: g.delay(F, g.choose(nil, x, nil)))
 
     def test_shapes(self):
         g = Graph()

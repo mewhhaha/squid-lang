@@ -176,6 +176,9 @@ class Graph:
 
     def ref(self, name, width=TREE):
         self.require(type(name) is str and name, "invalid reference")
+        # A forward edge can hide a cycle in a constant or unobserved arm.
+        # Defer folding until finish has checked the whole network.
+        self.simplify = False
         return self._add("ref", (), width, name)
 
     def state(self, seed, width=TREE):
@@ -229,7 +232,7 @@ class Graph:
             self.check(x)
         self.require(yes.width == no.width and
                      (test.width == BIT or test.width == yes.width == TREE), "bad selection")
-        if self.simplify:
+        if self.simplify and not self.scope:
             n = self.nodes[test.index]
             if yes == no or n.op == "pair" or (n.op == "const" and n.data):
                 return yes
