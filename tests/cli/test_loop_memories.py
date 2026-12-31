@@ -281,6 +281,65 @@ class LoopMemories(unittest.TestCase):
         found = self.decisions(program(REFUSED))
         self.assertEqual(found.count("last-and-count"), 0, found)
 
+    def test_handler_state_reaches_the_next_call(self):
+        self.entry.write_text("""type Log is effect = { feed: U32 -> U32 }
+func bytes (n: U32): #[U8] =>
+  let made: #[U8] = #[]
+  for k in 0u32..n:
+    made := self.push (if k % 90 == 80 then 34 else 10)
+  return made
+const count: Log = handler run:
+  let lines = 0u32
+  func feed n =>
+    let text = bytes n
+    for ch in text:
+      if ch == 10: lines := self + 1
+    return lines
+  try:
+    use value <- run ()
+    return value * 1000 + lines
+const seek: Log = handler run:
+  let at = 0u32
+  func feed n =>
+    let text = bytes n
+    while at < text.length:
+      if text.at at == 34: break
+      at := self + 1
+    return at
+  try:
+    use value <- run ()
+    return value * 1000 + at
+func twice (n: U32): U32 ! { Log } =>
+  use a <- Log.feed n
+  use b <- Log.feed n
+  return a + b
+io counted (n: U32): U32 =>
+  let job = func () => return use twice n
+  return (job.handle count).run ()
+io sought (n: U32): U32 =>
+  let job = func () => return use twice n
+  return (job.handle seek).run ()
+""")
+        cli("build", self.entry, self.module, "--no-cache")
+        self.assertEqual(cli("run", self.module, "counted", "200"), str((198 + 396) * 1000 + 396))
+        self.assertEqual(cli("run", self.module, "sought", "200"), str((80 + 80) * 1000 + 80))
+
+    def test_shared_arithmetic_is_not_written_out(self):
+        # Every line uses the one before twice, for a million uses in all.
+        lines = "".join(f"    let a{k + 1} = a{k} + a{k}\n" for k in range(20))
+        chain = "".join(f"    if ch == {60 + k}: s{k + 1} := s{k} + s{k} + i\n" for k in range(10))
+        states = "".join(f"  let s{k} = {k}u32\n" for k in range(11))
+        for body in [f"    let a0 = ch\n{lines}    if a20 == 10: total := self + 1\n",
+                     f"    let a0 = i\n{lines}    if ch == 10: total := a20\n", chain]:
+            found = self.decisions(f"""io run (text: #[U8]): U32 =>
+  let total = 0u32
+{states}  for i in 0u32..text.length:
+    let ch = text.at i
+{body}  return total + s10
+""")
+            self.assertEqual(found, ["budget"])
+            self.assertLess(self.module.stat().st_size, 20000)
+
     def test_a_read_past_the_end_still_fails(self):
         self.entry.write_text("""io run (n: U32): U32 =>
   let text: #[U8] = #[]
