@@ -105,6 +105,29 @@ fn readsEnv(module: const wasm::Module&, fn_idx: u32, steps: Step[>..<]&) -> boo
     return false;
 }
 
+fn isWorkerSig(module: const wasm::Module&, sig_idx: u32) -> bool {
+    let sig = module.signatures[sig_idx];
+    if sig.params.len != 4 || sig.results.len != 1 { return false; }
+    let p = wasm::types(module, sig.params);
+    let r = wasm::types(module, sig.results);
+    return p[0] == wasm::VT_i32 && p[1] == wasm::VT_i32 && p[2] == wasm::VT_i32 && p[3] == wasm::VT_i32 && r[0] == wasm::VT_i32;
+}
+
+fn seedTableSig(module: const wasm::Module&, sig: u32, count: i64, live: bool[>..<]&, work: u32[>..<]&, need_table_all: bool&) {
+    let imports = module.imports.len;
+    for index in module.table {
+        let idx = index as i64;
+        if idx >= count { continue; }
+        if idx < imports {
+            need_table_all = true;
+            if !live[idx] { live[idx] = true; work.push(index); }
+        } else if !live[idx] && module.functions[idx - imports].signature == sig {
+            live[idx] = true;
+            work.push(index);
+        }
+    }
+}
+
 // Functions reachable from exports, start, or reachable indirect/table dispatch.
 fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[:], live: bool[>..<]&, steps: Step[>..<]&) {
     let imports = module.imports.len;
@@ -148,7 +171,22 @@ fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[
         var need_table_all = false;
         for step in steps {
             if step.opcode == wasm::OP_call || step.opcode == wasm::OP_return_call {
-                if (step.operand as i64) < imports { need_table_all = true; }
+                if (step.operand as i64) < imports {
+                    let imp = module.imports[step.operand];
+                    let mod_name = wasm::text(module, imp.module);
+                    let mem_name = wasm::text(module, imp.name);
+                    if mod_name == "squid:debug" && mem_name == "trace" {
+                    } else if mod_name == "squid:par" && mem_name == "dispatch" {
+                        for s_idx in 0..sig_live.len {
+                            if !sig_live[s_idx] && isWorkerSig(module, s_idx as! u32) {
+                                sig_live[s_idx] = true;
+                                if !table_all { seedTableSig(module, s_idx as! u32, count, live, work, need_table_all); }
+                            }
+                        }
+                    } else {
+                        need_table_all = true;
+                    }
+                }
                 if (step.operand as i64) < count && !live[step.operand] {
                     live[step.operand] = true;
                     work.push(step.operand);
@@ -165,19 +203,7 @@ fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[
                 if sig >= sig_live.len { need_table_all = true; }
                 else if !sig_live[sig] {
                     sig_live[sig] = true;
-                    if !table_all {
-                        for index in module.table {
-                            let idx = index as i64;
-                            if idx >= count { continue; }
-                            if idx < imports {
-                                need_table_all = true;
-                                if !live[idx] { live[idx] = true; work.push(index); }
-                            } else if !live[idx] && module.functions[idx - imports].signature == step.operand {
-                                live[idx] = true;
-                                work.push(index);
-                            }
-                        }
-                    }
+                    if !table_all { seedTableSig(module, step.operand, count, live, work, need_table_all); }
                 }
             }
         }

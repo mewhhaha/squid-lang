@@ -10,6 +10,11 @@ type Split is effect = {
   right: U32 -> U32,
 }
 
+type SplitSingle is effect = {
+  left: U32 -> U32,
+  right: U32 -> U32,
+}
+
 type DualCell is effect = {
   bump_a: U32 -> U32,
   bump_b: U32 -> U32,
@@ -137,11 +142,20 @@ func run_split_nested (f1: U32 -> U32)
       return do (@effect.provider Split.right f2):
         return use body ()
 
+func use_split_single_rec (n: U32): U32 ! { SplitSingle } =>
+  if n == 0:
+    use a <- SplitSingle.left 3
+    use b <- SplitSingle.right 5
+    use c <- SplitSingle.left 7
+    use d <- SplitSingle.right 11
+    return a * 10000 + b * 100 + c + d
+  return use use_split_single_rec (n - 1)
+
 @[noinline]
 func run_split_single (f1: U32 -> U32)
   -> (f2: U32 -> U32)
-  -> (body: Unit -> U32 ! { Split | e }): U32 ! { | e } =>
-    let h: Split = handler run:
+  -> (body: Unit -> U32 ! { SplitSingle | e }): U32 ! { | e } =>
+    let h: SplitSingle = handler run:
       func left d => return f1 d
       func right d => return f2 d
       try:
@@ -157,7 +171,7 @@ test "distinct closures from same factory for operations of one effect stay isol
   // left: 10+3=13, 10+7=17; right: 20+5=25, 20+11=31
   use test.eq "separate cells" (13u32 * 10000 + 25 * 100 + 17 + 31) got
   let got2 = run_split_single f1 f2 (func () =>
-    return use invoke (func () => return use use_split_rec 1))
+    return use invoke (func () => return use use_split_single_rec 1))
   use test.eq "single handler factory closures" (13u32 * 10000 + 25 * 100 + 17 + 31) got2
 
 @[test.suite]

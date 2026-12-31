@@ -6472,7 +6472,8 @@ io run_partial (n: U32): U32 =>
 
         # 3) Many stateful effects whose higher-order runners are fully lexically
         #    specialized leave dead generic copies in the private function table,
-        #    which must not root unused promoted globals when no indirect call exists.
+        #    which must not root unused promoted globals even when an unrelated
+        #    @par_spark export makes `squid:par.dispatch` reachable.
         slines = []
         for i in range(32):
             slines.append(f"type S{i} is effect = {{ bump: U32 -> U32, peek: Unit -> U32 }}")
@@ -6494,9 +6495,18 @@ io run_partial (n: U32): U32 =>
             slines.append("  return @handle h body")
             slines.append(f"io run_s{i} (n: U32): U32 =>")
             slines.append(f"  return with_s{i} {i + 1}u32 (func () => return use call_s{i} n)")
+        slines.extend([
+            "io unrelated_spark (n: U32): U32 =>",
+            "  let xs = @par_spark #[i + n | i <- 0u32..32u32]",
+            "  let sum = 0u32",
+            "  for v in xs:",
+            "    sum := self + v",
+            "  return sum",
+        ])
         stateful_path = self.work / "stateful_lexical_scaling.sq"
         stateful_path.write_text("\n".join(slines) + "\n")
         smod, swat = self.build(str(stateful_path.with_suffix("")), "--no-cache")
         self.assertNotIn("runtime.set_effect_context", swat)
         self.assertEqual(cli("run", smod, "run_s0", "3"), str(4 + 6 + 7 + 7))
         self.assertEqual(cli("run", smod, "run_s31", "3"), str(35 + 37 + 38 + 38))
+        self.assertEqual(cli("run", smod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))
