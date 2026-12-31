@@ -1,7 +1,7 @@
 """Derived operations. Presence is a wire, independent of the value it enables."""
 from dataclasses import dataclass
 
-from graph import BIT, BYTE, TREE, WORD, F, T, Graph, Invalid, Wire
+from graph import BIT, WORD, F, Graph, Invalid, Wire
 from lower import simplify
 
 
@@ -101,42 +101,6 @@ def observe(graph, observations, *, history=False):
 def index(g):
     old = g.state(0, WORD)
     return g.drive(old, g.op("add", old, g.const(1)))
-
-
-OUTPUTS = ("starts", "count", "rank", "everyOther", "breaks")
-
-
-def scanner(outputs=OUTPUTS, *, payload="index", initial=True, history=True):
-    """Manual Four port. Tick n observes a sentinel, including when n is zero."""
-    g = Graph()
-    byte = g.input("byte", BYTE)
-    with g.at("scanner/previous bytes"):
-        b = g.delay(0, byte)
-        a = g.delay(0, b)
-        z = g.delay(0, a)
-        yes, no = g.const(1, BIT), g.const(0, BIT)
-        first = g.delay(1, no) if initial else no
-
-    def eq(x, tag):
-        return g.op("eq", x, g.const(tag, BYTE))
-
-    with g.at("scanner/break"):
-        lf = eq(b, 10)
-        cr = g.op("and", eq(b, 13), g.op("not", eq(byte, 10)))
-        separator = g.op("and", g.op("and", eq(z, 0xe2), eq(a, 0x80)),
-                         g.op("or", eq(b, 0xa8), eq(b, 0xa9)))
-        newline = g.op("or", lf, g.op("or", cr, separator))
-    with g.at("scanner/observations"):
-        offset = index(g)
-        data = {"index": offset, "byte": byte, "prev": b, "true": yes}[payload]
-        lines = Stream(g.op("or", first, newline), data)
-        stops = Stream(newline, offset)
-        plans = dict(starts=lambda: Observation.collect(lines),
-                     count=lambda: Observation.length(lines),
-                     rank=lambda: Observation.collect(Stream(yes, stops.size_so_far())),
-                     everyOther=lambda: Observation.collect(lines.alternate()),
-                     breaks=lambda: Observation.collect(stops))
-        return observe(g, {name: plans[name]() for name in outputs}, history=history)
 
 
 def brackets():

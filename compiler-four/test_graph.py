@@ -4,10 +4,11 @@ import itertools
 import random
 import unittest
 
-from four import scan
+from four import run, scan
 from graph import BIT, BYTE, TREE, WORD, F, T, Graph, Invalid, Decline, Reference, arithmetic
 from lower import Evaluator, bits, evaluator, pack_inputs, simplify, unpack_outputs
-from streams import Observation, Stream, brackets, consume, observe, ordinal, scanner, tape
+from equations import parse, scanner
+from streams import Observation, Stream, brackets, consume, observe, ordinal, tape
 
 
 TARGETS = ("four", "three", "two")
@@ -27,6 +28,20 @@ def scan_oracle(text):
 
 
 class Validation(unittest.TestCase):
+    def test_equations(self):
+        p = parse("""x = prev(byte, 97)
+events = when(x == 97, false)
+n = length(events)
+values = collect(events)
+""")
+        for target in TARGETS:
+            self.assertEqual(run(p, b"aaB", target), dict(n=3, values=[0, 0, 0]))
+        for s in ("x = unknown", "x = byte\nx = byte", "x = prev(byte, byte)", "x = byte == 256",
+                  "x = prev(byte, -1)", "x = when(byte, byte)", "x = foo.bar()", "x = 0 or true",
+                  "x = index(byte)", "x = true\nprint(x)", "x = false and byte", "x = collect(byte)"):
+            with self.assertRaisesRegex(Invalid, r"bad.txt:\d+"):
+                parse(s, source="bad.txt")
+
     def test_definitions_and_spans(self):
         g = Graph()
         with g.at("sample.sq:38"):

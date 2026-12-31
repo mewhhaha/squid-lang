@@ -3,7 +3,7 @@ are handled by the existing compiler, including for SIMD and Boolean targets.
 """
 from graph import BIT, BYTE, TREE, WORD, F, Decline
 from lower import bits, reduce_tree
-from streams import scanner
+from equations import scanner
 
 
 def indent(lines, spaces=2):

@@ -42,7 +42,12 @@ The driver supplies a sentinel tick even on empty input.
 
 ## Scope
 
-Build graphs in Python. `streams.scanner` and `slices.py` are manual ports.
+Build graphs in Python or pass `--equations path.txt` to read the restricted
+byte equations shown in `equations.PROGRAM`. Names must be defined once in
+dependency order. The reader accepts Boolean expressions, equality with
+unsigned literals, previous values and the sample's stream observations.
+It reads syntax trees without evaluating Python. This is a separate research
+driver. `equations.scanner` and `slices.py` are manual ports.
 `emit.py` emits ordinary Squid for bounded graphs. The D representation
 `1 + 2a + 4b` only encodes pairs of bits in that backend. Buffered vectors
 use a complete immutable input. Streaming vectors carry history across blocks.

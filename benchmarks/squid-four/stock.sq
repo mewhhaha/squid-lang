@@ -1,0 +1,28 @@
+import * as line from "./src/internal/scanner/line.sq"
+
+io count (input: #[U8]): U32 => (line.new &input[..]).starts.length
+
+io starts (input: #[U8]): #[U32] => (line.new &input[..]).starts
+
+io breaks (input: #[U8]): #[U32] =>
+  let lines = (line.new &input[..]).starts
+  return (lines.slice_clamped 1 lines.length).to_array
+
+io every_other (input: #[U8]): #[U32] =>
+  let lines = (line.new &input[..]).starts
+  let out: #[U32] = #[]
+  for i in 0u32..lines.length:
+    if i & 1 == 0: out := self.push lines[i]
+  return out
+
+io rank (input: #[U8]): #[U32] =>
+  let lines = line.new &input[..]
+  return #[lines.at i | i <- 0u32..input.length + 1]
+
+io queries (packet: #[U8]): #[U32] =>
+  if packet.length < 4: return #[]
+  let stop = 4 + packet.load_u32_le 0
+  let text = packet.slice_clamped 4 stop
+  let positions = packet.slice_clamped stop packet.length
+  let lines = line.new text
+  return #[lines.at (positions.load_u32_le (4 * i)) | i <- 0u32..positions.length / 4]
