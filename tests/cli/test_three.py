@@ -2806,3 +2806,28 @@ const d25m = new Float64Array(2500000).fill(1.0);
 assert.throws(() => loadGuest(stB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(thB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
 """, RUN.with_name("instance.mjs").as_uri(), str(st_s), str(th_s), str(st_b), str(th_b)], check=True, timeout=60)
+            # Round 3 regression: local `let n = xs.length` in minimal 2- & 3-decl modules must not
+            # collide Core binding ID with `ThreeStream.binding` word ID; matches stock's 16 MiB cap.
+            for prefix in ("", "func d0 (): U32 => 0u32\n"):
+                cf = w / f"r3_col_{len(prefix)}.sq"
+                cf.write_text(prefix + """
+@[noinline]
+func copy_local (xs: &[U8]): #[U8] =>
+  let n = xs.length
+  let out: #[U8] = #[]
+  for i in 0u32..n:
+    out := self.push xs[i]
+  return out
+
+io run_c (xs: #[U8]): U32 => (copy_local xs[..]).length
+""")
+                st_c, th_c = w / f"st_c_{len(prefix)}.wasm", w / f"th_c_{len(prefix)}.wasm"
+                build(cf, st_c, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+                build(cf, th_c, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+                subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const u20m = new Uint8Array(20000000).fill(7);
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_c", u20m), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_c", u20m), WebAssembly.RuntimeError);
+""", RUN.with_name("instance.mjs").as_uri(), str(st_c), str(th_c)], check=True, timeout=60)

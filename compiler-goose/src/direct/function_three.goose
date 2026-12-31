@@ -904,7 +904,6 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     var loop_alive: u32 = 0;
     var item_active: u32 = p.yes;
     var loop_source: i32 = -1;
-    var loop_end: u32 = 0;
     if info.kind == core::LoopKind.range || info.kind == core::LoopKind.array {
         var first: u32 = 0;
         var end: u32 = 0;
@@ -948,7 +947,6 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         if n.words[first].ty != wasmty::u32_ || n.words[end].ty != wasmty::u32_ || p.exits.len != first_exit {
             return threeReject(p, id, "range");
         }
-        loop_end = end;
         let index, reg = three::seeded(n, first);
         let one = three::literal(n, wasmty::u32_, 1);
         let step = three::operation(n, core::Op.add, wasmty::u32_, index, one);
@@ -1059,7 +1057,7 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
                             let iter_b = if rpat.tag == core::PatternTag.bind { rpat.a } else { 0 };
                             var pbud: i64 = 128;
                             if threeIsStockFastPushExpr(g, f, m, p, n, pushed_exact, iter_b, pbud) ||
-                                (iter_b != 0 && threeIsStockAppendSource(g, f, m, p, info, loop_end, iter_b, pushed_exact, sink_elem)) {
+                                (iter_b != 0 && threeIsStockAppendSource(g, f, m, p, info, iter_b, pushed_exact, sink_elem)) {
                                 unbounded_range = true;
                             }
                         }
@@ -2740,21 +2738,12 @@ fn threeIsStockAppendSource(
     m: const Module&,
     p: const ThreePlan&,
     info: core::LoopInfo,
-    loop_end: u32,
     iter_b: u32,
     pushed_item: u32,
     sink_elem: Ty,
 ) -> bool {
     if m.node(info.first).tag != core::Tag.constant || !isConstIntVal(m, info.first, 0) { return false; }
-    var recv_b = matchLengthReceiverNode(g, f, m, info.end);
-    if recv_b == 0 && loop_end != 0 {
-        for st in p.streams[..] {
-            if st.length == loop_end && st.binding != 0 {
-                recv_b = st.binding;
-                break;
-            }
-        }
-    }
+    let recv_b = matchLengthReceiverNode(g, f, m, info.end);
     if recv_b == 0 { return false; }
     let ok, arr_n, idx_n = matchArrayGetOrAt(g, m, pushed_item, p.env);
     if !ok || localRef(m, arr_n) != recv_b || localRef(m, idx_n) != iter_b { return false; }
