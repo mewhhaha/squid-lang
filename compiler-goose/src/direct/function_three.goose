@@ -743,16 +743,18 @@ recursive fn threeBlock(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         if v.c == 0 && ci + 1 < children.len && threeCanFuseVirtual(g, f, p, n) {
             let st0 = m.node(child);
             if st0.tag == core::Tag.bind && st0.c == 0 && st0.a != 0 {
-                var consumed_later = false;
-                for cj in (ci + 1)..children.len {
-                    if threeNodeConsumesVirtual(g, m, p.env, children[cj], st0.a) { consumed_later = true; break; }
+                let rhs0 = m.node(st0.b);
+                if rhs0.tag == core::Tag.block_ && rhs0.c == 2 && rhs0.b == 3 {
+                    var consumed_later = false;
+                    for cj in (ci + 1)..children.len {
+                        if threeNodeConsumesVirtual(g, m, p.env, children[cj], st0.a) { consumed_later = true; break; }
+                    }
+                    if consumed_later && threeMatchCompBlockVirtual(g, f, m, p, st0.b, st0.a) {
+                        ci += 1;
+                        continue;
+                    }
                 }
-                if consumed_later && m.node(st0.b).tag == core::Tag.block_ &&
-                    threeMatchCompBlockVirtual(g, f, m, p, st0.b, st0.a) {
-                    ci += 1;
-                    continue;
-                }
-                if ci + 2 < children.len && m.node(st0.b).tag == core::Tag.array &&
+                if ci + 2 < children.len && rhs0.tag == core::Tag.array &&
                     m.children(st0.b).len == 0 && m.node(children[ci + 1]).tag == core::Tag.loop_ {
                     let carries = m.loopCarries(children[ci + 1]);
                     if carries.len == 1 && carries[0].incoming == st0.a {
@@ -1053,6 +1055,28 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             }
         } else if filtered_virtual {
             next = three::mux(n, p.again, next, old);
+        }
+        // Canonicalize nested `if / else if` and multi-arm `case` +1 counters and
+        // monotonic boolean latches into flat 1-level `choose` nodes for all SIMD engines.
+        if next != old && n.words[next].form == three::Form.choose {
+            let oty = n.words[old].ty;
+            if threeIsFullWordInt(oty) {
+                let cok, cpred = threeFFExtractCounterPred(n, p, next, old);
+                if cok && cpred != p.no && cpred != p.yes {
+                    let inc = three::operation(n, core::Op.add, oty, old, three::literal(n, oty, 1));
+                    if inc != 0 { next = three::mux(n, cpred, inc, old); }
+                }
+            } else if oty == wasmty::boolean {
+                let lok1, lpred1 = threeFFExtractLatchPred(n, p, next, old, 1);
+                if lok1 && lpred1 != p.no && lpred1 != p.yes {
+                    next = three::mux(n, lpred1, p.yes, old);
+                } else {
+                    let lok0, lpred0 = threeFFExtractLatchPred(n, p, next, old, 0);
+                    if lok0 && lpred0 != p.no && lpred0 != p.yes {
+                        next = three::mux(n, lpred0, p.no, old);
+                    }
+                }
+            }
         }
         p.pending.push(ThreeBackedge { p.regs[at], old, next });
         threeBind(p, carry.outgoing, p.breaks[at]);

@@ -1891,7 +1891,7 @@ func unquoted_commas (text: &[U8]): (U32, Bool) =>
   for b in text:
     if b == 34u8:
       in_q := not self
-    if not in_q and b == 44u8:
+    else if not in_q and b == 44u8:
       count := self + 1
   return (count, in_q)
 
@@ -1924,7 +1924,10 @@ func count_token_ops (toks: &[Tok]): U32 =>
   let c = 0u32
   for t in toks:
     case t of
-      $Plus | $Minus | $Star | $Slash => c := self + 1
+      $Plus => c := self + 1
+      $Minus => c := self + 1
+      $Star => c := self + 1
+      $Slash => c := self + 1
       _ => ()
   return c
 
