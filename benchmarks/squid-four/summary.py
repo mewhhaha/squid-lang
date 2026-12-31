@@ -195,10 +195,10 @@ def audit(samples):
             for k in ("instances", "units", "client_units", "visits", "loop", "stream", "collect", "reads",
                       "budget", "cells", "cases", "past"):
                 tally[k] = sum(r[k] for r in rows)
-            files = {k: set().union(*(r["client_files"][k] for r in rows))
-                     for k in ("compiled", "body", "region", "residual")}
+            files = {k: set().union(*(r["client_files"].get(k, ()) for r in rows))
+                     for k in ("compiled", "body", "region", "fastforward", "residual")}
             assert files["compiled"] == set(range(572))
-            files["any_graph"] = files["body"] | files["region"]
+            files["any_graph"] = files["body"] | files["region"] | files["fastforward"]
             tally["distinct_client_files"] = {k: len(v) for k, v in files.items()}
             results[tag].update(all_root_plans=tally, cli_plans=entries["src/tsc.sq"]["graphs"])
     return results

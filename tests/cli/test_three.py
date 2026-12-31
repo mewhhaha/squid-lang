@@ -1146,8 +1146,9 @@ for (const len of [0, 1, 16, 35]) {
 }
 """, RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
 
-            # 2. Minor 6: live serve-project incremental edit & reversion under --squid-three
-            #    (imported LUT helper, small literal LUT, and affine loop constant).
+            # 2. Minor 6 + Round 2 Blocker/Major: live serve-project isolated incremental edits & reversions
+            #    under --squid-three (dual-LUT second-table edit, isolated imported helper, isolated literal LUT
+            #    1->0->1 reversion, and isolated affine loop constant), each matched byte-for-byte vs fresh builds.
             import sys
             sys.path.insert(0, str(ROOT / "scripts/integration"))
             from project_client import ProjectClient
@@ -1165,6 +1166,8 @@ for (const len of [0, 1, 16, 35]) {
             main_v1 = """import * as h from "./lut_helper.sq"
 const tbl: #[U8] = #[h.cls_byte i | i <- 0..256u32]
 const lit: #[U8] = #[1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+const dup_a: #[U8] = #[1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+const dup_b: #[U8] = #[1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
 
 @[noinline]
 func scan_imp (text: &[U8]): U32 =>
@@ -1189,6 +1192,19 @@ func scan_lit (text: &[U8]): U32 =>
   return i
 
 @[noinline]
+func scan_dual (text: &[U8]): U32 =>
+  let i = 0u32
+  let t = dup_a[..]
+  let r = dup_b[..]
+  while i < text.length:
+    let idx = text[i].to_u32
+    let x = if idx < t.length then t[idx] else 0u8
+    let y = if idx < 16u32 then r[idx] else 0u8
+    if x == 1u8 and y == 1u8: i := self + 1
+    else: break
+  return i
+
+@[noinline]
 func aff (n: U32): U32 =>
   let x = 1u32
   for _ in 0u32..n:
@@ -1197,57 +1213,96 @@ func aff (n: U32): U32 =>
 
 io run_imp (buf: #[U8]): U32 => scan_imp buf[..]
 io run_lit (buf: #[U8]): U32 => scan_lit buf[..]
+io run_dual (buf: #[U8]): U32 => scan_dual buf[..]
 io run_aff (n: U32): U32 => aff n
 """
-            main_v2 = main_v1.replace("const lit: #[U8] = #[1u8,", "const lit: #[U8] = #[0u8,").replace("self * 3 + 5", "self * 3 + 7")
+            main_lit0 = main_v1.replace("const lit: #[U8] = #[1u8,", "const lit: #[U8] = #[0u8,")
+            main_dupb0 = main_v1.replace("const dup_b: #[U8] = #[1u8,", "const dup_b: #[U8] = #[0u8,")
+            main_aff7 = main_v1.replace("self * 3 + 5", "self * 3 + 7")
             helper_path.write_text(helper_v1)
             main_path.write_text(main_v1)
             wrap = w / "squidc_three.sh"
             wrap.write_text(f'#!/bin/sh\nexec "{COMPILER}" "$@" --squid-three\n')
             wrap.chmod(0o755)
 
+            def fresh_serve(h_src, m_src):
+                helper_path.write_text(h_src)
+                main_path.write_text(m_src)
+                with ProjectClient(executable=str(wrap), entry=str(main_path),
+                                   prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
+                                   frontend_workers=1) as fc:
+                    res = fc.build(timeout_ms=30_000)
+                    self.assertTrue(res.success, res.diagnostics)
+                    return res.wasm
+
+            fresh_base = fresh_serve(helper_v1, main_v1)
+            fresh_imp = fresh_serve(helper_v2, main_v1)
+            fresh_lit0 = fresh_serve(helper_v1, main_lit0)
+            fresh_dupb0 = fresh_serve(helper_v1, main_dupb0)
+            fresh_aff7 = fresh_serve(helper_v1, main_aff7)
+            helper_path.write_text(helper_v1)
+            main_path.write_text(main_v1)
+
             for workers in (1, 4):
                 with ProjectClient(executable=str(wrap), entry=str(main_path),
                                    prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
                                    frontend_workers=workers) as client:
-                    r1 = client.build(timeout_ms=30_000)
-                    self.assertTrue(r1.success, r1.diagnostics)
+                    r0 = client.build(timeout_ms=30_000)
+                    self.assertTrue(r0.success, r0.diagnostics)
+                    self.assertEqual(r0.wasm, fresh_base, f"initial mismatch w={workers}")
+                    # Isolated dual-LUT second-table edit & reversion (Round 2 Blocker).
+                    rd0 = client.build(sources={str(main_path): main_dupb0}, timeout_ms=30_000)
+                    self.assertTrue(rd0.success, rd0.diagnostics)
+                    self.assertEqual(rd0.wasm, fresh_dupb0, f"dual_b edit mismatch w={workers}")
+                    rd1 = client.build(sources={str(main_path): main_v1}, timeout_ms=30_000)
+                    self.assertTrue(rd1.success, rd1.diagnostics)
+                    self.assertEqual(rd1.wasm, fresh_base, f"dual_b revert mismatch w={workers}")
+                    # Isolated literal LUT 1->0->1 edit & reversion (Round 2 Major).
+                    rl0 = client.build(sources={str(main_path): main_lit0}, timeout_ms=30_000)
+                    self.assertTrue(rl0.success, rl0.diagnostics)
+                    self.assertEqual(rl0.wasm, fresh_lit0, f"lit0 edit mismatch w={workers}")
+                    rl1 = client.build(sources={str(main_path): main_v1}, timeout_ms=30_000)
+                    self.assertTrue(rl1.success, rl1.diagnostics)
+                    self.assertEqual(rl1.wasm, fresh_base, f"lit0 revert mismatch w={workers}")
+                    # Isolated imported LUT helper edit & reversion.
+                    ri0 = client.build(sources={str(helper_path): helper_v2}, timeout_ms=30_000)
+                    self.assertTrue(ri0.success, ri0.diagnostics)
+                    self.assertEqual(ri0.wasm, fresh_imp, f"helper edit mismatch w={workers}")
+                    ri1 = client.build(sources={str(helper_path): helper_v1}, timeout_ms=30_000)
+                    self.assertTrue(ri1.success, ri1.diagnostics)
+                    self.assertEqual(ri1.wasm, fresh_base, f"helper revert mismatch w={workers}")
+                    # Isolated affine loop constant edit & reversion.
+                    ra0 = client.build(sources={str(main_path): main_aff7}, timeout_ms=30_000)
+                    self.assertTrue(ra0.success, ra0.diagnostics)
+                    self.assertEqual(ra0.wasm, fresh_aff7, f"aff7 edit mismatch w={workers}")
+                    ra1 = client.build(sources={str(main_path): main_v1}, timeout_ms=30_000)
+                    self.assertTrue(ra1.success, ra1.diagnostics)
+                    self.assertEqual(ra1.wasm, fresh_base, f"aff7 revert mismatch w={workers}")
                     if workers == 1:
-                        (w / "s1.wasm").write_bytes(r1.wasm)
-                    else:
-                        self.assertEqual(r1.wasm, (w / "s1.wasm").read_bytes(), "serve-project w1 != w4 initial")
-                    r2 = client.build(sources={str(helper_path): helper_v2, str(main_path): main_v2}, timeout_ms=30_000)
-                    self.assertTrue(r2.success, r2.diagnostics)
-                    if workers == 1:
-                        (w / "s2.wasm").write_bytes(r2.wasm)
-                    else:
-                        self.assertEqual(r2.wasm, (w / "s2.wasm").read_bytes(), "serve-project w1 != w4 edit")
-                    r3 = client.build(sources={str(helper_path): helper_v1, str(main_path): main_v1}, timeout_ms=30_000)
-                    self.assertTrue(r3.success, r3.diagnostics)
-                    self.assertEqual(r1.wasm, r3.wasm, f"serve-project reversion mismatch (w={workers})")
-
-            # Verify edited build matches a clean fresh serve-project session byte-for-byte.
-            helper_path.write_text(helper_v2)
-            main_path.write_text(main_v2)
-            with ProjectClient(executable=str(wrap), entry=str(main_path),
-                               prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
-                               frontend_workers=1) as fresh_client:
-                fresh2 = fresh_client.build(timeout_ms=30_000)
-                self.assertTrue(fresh2.success, fresh2.diagnostics)
-                self.assertEqual((w / "s2.wasm").read_bytes(), fresh2.wasm, "serve-project edit mismatch vs fresh")
+                        (w / "s_base.wasm").write_bytes(r0.wasm)
+                        (w / "s_dupb0.wasm").write_bytes(rd0.wasm)
+                        (w / "s_lit0.wasm").write_bytes(rl0.wasm)
+                        (w / "s_imp.wasm").write_bytes(ri0.wasm)
+                        (w / "s_aff7.wasm").write_bytes(ra0.wasm)
 
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
-const [m1, m2] = process.argv.slice(2).map(p => loadGuest(p));
+const [base, dupb0, lit0, imp, aff7] = process.argv.slice(2).map(p => loadGuest(p));
 const as = Buffer.alloc(48, 97);
 const bs = Buffer.alloc(48, 98);
-const zs = Buffer.alloc(48, 0);
-assert.equal(m1.invoke("run_imp", as), 48);
-assert.equal(m1.invoke("run_imp", bs), 0);
-assert.equal(m2.invoke("run_imp", as), 0);
-assert.equal(m2.invoke("run_imp", bs), 48);
-assert.equal(m1.invoke("run_lit", zs), 48);
-assert.equal(m2.invoke("run_lit", zs), 0);
-assert.notEqual(m1.invoke("run_aff", 10), m2.invoke("run_aff", 10));
-""", RUN.with_name("instance.mjs").as_uri(), str(w / "s1.wasm"), str(w / "s2.wasm")], check=True, timeout=60)
+for (const n of [15, 16, 17, 32, 48, 49]) {
+  const zs = Buffer.alloc(n, 0);
+  assert.equal(base.invoke("run_dual", zs), n);
+  assert.equal(dupb0.invoke("run_dual", zs), 0);
+  assert.equal(base.invoke("run_lit", zs), n);
+  assert.equal(lit0.invoke("run_lit", zs), 0);
+}
+assert.equal(base.invoke("run_imp", as), 48);
+assert.equal(base.invoke("run_imp", bs), 0);
+assert.equal(imp.invoke("run_imp", as), 0);
+assert.equal(imp.invoke("run_imp", bs), 48);
+assert.notEqual(base.invoke("run_aff", 10), aff7.invoke("run_aff", 10));
+""", RUN.with_name("instance.mjs").as_uri(),
+                str(w / "s_base.wasm"), str(w / "s_dupb0.wasm"), str(w / "s_lit0.wasm"),
+                str(w / "s_imp.wasm"), str(w / "s_aff7.wasm")], check=True, timeout=60)

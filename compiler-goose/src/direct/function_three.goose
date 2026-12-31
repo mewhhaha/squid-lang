@@ -5274,7 +5274,17 @@ recursive fn threeFFExpr(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
                             }
                             if lut_active {
                                 if lut_len != l_len || lut_idx_word != idx_w { return threeReject(p, id, "ff-multi-lut"); }
-                                for k in 0..(l_len as i64) { if lut_bytes[k] != tmp_lut[k] { return threeReject(p, id, "ff-multi-lut"); } }
+                                for k in 0..(l_len as i64) {
+                                    if lut_bytes[k] != tmp_lut[k] {
+                                        for c in p.constants[..] { reloc::unpatchableOperand(c.unit, c.node); }
+                                        for c in tmp_consts[..] { reloc::unpatchableOperand(c.unit, c.node); }
+                                        for d in lut_deps[..] { g.recordInlined(d.unit, d.binding); }
+                                        for d in tmp_deps[..] { g.recordInlined(d.unit, d.binding); }
+                                        return threeReject(p, id, "ff-multi-lut");
+                                    }
+                                }
+                                for c in tmp_consts[..] { p.constants.push(c); }
+                                for d in tmp_deps[..] { lut_deps.push(d); }
                                 return lut_word;
                             }
                             lut_active = true;
@@ -5827,7 +5837,11 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
             stop_bits[bv >> 3] |= (1 as u8) << ((bv & 7) as u8);
         }
     }
-    if !any_continue { return Error.none; }
+    if !any_continue {
+        for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+        for dep in lut_deps[..] { g.recordInlined(dep.unit, dep.binding); }
+        return Error.none;
+    }
 
     // Validate stream addressing mode and local non-aliasing BEFORE emitting Wasm or recording deps.
     var stream = p.streams[0];
