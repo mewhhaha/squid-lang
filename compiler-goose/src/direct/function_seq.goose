@@ -4757,9 +4757,18 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, dhdr); loadI32(g, SEQ_HDR_LEN); lset(g, dlen);
         lget(g, dlen); lget(g, slen); op(g, OP_i32_add); ltee(g, nlen);
         lget(g, dlen); op(g, OP_i32_lt_u); trap(g, f);
+        lget(g, shdr); loadI32(g, SEQ_HDR_EPOCH);
+        lget(g, shdr); loadI32(g, SEQ_HDR_FAST_APPEND_EP); op(g, OP_i32_or);
+        lget(g, shdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP); op(g, OP_i32_or);
+        let _ = open(g, f, OP_if_);
+        if mayFork(g, f) {
+            recordBeforeWrite(g, f, w(g, src, 0), shdr, SEQ_HDR_EPOCH, 4);
+            recordBeforeWrite(g, f, w(g, src, 0), shdr, SEQ_HDR_FAST_APPEND_EP, 8);
+        }
         lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
         lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
         lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+        close(g, f);
         lget(g, dhdr); lget(g, epoch); callf(g, norm_fn); lset(g, droot);
         lget(g, shdr); lget(g, epoch); callf(g, norm_fn); lset(g, sroot);
         lget(g, dhdr); lget(g, droot); lget(g, sroot); lget(g, epoch); callf(g, concat_fn);
@@ -4791,7 +4800,7 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, dlen); op(g, OP_i32_lt_u); trap(g, f);
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); lget(g, need); i32Const(g, step);
         callf(g, g.runtime_().reserve);
-        invalidateCheckedOwner(g, f, dst);
+        if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
     } else if tagOf(g, dst.ty) == wasmty::Tag.packed {
         let _, rerr = emitPackedReserve(g, f, dst, src_len, id, selective);
         if rerr != Error.none { return neverVal(), rerr; }
@@ -4820,6 +4829,11 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
             lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
             br(g, f, OP_br, top);
             close(g, f); close(g, f);
+            if selective && !dst_is_seq && tagOf(g, dst.ty) == wasmty::Tag.array {
+                invalidateCheckedOwner(g, f, dst);
+            } else {
+                invalidateCheckedArrayState(f);
+            }
             return dst, Error.none;
         }
         // Multi-stream packed src -> decode step into dst
@@ -4847,6 +4861,11 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
         br(g, f, OP_br, top);
         close(g, f); close(g, f);
+        if selective && !dst_is_seq && tagOf(g, dst.ty) == wasmty::Tag.array {
+            invalidateCheckedOwner(g, f, dst);
+        } else {
+            invalidateCheckedArrayState(f);
+        }
         return dst, Error.none;
     }
 

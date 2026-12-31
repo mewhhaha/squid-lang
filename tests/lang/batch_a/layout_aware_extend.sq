@@ -1,0 +1,313 @@
+import * as test from "std/test"
+
+type Pt is data = $Pt { x: U32, y: U32 }
+type Ev is data = $Empty | $One U32 | $Two (U32, U32)
+type Small = 0..=10
+
+const CONST_PACKED: %[U32] = %[100u32, 200]
+const CONST_SEQ: ~[U32] = ~[300u32, 400]
+
+func append_array (dst: own #[a]) -> src: #[a] =>
+  return dst.extend src
+
+func append_packed (dst: own %[a]) -> src: %[a] =>
+  return dst.extend src
+
+func append_seq (dst: own ~[a]) -> src: ~[a] =>
+  return dst.extend src
+
+@[noinline]
+func append_array_raw (dst: own #[a]) -> src: #[a] =>
+  return @storage.extend dst src
+
+@[noinline]
+func append_packed_raw (dst: own %[a]) -> src: %[a] =>
+  return @storage.extend dst src
+
+@[noinline]
+func append_seq_raw (dst: own ~[a]) -> src: ~[a] =>
+  return @storage.extend dst src
+
+func pt_codes (xs: #[Pt]): #[U32] =>
+  let out: #[U32] = #[]
+  for p in xs:
+    out := self.push (p.x * 100u32 + p.y)
+  return out
+
+func ev_codes (xs: #[Ev]): #[U32] =>
+  let out: #[U32] = #[]
+  for e in xs:
+    case e of
+      $Empty => out := self.push 0u32
+      $One a => out := self.push (100u32 + a)
+      $Two (a, b) => out := self.push (200u32 + a * 10u32 + b)
+  return out
+
+@[test.suite]
+test "one extend method per destination covers all twelve layout combinations":
+  let sa: #[U32] = #[2u32, 3]
+  let sp: %[U32] = %[4u32, 5]
+  let ss: ~[U32] = ~[6u32, 7]
+  let backing: #[U32] = #[90u32, 8, 9, 91]
+  let sv: &[U32] = &backing[1..3]
+  let expected = #[1u32, 2, 3, 4, 5, 6, 7, 8, 9]
+
+  let da: #[U32] = #[1u32]
+  da := self.extend sa
+  da := self.extend sp
+  da := self.extend ss
+  da := self.extend sv
+  use test.eq "array dst" expected da
+
+  let dp: %[U32] = %[1u32]
+  dp := self.extend sa
+  dp := self.extend sp
+  dp := self.extend ss
+  dp := self.extend sv
+  use test.eq "packed dst" expected dp.to_array
+
+  let ds: ~[U32] = ~[1u32]
+  ds := self.extend sa
+  ds := self.extend sp
+  ds := self.extend ss
+  ds := self.extend sv
+  use test.eq "seq dst" expected ds.to_array
+
+  // Generic wrappers (both inlineable and @[noinline] raw @storage.extend)
+  let ga: #[U32] = #[1u32]
+  ga := append_array self sa
+  ga := append_array self sp
+  ga := append_array_raw self ss
+  ga := append_array_raw self sv
+  use test.eq "generic array" expected ga
+
+  let gp: %[U32] = %[1u32]
+  gp := append_packed self sa
+  gp := append_packed self sp
+  gp := append_packed_raw self ss
+  gp := append_packed_raw self sv
+  use test.eq "generic packed" expected gp.to_array
+
+  let gs: ~[U32] = ~[1u32]
+  gs := append_seq self sa
+  gs := append_seq self sp
+  gs := append_seq_raw self ss
+  gs := append_seq_raw self sv
+  use test.eq "generic seq" expected gs.to_array
+
+@[test.suite]
+test "layout-aware extend handles SoA records and split-stream sums":
+  let pa = #[$Pt { x: 2u32, y: 3u32 }]
+  let pp = %[$Pt { x: 4u32, y: 5u32 }]
+  let ps = ~[$Pt { x: 6u32, y: 7u32 }]
+  let pv = &pa[0..1]
+  let want_pt = #[102u32, 203, 405, 607, 203]
+
+  let da: #[Pt] = #[$Pt { x: 1u32, y: 2u32 }]
+  da := self.extend pa
+  da := self.extend pp
+  da := self.extend ps
+  da := self.extend pv
+  use test.eq "soa array" want_pt (pt_codes da)
+
+  let dp: %[Pt] = %[$Pt { x: 1u32, y: 2u32 }]
+  dp := self.extend pa
+  dp := self.extend pp
+  dp := self.extend ps
+  dp := self.extend pv
+  use test.eq "soa packed" want_pt (pt_codes dp.to_array)
+
+  let ds: ~[Pt] = ~[$Pt { x: 1u32, y: 2u32 }]
+  ds := self.extend pa
+  ds := self.extend pp
+  ds := self.extend ps
+  ds := self.extend pv
+  use test.eq "soa seq" want_pt (pt_codes ds.to_array)
+
+  let ea: #[Ev] = #[$One 2u32, $Empty]
+  let ep: %[Ev] = %[$Two (3u32, 4u32)]
+  let es: ~[Ev] = ~[$Empty, $One 5u32]
+  let ev: &[Ev] = &ea[0..1]
+  let want_ev = #[0u32, 102, 0, 234, 0, 105, 102]
+
+  let ra: #[Ev] = #[$Empty]
+  ra := self.extend ea
+  ra := self.extend ep
+  ra := self.extend es
+  ra := self.extend ev
+  use test.eq "sum array" want_ev (ev_codes ra)
+
+  let rp: %[Ev] = %[$Empty]
+  rp := self.extend ea
+  rp := self.extend ep
+  rp := self.extend es
+  rp := self.extend ev
+  use test.eq "sum packed" want_ev (ev_codes rp.to_array)
+
+  let rs: ~[Ev] = ~[$Empty]
+  rs := self.extend ea
+  rs := self.extend ep
+  rs := self.extend es
+  rs := self.extend ev
+  use test.eq "sum seq" want_ev (ev_codes rs.to_array)
+
+@[test.suite]
+test "layout-aware extend covers frozen, sized, min-array, empty, and nested owners":
+  let fa: *#[U32] = @freeze #[2u32, 3]
+  let fp: *%[U32] = @freeze %[4u32, 5]
+  let fs: *~[U32] = @freeze ~[6u32, 7]
+  let sized: #[2; U32] = #[8u32, 9]
+  let sized_v: &[2; U32] = @storage.full_view sized
+  let ne: #[1..; U32] = #[10u32]
+  let empty_a: #[U32] = #[]
+  let empty_p: %[U32] = %[]
+  let empty_s: ~[U32] = ~[]
+  let expected = #[1u32, 2, 3, 4, 5, 6, 7, 8, 9, 8, 9, 10]
+
+  let da: #[U32] = #[1u32]
+  da := self.extend empty_a
+  da := self.extend empty_p
+  da := self.extend empty_s
+  da := self.extend fa
+  da := self.extend fp
+  da := self.extend fs
+  da := self.extend sized
+  da := self.extend sized_v
+  da := self.extend ne
+  use test.eq "array extra sources" expected da
+
+  let dp: %[U32] = %[1u32]
+  dp := self.extend fa
+  dp := self.extend fp
+  dp := self.extend fs
+  dp := self.extend sized
+  dp := self.extend sized_v
+  dp := self.extend ne
+  use test.eq "packed extra sources" expected dp.to_array
+
+  let ds: ~[U32] = ~[1u32]
+  ds := self.extend fa
+  ds := self.extend fp
+  ds := self.extend fs
+  ds := self.extend sized
+  ds := self.extend sized_v
+  ds := self.extend ne
+  use test.eq "seq extra sources" expected ds.to_array
+
+  let mne: #[1..; U32] = #[1u32]
+  mne := self.extend fa
+  mne := self.extend fp
+  mne := self.extend fs
+  mne := self.extend sized
+  mne := self.extend sized_v
+  mne := self.extend ne
+  use test.eq "min-array extend" expected (Array.copy mne)
+
+  // Nested owned arrays must deep-copy independently across layouts.
+  let rows_a: #[#[U32]] = #[#[10u32, 11]]
+  let rows_p: %[#[U32]] = %[#[20u32, 21]]
+  let rows_s: ~[#[U32]] = ~[#[30u32, 31]]
+  let rows_v: &[#[U32]] = &rows_a[0..1]
+  let combined: #[#[U32]] = #[]
+  combined := self.extend rows_a
+  combined := self.extend rows_p
+  combined := self.extend rows_s
+  combined := self.extend rows_v
+  if combined.length == 4:
+    if combined[0].length > 0: combined[0][0] := 99
+    if combined[1].length > 0: combined[1][0] := 88
+    if combined[2].length > 0: combined[2][0] := 77
+    if combined[3].length > 0: combined[3][0] := 66
+  use test.eq "source array untouched" 10u32 ((rows_a.at 0).at 0)
+  let mut_sum = 0u32
+  for row in rows_p:
+    mut_sum := self + row.at 0
+  use test.eq "source packed untouched" 20u32 mut_sum
+  use test.eq "source seq untouched" 30u32 ((rows_s.at 0).at 0)
+  use test.eq "copied elements mutated" #[99u32, 88, 77, 66] #[
+    (combined.at 0).at 0,
+    (combined.at 1).at 0,
+    (combined.at 2).at 0,
+    (combined.at 3).at 0
+  ]
+
+@[test.suite]
+test "layout-aware extend preserves fork rollback across all destinations":
+  let pa: %[U32] = %[10u32, 20]
+  let ss: ~[U32] = ~[30u32, 40]
+  let base_a: #[U32] = #[1u32, 2]
+  let bv: &[U32] = &base_a[0..2]
+
+  let dst_a: #[U32] = #[5u32]
+  let spec_a = fork dst_a:
+    dst_a := self.extend pa
+    dst_a := self.extend ss
+    dst_a := self.extend bv
+    return dst_a.length
+  use test.eq "fork array spec" 7u32 spec_a
+  use test.eq "fork array restored" #[5u32] dst_a
+
+  let dst_p: %[U32] = %[5u32]
+  let spec_p = fork dst_p:
+    dst_p := self.extend base_a
+    dst_p := self.extend ss
+    dst_p := self.extend bv
+    return dst_p.length
+  use test.eq "fork packed spec" 7u32 spec_p
+  use test.eq "fork packed restored" #[5u32] dst_p.to_array
+
+  let dst_s: ~[U32] = ~[5u32]
+  let spec_s = fork dst_s:
+    dst_s := self.extend base_a
+    dst_s := self.extend pa
+    dst_s := self.extend bv
+    return dst_s.length
+  use test.eq "fork seq spec" 7u32 spec_s
+  use test.eq "fork seq restored" #[5u32] dst_s.to_array
+
+  // Frozen and const seq/packed sources under fork + mutable seq source reuse after rollback.
+  let mut_src: ~[U32] = ~[11u32, 22]
+  mut_src := self.push 33u32
+  let frozen_src: *~[U32] = @freeze (~[44u32, 55].push 66u32)
+  let seq_dst: ~[U32] = ~[1u32]
+  let spec_fs = fork seq_dst:
+    seq_dst := self.extend frozen_src
+    seq_dst := self.extend CONST_SEQ
+    seq_dst := self.extend CONST_PACKED
+    seq_dst := self.extend mut_src
+    return seq_dst.length
+  use test.eq "fork seq frozen/const spec" 11u32 spec_fs
+  use test.eq "fork seq frozen/const restored" #[1u32] seq_dst.to_array
+  mut_src := self.push 44u32
+  use test.eq "mutable seq src still usable after fork" #[11u32, 22, 33, 44] mut_src.to_array
+  seq_dst := self.extend frozen_src
+  use test.eq "frozen seq src intact after fork" #[1u32, 44, 55, 66] seq_dst.to_array
+
+@[test.suite]
+test "layout-aware extend preserves contextual element typing for domain literals":
+  let da: #[Small] = #[1]
+  da := self.extend #[2, 3]
+  da := self.extend %[4, 5]
+  da := self.extend ~[6, 7]
+  let sum_a = 0u32
+  for x in da:
+    sum_a := self + x
+  use test.eq "domain array sum" 28u32 sum_a
+
+  let dp: %[Small] = %[1]
+  dp := self.extend #[2, 3]
+  dp := self.extend %[4, 5]
+  dp := self.extend ~[6, 7]
+  let sum_p = 0u32
+  for x in dp:
+    sum_p := self + x
+  use test.eq "domain packed sum" 28u32 sum_p
+
+  let ds: ~[Small] = ~[1]
+  ds := self.extend #[2, 3]
+  ds := self.extend %[4, 5]
+  ds := self.extend ~[6, 7]
+  let sum_s = 0u32
+  for x in ds:
+    sum_s := self + x
+  use test.eq "domain seq sum" 28u32 sum_s
