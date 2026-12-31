@@ -142,7 +142,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("ts", type=Path)
     cli.add_argument("output", type=Path)
-    cli.add_argument("--variants", nargs="+", choices=VARIANTS, default=["stock", "slice", "buffered"])
+    cli.add_argument("--variants", nargs="+", choices=VARIANTS, default=VARIANTS)
     args = cli.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     records = {name: prepare(args.ts, args.output / name, name) for name in args.variants}

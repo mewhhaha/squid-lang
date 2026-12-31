@@ -1,19 +1,26 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-export function loadGuest(output) {
+export function loadGuest(output, { serialDispatch = false } = {}) {
   const module = new WebAssembly.Module(readFileSync(output));
   const [abi] = WebAssembly.Module.customSections(module, "squid:abi");
   assert.equal(new Uint8Array(abi)[0], 8);
   const imports = {};
   for (const entry of WebAssembly.Module.imports(module)) {
+    if (serialDispatch && entry.module === "squid:par") {
+      assert.equal(entry.name, "dispatch");
+      assert.equal(entry.kind, "function");
+      continue;
+    }
     assert.equal(entry.module, "squid:host/1");
     assert.equal(entry.kind, "function");
     assert.match(entry.name, /^call_/);
     assert.ok(!Object.hasOwn(imports, entry.name));
     imports[entry.name] = (callback, arg) => callback(arg);
   }
-  const guest = new WebAssembly.Instance(module, { "squid:host/1": imports }).exports;
+  const modules = { "squid:host/1": imports };
+  if (serialDispatch) modules["squid:par"] = { dispatch: p => guest["squid:par_run"](p) };
+  const guest = new WebAssembly.Instance(module, modules).exports;
   const [invocation] = WebAssembly.Module.customSections(module, "squid:invocation");
   assert.deepEqual([...new Uint8Array(invocation)], [1]);
   const memory = guest["squid:memory"];
