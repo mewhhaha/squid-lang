@@ -61,6 +61,7 @@ struct ThreeSink {
     payload: u32 = 0,
     handle: Val = Val {},
     exact_push: bool = false,
+    cap_16m: bool = false,
     root_stream: i32 = -1
 }
 // A single-use intermediate producer loop (`let tmp = #[... | x <- src, pred]`)
@@ -903,6 +904,7 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     var loop_alive: u32 = 0;
     var item_active: u32 = p.yes;
     var loop_source: i32 = -1;
+    var loop_end: u32 = 0;
     if info.kind == core::LoopKind.range || info.kind == core::LoopKind.array {
         var first: u32 = 0;
         var end: u32 = 0;
@@ -946,6 +948,7 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         if n.words[first].ty != wasmty::u32_ || n.words[end].ty != wasmty::u32_ || p.exits.len != first_exit {
             return threeReject(p, id, "range");
         }
+        loop_end = end;
         let index, reg = three::seeded(n, first);
         let one = three::literal(n, wasmty::u32_, 1);
         let step = three::operation(n, core::Op.add, wasmty::u32_, index, one);
@@ -1035,8 +1038,35 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             }
             p.sink.stmt = stmt;
             p.sink.item = item;
-            p.sink.exact_push = onlyPush(g, m, info.body, p.sink.ty, carry.iteration, carry.backedge) != 0 &&
-                !info.can_exit && p.vstreams_used == 0;
+            let pushed_exact = onlyPush(g, m, info.body, p.sink.ty, carry.iteration, carry.backedge);
+            if pushed_exact != 0 && !info.can_exit && p.vstreams_used == 0 {
+                let lcarries = m.loopCarries(id);
+                if info.kind == core::LoopKind.array {
+                    // Stock `prepareCollect` pre-reserves unboundedly iff there is a single carry.
+                    if lcarries.len == 1 {
+                        p.sink.exact_push = true;
+                        p.sink.cap_16m = false;
+                    }
+                } else if info.kind == core::LoopKind.range {
+                    p.sink.exact_push = true;
+                    // Stock `emitFastPushFlatBackend` and `tryEmitAppendSource` pre-reserve unboundedly
+                    // on single-carry pure scalar or verbatim `0..xs.length` copy range loops;
+                    // `tryEmitSingleAppendLoop` caps all other exact range loops at `max_reserved_bytes` (16 MiB).
+                    var unbounded_range = false;
+                    if lcarries.len == 1 && info.pattern != 0 {
+                        let rpat = m.pattern(info.pattern);
+                        if rpat.tag == core::PatternTag.bind || rpat.tag == core::PatternTag.wildcard {
+                            let iter_b = if rpat.tag == core::PatternTag.bind { rpat.a } else { 0 };
+                            var pbud: i64 = 128;
+                            if threeIsStockFastPushExpr(g, f, m, p, n, pushed_exact, iter_b, pbud) ||
+                                (iter_b != 0 && threeIsStockAppendSource(g, f, m, p, info, loop_end, iter_b, pushed_exact, sink_elem)) {
+                                unbounded_range = true;
+                            }
+                        }
+                    }
+                    p.sink.cap_16m = !unbounded_range;
+                }
+            }
             p.sink.root_stream = loop_source;
             p.regs.push(0);
             p.next.push(0);
@@ -2637,49 +2667,107 @@ recursive fn threeEndLeStream(n: const three::Net&, end_w: u32, target_len: u32,
     return false;
 }
 
+// Mirror stock `isPureNonTrappingPushExpr` (closure == -1) so `--squid-three` matches
+// stock's unbounded vs 16 MiB-capped pre-reserve policy on `LoopKind.range` exact push loops.
+recursive fn threeIsStockFastPushExpr(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    p: const ThreePlan&,
+    n: const three::Net&,
+    id: u32,
+    iter_b: u32,
+    budget: i64&,
+) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    let node = m.node(id);
+    match node.tag {
+        constant => { return true; },
+        reference, project => {
+            var local = id;
+            if node.tag == core::Tag.project { local = node.a; }
+            let b = localRef(m, local);
+            if b == 0 { return false; }
+            if iter_b != 0 && b == iter_b { return local == id; }
+            var vty: Ty = wasmty::never;
+            var end = p.bindings.len;
+            while end > p.base {
+                end -= 1;
+                if p.bindings[end].binding == b {
+                    let w = p.bindings[end].word;
+                    if w != 0 { vty = n.words[w].ty; }
+                    break;
+                }
+            }
+            if vty == wasmty::never && p.base == 0 && m.unit == f.unit {
+                let _, is_cell = withCellType(g, f, b);
+                if is_cell { return false; }
+                let bound, found = bindGet(g, f, b);
+                if !found || bound.len == 0 { return false; }
+                vty = bound.ty;
+            }
+            if vty == wasmty::never { return false; }
+            if local == id { return isScalarTag(tagOf(g, vty)); }
+            let boxed, err = g.types.boxed(vty);
+            if err != Error.none || boxed { return false; }
+            let field, found = projectionFieldId(g, m, node.b);
+            if !found { return false; }
+            let _, fty, _ = physicalField(g, vty, field);
+            return fty != 0 && isScalarTag(tagOf(g, fty));
+        },
+        scalar, associated => {
+            if node.tag == core::Tag.associated && node.op == core::Op.none { return false; }
+            if node.op == core::Op.div || node.op == core::Op.rem { return false; }
+            if !threeIsStockFastPushExpr(g, f, m, p, n, node.a, iter_b, budget) { return false; }
+            if node.b != 0 && !threeIsStockFastPushExpr(g, f, m, p, n, node.b, iter_b, budget) { return false; }
+            return true;
+        },
+        record, product => {
+            for ch in m.children(id) {
+                if !threeIsStockFastPushExpr(g, f, m, p, n, ch, iter_b, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Mirror stock `tryEmitAppendSource` on `for i in 0u32..xs.length: out := self.push xs[i]`.
+fn threeIsStockAppendSource(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    p: const ThreePlan&,
+    info: core::LoopInfo,
+    loop_end: u32,
+    iter_b: u32,
+    pushed_item: u32,
+    sink_elem: Ty,
+) -> bool {
+    if m.node(info.first).tag != core::Tag.constant || !isConstIntVal(m, info.first, 0) { return false; }
+    var recv_b = matchLengthReceiverNode(g, f, m, info.end);
+    if recv_b == 0 && loop_end != 0 {
+        for st in p.streams[..] {
+            if st.length == loop_end && st.binding != 0 {
+                recv_b = st.binding;
+                break;
+            }
+        }
+    }
+    if recv_b == 0 { return false; }
+    let ok, arr_n, idx_n = matchArrayGetOrAt(g, m, pushed_item, p.env);
+    if !ok || localRef(m, arr_n) != recv_b || localRef(m, idx_n) != iter_b { return false; }
+    return threeConcrete(g, m, p.env, m.typeOf(pushed_item)) == sink_elem;
+}
+
 // Ensure the active fast-append sink buffer has slack for at least `need_loc`
 // (runtime u32 count) elements of `elem_size` bytes. Delegates growth policy
-// to `runtime.reserve` / `push_grow` so heap boundaries match scalar `push`.
+// to `runtime.reserve` / `push_grow` one capacity step at a time (`limit + 1`)
+// so stack-to-heap transitions and doubling classes match scalar `push`
+// bit-for-bit across all element widths (`1, 2, 4, 8`) and seed lengths.
 fn threeEmitSinkEnsureCount(g: Generator&, f: Fn&, need_loc: u32, elem_size: u32) {
     let shift: u32 = if elem_size == 8 { 3 } else if elem_size == 4 { 2 } else if elem_size == 2 { 1 } else { 0 };
-    if elem_size >= 4 {
-        // Match scalar push's initial stack->16B heap transition on a 1-element stack seed
-        // before doubling to 32B+ when the first SIMD chunk pushes >= 2 elements.
-        lget(g, f.append_length);
-        i32Const(g, 1);
-        op(g, OP_i32_eq);
-        lget(g, f.append_limit);
-        i32Const(g, 16 / elem_size);
-        op(g, OP_i32_lt_u);
-        op(g, OP_i32_and);
-        lget(g, need_loc);
-        i32Const(g, 2);
-        op(g, OP_i32_ge_u);
-        op(g, OP_i32_and);
-        let seed_if = open(g, f, OP_if_);
-        lget(g, f.append_entry);
-        lget(g, f.append_length);
-        storeI32(g, rt::entry_length);
-        lget(g, f.append_slot);
-        lget(g, f.append_generation);
-        i32Const(g, 2);
-        i32Const(g, elem_size);
-        callf(g, g.runtime_().reserve);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_base);
-        lset(g, f.append_base);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_capacity);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        if shift > 0 {
-            i32Const(g, shift);
-            op(g, OP_i32_shr_u);
-        }
-        lset(g, f.append_limit);
-        popCheckedArraysAt(f, seed_if);
-        close(g, f);
-    }
     lget(g, f.append_limit);
     lget(g, f.append_length);
     op(g, OP_i32_sub);
@@ -2689,10 +2777,11 @@ fn threeEmitSinkEnsureCount(g: Generator&, f: Fn&, need_loc: u32, elem_size: u32
     lget(g, f.append_entry);
     lget(g, f.append_length);
     storeI32(g, rt::entry_length);
+    let grow_loop = open(g, f, OP_loop);
     lget(g, f.append_slot);
     lget(g, f.append_generation);
-    lget(g, f.append_length);
-    lget(g, need_loc);
+    lget(g, f.append_limit);
+    i32Const(g, 1);
     op(g, OP_i32_add);
     i32Const(g, elem_size);
     callf(g, g.runtime_().reserve);
@@ -2707,9 +2796,107 @@ fn threeEmitSinkEnsureCount(g: Generator&, f: Fn&, need_loc: u32, elem_size: u32
         i32Const(g, shift);
         op(g, OP_i32_shr_u);
     }
-    lset(g, f.append_limit);
+    ltee(g, f.append_limit);
+    lget(g, f.append_length);
+    op(g, OP_i32_sub);
+    lget(g, need_loc);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, grow_loop);
+    close(g, f);
     popCheckedArraysAt(f, grow_if);
     close(g, f);
+}
+
+// Pre-reserve exact capacity ahead of the SIMD + scalar-tail loop, matching stock's
+// `prepareCollect` / `emitFastPushFlatBackend` (unbounded) and `tryEmitSingleAppendLoop`
+// (`max_reserved_bytes = 16 MiB` cap) policies. Returns true iff the entire loop trip
+// is unconditionally covered (so per-chunk ensure checks may be elided).
+fn threeEmitSinkPreReserve(g: Generator&, f: Fn&, idx_loc: u32, end_loc: u32, elem_size: u32, cap_16m: bool) -> bool {
+    let shift: u32 = if elem_size == 8 { 3 } else if elem_size == 4 { 2 } else if elem_size == 2 { 1 } else { 0 };
+    lget(g, idx_loc);
+    lget(g, end_loc);
+    op(g, OP_i32_lt_u);
+    let trip_if = open(g, f, OP_if_);
+    let rem_len = local32(g, f);
+    lget(g, end_loc);
+    lget(g, idx_loc);
+    op(g, OP_i32_sub);
+    lset(g, rem_len);
+    let total_loc = local32(g, f);
+    lget(g, f.append_length);
+    lget(g, rem_len);
+    op(g, OP_i32_add);
+    lset(g, total_loc);
+    if !cap_16m {
+        let max_count = if (rt::capacity_mask >> shift) < rt::max_elements { rt::capacity_mask >> shift } else { rt::max_elements };
+        lget(g, total_loc);
+        lget(g, f.append_length);
+        op(g, OP_i32_lt_u);
+        lget(g, total_loc);
+        i32Const(g, max_count);
+        op(g, OP_i32_gt_u);
+        op(g, OP_i32_or);
+        trap(g, f);
+        lget(g, f.append_entry);
+        lget(g, f.append_length);
+        storeI32(g, rt::entry_length);
+        lget(g, f.append_slot);
+        lget(g, f.append_generation);
+        lget(g, total_loc);
+        i32Const(g, elem_size);
+        callf(g, g.runtime_().reserve);
+        lget(g, f.append_entry);
+        loadI32(g, rt::entry_base);
+        lset(g, f.append_base);
+        lget(g, f.append_entry);
+        loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::capacity_mask);
+        op(g, OP_i32_and);
+        if shift > 0 {
+            i32Const(g, shift);
+            op(g, OP_i32_shr_u);
+        }
+        lset(g, f.append_limit);
+    } else {
+        let cap_elems = (max_reserved_bytes as u32) >> shift;
+        lget(g, total_loc);
+        lget(g, f.append_length);
+        op(g, OP_i32_ge_u);
+        lget(g, total_loc);
+        i32Const(g, cap_elems);
+        op(g, OP_i32_le_u);
+        op(g, OP_i32_and);
+        lget(g, total_loc);
+        lget(g, f.append_limit);
+        op(g, OP_i32_gt_u);
+        op(g, OP_i32_and);
+        let res_if = open(g, f, OP_if_);
+        lget(g, f.append_entry);
+        lget(g, f.append_length);
+        storeI32(g, rt::entry_length);
+        lget(g, f.append_slot);
+        lget(g, f.append_generation);
+        lget(g, total_loc);
+        i32Const(g, elem_size);
+        callf(g, g.runtime_().reserve);
+        lget(g, f.append_entry);
+        loadI32(g, rt::entry_base);
+        lset(g, f.append_base);
+        lget(g, f.append_entry);
+        loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::capacity_mask);
+        op(g, OP_i32_and);
+        if shift > 0 {
+            i32Const(g, shift);
+            op(g, OP_i32_shr_u);
+        }
+        lset(g, f.append_limit);
+        popCheckedArraysAt(f, res_if);
+        close(g, f);
+    }
+    popCheckedArraysAt(f, trip_if);
+    close(g, f);
+    return !cap_16m;
 }
 fn threeEmitSinkEnsure(g: Generator&, f: Fn&, need_elems: u32, elem_size: u32) {
     let need_loc = local32(g, f);
@@ -2980,6 +3167,12 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     threeWord(g, f, n, end_word, 0, need_bool_norm);
     lset(g, end_loc);
 
+    // Pre-reserve exact capacity ahead of both SIMD and scalar tail matching stock.
+    var pre_reserved = false;
+    if has_sink && sink_uncond && p.sink.exact_push {
+        pre_reserved = threeEmitSinkPreReserve(g, f, idx_loc, end_loc, 4, p.sink.cap_16m);
+    }
+
     lget(g, end_loc);
     i32Const(g, 4);
     op(g, OP_i32_ge_u);
@@ -2994,47 +3187,6 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     lget(g, simd_limit);
     op(g, OP_i32_le_u);
     let has_iter = open(g, f, OP_if_);
-
-    // Pre-reserve exact capacity once only for exact unconditional push loops matching stock.
-    var pre_reserved = false;
-    if has_sink && sink_uncond && p.sink.exact_push {
-        lget(g, f.append_entry);
-        lget(g, f.append_length);
-        storeI32(g, rt::entry_length);
-        let rem_len = local32(g, f);
-        lget(g, end_loc);
-        lget(g, idx_loc);
-        op(g, OP_i32_sub);
-        lset(g, rem_len);
-        let total_loc = local32(g, f);
-        lget(g, f.append_length);
-        lget(g, rem_len);
-        op(g, OP_i32_add);
-        ltee(g, total_loc);
-        lget(g, f.append_length);
-        op(g, OP_i32_lt_u);
-        lget(g, total_loc);
-        i32Const(g, rt::capacity_mask >> 2);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
-        trap(g, f);
-        lget(g, f.append_slot);
-        lget(g, f.append_generation);
-        lget(g, total_loc);
-        i32Const(g, 4);
-        callf(g, g.runtime_().reserve);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_base);
-        lset(g, f.append_base);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_capacity);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        i32Const(g, 2);
-        op(g, OP_i32_shr_u);
-        lset(g, f.append_limit);
-        pre_reserved = true;
-    }
 
     // Hoist canonical F32 NaN constant and preloop splats.
     var nan_vloc: u32 = 0xffffffff;
@@ -3645,6 +3797,12 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     threeWord(g, f, n, end_word, 0, need_bool_norm);
     lset(g, end_loc);
 
+    // Pre-reserve exact capacity ahead of both SIMD and scalar tail matching stock.
+    var pre_reserved = false;
+    if has_sink && sink_uncond && p.sink.exact_push {
+        pre_reserved = threeEmitSinkPreReserve(g, f, idx_loc, end_loc, 8, p.sink.cap_16m);
+    }
+
     lget(g, end_loc);
     i32Const(g, 2);
     op(g, OP_i32_ge_u);
@@ -3659,46 +3817,6 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     lget(g, simd_limit);
     op(g, OP_i32_le_u);
     let has_iter = open(g, f, OP_if_);
-
-    var pre_reserved = false;
-    if has_sink && sink_uncond && p.sink.exact_push {
-        lget(g, f.append_entry);
-        lget(g, f.append_length);
-        storeI32(g, rt::entry_length);
-        let rem_len = local32(g, f);
-        lget(g, end_loc);
-        lget(g, idx_loc);
-        op(g, OP_i32_sub);
-        lset(g, rem_len);
-        let total_loc = local32(g, f);
-        lget(g, f.append_length);
-        lget(g, rem_len);
-        op(g, OP_i32_add);
-        ltee(g, total_loc);
-        lget(g, f.append_length);
-        op(g, OP_i32_lt_u);
-        lget(g, total_loc);
-        i32Const(g, rt::capacity_mask >> 3);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
-        trap(g, f);
-        lget(g, f.append_slot);
-        lget(g, f.append_generation);
-        lget(g, total_loc);
-        i32Const(g, 8);
-        callf(g, g.runtime_().reserve);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_base);
-        lset(g, f.append_base);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_capacity);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        i32Const(g, 3);
-        op(g, OP_i32_shr_u);
-        lset(g, f.append_limit);
-        pre_reserved = true;
-    }
 
     var vlocals: u32[>..] = [];
     for _ in 0..count { vlocals.push(three::missing); }
@@ -5337,6 +5455,13 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     let all_done = open(g, f, OP_block);
     var body_locals: u32[>..] = [];
 
+    // Pre-reserve exact capacity ahead of BOTH `has_simd` (7a prologue + SIMD) and the
+    // scalar tail (when `len < min_len`) to match stock's single-shot reservation policy.
+    var byte_pre_reserved = false;
+    if sink_is_byte && sink_uncond && stop_pred == 0 && end_word2 == 0 && p.sink.exact_push {
+        byte_pre_reserved = threeEmitSinkPreReserve(g, f, idx_loc, len_loc, 1, p.sink.cap_16m);
+    }
+
     // Guard: len >= pro_ticks + max_ahead + 16 (and if !zero_start, idx <= len - min_len).
     lget(g, len_loc);
     i32Const(g, min_len);
@@ -5371,46 +5496,6 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             p.streams[si].base = eb;
             p.streams[si].mem_idx = 0;
         }
-    }
-
-    // Pre-reserve exact capacity BEFORE 7a scalar prologue when the loop is an exact
-    // unconditional push (matching stock's single-shot reservation and avoiding 16B+1MiB OOM).
-    var byte_pre_reserved = false;
-    if sink_is_byte && sink_uncond && stop_pred == 0 && p.sink.exact_push {
-        lget(g, f.append_entry);
-        lget(g, f.append_length);
-        storeI32(g, rt::entry_length);
-        let rem_len = local32(g, f);
-        lget(g, len_loc);
-        lget(g, idx_loc);
-        op(g, OP_i32_sub);
-        lset(g, rem_len);
-        let total_loc = local32(g, f);
-        lget(g, f.append_length);
-        lget(g, rem_len);
-        op(g, OP_i32_add);
-        ltee(g, total_loc);
-        lget(g, f.append_length);
-        op(g, OP_i32_lt_u);
-        lget(g, total_loc);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
-        trap(g, f);
-        lget(g, f.append_slot);
-        lget(g, f.append_generation);
-        lget(g, total_loc);
-        i32Const(g, 1);
-        callf(g, g.runtime_().reserve);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_base);
-        lset(g, f.append_base);
-        lget(g, f.append_entry);
-        loadI32(g, rt::entry_capacity);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        lset(g, f.append_limit);
-        byte_pre_reserved = true;
     }
 
     // 7a. Scalar prologue for first `pro_ticks` bytes from entry `idx_loc`.

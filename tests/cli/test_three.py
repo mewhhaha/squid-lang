@@ -2580,3 +2580,229 @@ io run (buf: #[U8]): U32 => scan buf[..]
                     r2 = client.build(sources={str(h_path): h_v0}, timeout_ms=30_000)
                     self.assertTrue(r2.success, r2.diagnostics)
                     self.assertEqual(r2.wasm, fresh_v0, f"ool revert w={workers}")
+
+    def test_waves7_10_round2_audit_regressions(self) -> None:
+        """Regressions for Waves 7-10 Round 2 audit findings:
+        - 1- and 2-element stack-seeded U8/I8/U32/F32/F64 sinks matching scalar push 16B->32B growth
+        - Hoisted pre-reserve above has_simd for short lookahead byte sinks (len < min_len)
+        - Stock-faithful 16 MiB pre-reserve cap on LoopKind.range vs unbounded LoopKind.array/fast-push/append-source
+        """
+        small_src = """
+@[noinline]
+func pad_u8 (n: U32): #[U8] =>
+  let p: #[U8] = #[]
+  for _ in 0u32..n:
+    p := self.push 1u8
+  return p
+
+@[noinline]
+func seed1_u8_flt (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[42u8]
+  for b in xs:
+    if b != 0u8:
+      out := self.push b
+  return out
+
+@[noinline]
+func seed2_u8_flt (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[42u8, 43u8]
+  for b in xs:
+    if b != 0u8:
+      out := self.push b
+  return out
+
+@[noinline]
+func seed1_u8_nonexact (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[42u8]
+  for i in 0u32..xs.length:
+    let b = xs[i]
+    out := self.push (b ^ 1u8)
+  return out
+
+@[noinline]
+func seed2_u32_cond (n: U32): #[U32] =>
+  let out: #[U32] = #[1u32, 2u32]
+  for i in 0u32..n:
+    if i < n:
+      out := self.push (i + 1u32)
+  return out
+
+@[noinline]
+func byte_la2_exact (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] ^ (if i + 2u32 < xs.length then xs[i + 2u32] else 0u8))
+  return out
+
+@[noinline]
+func byte_la1_seeded_exact (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[1u8]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] ^ (if i + 1u32 < xs.length then xs[i + 1u32] else 0u8))
+  return out
+
+io run_pad32_seed1_flt (xs: #[U8]): U32 =>
+  let p1: #[U8] = #[1u8 | _ <- 0u32..16u32]
+  let p2: #[U8] = #[2u8 | _ <- 0u32..16u32]
+  let out = seed1_u8_flt xs[..]
+  return p1.length + p2.length + out.length
+
+io run_pad32_seed2_flt (xs: #[U8]): U32 =>
+  let p1: #[U8] = #[1u8 | _ <- 0u32..16u32]
+  let p2: #[U8] = #[2u8 | _ <- 0u32..16u32]
+  let out = seed2_u8_flt xs[..]
+  return p1.length + p2.length + out.length
+
+io run_pad32_seed1_ne (xs: #[U8]): U32 =>
+  let p1: #[U8] = #[1u8 | _ <- 0u32..16u32]
+  let p2: #[U8] = #[2u8 | _ <- 0u32..16u32]
+  let out = seed1_u8_nonexact xs[..]
+  return p1.length + p2.length + out.length
+
+io run_pad32_seed2_u32 (n: U32): U32 =>
+  let p1: #[U8] = #[1u8 | _ <- 0u32..16u32]
+  let p2: #[U8] = #[2u8 | _ <- 0u32..16u32]
+  let out = seed2_u32_cond n
+  return p1.length + p2.length + out.length
+
+io run_tight32_la2 (xs: #[U8]): U32 =>
+  let a = pad_u8 524288u32
+  let b = pad_u8 262144u32
+  let c = pad_u8 131072u32
+  let d = pad_u8 65536u32
+  let e = pad_u8 32768u32
+  let f = pad_u8 16384u32
+  let g = pad_u8 8192u32
+  let h = pad_u8 4096u32
+  let k = pad_u8 2048u32
+  let l = pad_u8 1024u32
+  let m = pad_u8 512u32
+  let n = pad_u8 256u32
+  let o = pad_u8 128u32
+  let q = pad_u8 64u32
+  let r = pad_u8 32u32
+  let out = byte_la2_exact xs[..]
+  return a.length + b.length + c.length + d.length + e.length + f.length + g.length + h.length +
+         k.length + l.length + m.length + n.length + o.length + q.length + r.length + out.length
+
+io run_tight32_la1_seed (xs: #[U8]): U32 =>
+  let a = pad_u8 524288u32
+  let b = pad_u8 262144u32
+  let c = pad_u8 131072u32
+  let d = pad_u8 65536u32
+  let e = pad_u8 32768u32
+  let f = pad_u8 16384u32
+  let g = pad_u8 8192u32
+  let h = pad_u8 4096u32
+  let k = pad_u8 2048u32
+  let l = pad_u8 1024u32
+  let m = pad_u8 512u32
+  let n = pad_u8 256u32
+  let o = pad_u8 128u32
+  let q = pad_u8 64u32
+  let r = pad_u8 32u32
+  let out = byte_la1_seeded_exact xs[..]
+  return a.length + b.length + c.length + d.length + e.length + f.length + g.length + h.length +
+         k.length + l.length + m.length + n.length + o.length + q.length + r.length + out.length
+"""
+        big_src = """
+@[noinline]
+func range_f32_conv (n: U32): #[F32] =>
+  let out: #[F32] = #[]
+  for i in 0u32..n:
+    out := self.push i.to_f32
+  return out
+
+@[noinline]
+func range_u8_xor (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] ^ 1u8)
+  return out
+
+@[noinline]
+func range_u8_copy (xs: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..xs.length:
+    out := self.push xs[i]
+  return out
+
+@[noinline]
+func arr_f32_map (xs: &[F32]): #[F32] =>
+  let out: #[F32] = #[]
+  for x in xs:
+    out := self.push (x + 1.0f32)
+  return out
+
+@[noinline]
+func range_u32_pure (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..n:
+    out := self.push (i + 1u32)
+  return out
+
+@[noinline]
+func range_f64_idx (xs: &[F64]): #[F64] =>
+  let out: #[F64] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] + 1.0f64)
+  return out
+
+io run_range_f32 (n: U32): U32 => (range_f32_conv n).length
+io run_range_u8_xor (xs: #[U8]): U32 => (range_u8_xor xs[..]).length
+io run_range_u8_copy (xs: #[U8]): U32 => (range_u8_copy xs[..]).length
+io run_arr_f32 (xs: #[F32]): U32 => (arr_f32_map xs[..]).length
+io run_range_u32_pure (n: U32): U32 => (range_u32_pure n).length
+io run_range_f64_idx (xs: #[F64]): U32 => (range_f64_idx xs[..]).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            w = Path(tmp)
+            sf = w / "r2_small.sq"
+            sf.write_text(small_src)
+            st_s, th_s, th_s4 = w / "st_s.wasm", w / "th_s.wasm", w / "th_s4.wasm"
+            build(sf, st_s, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(sf, th_s, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(sf, th_s4, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
+            self.assertEqual(th_s.read_bytes(), th_s4.read_bytes())
+            bf = w / "r2_big.sq"
+            bf.write_text(big_src)
+            st_b, th_b, th_b4 = w / "st_b.wasm", w / "th_b.wasm", w / "th_b4.wasm"
+            build(bf, st_b, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+            build(bf, th_b, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+            build(bf, th_b4, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "4")
+            self.assertEqual(th_b.read_bytes(), th_b4.read_bytes())
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const stS = process.argv[2], thS = process.argv[3];
+const stB = process.argv[4], thB = process.argv[5];
+// 1- & 2-element stack seeds must match scalar push 16B->32B growth under --heap-mb 1.
+const b524k = new Uint8Array(524286).fill(65);
+for (const fn of ["run_pad32_seed1_flt", "run_pad32_seed2_flt", "run_pad32_seed1_ne"]) {
+  assert.throws(() => loadGuest(stS).invoke(fn, b524k), WebAssembly.RuntimeError, `stock ${fn}`);
+  assert.throws(() => loadGuest(thS).invoke(fn, b524k), WebAssembly.RuntimeError, `three ${fn}`);
+}
+assert.throws(() => loadGuest(stS).invoke("run_pad32_seed2_u32", 131070), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(thS).invoke("run_pad32_seed2_u32", 131070), WebAssembly.RuntimeError);
+// Short lookahead byte sinks (len < min_len) with exactly 32B heap left must pre-reserve 32B & succeed.
+const b17 = new Uint8Array(17).fill(7);
+const b16 = new Uint8Array(16).fill(7);
+assert.equal(loadGuest(thS).invoke("run_tight32_la2", b17), loadGuest(stS).invoke("run_tight32_la2", b17));
+assert.equal(loadGuest(thS).invoke("run_tight32_la1_seed", b16), loadGuest(stS).invoke("run_tight32_la1_seed", b16));
+// Exact-push >16 MiB range vs array/fast-push/append-source parity under --heap-mb 32.
+assert.throws(() => loadGuest(stB).invoke("run_range_f32", 5000000), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(thB).invoke("run_range_f32", 5000000), WebAssembly.RuntimeError);
+const u20m = new Uint8Array(20000000).fill(3);
+assert.throws(() => loadGuest(stB).invoke("run_range_u8_xor", u20m), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(thB).invoke("run_range_u8_xor", u20m), WebAssembly.RuntimeError);
+assert.equal(loadGuest(thB).invoke("run_range_u8_copy", u20m), 20000000);
+assert.equal(loadGuest(stB).invoke("run_range_u8_copy", u20m), 20000000);
+const f5m = new Float32Array(5000000).fill(1.0);
+assert.equal(loadGuest(thB).invoke("run_arr_f32", f5m), 5000000);
+assert.equal(loadGuest(stB).invoke("run_arr_f32", f5m), 5000000);
+assert.equal(loadGuest(thB).invoke("run_range_u32_pure", 5000000), 5000000);
+assert.equal(loadGuest(stB).invoke("run_range_u32_pure", 5000000), 5000000);
+const d25m = new Float64Array(2500000).fill(1.0);
+assert.throws(() => loadGuest(stB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(thB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
+""", RUN.with_name("instance.mjs").as_uri(), str(st_s), str(th_s), str(st_b), str(th_b)], check=True, timeout=60)
