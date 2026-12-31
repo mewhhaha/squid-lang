@@ -279,7 +279,12 @@ fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64, prior: 
     var visited: bool[>..<] = [];
     var changes: Fact[>..<] = [];
     var observed: u32[>..<] = [];
-    var pass = ProofPass {changes: changes, observed: observed, opportunistic: true, caller_facts: false, units: units, needs: needs, heads: heads, visited: visited, ..};
+    var speculative_reqs: i64[>..<] = [];
+    var speculative_sites: SpeculativeSite[>..<] = [];
+    var dep_edges: ReqEdge[>..<] = [];
+    var pass = ProofPass {changes: changes, observed: observed, speculative_reqs: speculative_reqs,
+        speculative_sites: speculative_sites, dep_edges: dep_edges, opportunistic: true,
+        caller_facts: false, units: units, needs: needs, heads: heads, visited: visited, ..};
     let width = min(workers, max_proof_workers);
     let parallel = width > 1 && nodes >= parallel_proof_nodes && units.len <= max_proof_units &&
         proveOnWorkers(units, plan, pass, width);

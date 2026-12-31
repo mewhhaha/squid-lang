@@ -32557,7 +32557,11 @@ fn needsParallelStorage(g: Generator&) -> bool {
             let body_alloc = mayWorkerAllocate(g, unit.unit, Env {}, spark.body);
             let comb_alloc = spark.init != 0 && mayCombineAllocate(g, unit.unit, Env {}, spark.combine);
             if !body_alloc && !comb_alloc { continue; }
-            if spark.init == 0 && !comb_alloc && sparkStage2ZeroAllocInUnit(g, unit, id) { continue; }
+            if spark.init == 0 && !comb_alloc {
+                let fuse_stage = sparkRowFusionStageInUnit(g, unit, id);
+                if fuse_stage == 2 { continue; }
+                if fuse_stage == 0 && sparkDpsFixedRowInUnit(g, unit, id) { continue; }
+            }
             return true;
         }
     }
@@ -32767,6 +32771,8 @@ fn emitParWorkerExtraDims(
     dst_is_soa: bool,
     dst_soa_plan: const PackedPlan&,
     dst_soa_cols: const u32[:],
+    dps_row_len: u32 = 0,
+    dps_row_stride: u32 = 0,
 ) -> Error {
     // Multi-dimensional (2D / 3D) row-parallel `par_spark`: chunks split outer dim 0
     // (`[start_loc .. end_loc)`) while inner dims run sequentially with zero divisions.
@@ -32830,30 +32836,52 @@ fn emitParWorkerExtraDims(
     if t1 != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return t1; }
 
     if edims == 1 {
-        let made = openWorkerItem(g, f, task);
-        f.loop_depth += 2;
-        let val, verr = emitParWorkerItem(g, f, m, task, info);
-        f.loop_depth -= 2;
-        f.bindings = saved_b1;
-        if verr != Error.none { f.bindings = saved_b0; return verr; }
-        if val.ty != wasmty::never {
-            if dst_is_soa {
-                let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], out_idx, val, task.node_id);
-                if werr != Error.none { f.bindings = saved_b0; return werr; }
-            } else {
-                let dst_addr = emitOffsetAddress(g, f, out_base, out_idx, step);
-                let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
-                if written != Error.none { f.bindings = saved_b0; return written; }
+        if task.dps_fixed_row {
+            let row_dst = local32(g, f);
+            lget(g, out_base); lget(g, out_idx); lget(g, dps_row_stride); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, row_dst);
+            f.loop_depth += 2;
+            let derr = emitParWorkerDpsRow(g, f, m, task, info, row_dst, dps_row_len);
+            f.loop_depth -= 2;
+            f.bindings = saved_b1;
+            if derr != Error.none { f.bindings = saved_b0; return derr; }
+            lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
+        } else {
+            let made = openWorkerItem(g, f, task);
+            f.loop_depth += 2;
+            let val, verr = emitParWorkerItem(g, f, m, task, info);
+            f.loop_depth -= 2;
+            f.bindings = saved_b1;
+            if verr != Error.none { f.bindings = saved_b0; return verr; }
+            if val.ty != wasmty::never {
+                if dst_is_soa {
+                    let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], out_idx, val, task.node_id);
+                    if werr != Error.none { f.bindings = saved_b0; return werr; }
+                } else {
+                    let dst_addr = emitOffsetAddress(g, f, out_base, out_idx, step);
+                    let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
+                    if written != Error.none { f.bindings = saved_b0; return written; }
+                }
             }
+            closeWorkerItem(g, f, task, made);
+            lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
         }
-        closeWorkerItem(g, f, task, made);
-        lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
     } else if unroll_d2_const > 0 {
         for cval in 0..(unroll_d2_const as i64) {
             let cur2 = constLocal(g, f, cval as u32);
             let saved_b2 = intmap::clone(g.s.map_pool, f.bindings);
             let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, wasmty::u32_, cur2), false, 0, task.node_id);
             if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
+            if task.dps_fixed_row {
+                let row_dst = local32(g, f);
+                lget(g, out_base); lget(g, out_idx); lget(g, dps_row_stride); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, row_dst);
+                f.loop_depth += 2;
+                let derr = emitParWorkerDpsRow(g, f, m, task, info, row_dst, dps_row_len);
+                f.loop_depth -= 2;
+                f.bindings = saved_b2;
+                if derr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return derr; }
+                lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
+                continue;
+            }
             let made = openWorkerItem(g, f, task);
             f.loop_depth += 2;
             let val, verr = emitParWorkerItem(g, f, m, task, info);
@@ -32891,23 +32919,33 @@ fn emitParWorkerExtraDims(
         let saved_b2 = intmap::clone(g.s.map_pool, f.bindings);
         let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, wasmty::u32_, cur2), false, 0, task.node_id);
         if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
-        let made = openWorkerItem(g, f, task);
-        f.loop_depth += 3;
-        let val, verr = emitParWorkerItem(g, f, m, task, info);
-        f.loop_depth -= 3;
-        f.bindings = saved_b2;
-        if verr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return verr; }
-        if val.ty != wasmty::never {
-            if dst_is_soa {
-                let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], out_idx, val, task.node_id);
-                if werr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return werr; }
-            } else {
-                let dst_addr = emitOffsetAddress(g, f, out_base, out_idx, step);
-                let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
-                if written != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return written; }
+        if task.dps_fixed_row {
+            let row_dst = local32(g, f);
+            lget(g, out_base); lget(g, out_idx); lget(g, dps_row_stride); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, row_dst);
+            f.loop_depth += 3;
+            let derr = emitParWorkerDpsRow(g, f, m, task, info, row_dst, dps_row_len);
+            f.loop_depth -= 3;
+            f.bindings = saved_b2;
+            if derr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return derr; }
+        } else {
+            let made = openWorkerItem(g, f, task);
+            f.loop_depth += 3;
+            let val, verr = emitParWorkerItem(g, f, m, task, info);
+            f.loop_depth -= 3;
+            f.bindings = saved_b2;
+            if verr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return verr; }
+            if val.ty != wasmty::never {
+                if dst_is_soa {
+                    let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], out_idx, val, task.node_id);
+                    if werr != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return werr; }
+                } else {
+                    let dst_addr = emitOffsetAddress(g, f, out_base, out_idx, step);
+                    let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
+                    if written != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return written; }
+                }
             }
+            closeWorkerItem(g, f, task, made);
         }
-        closeWorkerItem(g, f, task, made);
         lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
         lget(g, i2); i32Const(g, 1); op(g, OP_i32_add); lset(g, i2);
         br(g, f, OP_br, top2);
@@ -32951,6 +32989,8 @@ fn emitParWorkerMap1D(
     dst_is_soa: bool,
     dst_soa_plan: const PackedPlan&,
     dst_soa_cols: const u32[:],
+    dps_row_len: u32 = 0,
+    dps_row_stride: u32 = 0,
 ) -> Error {
     var index: u32 = 0;
     var vec_done = false;
@@ -32958,7 +32998,7 @@ fn emitParWorkerMap1D(
         let vok, vidx, verr = tryEmitVectorSoaSparkChunk(g, f, task.node_id, task.out_ty, task.source_ty, start_loc, end_loc, range_start, src_base, out_base);
         if verr != Error.none { return verr; }
         if vok { vec_done = true; index = vidx; }
-    } else if task.fused_consumer == 0 && isSparkLaneTag(tagOf(g, task.elem_ty)) && !src_is_soa {
+    } else if task.fused_consumer == 0 && !task.dps_fixed_row && isSparkLaneTag(tagOf(g, task.elem_ty)) && !src_is_soa {
         let vok, vidx, verr = tryEmitVectorSpark(g, f, task.node_id, task.out_ty, task.elem_ty, range_start, source_val, end_loc, out_base, start_loc);
         if verr != Error.none { return verr; }
         if vok { vec_done = true; index = vidx; }
@@ -33001,23 +33041,33 @@ fn emitParWorkerMap1D(
     let saved_bindings = intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, task.node_id);
     if tested != Error.none { f.bindings = saved_bindings; return tested; }
-    let made = openWorkerItem(g, f, task);
-    f.loop_depth += 1;
-    let val, verr = emitParWorkerItem(g, f, g.units[task.unit - 1], task, info);
-    f.loop_depth -= 1;
-    f.bindings = saved_bindings;
-    if verr != Error.none { return verr; }
-    if val.ty != wasmty::never {
-        if dst_is_soa {
-            let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], index, val, task.node_id);
-            if werr != Error.none { return werr; }
-        } else {
-            let dst_addr = emitOffsetAddress(g, f, out_base, index, step);
-            let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
-            if written != Error.none { return written; }
+    if task.dps_fixed_row {
+        let row_dst = local32(g, f);
+        lget(g, out_base); lget(g, index); lget(g, dps_row_stride); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, row_dst);
+        f.loop_depth += 1;
+        let derr = emitParWorkerDpsRow(g, f, g.units[task.unit - 1], task, info, row_dst, dps_row_len);
+        f.loop_depth -= 1;
+        f.bindings = saved_bindings;
+        if derr != Error.none { return derr; }
+    } else {
+        let made = openWorkerItem(g, f, task);
+        f.loop_depth += 1;
+        let val, verr = emitParWorkerItem(g, f, g.units[task.unit - 1], task, info);
+        f.loop_depth -= 1;
+        f.bindings = saved_bindings;
+        if verr != Error.none { return verr; }
+        if val.ty != wasmty::never {
+            if dst_is_soa {
+                let werr = emitPackedSoaStoreAt(g, f, dst_soa_plan, dst_soa_cols[..dst_soa_plan.stream_count], index, val, task.node_id);
+                if werr != Error.none { return werr; }
+            } else {
+                let dst_addr = emitOffsetAddress(g, f, out_base, index, step);
+                let written = writeElement(g, f, dst_addr, 0, val, task.node_id);
+                if written != Error.none { return written; }
+            }
         }
+        closeWorkerItem(g, f, task, made);
     }
-    closeWorkerItem(g, f, task, made);
     lget(g, index);
     i32Const(g, 1);
     op(g, OP_i32_add);
@@ -33161,6 +33211,8 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
     var f = newFn(g, task.unit, 0);
     f.env = task.env;
     f.in_par_worker = true;
+    f.nan_elide_computed = true;
+    markNanObserved(g, f, 0xffffffff);
     let chunk_idx = local32(g, f);
     let start_loc = local32(g, f);
     let end_loc = local32(g, f);
@@ -33334,11 +33386,20 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
         }
     }
 
+    var dps_row_len: u32 = 0;
+    var dps_row_stride: u32 = 0;
+    if task.dps_fixed_row {
+        dps_row_len = local32(g, f);
+        dps_row_stride = local32(g, f);
+        lget(g, desc_ptr); loadI32(g, 24); lset(g, dps_row_len);
+        lget(g, desc_ptr); loadI32(g, 28); lset(g, dps_row_stride);
+    }
+
     if !task.is_reduce && edims > 0 {
-        let ed_err = emitParWorkerExtraDims(g, f, m, task, info, start_loc, end_loc, range_start, out_base, step, edims, d_starts[..], d_counts[..], dst_is_soa, dst_soa_plan, dst_soa_cols[..]);
+        let ed_err = emitParWorkerExtraDims(g, f, m, task, info, start_loc, end_loc, range_start, out_base, step, edims, d_starts[..], d_counts[..], dst_is_soa, dst_soa_plan, dst_soa_cols[..], dps_row_len, dps_row_stride);
         if ed_err != Error.none { return ed_err; }
     } else if !task.is_reduce {
-        let m1_err = emitParWorkerMap1D(g, f, task, info, start_loc, end_loc, range_start, out_base, step, source_val, src_hoisted, src_is_soa, src_soa_plan, src_soa_cols[..], src_touched_mask, src_base, src_elem_ty, src_step, dst_is_soa, dst_soa_plan, dst_soa_cols[..]);
+        let m1_err = emitParWorkerMap1D(g, f, task, info, start_loc, end_loc, range_start, out_base, step, source_val, src_hoisted, src_is_soa, src_soa_plan, src_soa_cols[..], src_touched_mask, src_base, src_elem_ty, src_step, dst_is_soa, dst_soa_plan, dst_soa_cols[..], dps_row_len, dps_row_stride);
         if m1_err != Error.none { return m1_err; }
     } else {
         let r_err = emitParWorkerReduce(g, f, task, info, start_loc, end_loc, chunk_idx, range_start, out_base, step, source_val, src_hoisted, src_is_soa, src_soa_plan, src_soa_cols[..], src_touched_mask, src_base, src_elem_ty, src_step);
@@ -33851,6 +33912,33 @@ recursive fn countBindingRefsIn(m: const Module&, id: u32, target_b: u32, left: 
             if c2 < 0 { return -1; }
             let c3 = countBindingRefsIn(m, linfo.body, target_b, left);
             return if c3 < 0 { -1 } else { c1 + c2 + c3 };
+        },
+        spark => {
+            let sinfo = m.sparkInfo(id);
+            var total: i64 = 0;
+            let c1 = countBindingRefsIn(m, sinfo.source, target_b, left);
+            if c1 < 0 { return -1; }
+            total += c1;
+            let c2 = countBindingRefsIn(m, sinfo.end, target_b, left);
+            if c2 < 0 { return -1; }
+            total += c2;
+            let c3 = countBindingRefsIn(m, sinfo.body, target_b, left);
+            if c3 < 0 { return -1; }
+            total += c3;
+            let c4 = countBindingRefsIn(m, sinfo.init, target_b, left);
+            if c4 < 0 { return -1; }
+            total += c4;
+            let c5 = countBindingRefsIn(m, sinfo.combine, target_b, left);
+            if c5 < 0 { return -1; }
+            total += c5;
+            for dim in 0..m.sparkExtraDimCount(id) {
+                let cs = countBindingRefsIn(m, m.sparkExtraDimStart(id, dim), target_b, left);
+                if cs < 0 { return -1; }
+                let ce = countBindingRefsIn(m, m.sparkExtraDimEnd(id, dim), target_b, left);
+                if ce < 0 { return -1; }
+                total += cs + ce;
+            }
+            return total;
         },
         _ => { return -1; },
     }
@@ -34680,6 +34768,11 @@ struct SavedParUnitCtx {
     finite_f32_len: i64 = 0,
     checked_elems_len: i64 = 0,
     packed_f32x4_len: i64 = 0,
+    nan_elide_computed: bool = false,
+    nan_observed: intmap::Map = intmap::Map {},
+    elide_f32_nan_node: u32 = 0,
+    elide_narrow_mask_node: u32 = 0,
+    defer_f32_nan: bool = false,
     return_ignores_nan: bool = false,
     elide_nan_block: u32 = 0,
     inlined_body_binding: u32 = 0,
@@ -34699,6 +34792,11 @@ fn saveParUnitCtx(g: Generator&, f: const Fn&) -> SavedParUnitCtx {
         finite_f32_len: f.finite_f32_len,
         checked_elems_len: f.checked_elems_len,
         packed_f32x4_len: f.packed_f32x4_len,
+        nan_elide_computed: f.nan_elide_computed,
+        nan_observed: f.nan_observed,
+        elide_f32_nan_node: f.elide_f32_nan_node,
+        elide_narrow_mask_node: f.elide_narrow_mask_node,
+        defer_f32_nan: f.defer_f32_nan,
         return_ignores_nan: f.return_ignores_nan,
         elide_nan_block: f.elide_nan_block,
         inlined_body_binding: f.inlined_body_binding,
@@ -34718,6 +34816,11 @@ fn restoreParUnitCtx(f: Fn&, saved: SavedParUnitCtx) {
     f.finite_f32_len = saved.finite_f32_len;
     f.checked_elems_len = saved.checked_elems_len;
     f.packed_f32x4_len = saved.packed_f32x4_len;
+    f.nan_elide_computed = saved.nan_elide_computed;
+    f.nan_observed = saved.nan_observed;
+    f.elide_f32_nan_node = saved.elide_f32_nan_node;
+    f.elide_narrow_mask_node = saved.elide_narrow_mask_node;
+    f.defer_f32_nan = saved.defer_f32_nan;
     f.return_ignores_nan = saved.return_ignores_nan;
     f.elide_nan_block = saved.elide_nan_block;
     f.inlined_body_binding = saved.inlined_body_binding;
@@ -34726,7 +34829,7 @@ fn restoreParUnitCtx(f: Fn&, saved: SavedParUnitCtx) {
     f.direct_returns = saved.direct_returns;
 }
 
-fn enterParUnitCtx(f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u32) {
+fn enterParUnitCtx(g: Generator&, f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u32) {
     f.unit = unit;
     f.env = env;
     f.bindings = bindings;
@@ -34736,6 +34839,12 @@ fn enterParUnitCtx(f: Fn&, unit: u32, env: Env, bindings: intmap::Map, depth: u3
     f.finite_f32_len = 0;
     f.checked_elems_len = 0;
     f.packed_f32x4_len = 0;
+    f.elide_f32_nan_node = 0;
+    f.elide_narrow_mask_node = 0;
+    f.defer_f32_nan = false;
+    f.nan_elide_computed = true;
+    f.nan_observed = intmap::Map {};
+    markNanObserved(g, f, 0xffffffff);
     f.return_ignores_nan = false;
     f.elide_nan_block = 0;
     f.inlined_body_binding = 0;
@@ -34793,7 +34902,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     }
 
     // 3. Emit producer leading setup statements + optional capacity check + range [start, end).
-    enterParUnitCtx(f, prod.unit, prod.env, prod_bindings, base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, prod_bindings, base_depth);
     let pm .= g.units[prod.unit - 1];
     let pstmts = pm.children(prod.stmts_parent);
     for si in 0..prod.setup_end {
@@ -34849,7 +34958,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     }
 
     // 4. Emit consumer setup & carry initializers.
-    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, cons_bindings, base_depth);
     let cm .= g.units[cons.unit - 1];
     if cons.inline_init_stmt != 0 {
         let iv, ierr = stmt(g, f, cons.inline_init_stmt);
@@ -34885,7 +34994,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     lget(g, p_start); lget(g, p_idx); op(g, OP_i32_add); lset(g, cur_i);
 
     // Producer iteration step
-    enterParUnitCtx(f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
+    enterParUnitCtx(g, f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
     bindPut(g, f, prod.iter_binding, valOf1(g, wasmty::u32_, cur_i));
     if prod.body_parent != 0 {
         let pch = pm.children(prod.body_parent);
@@ -34910,7 +35019,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     if el_err != Error.none { restoreParUnitCtx(f, caller_ctx); return elem_val, el_err; }
 
     // Consumer iteration step
-    enterParUnitCtx(f, cons.unit, cons.env, intmap::clone(g.s.map_pool, cons_bindings), base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, intmap::clone(g.s.map_pool, cons_bindings), base_depth);
     bindPut(g, f, cons.iter_binding, elem_val);
     for c, ci in ccarries {
         bindPut(g, f, c.iteration, acc_vals[ci]);
@@ -34934,7 +35043,7 @@ fn emitParWorkerFusedStage2(g: Generator&, f: Fn&, m: const Module&, task: const
     close(g, f);
 
     // 6. Consumer final return expression.
-    enterParUnitCtx(f, cons.unit, cons.env, cons_bindings, base_depth);
+    enterParUnitCtx(g, f, cons.unit, cons.env, cons_bindings, base_depth);
     for c, ci in ccarries {
         bindPut(g, f, c.outgoing, acc_vals[ci]);
     }
@@ -34984,12 +35093,18 @@ fn emitParWorkerItem(g: Generator&, f: Fn&, m: const Module&, task: const ParWor
 // Check if a parallel spark inside `unit` is unconditionally Stage-2 zero-alloc fused
 // (used by `needsParallelStorage` to avoid emitting 4 GiB parallel-storage machinery
 // for modules whose sparks all fuse without intermediate allocation).
-fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32) -> bool {
+// Classify `#290` row fusion pre-scan stage for a parallel spark in `unit`:
+// -1 = unknown (budget/unhandled tag; conservatively keeps par_storage),
+//  0 = declined/not fused, 1 = Stage 1 (`worker-consumer`, needs par_storage),
+//  2 = Stage 2 (`fused-generator`, zero-alloc, does not need par_storage).
+fn sparkRowFusionStageInUnit(g: Generator&, unit: const Module&, spark_id: u32) -> i64 {
     let info = unit.sparkInfo(spark_id);
-    if !info.is_parallel || info.init != 0 { return false; }
-    // Verify producer matches Stage 2 first (fast filter before scanning blocks).
-    var prod = ParRowProducer {};
-    if !matchParRowProducer(g, unit, Env {}, info.body, prod) { return false; }
+    if !info.is_parallel || info.init != 0 { return 0; }
+    let orig_out_ty, ok_out = lowerInEnv(g, unit, unit.typeOf(spark_id), Env {});
+    if !ok_out || tagOf(g, orig_out_ty) != wasmty::Tag.array { return 0; }
+    let orig_elem_ty = g.types.node(orig_out_ty).a;
+    let orig_holds, hold_err = g.contentsHoldMemory(orig_elem_ty);
+    if hold_err != Error.none || !orig_holds { return 0; }
     for bnode_idx in 1..unit.nodes.len {
         let bid = bnode_idx as u32;
         let bn = unit.node(bid);
@@ -35000,15 +35115,14 @@ fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32)
             let st = unit.node(ch[at]);
             if st.tag != core::Tag.bind || st.c != 0 || st.b != spark_id { continue; }
             let all_b = st.a;
-            // Verify single use of `all_b` in enclosing block and no capture.
             var use_cnt: i64 = 0;
             for j in (at + 1)..ch.len {
                 var rbud: i64 = 256;
                 let c = countBindingRefsIn(unit, ch[j], all_b, rbud);
-                if c < 0 { return false; }
+                if c < 0 { return -1; }
                 use_cnt += c;
             }
-            if use_cnt != 1 { return false; }
+            if use_cnt != 1 { return 0; }
             var loop_at: i64 = -1;
             var j = at + 1;
             let limit = min(ch.len, at + 7);
@@ -35030,18 +35144,495 @@ fn sparkStage2ZeroAllocInUnit(g: Generator&, unit: const Module&, spark_id: u32)
                 if intervening_len < 8 { intervening[intervening_len] = sj.a; intervening_len += 1; }
                 j += 1;
             }
-            if loop_at < 0 { return false; }
+            if loop_at < 0 { return 0; }
             let row_b = unit.pattern(unit.loopInfo(ch[loop_at]).pattern).a;
             var fake_f = newFn(g, unit.unit, 0);
             var cmatch = ParConsumerMatch {};
             let reason = matchParRowConsumerInLoop(g, fake_f, unit, ch[loop_at], row_b, intervening[..intervening_len], cmatch, true);
-            if reason.len != 0 { return false; }
-            if unit.sparkCaptures(spark_id).len + cmatch.caps_len > 32 { return false; }
+            if reason.len != 0 { return 0; }
+            if unit.sparkCaptures(spark_id).len + cmatch.caps_len > 32 { return 0; }
+            var prod = ParRowProducer {};
             var cons = ParRowConsumer {};
-            return matchParRowConsumer(g, unit, Env {}, cmatch.node, cmatch.init_stmt, row_b, cons);
+            if matchParRowProducer(g, unit, Env {}, info.body, prod) &&
+                matchParRowConsumer(g, unit, Env {}, cmatch.node, cmatch.init_stmt, row_b, cons) {
+                return 2;
+            }
+            return 1;
         }
     }
-    return false;
+    return 0;
+}
+
+// =========================================================================
+// #291: Direct caller-owned slab storage (destination-passing style) for
+// fixed-width parallel scalar rows `#[#[T]]` that must survive the join.
+// Parent proves uniform row length W with u64 overflow checks, allocates one
+// caller-owned slab (with 16-byte header pad before row 0 so heap_free's
+// free-list link never touches row 0 during compact_small_array), dispatches
+// workers to write disjoint row spans directly with zero worker storage, and
+// publishes fresh caller-owned state_stack row handles ONLY after every chunk
+// succeeds.
+// =========================================================================
+
+fn parDpsReport(g: Generator&, f: Fn&, site: u32, mode: const u8[:], reason: const u8[:]) {
+    if !wasm::reportAllocEnabled() || g.s.parallel_readonly || site == 0 { return; }
+    var line: u8[>..] = [];
+    line.append("par-dps: unit="); appendU32Dec(line, f.unit);
+    line.append(" offset="); appendU32Dec(line, g.units[f.unit - 1].span(site).start);
+    line.append(" mode="); line.append(mode);
+    line.append(" reason="); line.append(reason);
+    line.push('\n');
+    wasm::emitAllocReport(line[..]);
+}
+
+// Verify every local/parameter reference in `id` is allowed (not in `forbidden`,
+// and when `use_allowed == true`, present in `allowed`). Module globals and
+// cross-unit refs are always allowed.
+recursive fn exprUsesOnlyAllowedBindings(
+    m: const Module&,
+    id: u32,
+    allowed: const u32[64]&,
+    allowed_len: i64,
+    use_allowed: bool,
+    forbidden: const u32[64]&,
+    forbidden_len: i64,
+    left: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if left <= 0 || id >= m.nodes.len { return false; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, type_same, constructor_function, primitive_function, operation_value, contract_method => { return true; },
+        reference => {
+            let r = m.reference(id);
+            if r.unit != 0 { return true; }
+            let bk = m.binding(r.binding).kind;
+            if bk != iface::Kind.local && bk != iface::Kind.parameter { return true; }
+            if inBindingSet(forbidden, forbidden_len, r.binding) { return false; }
+            if use_allowed { return inBindingSet(allowed, allowed_len, r.binding); }
+            return true;
+        },
+        return_, project, construct => {
+            return exprUsesOnlyAllowedBindings(m, if n.tag == core::Tag.construct { n.b } else { n.a },
+                allowed, allowed_len, use_allowed, forbidden, forbidden_len, left);
+        },
+        scalar, logical, associated => {
+            return exprUsesOnlyAllowedBindings(m, n.a, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left) &&
+                exprUsesOnlyAllowedBindings(m, n.b, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left);
+        },
+        if_value => {
+            return exprUsesOnlyAllowedBindings(m, n.a, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left) &&
+                exprUsesOnlyAllowedBindings(m, n.b, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left) &&
+                exprUsesOnlyAllowedBindings(m, n.c, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !exprUsesOnlyAllowedBindings(m, arg, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left) { return false; }
+            }
+            return true;
+        },
+        product, record, array_op, storage => {
+            for child in m.children(id) {
+                if !exprUsesOnlyAllowedBindings(m, child, allowed, allowed_len, use_allowed, forbidden, forbidden_len, left) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn matchParDpsFixedRow(
+    g: Generator&,
+    m: const Module&,
+    env: Env,
+    id: u32,
+    out_prod: ParRowProducer&,
+    out_inv_mask: u64&,
+) -> bool, const u8[:] {
+    if g.s.rt_has_fork || wasm::memory64Enabled() || wasm::singleShotEnabled() {
+        return false, "runtime-mode-excluded";
+    }
+    let info = m.sparkInfo(id);
+    if !info.is_parallel || info.init != 0 { return false, "not-parallel-map"; }
+    if m.sparkCaptures(id).len > 32 { return false, "capture-mask-limit"; }
+
+    let out_ty, ok_out = lowerInEnv(g, m, m.typeOf(id), env);
+    if !ok_out || tagOf(g, out_ty) != wasmty::Tag.array || g.types.arrayFrozen(out_ty) {
+        return false, "non-array-outer";
+    }
+    if !info.is_range {
+        let src_ty, ok_src = lowerInEnv(g, m, m.typeOf(info.source), env);
+        if !ok_src || tagOf(g, src_ty) == wasmty::Tag.packed { return false, "packed-source"; }
+    }
+    let elem_ty = g.types.node(out_ty).a;
+    if tagOf(g, elem_ty) != wasmty::Tag.array || g.types.arrayFrozen(elem_ty) {
+        return false, "non-array-row";
+    }
+    let inner_ty = g.types.node(elem_ty).a;
+    if !isScalarTag(tagOf(g, inner_ty)) { return false, "non-scalar-row-elem"; }
+
+    if !matchParRowProducer(g, m, env, info.body, out_prod) {
+        return false, "not-single-loop-scalar-row";
+    }
+    if out_prod.predicate != 0 { return false, "filtered-row"; }
+
+    // Collect all spark induction bindings (range/collection pattern + extra dim patterns).
+    var spark_vars: u32[64] = [0; 64];
+    var spark_vars_len: i64 = 0;
+    var pbud: i64 = 256;
+    if !collectPatternBindings(m, info.pattern, spark_vars, spark_vars_len, pbud) {
+        return false, "complex-spark-pattern";
+    }
+    for dim in 0..m.sparkExtraDimCount(id) {
+        if !collectPatternBindings(m, m.sparkExtraDimPattern(id, dim), spark_vars, spark_vars_len, pbud) {
+            return false, "complex-spark-pattern";
+        }
+    }
+
+    out_inv_mask = 0;
+    var empty_set: u32[64] = [0; 64];
+    if !out_prod.is_call {
+        // Inline row comprehension/loop: forbid spark vars and any setup-defined locals in bounds.
+        let pstmts = m.children(out_prod.stmts_parent);
+        for si in 0..out_prod.setup_end {
+            let sn = m.node(pstmts[si]);
+            if sn.tag == core::Tag.bind && sn.a != 0 {
+                if spark_vars_len >= 64 { return false, "complex-setup"; }
+                addBindingSet(spark_vars, spark_vars_len, sn.a);
+            }
+        }
+        if !checkPureTotalConsumer(g, m.unit, env, out_prod.start_expr) ||
+            !checkPureTotalConsumer(g, m.unit, env, out_prod.end_expr) {
+            return false, "non-total-row-bounds";
+        }
+        var b1: i64 = 256; var b2: i64 = 256;
+        if !exprUsesOnlyAllowedBindings(m, out_prod.start_expr, empty_set, 0, false, spark_vars, spark_vars_len, b1) ||
+            !exprUsesOnlyAllowedBindings(m, out_prod.end_expr, empty_set, 0, false, spark_vars, spark_vars_len, b2) {
+            return false, "varying-row-width";
+        }
+        return true, "fixed-width-slab";
+    }
+
+    // Call producer: mark parameters whose call arguments are pure, total, and spark-invariant.
+    let call = m.call(out_prod.call_node);
+    if call.arguments.len > 64 { return false, "too-many-args"; }
+    let pm .= g.units[out_prod.unit - 1];
+    let pbody .= pm.body(out_prod.callee_binding);
+    if !pbody || !pbody.is_function { return false, "missing-producer-body"; }
+    let pparams = pm.bodyParameters(pbody);
+    var inv_params: u32[64] = [0; 64];
+    var inv_params_len: i64 = 0;
+    for arg, ai in call.arguments {
+        var abud: i64 = 256;
+        if checkPureTotalConsumer(g, m.unit, env, arg) &&
+            exprUsesOnlyAllowedBindings(m, arg, empty_set, 0, false, spark_vars, spark_vars_len, abud) {
+            out_inv_mask |= (1 as u64) << (ai as u64);
+            addBindingSet(inv_params, inv_params_len, pparams[ai].binding);
+        }
+    }
+    if !checkPureTotalConsumer(g, out_prod.unit, out_prod.env, out_prod.start_expr) ||
+        !checkPureTotalConsumer(g, out_prod.unit, out_prod.env, out_prod.end_expr) {
+        return false, "non-total-row-bounds";
+    }
+    var b1: i64 = 256; var b2: i64 = 256;
+    if !exprUsesOnlyAllowedBindings(pm, out_prod.start_expr, inv_params, inv_params_len, true, empty_set, 0, b1) ||
+        !exprUsesOnlyAllowedBindings(pm, out_prod.end_expr, inv_params, inv_params_len, true, empty_set, 0, b2) {
+        return false, "varying-row-width";
+    }
+    return true, "fixed-width-slab";
+}
+
+fn sparkDpsFixedRowInUnit(g: Generator&, unit: const Module&, spark_id: u32) -> bool {
+    var prod = ParRowProducer {};
+    var inv_mask: u64 = 0;
+    let ok, _ = matchParDpsFixedRow(g, unit, Env {}, spark_id, prod, inv_mask);
+    return ok;
+}
+
+// Parent-side DPS slab setup (inside `total_count > 0`): evaluates uniform row
+// length `W`, performs overflow-checked u64 sizing, and preallocates ONE
+// caller-owned backing slab with a 16-byte header pad before row 0.
+fn emitParDpsSlabSetup(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    prod: const ParRowProducer&,
+    inv_mask: u64,
+    total_count: u32,
+) -> u32, u32, u32, u32, Error {
+    let caller_ctx = saveParUnitCtx(g, f);
+    let base_depth = caller_ctx.inline_depth + 1;
+    var p_start: u32 = 0;
+    var p_end: u32 = 0;
+    if prod.is_call {
+        let call = m.call(prod.call_node);
+        let pm .= g.units[prod.unit - 1];
+        let pbody .= pm.body(prod.callee_binding);
+        assert(pbody);
+        let pparams = pm.bodyParameters(pbody);
+        var inv_bindings = intmap::Map {};
+        for arg, ai in call.arguments {
+            if (inv_mask & ((1 as u64) << (ai as u64))) == 0 { continue; }
+            let av, aerr = expr(g, f, arg);
+            if aerr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, aerr; }
+            g.s.vals.push(av);
+            intmap::put(g.s.map_pool, inv_bindings, pparams[ai].binding, (g.s.vals.len - 1) as u32);
+        }
+        enterParUnitCtx(g, f, prod.unit, prod.env, inv_bindings, base_depth);
+        let sv, serr = expr(g, f, prod.start_expr);
+        if serr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, serr; }
+        let sl, slerr = scalarLocal(g, f, sv, id);
+        if slerr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, slerr; }
+        let ev, eerr = expr(g, f, prod.end_expr);
+        if eerr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, eerr; }
+        let el, elerr = scalarLocal(g, f, ev, id);
+        if elerr != Error.none { restoreParUnitCtx(f, caller_ctx); return 0, 0, 0, 0, elerr; }
+        p_start = sl;
+        p_end = el;
+        restoreParUnitCtx(f, caller_ctx);
+    } else {
+        let sv, serr = expr(g, f, prod.start_expr);
+        if serr != Error.none { return 0, 0, 0, 0, serr; }
+        let sl, slerr = scalarLocal(g, f, sv, id);
+        if slerr != Error.none { return 0, 0, 0, 0, slerr; }
+        let ev, eerr = expr(g, f, prod.end_expr);
+        if eerr != Error.none { return 0, 0, 0, 0, eerr; }
+        let el, elerr = scalarLocal(g, f, ev, id);
+        if elerr != Error.none { return 0, 0, 0, 0, elerr; }
+        p_start = sl;
+        p_end = el;
+    }
+
+    let row_len = local32(g, f);
+    lget(g, p_end); lget(g, p_start); op(g, OP_i32_gt_u);
+    let cif = open(g, f, OP_if_);
+    lget(g, p_end); lget(g, p_start); op(g, OP_i32_sub); lset(g, row_len);
+    popCheckedArraysAt(f, cif);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, row_len);
+    close(g, f);
+
+    let inner_step, st_err = stride(g, f, prod.elem_ty, id);
+    if st_err != Error.none { return 0, 0, 0, 0, st_err; }
+    let max_by_cap = if inner_step > 0 { rt::capacity_mask / inner_step } else { rt::max_elements };
+    let max_row_elems = min(rt::max_elements, max_by_cap);
+    lget(g, row_len);
+    i32Const(g, max_row_elems);
+    op(g, OP_i32_gt_u);
+    trap(g, f);
+
+    let row_bytes = local32(g, f);
+    lget(g, row_len);
+    i32Const(g, inner_step);
+    op(g, OP_i32_mul);
+    lset(g, row_bytes);
+
+    let row_stride = local32(g, f);
+    lget(g, row_bytes);
+    i32Const(g, 15);
+    op(g, OP_i32_add);
+    i32Const(g, 0xfffffff0);
+    op(g, OP_i32_and);
+    lset(g, row_stride);
+
+    let slab_data = constLocal(g, f, 16);
+    lget(g, row_len);
+    let nz = open(g, f, OP_if_);
+    // Overflow-checked total slab size in u64: 16-byte header pad + total_count * row_stride.
+    let slab64 = local(g, f, VT_i64);
+    lget(g, total_count); op(g, OP_i64_extend_i32_u);
+    lget(g, row_stride); op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul);
+    i64Const(g, 16);
+    op(g, OP_i64_add);
+    ltee(g, slab64);
+    i64Const(g, rt::max_heap_block as i64);
+    op(g, OP_i64_gt_u);
+    trap(g, f);
+
+    let slab_bytes = local32(g, f);
+    lget(g, slab64); op(g, OP_i32_wrap_i64); lset(g, slab_bytes);
+    lget(g, slab_bytes);
+    i32Const(g, 0);
+    callf(g, g.runtime_().open_array);
+    // Stack: [slot, gen, base] -> pop base, drop gen, drop slot (slot stays open until scope release).
+    i32Const(g, 16);
+    op(g, OP_i32_add);
+    lset(g, slab_data);
+    op(g, OP_drop);
+    op(g, OP_drop);
+    f.allocations += 1;
+    popCheckedArraysAt(f, nz);
+    close(g, f);
+    return slab_data, row_len, row_bytes, row_stride, Error.none;
+}
+
+// Parent-side publish loop: runs ONLY after every worker chunk succeeds.
+// Opens `total_count` caller-owned `state_stack` row handles in exact row order
+// pointing to disjoint 16-byte-aligned slices `[slab_data + r * row_stride, +row_bytes)`.
+fn emitParDpsPublish(
+    g: Generator&,
+    f: Fn&,
+    out_base_loc: u32,
+    total_count: u32,
+    slab_data: u32,
+    row_len: u32,
+    row_bytes: u32,
+    row_stride: u32,
+) {
+    let row_cap = local32(g, f);
+    lget(g, row_bytes);
+    i32Const(g, rt::state_stack);
+    op(g, OP_i32_or);
+    lset(g, row_cap);
+
+    let r = constLocal(g, f, 0);
+    let cur_base = local32(g, f);
+    lget(g, slab_data);
+    lset(g, cur_base);
+    let r_slot = local32(g, f);
+    let r_gen = local32(g, f);
+    let dst_addr = local32(g, f);
+
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, r); lget(g, total_count); op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+
+    lget(g, cur_base);
+    lget(g, row_len);
+    lget(g, row_cap);
+    callf(g, g.runtime_().open);
+    lset(g, r_gen);
+    lset(g, r_slot);
+
+    lget(g, out_base_loc);
+    lget(g, r);
+    i32Const(g, 3);
+    op(g, OP_i32_shl);
+    op(g, OP_i32_add);
+    ltee(g, dst_addr);
+    lget(g, r_slot);
+    storeI32(g);
+    lget(g, dst_addr);
+    lget(g, r_gen);
+    storeI32(g, 4);
+
+    lget(g, cur_base); lget(g, row_stride); op(g, OP_i32_add); lset(g, cur_base);
+    lget(g, r); i32Const(g, 1); op(g, OP_i32_add); lset(g, r);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+}
+
+// Worker-side DPS emitter: writes `row_len` scalar elements directly into the
+// caller-owned disjoint span `[row_dst, row_dst + row_len * inner_step)` with
+// zero worker-side heap, stack, or owner allocation.
+fn emitParWorkerDpsRow(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    task: const ParWorkerTask&,
+    info: core::SparkInfo,
+    row_dst: u32,
+    row_len: u32,
+) -> Error {
+    var prod = ParRowProducer {};
+    if !matchParRowProducer(g, m, f.env, info.body, prod) || prod.predicate != 0 {
+        return Error.unsupported;
+    }
+    let caller_ctx = saveParUnitCtx(g, f);
+    let base_depth = caller_ctx.inline_depth + 1;
+
+    var prod_bindings = if prod.is_call { intmap::Map {} } else { intmap::clone(g.s.map_pool, f.bindings) };
+    if prod.is_call {
+        let call = m.call(prod.call_node);
+        let pm .= g.units[prod.unit - 1];
+        let pbody .= pm.body(prod.callee_binding);
+        assert(pbody);
+        let pparams = pm.bodyParameters(pbody);
+        for arg, ai in call.arguments {
+            let av, aerr = expr(g, f, arg);
+            if aerr != Error.none { restoreParUnitCtx(f, caller_ctx); return aerr; }
+            if av.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return Error.none; }
+            g.s.vals.push(av);
+            intmap::put(g.s.map_pool, prod_bindings, pparams[ai].binding, (g.s.vals.len - 1) as u32);
+        }
+    }
+
+    enterParUnitCtx(g, f, prod.unit, prod.env, prod_bindings, base_depth);
+    let pm .= g.units[prod.unit - 1];
+    let pstmts = pm.children(prod.stmts_parent);
+    for si in 0..prod.setup_end {
+        let sv, serr = stmt(g, f, pstmts[si]);
+        if serr != Error.none { restoreParUnitCtx(f, caller_ctx); return serr; }
+        if sv.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return Error.none; }
+    }
+    let inner_step, st_err = stride(g, f, prod.elem_ty, prod.loop_id);
+    if st_err != Error.none { restoreParUnitCtx(f, caller_ctx); return st_err; }
+    if prod.cap_expr != 0 {
+        // Enforce single-row capacity against the module heap ceiling (matching #290 Stage 2;
+        // unused over-provisioned capacity is not allocated per row in the contiguous DPS slab).
+        let layout = g.runtime_().layout;
+        let heap_bytes = layout.heap_end - layout.heap_base;
+        let max_by_heap = if inner_step > 0 { heap_bytes / inner_step } else { rt::max_elements };
+        let max_by_cap = if inner_step > 0 { rt::capacity_mask / inner_step } else { rt::max_elements };
+        let max_row_elems = min(rt::max_elements, min(max_by_heap, max_by_cap));
+        let cv, cerr = expr(g, f, prod.cap_expr);
+        if cerr != Error.none { restoreParUnitCtx(f, caller_ctx); return cerr; }
+        if cv.ty == wasmty::never { restoreParUnitCtx(f, caller_ctx); return Error.none; }
+        let cap_loc, clerr = scalarLocal(g, f, cv, prod.loop_id);
+        if clerr != Error.none { restoreParUnitCtx(f, caller_ctx); return clerr; }
+        lget(g, cap_loc);
+        i32Const(g, max_row_elems);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+    }
+
+    let s_val, s_err = expr(g, f, prod.start_expr);
+    if s_err != Error.none { restoreParUnitCtx(f, caller_ctx); return s_err; }
+    let p_start, psl_err = scalarLocal(g, f, s_val, prod.loop_id);
+    if psl_err != Error.none { restoreParUnitCtx(f, caller_ctx); return psl_err; }
+    prod_bindings = f.bindings;
+
+    let j = constLocal(g, f, 0);
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, j); lget(g, row_len); op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+
+    let cur_i = local32(g, f);
+    lget(g, p_start); lget(g, j); op(g, OP_i32_add); lset(g, cur_i);
+    enterParUnitCtx(g, f, prod.unit, prod.env, intmap::clone(g.s.map_pool, prod_bindings), base_depth);
+    bindPut(g, f, prod.iter_binding, valOf1(g, wasmty::u32_, cur_i));
+    var diverged = false;
+    if prod.body_parent != 0 {
+        let pch = pm.children(prod.body_parent);
+        for pi in 0..prod.pre_end {
+            let pv, perr = stmt(g, f, pch[pi]);
+            if perr != Error.none { restoreParUnitCtx(f, caller_ctx); return perr; }
+            if pv.ty == wasmty::never { diverged = true; break; }
+        }
+    }
+    if !diverged {
+        let elem_val, el_err = expr(g, f, prod.elem_expr);
+        if el_err != Error.none { restoreParUnitCtx(f, caller_ctx); return el_err; }
+        if elem_val.ty != wasmty::never {
+            let dst = emitOffsetAddress(g, f, row_dst, j, inner_step);
+            let werr = writeElement(g, f, dst, 0, elem_val, prod.loop_id);
+            if werr != Error.none { restoreParUnitCtx(f, caller_ctx); return werr; }
+        }
+    }
+
+    lget(g, j); i32Const(g, 1); op(g, OP_i32_add); lset(g, j);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+
+    restoreParUnitCtx(f, caller_ctx);
+    return Error.none;
 }
 
 // Sequential fused fallback for `--no-parallel-dispatch` (or declined parallel dispatch):
@@ -35442,16 +36033,98 @@ recursive fn emitParallelSpark(
         if sp.mode == PACKED_SPLIT_SUM || sp.mode == PACKED_BITPACKED { packed_split_sum = true; }
     }
 
-    let has_storage = if fused_stage2 { false } else {
+    // #291: Check direct caller-owned slab (DPS) eligibility for surviving fixed-width `#[#[T]]` rows.
+    var dps_prod = ParRowProducer {};
+    var dps_inv_mask: u64 = 0;
+    var dps_ok = false;
+    if !is_reduce && fused_consumer == 0 && !f.in_par_worker && elem_holds && !packed_split_sum &&
+        tagOf(g, out_ty) == wasmty::Tag.array && tagOf(g, elem_ty) == wasmty::Tag.array {
+        let matched, reason = matchParDpsFixedRow(g, g.units[f.unit - 1], f.env, id, dps_prod, dps_inv_mask);
+        dps_ok = matched;
+        parDpsReport(g, f, id, if dps_ok { "direct-slab" } else { "declined" }, reason);
+    }
+
+    let has_storage = if fused_stage2 || dps_ok { false } else {
         elem_holds || mayWorkerAllocate(g, f.unit, f.env, info.body) ||
         (is_reduce && mayCombineAllocate(g, f.unit, f.env, info.combine))
     };
     let can_parallel = !packed_split_sum &&
         g.s.par_dispatch_import != 0xffffffff &&
         (!has_storage || g.s.par_storage) &&
-        (!elem_holds || (tagOf(g, out_ty) != wasmty::Tag.packed && canLeaveWorker(g, elem_ty)));
+        (dps_ok || !elem_holds || (tagOf(g, out_ty) != wasmty::Tag.packed && canLeaveWorker(g, elem_ty)));
 
     if !can_parallel {
+        if dps_ok {
+            // Sequential DPS fallback (`--no-parallel-dispatch`): identical slab layout,
+            // overflow checks, zero worker storage, and post-loop caller-owned publication.
+            var d_starts: u32[2] = [0; 2];
+            var d_counts: u32[2] = [0; 2];
+            var total_count = count;
+            if edims > 0 {
+                let tot64 = local(g, f, VT_i64);
+                lget(g, count); op(g, OP_i64_extend_i32_u); lset(g, tot64);
+                for dim in 0..edims {
+                    let dsv, dserr = expr(g, f, g.units[f.unit - 1].sparkExtraDimStart(id, dim));
+                    if dserr != Error.none { return dsv, true, dserr; }
+                    let dsl, dslerr = scalarLocal(g, f, dsv, id);
+                    if dslerr != Error.none { return neverVal(), true, dslerr; }
+                    let dev, deerr = expr(g, f, g.units[f.unit - 1].sparkExtraDimEnd(id, dim));
+                    if deerr != Error.none { return dev, true, deerr; }
+                    let del, delerr = scalarLocal(g, f, dev, id);
+                    if delerr != Error.none { return neverVal(), true, delerr; }
+                    let dc = local32(g, f);
+                    lget(g, del); lget(g, dsl); op(g, OP_i32_gt_u);
+                    let cif = open(g, f, OP_if_);
+                    lget(g, del); lget(g, dsl); op(g, OP_i32_sub); lset(g, dc);
+                    popCheckedArraysAt(f, cif);
+                    op(g, OP_else_);
+                    i32Const(g, 0); lset(g, dc);
+                    close(g, f);
+                    d_starts[dim] = dsl;
+                    d_counts[dim] = dc;
+                    lget(g, tot64); lget(g, dc); op(g, OP_i64_extend_i32_u); op(g, OP_i64_mul);
+                    ltee(g, tot64); i64Const(g, 0x7fffffff); op(g, OP_i64_gt_u);
+                    trap(g, f);
+                }
+                total_count = local32(g, f);
+                lget(g, tot64); op(g, OP_i32_wrap_i64); lset(g, total_count);
+            }
+            let alloc_handle, alloc_base, alloc_err = createUninit(g, f, out_ty, total_count, id);
+            if alloc_err != Error.none { return alloc_handle, true, alloc_err; }
+            lget(g, total_count);
+            let nz = open(g, f, OP_if_);
+            let sdata, rlen, rbytes, rstride, derr = emitParDpsSlabSetup(g, f, g.units[f.unit - 1], id, dps_prod, dps_inv_mask, total_count);
+            if derr != Error.none { return neverVal(), true, derr; }
+            let seq_task = emit::ParWorkerTask {
+                unit: f.unit,
+                node_id: id,
+                env: f.env,
+                is_range: info.is_range,
+                out_ty: out_ty,
+                elem_ty: elem_ty,
+                has_storage: false,
+                keeps: false,
+                extra_dim_count: edims as u32,
+                dps_fixed_row: true,
+            };
+            let start_zero = constLocal(g, f, 0);
+            let empty_plan = PackedPlan { .. };
+            var empty_cols: u32[16] = [0; 16];
+            if edims > 0 {
+                let ed_err = emitParWorkerExtraDims(g, f, g.units[f.unit - 1], seq_task, info, start_zero, count, start_local, sdata, step,
+                    edims, d_starts[..], d_counts[..], false, empty_plan, empty_cols[..], rlen, rstride);
+                if ed_err != Error.none { return neverVal(), true, ed_err; }
+            } else {
+                let m1_err = emitParWorkerMap1D(g, f, seq_task, info, start_zero, count, start_local, sdata, step,
+                    source_val, false, false, empty_plan, empty_cols[..], 0xffffffff, 0, 0, 0,
+                    false, empty_plan, empty_cols[..], rlen, rstride);
+                if m1_err != Error.none { return neverVal(), true, m1_err; }
+            }
+            emitParDpsPublish(g, f, alloc_base, total_count, sdata, rlen, rbytes, rstride);
+            popCheckedArraysAt(f, nz);
+            close(g, f);
+            return alloc_handle, true, Error.none;
+        }
         if !is_reduce {
             // Safe sequential fallback via ordinary sparkNode when worker allocates or holds storage.
             return neverVal(), false, Error.none;
@@ -35563,7 +36236,7 @@ recursive fn emitParallelSpark(
     var out_base_loc: u32 = 0;
     var in_place_reuse = false;
     if !is_reduce {
-        let reuse_cand = if edims == 0 { findParSparkReuseCandidate(g, f, g.units[f.unit - 1], info, out_ty, source_val) } else { 0 };
+        let reuse_cand = if edims == 0 && !dps_ok { findParSparkReuseCandidate(g, f, g.units[f.unit - 1], info, out_ty, source_val) } else { 0 };
         if reuse_cand != 0 {
             let rb, _ = ensureCheckedArray(g, f, source_val);
             result_val = source_val;
@@ -35665,7 +36338,7 @@ recursive fn emitParallelSpark(
         out_ty: out_ty,
         elem_ty: elem_ty,
         has_storage: has_storage,
-        keeps: elem_holds,
+        keeps: if dps_ok { false } else { elem_holds },
         in_place_reuse: in_place_reuse,
         extra_dim_count: edims as u32,
         source_is_host_ro: source_is_host_ro,
@@ -35679,11 +36352,24 @@ recursive fn emitParallelSpark(
         fused_init_stmt: fused_init_stmt,
         fused_row_binding: fused_row_binding,
         fused_stage2: fused_stage2,
+        dps_fixed_row: dps_ok,
     });
 
     // Only dispatch when total_count > 0 (for empty outputs, return empty collection or init_val).
     lget(g, total_count);
     let non_empty_if = open(g, f, OP_if_);
+    var dps_slab_data: u32 = 0;
+    var dps_row_len: u32 = 0;
+    var dps_row_bytes: u32 = 0;
+    var dps_row_stride: u32 = 0;
+    if dps_ok {
+        let sdata, rlen, rbytes, rstride, derr = emitParDpsSlabSetup(g, f, g.units[f.unit - 1], id, dps_prod, dps_inv_mask, total_count);
+        if derr != Error.none { return neverVal(), true, derr; }
+        dps_slab_data = sdata;
+        dps_row_len = rlen;
+        dps_row_bytes = rbytes;
+        dps_row_stride = rstride;
+    }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     markInto(g, g.s.code, owner_mark, stack_mark);
@@ -35709,13 +36395,17 @@ recursive fn emitParallelSpark(
         out_base_loc = partials_base;
     }
 
-    // Populate descriptor header (+0..+24).
+    // Populate descriptor header (+0..+28).
     lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
     lget(g, desc_ptr); lget(g, count); storeI32(g, 4);
     lget(g, desc_ptr); lget(g, chunk_count); storeI32(g, 8);
     lget(g, desc_ptr); i32Const(g, if is_reduce { 1 } else { 0 }); storeI32(g, 12);
-    lget(g, desc_ptr); lget(g, out_base_loc); storeI32(g, 16);
+    lget(g, desc_ptr); if dps_ok { lget(g, dps_slab_data); } else { lget(g, out_base_loc); } storeI32(g, 16);
     lget(g, desc_ptr); if info.is_range { lget(g, start_local); } else { i32Const(g, 0); } storeI32(g, 20);
+    if dps_ok {
+        lget(g, desc_ptr); lget(g, dps_row_len); storeI32(g, 24);
+        lget(g, desc_ptr); lget(g, dps_row_stride); storeI32(g, 28);
+    }
 
     var pack_off: u32 = 32;
     if !info.is_range {
@@ -35804,8 +36494,13 @@ recursive fn emitParallelSpark(
         close(g, f);
     }
 
-    // Results that hold arrays are newer than the marks.
-    if !elem_holds { releaseTo(g, owner_mark, stack_mark); }
+    // Results that hold arrays are newer than the marks; DPS reclaims desc_ptr and publishes caller-owned rows now.
+    if dps_ok {
+        releaseTo(g, owner_mark, stack_mark);
+        emitParDpsPublish(g, f, out_base_loc, total_count, dps_slab_data, dps_row_len, dps_row_bytes, dps_row_stride);
+    } else if !elem_holds {
+        releaseTo(g, owner_mark, stack_mark);
+    }
     popCheckedArraysAt(f, non_empty_if);
     close(g, f);
     return result_val, true, Error.none;

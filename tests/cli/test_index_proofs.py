@@ -3425,3 +3425,209 @@ io run (k: U32): U32 =>
                 self.compile(unsafe, rejection="index_proof_required")
                 self.compile(unsafe, runtime=True)
                 cli("run", self.module, entry, arg, status=3)
+
+    def test_localized_caller_proofs_survive_unrelated_unresolved_reads(self):
+        # An unrelated helper with an unproven read must not roll back or discard
+        # caller-dependent proofs for safe helpers in the same module.
+        safe_only = """@[noinline]
+func good_leaf (xs: #[U32]): U32 => xs[0]
+
+@[noinline]
+func good_mid (xs: #[U32]): U32 => good_leaf xs
+
+io run (n: U32): U32 =>
+  let xs = #[n + 1u32, 2u32]
+  return good_mid xs
+"""
+        with_bad_unused = safe_only + """
+func unused_bad (ys: #[U32]): U32 => ys[0]
+"""
+        with_bad_called = safe_only + """
+@[noinline]
+func bad_leaf (ys: #[U32]): U32 => ys[0]
+
+@[noinline]
+func bad_mid (ys: #[U32]): U32 => bad_leaf ys
+
+io bad (ys: #[U32]): U32 => bad_mid ys
+"""
+        def parse_proof_line(stderr):
+            line = next(line for line in stderr.splitlines() if line.startswith("index-proof:"))
+            return dict(item.split("=") for item in line.split()[1:])
+
+        base_info = parse_proof_line(self.compile(safe_only, runtime=True))
+        self.assertEqual(base_info["caller_rollback"], "0")
+        base_published = int(base_info["published"])
+        self.assertGreaterEqual(base_published, 2)  # good_leaf read + forwarded call
+        self.assertEqual(cli("run", self.module, "run", "41"), "42")
+
+        for label, src in [("unused_bad", with_bad_unused), ("called_bad", with_bad_called)]:
+            with self.subTest(label=label):
+                info = parse_proof_line(self.compile(src, runtime=True))
+                self.assertEqual(info["caller_rollback"], "0")
+                self.assertEqual(int(info["published"]), base_published)
+                self.assertEqual(cli("run", self.module, "run", "41"), "42")
+                if label == "called_bad":
+                    self.assertEqual(cli("run", self.module, "bad", "#[7]"), "7")
+                    cli("run", self.module, "bad", "#[]", status=3)
+
+        # Mixed counts in the same helper: xs[0] succeeds (count 1) while xs[1]
+        # fails (count 2) when a caller passes a 1-element array.
+        mixed_counts = """@[noinline]
+func pair_sum (xs: #[U32]) -> (both: Bool): U32 =>
+  let a = xs[0]
+  if both:
+    return a + xs[1]
+  return a
+
+io one (x: U32): U32 => pair_sum #[x] false
+io two (x: U32): U32 => pair_sum #[x] true
+"""
+        mixed_info = parse_proof_line(self.compile(mixed_counts, runtime=True))
+        self.assertEqual(mixed_info["caller_rollback"], "0")
+        self.assertEqual(int(mixed_info["published"]), 1)  # xs[0] proven, xs[1] stays checked
+        self.assertEqual(cli("run", self.module, "one", "9"), "9")
+        cli("run", self.module, "two", "9", status=3)
+
+        # Multi-access swap: if either index requirement fails, the swap node must
+        # not be committed as proven and must trap out of bounds.
+        swap_partial = """@[noinline]
+func swap_pair (xs: own #[U32]) -> (i: U32) -> (j: U32): #[U32] =>
+  @storage.swap xs i j
+
+io run (j: U32): #[U32] =>
+  let xs = #[10u32, 20u32]
+  return swap_pair xs 0u32 j
+"""
+        swap_info = parse_proof_line(self.compile(swap_partial, runtime=True))
+        self.assertEqual(swap_info["caller_rollback"], "0")
+        self.assertEqual(int(swap_info["published"]), 0)
+        self.assertEqual(cli("run", self.module, "run", "1"), "#[20, 10]")
+        cli("run", self.module, "run", "5", status=3)
+
+        # Forwarded getter must not inherit a failed caller-dependent proof:
+        # `ok`'s call site `read0 #[n]` is locally proven via inlineAccessesProven (1 site),
+        # while `read0`'s body and `bad`'s call stay checked and trap on `#[]`.
+        forwarded_bad = """func read0 (xs: #[U32]): U32 => xs[0]
+
+io ok (n: U32): U32 => read0 #[n]
+io bad (xs: #[U32]): U32 => read0 xs
+"""
+        fwd_info = parse_proof_line(self.compile(forwarded_bad, runtime=True))
+        self.assertEqual(fwd_info["caller_rollback"], "0")
+        self.assertEqual(int(fwd_info["published"]), 1)
+        self.assertEqual(cli("run", self.module, "ok", "5"), "5")
+        cli("run", self.module, "bad", "#[]", status=3)
+
+        forwarded_only_bad = """func read0 (xs: #[U32]): U32 => xs[0]
+
+io bad (xs: #[U32]): U32 => read0 xs
+"""
+        fwd_bad_only = parse_proof_line(self.compile(forwarded_only_bad, runtime=True))
+        self.assertEqual(fwd_bad_only["caller_rollback"], "0")
+        self.assertEqual(int(fwd_bad_only["published"]), 0)
+        cli("run", self.module, "bad", "#[]", status=3)
+
+        # Diamond 2-hop forwarding failure (`dep_edges` fixed point): `shared_leaf`
+        # is called through both `mid_ok` (safe) and `mid_bad` (unsafe), so it must
+        # NOT be committed, while unrelated `indep_leaf` stays proven.
+        diamond_src = """@[noinline]
+func indep_leaf (xs: #[U32]): U32 => xs[0]
+
+@[noinline]
+func shared_leaf (xs: #[U32]): U32 => xs[0]
+
+@[noinline]
+func mid_ok (xs: #[U32]): U32 => shared_leaf xs
+
+@[noinline]
+func mid_bad (xs: #[U32]): U32 => shared_leaf xs
+
+io run_ok (n: U32): U32 =>
+  let a = #[n, 1u32]
+  return indep_leaf a + mid_ok a
+
+io run_bad (xs: #[U32]): U32 => mid_bad xs
+"""
+        diam_info = parse_proof_line(self.compile(diamond_src, runtime=True))
+        self.assertEqual(diam_info["caller_rollback"], "0")
+        self.assertGreaterEqual(int(diam_info["published"]), 1)
+        self.assertEqual(cli("run", self.module, "run_ok", "7"), "14")
+        cli("run", self.module, "run_bad", "#[]", status=3)
+
+        # Two-step nested update: selector 0 is speculative (`count=1`) while
+        # selector 1 is unproven; the update must not commit and must trap.
+        nested_upd = """@[noinline]
+func write_cell (grid: own #[#[U32]]) -> (j: U32): #[#[U32]] =>
+  grid[0][j] := 99u32
+  return grid
+
+io run (j: U32): U32 =>
+  let g = #[#[1u32, 2u32]]
+  let g2 = write_cell g j
+  return g2[0][0]
+"""
+        upd_info = parse_proof_line(self.compile(nested_upd, runtime=True))
+        self.assertEqual(upd_info["caller_rollback"], "0")
+        self.assertEqual(cli("run", self.module, "run", "0"), "99")
+        cli("run", self.module, "run", "5", status=3)
+
+        # Repeated unchecked read (`completedReads` interaction): second read may
+        # rely on first read dominating it, so `#[]` must still trap at the first.
+        double_read = """@[noinline]
+func twice0 (xs: #[U32]): U32 =>
+  let a = xs[0]
+  return a + xs[0]
+
+io run (xs: #[U32]): U32 => twice0 xs
+"""
+        dr_info = parse_proof_line(self.compile(double_read, runtime=True))
+        self.assertEqual(dr_info["caller_rollback"], "0")
+        self.assertEqual(cli("run", self.module, "run", "#[6]"), "12")
+        cli("run", self.module, "run", "#[]", status=3)
+
+        # Incremental edit adding and removing an unrelated unproven helper must
+        # preserve proof counts and restore byte-exact Wasm across worker counts.
+        entry = self.work / "localize_edit.sq"
+        entry.write_text(safe_only)
+        for workers in (1, 2):
+            with self.subTest(workers=workers):
+                with ProjectClient(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                                   prelude=PRELUDE, runtime_index_checks=True,
+                                   frontend_workers=workers) as client:
+                    orig = client.build()
+                    self.assertTrue(orig.success, orig.diagnostics)
+                    edited = client.build(sources={entry: with_bad_unused})
+                    self.assertTrue(edited.success, edited.diagnostics)
+                    self.assertEqual(edited.stats["analysis"]["proofSites"], orig.stats["analysis"]["proofSites"])
+                    undone = client.build()
+                    self.assertTrue(undone.success, undone.diagnostics)
+                    self.assertEqual(undone.wasm, orig.wasm)
+
+    def test_scalar_only_body_edit_updates_strict_checks(self):
+        # Editing a scalar-only helper to add an unchecked read must flip
+        # scalar_only off and reject in strict mode; undoing restores Wasm.
+        base = """func count_up (n: U32): U32 =>
+  let x = 0u32
+  for i in 0u32..n:
+    if n > x:
+      x := self + 1u32
+  return x
+
+io run (n: U32): U32 =>
+  let xs = #[n, 2u32]
+  return xs[0] + count_up n
+"""
+        unsafe = base.replace("  return x\n", "  let ys = #[x]\n  return ys[n]\n")
+        entry = self.work / "scalar_edit.sq"
+        entry.write_text(base)
+        with ProjectClient(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                           prelude=PRELUDE, runtime_index_checks=False) as client:
+            good = client.build()
+            self.assertTrue(good.success, good.diagnostics)
+            bad = client.build(sources={entry: unsafe})
+            self.assertFalse(bad.success)
+            self.assertEqual(bad.diagnostics[0]["code"], "index_proof_required")
+            restored = client.build()
+            self.assertTrue(restored.success, restored.diagnostics)
+            self.assertEqual(restored.wasm, good.wasm)

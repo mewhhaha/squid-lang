@@ -518,7 +518,7 @@ pub func Seq.collect (source: [a]): ~[a] => return use ~[x | x <- source]
 pub func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity
 pub func Array.reserve (values: own #[a]) -> (additional: U32): #[a] =>
   return @storage.reserve values additional
-pub func Array.extend (values: own #[a]) -> (more: #[a]): #[a] =>
+pub func Array.extend (values: own #[a]) -> more: #[a] =>
   return @storage.extend values more
 pub func Array.extend_view (values: own #[a]) -> (more: &[a]): #[a] =>
   return @storage.extend values more
@@ -631,6 +631,8 @@ pub func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
 pub func MinArray.copy (values: #[1..; a]): #[1..; a] => @copy values
 pub func MinArray.push (values: own #[1..; a]) -> (value: a): #[1..; a] =>
   return @storage.push values value
+pub func MinArray.extend (values: own #[1..; a]) -> more: #[1..; a] =>
+  return @storage.extend values more
 
 // Packed sequential arrays (`%[T]`): dense, non-indexable iteration storage.
 pub func Packed.length (values: %[a]): U32 => @storage.length values
@@ -643,7 +645,7 @@ pub func Packed.push (values: own %[a]) -> (value: a): %[a] =>
 pub func Packed.pop (values: own %[a]): (%[a], a) =>
   use value <- @storage.pop values
   return (values, value)
-pub func Packed.extend (values: own %[a]) -> (more: %[a]): %[a] =>
+pub func Packed.extend (values: own %[a]) -> more: %[a] =>
   return @storage.extend values more
 pub func Packed.extend_array (values: own %[a]) -> (more: #[a]): %[a] =>
   return @storage.extend values more
@@ -714,7 +716,7 @@ pub func Seq.from_frozen_array (values: *#[a]): ~[a] =>
   return @storage.from_frozen values
 // Flat elements share the tree until an edit. Nested owners are copied.
 pub func Seq.copy (values: ~[a]): ~[a] => @copy values
-pub func Seq.extend (values: own ~[a]) -> (more: ~[a]): ~[a] =>
+pub func Seq.extend (values: own ~[a]) -> more: ~[a] =>
   return @storage.extend values more
 pub func Seq.extend_array (values: own ~[a]) -> (more: #[a]): ~[a] =>
   return @storage.extend values more

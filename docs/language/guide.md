@@ -1656,7 +1656,15 @@ backend to pick dense sequential layouts automatically:
 `const` values, and prelude methods (`Packed.length`, `is_empty`,
 `with_capacity`, `reserve`, `push`, `pop`, `extend`, `extend_array`,
 `extend_view`, `@copy`, `concat`, `to_array`, `from_array`, plus
-`Array.to_packed`, `Array.from_packed`, `Array.extend_packed`).
+`Array.to_packed`, `Array.from_packed`, `Array.extend_packed`). Each collection's
+`extend` method (`Array.extend`, `MinArray.extend`, `Packed.extend`,
+`Seq.extend`) accepts any iterable source (`#[T]`, `&[T]`, `%[T]`, `~[T]`,
+sized/min-length, and frozen collections) while lowering directly for the
+concrete destination and source layouts. Sources whose container layout is
+determined solely by expected type (such as `collect` or bare
+`@storage.with_capacity`) should specify their collection type explicitly (for
+example `Array.collect`, `Packed.collect`, `Seq.collect`, or `extend_array` /
+`extend_packed` / `extend_view`).
 
 Sequences (`~[T]` / `Seq T`) are 16-way Wasm SIMD-routed RRB trees with a
 readable inline focus gap and specialized leaves (flat buffers, split-stream

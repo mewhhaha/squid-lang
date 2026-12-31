@@ -460,6 +460,7 @@ struct ParWorkerTask {
     fused_init_stmt: u32 = 0,
     fused_row_binding: u32 = 0,
     fused_stage2: bool = false,
+    dps_fixed_row: bool = false,
 }
 
 // Outlined heterogeneous pure worker queued for a `<~` `Tag.use_batch`.
@@ -6052,11 +6053,12 @@ fn recordFunctionUse(g: Generator&, m: const Module&, ref: BindingRef, dispatche
     if !body || !body.is_function || body.root == 0 { return; }
     let k = key64(target.unit, target.binding);
     let count, _ = g.s.direct_call_sites.get(k);
-    if count >= 2 { return; }
+    let low = count & 0xffff;
+    let disp = count & 0x10000;
     if dispatched || owner.node(body.root).tag == core::Tag.contract_method {
-        g.s.direct_call_sites.put(k, 2);
-    } else {
-        g.s.direct_call_sites.put(k, count + 1);
+        if disp == 0 { g.s.direct_call_sites.put(k, 0x10000 | low); }
+    } else if low < 1024 {
+        g.s.direct_call_sites.put(k, disp | (low + 1));
     }
 }
 
