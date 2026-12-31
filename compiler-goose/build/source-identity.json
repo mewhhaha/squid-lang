@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-35/bin/stdlib"
   },
-  "digest": "f3742180dc45041e00ff03c99fc545fdc01211b50637cb00dede0d0b1d89d5a9",
+  "digest": "59f0f902de71a8bd6f041473a40926e775719b9085f07b087e8328877c2b789e",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-35/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -420,9 +420,9 @@
       "sha256": "530f287283e83ab1847b0be10f6cc2999c0327f1adb48fb34ffa16f03f850ee6"
     },
     {
-      "bytes": 25826,
+      "bytes": 25889,
       "path": "src/direct/direct.goose",
-      "sha256": "769e58c34692d1555f72409b356b50102d0a76c909cbadd5b32aae174599928a"
+      "sha256": "db82e66d8ecc1cca1cc9a8e5d2d762e22370362064a36c39177979a0d188695d"
     },
     {
       "bytes": 280586,
@@ -580,9 +580,9 @@
       "sha256": "a6a4ffd8f87cd1cd4347af2198dd56c4e5ab1765d8800cbb4d5f6d671dc15519"
     },
     {
-      "bytes": 33018,
+      "bytes": 49845,
       "path": "src/direct/remembered.goose",
-      "sha256": "d705ce50233887bcb9a1325a6978335f0f6b663cf50714c05fb6c4444d9dae3d"
+      "sha256": "ef5dec217b648eaf3b79602225c60674f15246b9c04b2c7ec7e514b6f19d0c40"
     },
     {
       "bytes": 139884,
@@ -1055,9 +1055,9 @@
       "sha256": "6b3d946435d8cba1c74824f53dee6740480b1701f3ec1ee4bd720a71c3ef0dd8"
     },
     {
-      "bytes": 469073,
+      "bytes": 469772,
       "path": "src/support/json_adapters.goose",
-      "sha256": "4383cc3e19bd449776ced9e06f851bbae281b9dca7bb02722dc6f5eeb74e2118"
+      "sha256": "fc50eb0cd02effd1aa7330d222ff5ae172c8967fd9b7aed067ba755bf3f2621a"
     },
     {
       "bytes": 9789,
@@ -1115,9 +1115,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 322393,
+      "bytes": 322979,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "2c9bca79dba97ab7633d655c077da6ac6fafaad200820bf30ca3c20c0f750052"
+      "sha256": "ece41ba0da7e96c43ae58f702de981c7aa79e9eab0ba83d449fe0c043bb7a0a1"
     },
     {
       "bytes": 185,
