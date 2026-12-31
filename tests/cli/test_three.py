@@ -183,3 +183,108 @@ for (const n of [0, 1, 2, 31, 32, 63, 512]) {
             skipped = build(src, Path(work) / "small.wasm", "--heap-mb", "1", MIXED).stderr
             self.assertIn("reason=resource-budget", skipped)
             self.assertNotIn("budget=1 reason=ok", skipped)
+
+    def test_graph_simd_views_sinks_and_algebraic_powering(self):
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / "simd_alg.sq"
+            src.write_text("""@[noinline]
+func scan_view (text: &[U8]): #[U32] =>
+  let out: #[U32] = #[0]
+  for i in 0u32..text.length:
+    let ch = text.at i
+    let row = ch == 10 or (ch == 13 and (i + 1 == text.length or text.at (i + 1) != 10))
+    let sep = (ch == 168 or ch == 169) and i >= 2 and text.at (i - 1) == 128 and text.at (i - 2) == 226
+    if row or sep:
+      out := self.push (i + 1)
+  return out
+
+@[noinline]
+func filter_u8 (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for ch in text:
+    if ch >= 65 and ch <= 90:
+      out := self.push ch
+  return out
+
+@[noinline]
+func zip_xor (a: &[U32]) -> (b: &[U32]): U32 =>
+  let end = if a.length < b.length then a.length else b.length
+  let sum = 0u32
+  for i in 0u32..end:
+    sum := self + (a.at i ^ b.at i)
+  return sum
+
+io run_view_starts (input: #[U8]): #[U32] => scan_view &input[..]
+io run_filter_u8 (input: #[U8]): #[U8] => filter_u8 &input[..]
+io run_zip (xs: #[U32]): U32 =>
+  let ys: #[U32] = #[15, 17, 7, 42, 99, 13, 5, 1]
+  return zip_xor &xs[..] &ys[..]
+
+io fib (n: U32): U32 =>
+  let a = 0u32
+  let b = 1u32
+  for i in 0u32..n:
+    let next = a + b
+    a := b
+    b := next
+  return a
+
+io affine (n: U32): U32 =>
+  let x = 33u32
+  for i in 0u32..n:
+    x := self * 1664525u32 + 1013904223u32
+  return x
+
+io countdown (n: U32): U32 =>
+  let i = n
+  let x = 33u32
+  for ever:
+    if i == 0: break
+    i := self - 1
+    x := self + 7
+  return x
+
+io bool_region (b: Bool): U32 =>
+  let _ = #[1u32]
+  return if b then 1u32 else 0u32
+""")
+            images = []
+            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS])):
+                img = Path(work) / (name + ".wasm")
+                rep = build(src, img, *flags).stderr
+                if name == "words":
+                    self.assertGreaterEqual(rep.count("simd=1"), 2, rep)
+                    self.assertIn("collect=1", rep)
+                images.append(str(img))
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const guests = process.argv.slice(2).map(p => loadGuest(p));
+const text = Buffer.from("ABC\\r\\n0123456789abcdefXYZ\\n\\r\\u2028\\u2029tail\\r");
+for (const g of guests) {
+  assert.equal(g.invoke("bool_region", 0), 0);
+  assert.equal(g.invoke("bool_region", 1), 1);
+  assert.equal(g.invoke("bool_region", 2), 1);
+  assert.deepEqual([...g.invoke("run_view_starts", text, Uint32Array)], [0, 5, 25, 26, 29, 32, 37]);
+  assert.deepEqual([...g.invoke("run_filter_u8", text, Uint8Array)], [...Buffer.from("ABCXYZ")]);
+  assert.deepEqual([...g.invoke("run_view_starts", Buffer.alloc(0), Uint32Array)], [0]);
+  assert.deepEqual([...g.invoke("run_filter_u8", Buffer.alloc(0), Uint8Array)], []);
+  for (let n = 0; n <= 16; ++n) {
+    const xs = Uint32Array.from({length: n}, (_, k) => k * 31 + 29);
+    const ys = [15, 17, 7, 42, 99, 13, 5, 1];
+    let exp = 0;
+    for (let i = 0; i < Math.min(n, ys.length); ++i) exp = (exp + ((xs[i] ^ ys[i]) >>> 0)) >>> 0;
+    assert.equal(g.invoke("run_zip", xs) >>> 0, exp);
+  }
+  for (const n of [0, 1, 2, 3, 7, 8, 31, 32, 100, 1000]) {
+    let a = 0, b = 1, x = 33;
+    for (let i = 0; i < n; ++i) {
+      [a, b] = [b, (a + b) >>> 0];
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    }
+    assert.equal(g.invoke("fib", n) >>> 0, a);
+    assert.equal(g.invoke("affine", n) >>> 0, x);
+    assert.equal(g.invoke("countdown", n) >>> 0, (33 + Math.imul(n, 7)) >>> 0);
+  }
+}
+""", RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=60)
