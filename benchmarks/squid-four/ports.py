@@ -23,7 +23,8 @@ HASHES = {
     SCRIPT: "d15eeec1ecc137b9e135d7fd041691777cf09c3b4a4dbf28bd3b384b731b9677",
     TABLES: "edc0e484aa0ddcfc62c6ed0a5407e8b1adc3473451c5cfc9a30b519e84f16c61",
 }
-VARIANTS = ("stock", "slice", "buffered", "streaming", "words", "bytes", "three", "full")
+VARIANTS = ("stock", "slice", "buffered", "streaming", "words", "bytes", "three", "full",
+            "three-lines", "three-slice")
 
 
 def replace(text, start, end, lines):
@@ -117,11 +118,16 @@ def port(root, variant):
         if digest(raw) != want:
             raise ValueError(f"unrecognized input {path}")
         src[path] = raw.decode()
-    target = "three" if variant == "three" else "words"
-    updates = {FINDINGS: findings(src[FINDINGS], target), SCRIPT: script(src[SCRIPT], src[KIND], target),
-               TABLES: tables(src[TABLES], target)}
-    if variant != "slice":
-        updates[LINE] = lines(src[LINE], "buffered" if variant == "full" else variant)
+    # Cross the three-operation scanner and parser/binder independently.
+    # Each control uses the exact generated files from the combined port.
+    updates = {}
+    if variant != "three-lines":
+        target = "three" if variant in ("three", "three-slice") else "words"
+        updates = {FINDINGS: findings(src[FINDINGS], target), SCRIPT: script(src[SCRIPT], src[KIND], target),
+                   TABLES: tables(src[TABLES], target)}
+    if variant not in ("slice", "three-slice"):
+        scanner = {"full": "buffered", "three-lines": "three"}.get(variant, variant)
+        updates[LINE] = lines(src[LINE], scanner)
     if variant == "full":
         for group, (module, _) in predicates.MODULES.items():
             path = Path(f"src/internal/{module}.sq")
@@ -146,4 +152,9 @@ if __name__ == "__main__":
     args = cli.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     records = {name: prepare(args.ts, args.output / name, name) for name in args.variants}
+    if {"three-lines", "three-slice", "three"} <= records.keys():
+        scanner = records["three-lines"]["files"]
+        parser_binder = records["three-slice"]["files"]
+        assert scanner.keys().isdisjoint(parser_binder)
+        assert scanner | parser_binder == records["three"]["files"]
     write_json(args.output / "ports.json", records)
