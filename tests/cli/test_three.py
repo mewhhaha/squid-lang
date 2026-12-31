@@ -2052,3 +2052,168 @@ for (const s of [
   assert.deepEqual([...th.invoke("run_cpos", buf, Uint32Array)], [...st.invoke("run_cpos", buf, Uint32Array)], `s cpos ${s.length}`);
 }
 """, RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
+
+    def test_wave10_stream_fusion(self):
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            src = w / "wave10.sq"
+            src.write_text("""data Vec2F = $Vec2F { x: F32, y: F32 }
+
+@[noinline]
+func fused_sum_u32 (xs: &[U32]): U32 =>
+  let a = #[x * 3u32 + 1u32 | x <- xs, (x & 1u32) == 0u32]
+  let s = 0u32
+  for y in a:
+    s := self + y
+  return s
+
+@[noinline]
+func fused_f32_pipeline (xs: &[F32]): #[F32] =>
+  let a = #[x * 2.0f32 + 1.0f32 | x <- xs]
+  let b = #[y | y <- a, y > 0.0f32]
+  let c = #[z * z | z <- b]
+  return c
+
+@[noinline]
+func fused_u8_pipeline (xs: &[U8]): #[U8] =>
+  let a = #[x ^ 32u8 | x <- xs]
+  let b = #[y | y <- a, y >= 65u8 and y <= 90u8]
+  let c = #[z + 32u8 | z <- b]
+  return c
+
+@[noinline]
+func fused_explicit_xor (xs: &[U32]): U32 =>
+  let a: #[U32] = #[]
+  for x in xs:
+    if x > 10u32:
+      a := self.push (x + 5u32)
+  let acc = 0u32
+  for y in a:
+    acc := self ^ y
+  return acc
+
+@[noinline]
+func fused_len_uncond (xs: &[F32]): U32 =>
+  return #[x * 2.0f32 + 1.0f32 | x <- xs].length
+
+@[noinline]
+func fused_len_filtered (xs: &[F32]): U32 =>
+  return #[x * 2.0f32 | x <- xs, x > 0.0f32].length
+
+@[noinline]
+func fused_vec2_count (vs: &[Vec2F]): U32 =>
+  let ds = #[v.x * v.x + v.y * v.y | v <- vs]
+  let hits = #[d | d <- ds, d > 1.0f32]
+  return hits.length
+
+@[noinline]
+func trap_div_len (xs: &[U32]): U32 =>
+  return #[100u32 / x | x <- xs].length
+
+io run_sum (xs: #[U32]): U32 => fused_sum_u32 &xs[..]
+io run_f32 (bits: #[U32]): #[U32] =>
+  let fs = #[F32.from_bits b | b <- bits]
+  let out = fused_f32_pipeline &fs[..]
+  return #[F32.to_bits v | v <- out]
+io run_u8 (xs: #[U8]): #[U8] => fused_u8_pipeline &xs[..]
+io run_xor (xs: #[U32]): U32 => fused_explicit_xor &xs[..]
+io run_len_u (bits: #[U32]): U32 =>
+  let fs = #[F32.from_bits b | b <- bits]
+  return fused_len_uncond &fs[..]
+io run_len_f (bits: #[U32]): U32 =>
+  let fs = #[F32.from_bits b | b <- bits]
+  return fused_len_filtered &fs[..]
+io run_vec2 (bits: #[U32]): U32 =>
+  let n = bits.length >> 1u32
+  let vs: #[Vec2F] = #[]
+  for i in 0u32..n:
+    let k = i * 2u32
+    if k + 1u32 < bits.length:
+      vs := self.push ($Vec2F { x: F32.from_bits bits[k], y: F32.from_bits bits[k + 1u32] })
+  return fused_vec2_count &vs[..]
+io run_trap (xs: #[U32]): U32 => trap_div_len &xs[..]
+io oom_fused (xs: #[U32]): U32 =>
+  let a = #[x * 3u32 + 1u32 | x <- xs]
+  let s = 0u32
+  for y in a:
+    s := self + y
+  return s
+io oom_filtered (xs: #[U32]): U32 =>
+  let a = #[x * 3u32 + 1u32 | x <- xs, x > 0u32]
+  let s = 0u32
+  for y in a:
+    s := self + y
+  return s
+""")
+            stock_wasm = w / "stock.wasm"
+            three_wasm = w / "three.wasm"
+            three_w4 = w / "three_w4.wasm"
+            oom_stock = w / "oom_stock.wasm"
+            oom_three = w / "oom_three.wasm"
+            build(src, stock_wasm, "--frontend-workers", "1")
+            rep = build(src, three_wasm, MIXED, "--frontend-workers", "1").stderr
+            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes())
+            build(src, oom_stock, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, oom_three, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            self.assertGreaterEqual(rep.count("fused="), 9, rep)
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
+                self.assertIn("i32x4.mul", named_body(wat, "fused_sum_u32"))
+                self.assertIn("i32x4.add", named_body(wat, "fused_sum_u32"))
+                self.assertIn("f32x4.mul", named_body(wat, "fused_f32_pipeline"))
+                self.assertIn("f32x4.gt", named_body(wat, "fused_f32_pipeline"))
+                self.assertIn("v128.store", named_body(wat, "fused_f32_pipeline"))
+                self.assertIn("i8x16.swizzle", named_body(wat, "fused_u8_pipeline"))
+                self.assertIn("v128.xor", named_body(wat, "fused_u8_pipeline"))
+                self.assertIn("v128.xor", named_body(wat, "fused_explicit_xor"))
+                self.assertIn("f32x4.gt", named_body(wat, "fused_len_filtered"))
+                self.assertIn("i8x16.shuffle", named_body(wat, "fused_vec2_count"))
+                # Div-by-zero producer must NOT fuse.
+                self.assertNotIn("i32x4", named_body(wat, "trap_div_len"))
+            subprocess.run(["node", "--input-type=module", "-e", r"""
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+const f2b = (x) => { const f = new Float32Array([x]); return new Uint32Array(f.buffer)[0]; };
+for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 64, 73]) {
+  const u32s = Uint32Array.from({length: n}, (_, i) => (i * 2654435761 + 7) >>> 0);
+  assert.equal(th.invoke("run_sum", u32s), st.invoke("run_sum", u32s), `sum ${n}`);
+  assert.equal(th.invoke("run_xor", u32s), st.invoke("run_xor", u32s), `xor ${n}`);
+  const bytes = Buffer.from(Array.from({length: n}, (_, i) => (i * 19 + 41) & 255));
+  assert.deepEqual(th.invoke("run_u8", bytes), st.invoke("run_u8", bytes), `u8 ${n}`);
+  const fbits = Uint32Array.from({length: n}, (_, i) => {
+    if (i === 2) return 0x7fc00000;
+    if (i === 5) return 0x7fc12345;
+    if (i === 7) return 0x80000000;
+    if (i === 9) return 0x00000001;
+    return f2b((i - 6) * 0.25);
+  });
+  assert.deepEqual([...th.invoke("run_f32", fbits, Uint32Array)], [...st.invoke("run_f32", fbits, Uint32Array)], `f32 ${n}`);
+  assert.equal(th.invoke("run_len_u", fbits), st.invoke("run_len_u", fbits), `len_u ${n}`);
+  assert.equal(th.invoke("run_len_f", fbits), st.invoke("run_len_f", fbits), `len_f ${n}`);
+  const vbits = Uint32Array.from({length: n * 2}, (_, i) => f2b(((i % 9) - 4) * 0.3));
+  assert.equal(th.invoke("run_vec2", vbits), st.invoke("run_vec2", vbits), `vec2 ${n}`);
+}
+// Div-by-zero trap must be preserved identically.
+assert.equal(th.invoke("run_trap", Uint32Array.of(1, 2, 4)), 3);
+assert.throws(() => th.invoke("run_trap", Uint32Array.of(1, 0, 4)), WebAssembly.RuntimeError);
+// OOM-faithfulness under --heap-mb 1 on fresh instances:
+// 1. Small input fits inside the fast fused path.
+const small = Uint32Array.from({length: 8192}, (_, i) => i + 1);
+assert.equal(loadGuest(process.argv[5]).invoke("oom_fused", small), loadGuest(process.argv[4]).invoke("oom_fused", small), "oom small");
+assert.equal(loadGuest(process.argv[5]).invoke("oom_filtered", small), loadGuest(process.argv[4]).invoke("oom_filtered", small), "oom_flt small");
+// 2. Exact 1 MiB unconditional boundary (262144 fits via fallback; 262145 traps in both!).
+const exact_u = Uint32Array.from({length: 262144}, (_, i) => i + 1);
+assert.equal(loadGuest(process.argv[5]).invoke("oom_fused", exact_u), loadGuest(process.argv[4]).invoke("oom_fused", exact_u), "oom exact_u");
+const over_u = Uint32Array.from({length: 262145}, (_, i) => i + 1);
+assert.throws(() => loadGuest(process.argv[4]).invoke("oom_fused", over_u), WebAssembly.RuntimeError, "stock over_u");
+assert.throws(() => loadGuest(process.argv[5]).invoke("oom_fused", over_u), WebAssembly.RuntimeError, "three over_u");
+// 3. Exact 512 KiB filtered doubling boundary (131072 fits via fallback; 131073 traps in both!).
+const exact_f = Uint32Array.from({length: 131072}, (_, i) => i + 1);
+assert.equal(loadGuest(process.argv[5]).invoke("oom_filtered", exact_f), loadGuest(process.argv[4]).invoke("oom_filtered", exact_f), "oom exact_f");
+const over_f = Uint32Array.from({length: 131073}, (_, i) => i + 1);
+assert.throws(() => loadGuest(process.argv[4]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "stock over_f");
+assert.throws(() => loadGuest(process.argv[5]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "three over_f");
+""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm), str(oom_stock), str(oom_three)], check=True, timeout=60)

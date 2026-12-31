@@ -61,6 +61,23 @@ struct ThreeSink {
     payload: u32 = 0,
     handle: Val = Val {}
 }
+// A single-use intermediate producer loop (`let tmp = #[... | x <- src, pred]`)
+// fused into its downstream consumer under a runtime OOM-sufficiency guard.
+struct ThreeVirtual {
+    owner: u32 = 0,
+    parent: i32 = -1,
+    source_expr: u32 = 0,
+    pattern: u32 = 0,
+    body_node: u32 = 0,
+    push_stmt: u32 = 0,
+    element: u32 = 0,
+    predicate: u32 = 0,
+    arr_ty: Ty = 0,
+    elem_ty: Ty = 0,
+    stride: u32 = 0,
+    site: u32 = 0,
+    consumed: bool = false
+}
 root struct ThreePlan {
     bindings: ThreeBinding[>..<] = [],
     exits: ThreeReturn[>..<] = [],
@@ -73,6 +90,8 @@ root struct ThreePlan {
     no: u32 = 0,
     loop_id: u32 = 0,
     streams: ThreeStream[>..<] = [],
+    vstreams: ThreeVirtual[>..<] = [],
+    vstreams_used: u32 = 0,
     sink: ThreeSink = ThreeSink {},
     reads: ThreeRead[>..<] = [],
     breaks: u32[>..<] = [],
@@ -456,6 +475,258 @@ recursive fn threeRead(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     return rec;
 }
 
+fn threeCanFuseVirtual(g: const Generator&, f: const Fn&, p: const ThreePlan&, n: const three::Net&) -> bool {
+    return p.base == 0 && p.loop_id == 0 && n.clock == 0 && p.path == p.yes && p.reads.len == 0 &&
+        p.exits.len == 0 && p.vstreams.len < 4 && !wasm::threeBits() && !wasm::threeOnly() &&
+        !mayFork(g, f) && !wasm::parallelStorage() && !wasm::singleShotEnabled() && !wasm::memory64Enabled();
+}
+
+fn threeFindVirtual(p: const ThreePlan&, binding: u32) -> i32 {
+    if binding == 0 { return -1; }
+    for vs, i in p.vstreams[..] {
+        if vs.owner == binding && !vs.consumed { return i as i32; }
+    }
+    return -1;
+}
+
+// Check if `owner` is consumed downstream as a `LoopKind.array` source or `.length`
+// receiver rather than merely returned as the function's final array sink.
+recursive fn threeNodeConsumesVirtual(g: Generator&, m: const Module&, env: Env, id: u32, owner: u32, depth: u32 = 0) -> bool {
+    if id == 0 || depth > 12 { return false; }
+    let v = m.node(id);
+    match v.tag {
+        loop_ => {
+            let info = m.loopInfo(id);
+            return info.kind == core::LoopKind.array && localRef(m, info.first) == owner;
+        },
+        project => {
+            return threeType(m, v.a) == wasmty::never && localRef(m, v.a) == owner &&
+                readsLength(g, m, v.a, m.projection(v.b).field, env);
+        },
+        storage, array_op => {
+            return lengthReceiver(m, id) != 0 && localRef(m, m.children(id)[0]) == owner;
+        },
+        bind => { return threeNodeConsumesVirtual(g, m, env, v.b, owner, depth + 1); },
+        return_ => { return threeNodeConsumesVirtual(g, m, env, v.a, owner, depth + 1); },
+        block_, suite => {
+            for ch in m.children(id) {
+                if threeNodeConsumesVirtual(g, m, env, ch, owner, depth + 1) { return true; }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+
+// Try to parse a comprehension block (`c==2, b==3`) or adjacent empty-array + loop pair
+// as a pure single-use virtual stream producer over an existing array/view or virtual stream.
+fn threeTryRecordVirtual(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
+                         seed_id: u32, loop_id: u32, owner: u32) -> bool {
+    if seed_id == 0 || loop_id == 0 || p.vstreams.len >= 4 { return false; }
+    if owner != 0 && (uses(g, f, owner) != 1 || bindingCaptured(g, f, owner)) { return false; }
+    let seed = m.node(seed_id);
+    if seed.tag != core::Tag.bind || seed.c != 0 || m.node(seed.b).tag != core::Tag.array ||
+        m.children(seed.b).len != 0 || m.node(loop_id).tag != core::Tag.loop_ { return false; }
+    let info = m.loopInfo(loop_id);
+    let carries = m.loopCarries(loop_id);
+    if info.kind != core::LoopKind.array || info.can_exit || carries.len != 1 ||
+        carries[0].incoming != seed.a { return false; }
+    let loop_body = m.node(info.body);
+    if (loop_body.tag != core::Tag.suite && loop_body.tag != core::Tag.block_) || loop_body.b == 0 { return false; }
+    let arr_ty = threeConcrete(g, m, p.env, m.typeOf(seed.b));
+    if arr_ty <= wasmty::never || tagOf(g, arr_ty) != wasmty::Tag.array { return false; }
+    let elem_ty = g.types.node(arr_ty).a;
+    let shape_n, _ = threeShape(g, elem_ty);
+    if !three::isScalar(elem_ty) && shape_n == 0 { return false; }
+    let step, serr = stride(g, f, elem_ty, seed.b);
+    if serr != Error.none || step == 0 || step > 64 { return false; }
+    let push_stmt = m.children(info.body)[loop_body.b - 1];
+    let elem_expr, pred_expr, why = appendStream(g, m, push_stmt, arr_ty, carries[0].iteration, carries[0].backedge);
+    if why.len != 0 || elem_expr == 0 { return false; }
+    let src_local = localRef(m, info.first);
+    let parent_idx = threeFindVirtual(p, src_local);
+    if parent_idx < 0 {
+        if src_local == 0 { return false; }
+        let sv, known = bindGet(g, f, src_local);
+        let _, cell = withCellType(g, f, src_local);
+        if cell || !known || handlerStateRoot(g, f, m, info.first) != 0 { return false; }
+        if tagOf(g, sv.ty) != wasmty::Tag.array &&
+            !(tagOf(g, sv.ty) == wasmty::Tag.view && viewMemKind(g, f, sv) <= 1) { return false; }
+    } else {
+        p.vstreams[parent_idx].consumed = true;
+    }
+    p.vstreams.push(ThreeVirtual {
+        owner: owner,
+        parent: parent_idx,
+        source_expr: if parent_idx < 0 { info.first } else { 0 },
+        pattern: info.pattern,
+        body_node: info.body,
+        push_stmt: push_stmt,
+        element: elem_expr,
+        predicate: pred_expr,
+        arr_ty: arr_ty,
+        elem_ty: elem_ty,
+        stride: step,
+        site: seed.b,
+        consumed: false
+    });
+    return true;
+}
+
+// Parse an inline comprehension block `#[expr | pat <- src, pred]` into a virtual stream.
+fn threeMatchCompBlockVirtual(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
+                              block_id: u32, owner: u32) -> bool {
+    let blk = m.node(block_id);
+    if blk.tag != core::Tag.block_ || blk.c != 2 || blk.b != 3 { return false; }
+    let bch = m.children(block_id);
+    let loop_id = bch[1];
+    if m.node(loop_id).tag != core::Tag.loop_ { return false; }
+    let carries = m.loopCarries(loop_id);
+    if carries.len != 1 { return false; }
+    let ret = m.node(bch[2]);
+    if ret.tag != core::Tag.return_ || ret.c != 0 || ret.b != block_id ||
+        localRef(m, ret.a) != carries[0].outgoing { return false; }
+    return threeTryRecordVirtual(g, f, m, p, bch[0], loop_id, owner);
+}
+
+// Evaluate `.length` on a virtual stream or inline comprehension block:
+// O(1) when all stages are pure total maps, or a single fused counting loop when filtered.
+recursive fn threeVirtualLength(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&,
+                                id: u32, recv: u32, depth: u32) -> u32, bool {
+    var vs_idx = threeFindVirtual(p, localRef(m, recv));
+    if vs_idx < 0 && threeCanFuseVirtual(g, f, p, n) && m.node(recv).tag == core::Tag.block_ {
+        if threeMatchCompBlockVirtual(g, f, m, p, recv, 0) {
+            vs_idx = (p.vstreams.len - 1) as i32;
+        }
+    }
+    if vs_idx < 0 { return 0, false; }
+    if p.loop_id != 0 || n.clock != 0 || p.path != p.yes { return threeReject(p, id, "virtual-length-context"), true; }
+    var chain: i32[4] = [-1; 4];
+    var chain_len: i64 = 0;
+    var cur = vs_idx;
+    while cur >= 0 {
+        if chain_len >= 4 { return threeReject(p, id, "virtual-depth"), true; }
+        chain[chain_len] = cur;
+        chain_len += 1;
+        cur = p.vstreams[cur].parent;
+    }
+    p.vstreams[vs_idx].consumed = true;
+    p.vstreams_used += chain_len as u32;
+    let root_vs = p.vstreams[chain[chain_len - 1]];
+    let end, source = threeStream(g, f, m, p, n, root_vs.source_expr, depth);
+    if end == 0 { return 0, true; }
+    let element = g.types.node(p.streams[source].source.ty).a;
+    let scalar_ok = three::width(element) != 0 || (n.packed && three::isFloat(element));
+    let flat_ok = !scalar_ok && n.packed && !wasm::memory64Enabled() &&
+        (tagOf(g, p.streams[source].source.ty) == wasmty::Tag.array ||
+         (tagOf(g, p.streams[source].source.ty) == wasmty::Tag.view && viewMemKind(g, f, p.streams[source].source) <= 1));
+    if !scalar_ok && !flat_ok { return threeReject(p, id, "stream-element"), true; }
+    var has_filter = false;
+    for si in 0..chain_len {
+        if p.vstreams[chain[si]].predicate != 0 { has_filter = true; break; }
+    }
+    let zero = three::literal(n, wasmty::u32_, 0);
+    let one = three::literal(n, wasmty::u32_, 1);
+    let first_exit = p.exits.len;
+    if !has_filter {
+        // Verify every discarded map stage is pure and total (no reads, calls-with-traps, div/rem, exits)
+        // using a symbolic element word before returning O(1) root length.
+        let reads_before = p.reads.len;
+        let b_mark = p.bindings.len;
+        var val: u32 = 0;
+        if scalar_ok {
+            val = three::input(n, element, three::missing);
+        } else {
+            return threeReject(p, id, "virtual-length-flat"), true;
+        }
+        var si = chain_len;
+        while si > 0 {
+            si -= 1;
+            let st = p.vstreams[chain[si]];
+            if st.pattern != 0 {
+                let pat = m.pattern(st.pattern);
+                if pat.tag == core::PatternTag.bind { threeBind(p, pat.a, val); }
+                else if pat.tag != core::PatternTag.wildcard {
+                    let matched = threePattern(g, m, p, n, pat, val, true);
+                    if matched != p.yes { return threeReject(p, id, "virtual-pattern"), true; }
+                }
+            }
+            let bch = m.children(st.body_node);
+            for bi in 0..(bch.len - 1) {
+                let _ = threeWalk(g, f, m, p, n, bch[bi], depth + 1);
+                if p.reason.len != 0 || n.broken { return 0, true; }
+            }
+            val = threeWalk(g, f, m, p, n, st.element, depth + 1);
+            if p.reason.len != 0 || n.broken || val == 0 || n.words[val].ty != st.elem_ty ||
+                p.path != p.yes || p.exits.len != first_exit || p.reads.len != reads_before {
+                return threeReject(p, id, "virtual-stage"), true;
+            }
+        }
+        p.bindings.resize(b_mark);
+        return end, true;
+    }
+    // Filtered virtual length: emit a single counting loop over the root physical stream.
+    let index, reg = three::seeded(n, zero);
+    let step = three::operation(n, core::Op.add, wasmty::u32_, index, one);
+    p.pending.push(ThreeBackedge { reg, index, step });
+    let more = three::operation(n, core::Op.less, wasmty::boolean, index, end);
+    let cnt_old, cnt_reg = three::seeded(n, zero);
+    let b_mark = p.bindings.len;
+    var val: u32 = 0;
+    if scalar_ok {
+        val = three::input(n, element, three::missing);
+        p.reads.push(ThreeRead { stream: source, site: p.streams[source].site, index: index, valid: more, item: val, invalid: 0, unit: m.unit, offset: 0 });
+    } else {
+        var first_leaf = true;
+        var leaf_count: u32 = 0;
+        val = threeFlatRecordRead(g, f, m, p, n, source, p.streams[source].site, index, more, 0, element, 0, first_leaf, leaf_count, 0);
+        if val == 0 || first_leaf { return threeReject(p, id, "stream-element"), true; }
+    }
+    var item_active = p.yes;
+    var si = chain_len;
+    while si > 0 {
+        si -= 1;
+        let st = p.vstreams[chain[si]];
+        if st.pattern != 0 {
+            let pat = m.pattern(st.pattern);
+            if pat.tag == core::PatternTag.bind { threeBind(p, pat.a, val); }
+            else if pat.tag != core::PatternTag.wildcard {
+                let matched = threePattern(g, m, p, n, pat, val, true);
+                if matched != p.yes { return threeReject(p, id, "virtual-pattern"), true; }
+            }
+        }
+        let stage_path = threeAnd(n, p, more, item_active);
+        p.path = stage_path;
+        let bch = m.children(st.body_node);
+        for bi in 0..(bch.len - 1) {
+            let _ = threeWalk(g, f, m, p, n, bch[bi], depth + 1);
+            if p.reason.len != 0 || n.broken { return 0, true; }
+        }
+        if st.predicate != 0 {
+            let pr = threeWalk(g, f, m, p, n, st.predicate, depth + 1);
+            if p.reason.len != 0 || n.broken || n.words[pr].ty != wasmty::boolean ||
+                p.path != stage_path || p.exits.len != first_exit {
+                return threeReject(p, id, "virtual-pred"), true;
+            }
+            item_active = threeAnd(n, p, item_active, pr);
+            p.path = threeAnd(n, p, more, item_active);
+        }
+        let elem_path = p.path;
+        val = threeWalk(g, f, m, p, n, st.element, depth + 1);
+        if p.reason.len != 0 || n.broken || val == 0 || n.words[val].ty != st.elem_ty ||
+            p.path != elem_path || p.exits.len != first_exit {
+            return threeReject(p, id, "virtual-stage"), true;
+        }
+    }
+    p.bindings.resize(b_mark);
+    p.path = p.yes;
+    let inc = three::operation(n, core::Op.add, wasmty::u32_, cnt_old, one);
+    let cnt_next = three::mux(n, item_active, inc, cnt_old);
+    p.pending.push(ThreeBackedge { cnt_reg, cnt_old, cnt_next });
+    n.clock = more;
+    return cnt_old, true;
+}
+
 // An early return is a pulse carrying a value. A block consumes its own
 // pulses only. Outer returns stay pending and disable the rest of the arm.
 recursive fn threeBlock(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
@@ -465,9 +736,42 @@ recursive fn threeBlock(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
     }
     let first = p.exits.len;
     var result: u32 = 0;
-    for child in m.children(id) {
+    let children = m.children(id);
+    var ci: i64 = 0;
+    while ci < children.len {
+        let child = children[ci];
+        if v.c == 0 && ci + 1 < children.len && threeCanFuseVirtual(g, f, p, n) {
+            let st0 = m.node(child);
+            if st0.tag == core::Tag.bind && st0.c == 0 && st0.a != 0 {
+                var consumed_later = false;
+                for cj in (ci + 1)..children.len {
+                    if threeNodeConsumesVirtual(g, m, p.env, children[cj], st0.a) { consumed_later = true; break; }
+                }
+                if consumed_later && m.node(st0.b).tag == core::Tag.block_ &&
+                    threeMatchCompBlockVirtual(g, f, m, p, st0.b, st0.a) {
+                    ci += 1;
+                    continue;
+                }
+                if ci + 2 < children.len && m.node(st0.b).tag == core::Tag.array &&
+                    m.children(st0.b).len == 0 && m.node(children[ci + 1]).tag == core::Tag.loop_ {
+                    let carries = m.loopCarries(children[ci + 1]);
+                    if carries.len == 1 && carries[0].incoming == st0.a {
+                        let owner = carries[0].outgoing;
+                        var exp_consumed = false;
+                        for cj in (ci + 2)..children.len {
+                            if threeNodeConsumesVirtual(g, m, p.env, children[cj], owner) { exp_consumed = true; break; }
+                        }
+                        if exp_consumed && threeTryRecordVirtual(g, f, m, p, child, children[ci + 1], owner) {
+                            ci += 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         result = threeWalk(g, f, m, p, n, child, depth + 1);
         if p.reason.len != 0 || n.broken { return 0; }
+        ci += 1;
     }
     if v.tag == core::Tag.block_ {
         var kept = first;
@@ -580,13 +884,32 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     let first_exit = p.exits.len;
     p.loop_id = id;
     p.again = p.no;
+    var loop_alive: u32 = 0;
+    var item_active: u32 = p.yes;
     if info.kind == core::LoopKind.range || info.kind == core::LoopKind.array {
         var first: u32 = 0;
         var end: u32 = 0;
         var source: u32 = 0;
         var element: Ty = wasmty::never;
+        var vchain: i32[4] = [-1; 4];
+        var vchain_len: i64 = 0;
         if info.kind == core::LoopKind.array {
-            let size, stream = threeStream(g, f, m, p, n, info.first, depth);
+            let vs_idx = threeFindVirtual(p, localRef(m, info.first));
+            var stream_node = info.first;
+            if vs_idx >= 0 {
+                if earlier != 0 || before != p.yes { return threeReject(p, id, "virtual-loop-context"); }
+                var cur = vs_idx;
+                while cur >= 0 {
+                    if vchain_len >= 4 { return threeReject(p, id, "virtual-depth"); }
+                    vchain[vchain_len] = cur;
+                    vchain_len += 1;
+                    cur = p.vstreams[cur].parent;
+                }
+                p.vstreams[vs_idx].consumed = true;
+                p.vstreams_used += vchain_len as u32;
+                stream_node = p.vstreams[vchain[vchain_len - 1]].source_expr;
+            }
+            let size, stream = threeStream(g, f, m, p, n, stream_node, depth);
             end = size;
             if end == 0 { return 0; }
             source = stream;
@@ -610,6 +933,7 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         p.pending.push(ThreeBackedge { reg, index, step });
         let more = three::operation(n, core::Op.less, wasmty::boolean, index, end);
         p.path = threeAnd(n, p, p.path, more);
+        loop_alive = p.path;
         var value = index;
         if info.kind == core::LoopKind.array {
             if three::width(element) != 0 || (n.packed && three::isFloat(element)) {
@@ -621,6 +945,44 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
                 value = threeFlatRecordRead(g, f, m, p, n, source, p.streams[source].site, index, p.path, 0, element, 0, first_leaf, leaf_count, 0);
                 if value == 0 || first_leaf { return threeReject(p, id, "stream-element"); }
             }
+        }
+        if vchain_len > 0 {
+            var si = vchain_len;
+            while si > 0 {
+                si -= 1;
+                let st = p.vstreams[vchain[si]];
+                if st.pattern != 0 {
+                    let pat = m.pattern(st.pattern);
+                    if pat.tag == core::PatternTag.bind { threeBind(p, pat.a, value); }
+                    else if pat.tag != core::PatternTag.wildcard {
+                        let matched = threePattern(g, m, p, n, pat, value, true);
+                        if matched != p.yes { return threeReject(p, id, "virtual-pattern"); }
+                    }
+                }
+                let stage_path = threeAnd(n, p, loop_alive, item_active);
+                p.path = stage_path;
+                let bch = m.children(st.body_node);
+                for bi in 0..(bch.len - 1) {
+                    let _ = threeWalk(g, f, m, p, n, bch[bi], depth + 1);
+                    if p.reason.len != 0 || n.broken { return 0; }
+                }
+                if st.predicate != 0 {
+                    let pr = threeWalk(g, f, m, p, n, st.predicate, depth + 1);
+                    if p.reason.len != 0 || n.broken || n.words[pr].ty != wasmty::boolean ||
+                        p.path != stage_path || p.exits.len != first_exit || p.again != p.no {
+                        return threeReject(p, id, "virtual-pred");
+                    }
+                    item_active = threeAnd(n, p, item_active, pr);
+                    p.path = threeAnd(n, p, loop_alive, item_active);
+                }
+                let elem_path = p.path;
+                value = threeWalk(g, f, m, p, n, st.element, depth + 1);
+                if p.reason.len != 0 || n.broken || value == 0 || n.words[value].ty != st.elem_ty ||
+                    p.path != elem_path || p.exits.len != first_exit || p.again != p.no {
+                    return threeReject(p, id, "virtual-stage");
+                }
+            }
+            p.path = threeAnd(n, p, loop_alive, item_active);
         }
         if info.pattern != 0 {
             let pat = m.pattern(info.pattern);
@@ -670,22 +1032,40 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     if p.sink.port != 0 && (p.exits.len != first_exit || p.again != p.no) {
         return threeReject(p, id, "collector-exit");
     }
+    let filtered_virtual = item_active != p.yes && loop_alive != 0;
+    let total_consumer = !info.can_exit && p.exits.len == first_exit && p.again == p.no;
     for carry, at in m.loopCarries(id) {
         if p.regs[at] == 0 {
             threeBind(p, carry.outgoing, p.sink.port);
             continue;
         }
+        let old = threeLocal(g, f, m, p, n, id, carry.iteration);
         var next = p.next[at];
         if p.path != p.no {
             let back = threeLocal(g, f, m, p, n, id, carry.backedge);
             if back == 0 { return threeReject(p, id, "backedge"); }
-            next = three::mux(n, p.again, next, back);
+            if filtered_virtual {
+                let step_guard = if total_consumer { item_active } else { p.path };
+                let body_next = three::mux(n, step_guard, back, old);
+                next = three::mux(n, p.again, next, body_next);
+            } else {
+                next = three::mux(n, p.again, next, back);
+            }
+        } else if filtered_virtual {
+            next = three::mux(n, p.again, next, old);
         }
-        let old = threeLocal(g, f, m, p, n, id, carry.iteration);
         p.pending.push(ThreeBackedge { p.regs[at], old, next });
         threeBind(p, carry.outgoing, p.breaks[at]);
     }
-    let clock = threeOr(n, p, p.path, p.again);
+    var clock = threeOr(n, p, p.path, p.again);
+    if filtered_virtual {
+        if total_consumer {
+            clock = loop_alive;
+        } else {
+            let skip_tick = threeAnd(n, p, loop_alive, three::operation(n, core::Op.not_, wasmty::boolean, item_active));
+            clock = threeOr(n, p, skip_tick, clock);
+        }
+    }
     let active = if earlier == 0 { clock } else { threeOr(n, p, earlier, clock) };
     n.clock = active;
     p.path = before;
@@ -731,6 +1111,8 @@ recursive fn threeCall(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     if node.tag == core::Tag.project {
         if head == id && t == wasmty::u32_ && threeType(m, node.a) == wasmty::never &&
             readsLength(g, m, node.a, m.projection(node.b).field, p.env) {
+            let vlen, vok = threeVirtualLength(g, f, m, p, n, id, node.a, depth);
+            if vok { return vlen; }
             let length, _ = threeStream(g, f, m, p, n, node.a, depth);
             return length;
         }
@@ -1170,6 +1552,8 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             }
             if v.tag == core::Tag.storage || v.tag == core::Tag.array_op {
                 if t == wasmty::u32_ && lengthReceiver(m, id) != 0 {
+                    let vlen, vok = threeVirtualLength(g, f, m, p, n, id, m.children(id)[0], depth);
+                    if vok { return vlen; }
                     let length, _ = threeStream(g, f, m, p, n, m.children(id)[0], depth);
                     return length;
                 }
@@ -2377,7 +2761,8 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     //   6 = bool OR latch (r || pred), 7 = bool AND latch (r && pred), 8 = bool AND-NOT latch (r && !pred).
     var acc_kind: u8[>..] = [];
     var acc_expr: u32[>..] = [];
-    for _ in 0..count { acc_kind.push(0); acc_expr.push(0); }
+    var acc_pred: u32[>..] = [];
+    for _ in 0..count { acc_kind.push(0); acc_expr.push(0); acc_pred.push(0); }
     var acc_count: u32 = 0;
     for id in 1..count {
         let w .= n.words[id];
@@ -2414,13 +2799,44 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         if nxt.form == three::Form.choose {
             let wb = n.words[nxt.b];
             let wc = n.words[nxt.c];
-            if nxt.c == id as u32 && wb.form == three::Form.operation && wb.op == core::Op.add &&
-                wb.a == id as u32 && three::isLitOne(n, wb.b) {
-                acc_kind[id] = 1; acc_expr[id] = nxt.a; acc_count += 1; continue;
+            let cpred = threeUnwrapUnderClock(n, nxt.a, n.clock);
+            if nxt.c == id as u32 && wb.form == three::Form.operation && wb.op == core::Op.add {
+                if wb.a == id as u32 && three::isLitOne(n, wb.b) {
+                    acc_kind[id] = 1; acc_expr[id] = cpred; acc_count += 1; continue;
+                }
+                if wb.a == id as u32 {
+                    acc_kind[id] = 9; acc_expr[id] = wb.b; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+                if wb.b == id as u32 {
+                    acc_kind[id] = 9; acc_expr[id] = wb.a; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
             }
-            if nxt.b == id as u32 && wc.form == three::Form.operation && wc.op == core::Op.add &&
-                wc.a == id as u32 && three::isLitOne(n, wc.b) {
-                acc_kind[id] = 2; acc_expr[id] = nxt.a; acc_count += 1; continue;
+            if nxt.b == id as u32 && wc.form == three::Form.operation && wc.op == core::Op.add {
+                if wc.a == id as u32 && three::isLitOne(n, wc.b) {
+                    acc_kind[id] = 2; acc_expr[id] = cpred; acc_count += 1; continue;
+                }
+                if wc.a == id as u32 {
+                    acc_kind[id] = 10; acc_expr[id] = wc.b; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+                if wc.b == id as u32 {
+                    acc_kind[id] = 10; acc_expr[id] = wc.a; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+            }
+            if nxt.c == id as u32 && wb.form == three::Form.operation && wb.op == core::Op.bit_xor {
+                if wb.a == id as u32 {
+                    acc_kind[id] = 11; acc_expr[id] = wb.b; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+                if wb.b == id as u32 {
+                    acc_kind[id] = 11; acc_expr[id] = wb.a; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+            }
+            if nxt.b == id as u32 && wc.form == three::Form.operation && wc.op == core::Op.bit_xor {
+                if wc.a == id as u32 {
+                    acc_kind[id] = 12; acc_expr[id] = wc.b; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
+                if wc.b == id as u32 {
+                    acc_kind[id] = 12; acc_expr[id] = wc.a; acc_pred[id] = cpred; acc_count += 1; continue;
+                }
             }
             return false, Error.none;
         }
@@ -2461,6 +2877,9 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         for id in 1..count {
             if acc_kind[id] != 0 {
                 if !threeSimd32CheckExpr(n, acc_expr[id], idx_reg, preloop, read_slot[..], simd_uses, checked, needs_f32_nan, 0) {
+                    return false, Error.none;
+                }
+                if acc_pred[id] != 0 && !threeSimd32CheckExpr(n, acc_pred[id], idx_reg, preloop, read_slot[..], simd_uses, checked, needs_f32_nan, 0) {
                     return false, Error.none;
                 }
             }
@@ -2783,8 +3202,16 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 simdOp(g, SIMD_v128_or);
             } else if k == 7 {
                 simdOp(g, SIMD_v128_and);
-            } else {
+            } else if k == 8 {
                 simdOp(g, SIMD_v128_andnot);
+            } else if k == 9 || k == 10 {
+                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+                simdOp(g, if k == 9 { SIMD_v128_and } else { SIMD_v128_andnot });
+                simdOp(g, SIMD_i32x4_add);
+            } else {
+                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+                simdOp(g, if k == 11 { SIMD_v128_and } else { SIMD_v128_andnot });
+                simdOp(g, SIMD_v128_xor);
             }
             lset(g, acc_vecs[id]);
         }
@@ -2828,7 +3255,7 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 lset(g, n.words[id].local);
                 continue;
             }
-            let reduce_op = if k == 5 { OP_i32_xor } else { OP_i32_add };
+            let reduce_op = if k == 5 || k == 11 || k == 12 { OP_i32_xor } else { OP_i32_add };
             lget(g, n.words[id].local);
             for lane in 0..4 {
                 lget(g, acc_vecs[id]);
@@ -6261,9 +6688,155 @@ fn threeReport(g: const Generator&, f: const Fn&, root: u32, kind: Chars, why: C
     line.append(" collect="); appendU32Dec(line, if p.sink.payload != 0 { 1 } else { 0 });
     line.append(" reads="); appendU32Dec(line, p.reads.len as u32);
     line.append(" budget="); appendU32Dec(line, if n.failure != 0 { 1 } else { 0 });
+    if p.vstreams_used != 0 { line.append(" fused="); appendU32Dec(line, p.vstreams_used); }
     line.append(" reason="); line.append(why);
     line.push('\n');
     wasm::emitAllocReport(line[..]);
+}
+
+// Verify every word in the unsealed graph is 100% total (no integer div/rem, no float-to-int
+// trunc, no resource-budget failure, and no unchecked array read traps) so stream fusion
+// cannot reorder or elide any runtime trap.
+fn threeNetIsTrapFree(n: const three::Net&, p: const ThreePlan&) -> bool {
+    if n.failure != 0 { return false; }
+    for read in p.reads[..] {
+        if read.invalid != 0 && !three::isLitZero(n, read.invalid) { return false; }
+    }
+    for id in 1..n.words.len {
+        let w .= n.words[id];
+        if w.form != three::Form.operation { continue; }
+        let aty = n.words[w.a].ty;
+        if (w.op == core::Op.div || w.op == core::Op.rem) && !three::isFloat(aty) { return false; }
+        if w.op == core::Op.convert_f32_u32 || w.op == core::Op.convert_f32_i32 { return false; }
+        if w.op == core::Op.numeric_convert && three::isFloat(aty) && !three::isFloat(w.ty) { return false; }
+    }
+    return true;
+}
+
+// Emit a runtime OOM-sufficiency predicate (pushes i32 1 iff the unfused materializations
+// of all elided intermediate streams plus optional sink are mathematically guaranteed to fit
+// within heap_live_bytes, heap_top, max_heap_block, owner_top, and max_elements).
+fn threeEmitFusionOomGuard(g: Generator&, f: Fn&, p: const ThreePlan&, root_len_loc: u32, sink_stride: u32) {
+    let rt = g.runtime_();
+    let layout = rt.layout;
+    let heap_budget = (layout.heap_end - layout.heap_base) as u64;
+    let max_blk = if heap_budget < rt::max_heap_block as u64 { heap_budget } else { rt::max_heap_block as u64 };
+    var sum_stride: u64 = 0;
+    var max_stride: u64 = 1;
+    var stages: u64 = p.vstreams.len as u64;
+    for vs in p.vstreams[..] {
+        sum_stride += vs.stride as u64;
+        if vs.stride as u64 > max_stride { max_stride = vs.stride as u64; }
+    }
+    if p.sink.port != 0 {
+        stages += 1;
+        sum_stride += sink_stride as u64;
+        if sink_stride as u64 > max_stride { max_stride = sink_stride as u64; }
+    }
+    // Each growing array bumps at most sum_{k=16..C} k < 4 * (N + 1) * B + 64 bytes
+    // and peaks at <= 1.5 * C live bytes.
+    let worst_loc = local(g, f, VT_i64);
+    lget(g, root_len_loc);
+    op(g, OP_i64_extend_i32_u);
+    i64Const(g, 1);
+    op(g, OP_i64_add);
+    i64Const(g, (4 * sum_stride) as! i64);
+    op(g, OP_i64_mul);
+    i64Const(g, (64 * stages) as! i64);
+    op(g, OP_i64_add);
+    ltee(g, worst_loc);
+    i64Const(g, max_blk as! i64);
+    op(g, OP_i64_le_u);
+
+    // 2. heap_live_bytes + worst_bytes <= heap_budget
+    gget(g, rt.heap_live_bytes);
+    op(g, OP_i64_extend_i32_u);
+    lget(g, worst_loc);
+    op(g, OP_i64_add);
+    i64Const(g, heap_budget as! i64);
+    op(g, OP_i64_le_u);
+    op(g, OP_i32_and);
+
+    // 3. heap_top + worst_bytes <= heap_budget
+    gget(g, rt.heap_top);
+    op(g, OP_i64_extend_i32_u);
+    lget(g, worst_loc);
+    op(g, OP_i64_add);
+    i64Const(g, heap_budget as! i64);
+    op(g, OP_i64_le_u);
+    op(g, OP_i32_and);
+
+    // 4. owner_top + stages * entry_bytes <= persistent_split
+    gget(g, rt.owner_top);
+    op(g, OP_i64_extend_i32_u);
+    i64Const(g, (stages * (rt::entry_bytes as u64)) as! i64);
+    op(g, OP_i64_add);
+    i64Const(g, layout.persistent_split as u64 as! i64);
+    op(g, OP_i64_le_u);
+    op(g, OP_i32_and);
+
+    // 5. (N + 1) * max_stride <= max_elements
+    lget(g, root_len_loc);
+    op(g, OP_i64_extend_i32_u);
+    i64Const(g, 1);
+    op(g, OP_i64_add);
+    i64Const(g, max_stride as! i64);
+    op(g, OP_i64_mul);
+    i64Const(g, rt::max_elements as u64 as! i64);
+    op(g, OP_i64_le_u);
+    op(g, OP_i32_and);
+}
+
+fn threeBindStreamPort(g: Generator&, f: Fn&, n: three::Net&, stream: ThreeStream&, streams_typed: bool) -> Error {
+    if !streams_typed {
+        let elem_ty, eerr = elementOf(g, f, stream.source.ty, stream.site);
+        if eerr != Error.none { return eerr; }
+        let step, serr = stride(g, f, elem_ty, stream.site);
+        if serr != Error.none { return serr; }
+        stream.elem_ty = elem_ty;
+        stream.stride = step;
+    }
+    let step = stream.stride;
+    if tagOf(g, stream.source.ty) == wasmty::Tag.array {
+        let base, length = ensureCheckedArray(g, f, stream.source);
+        let _ = recordStorageLengthLimit(g, f, stream.source, length);
+        if !wasm::memory64Enabled() {
+            stream.base = base;
+            stream.mem_idx = 0;
+        }
+        threeSetPort(n, stream.length, length);
+    } else {
+        let length, err = lengthOf(g, f, stream.source, stream.site);
+        if err != Error.none { return err; }
+        if !wasm::memory64Enabled() && tagOf(g, stream.source.ty) == wasmty::Tag.view {
+            let vm = viewMemKind(g, f, stream.source);
+            if vm == 1 {
+                let base_bytes, is_zero = hostRoViewBaseBytes(g, f, w(g, stream.source, 2), step);
+                stream.base = base_bytes;
+                stream.zero_base = is_zero;
+                stream.mem_idx = 1;
+            } else if vm == 0 {
+                let slot = w(g, stream.source, 0);
+                let gen = w(g, stream.source, 1);
+                let worker = findWorkerV(g, f, slot, gen);
+                if worker >= 0 {
+                    stream.base = g.s.worker_facts[worker].base;
+                    stream.mem_idx = 0;
+                } else {
+                    let cv = findCheckedView(f, slot, gen, w(g, stream.source, 2), w(g, stream.source, 3));
+                    if cv >= 0 {
+                        stream.base = f.checked_views[cv].base;
+                        stream.mem_idx = 0;
+                    } else if !three::isScalar(stream.elem_ty) {
+                        stream.base = ensureCheckedGuestView(g, f, stream.source, step, stream.site);
+                        stream.mem_idx = 0;
+                    }
+                }
+            }
+        }
+        threeSetPort(n, stream.length, length);
+    }
+    return Error.none;
 }
 
 fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, eligible: bool = true) -> Val, bool, Error {
@@ -6314,6 +6887,17 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         outputs.push(read.valid);
         if read.invalid != 0 { outputs.push(read.invalid); }
     }
+    if p.reason.len == 0 && p.vstreams.len != 0 {
+        var all_consumed = p.vstreams_used != 0;
+        for vs in p.vstreams[..] {
+            if !vs.consumed { all_consumed = false; break; }
+        }
+        if !all_consumed || !body || p.streams.len == 0 || !threeNetIsTrapFree(n, p) ||
+            wasm::threeBits() || wasm::threeOnly() || mayFork(g, f) ||
+            wasm::parallelStorage() || wasm::singleShotEnabled() || wasm::memory64Enabled() {
+            let _ = threeReject(p, root, "virtual-fusion");
+        }
+    }
     if p.reason.len == 0 && !n.broken { threeCloseLoop(p, n, true); }
     if p.reason.len == 0 && !three::seal(n, outputs[..]) { let _ = threeReject(p, root, "budget-or-invalid"); }
     var prep_preloop: bool[>..] = [];
@@ -6325,17 +6909,16 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
     var prep_loop_live: bool[>..] = [];
     var streams_typed = false;
     if p.reason.len == 0 && !wasm::threeOnly() && !wasm::threeBits() {
-        let sink_is_uncond = p.sink.port != 0 && m.node(p.sink.stmt).tag != core::Tag.if_stmt;
+        let sink_is_uncond = p.sink.port != 0 && m.node(p.sink.stmt).tag != core::Tag.if_stmt && p.vstreams_used == 0;
         let sink_elem_ty = if p.sink.port != 0 { g.types.node(p.sink.ty).a } else { wasmty::never };
         if n.clock == 0 {
             // In default `--squid-three` mode, leave straight-line bodies without
-            // resource-budget observations to the direct backend (which preserves
-            // narrow-mask/NaN elision, constant division, and zero-temp stack codegen).
-            if n.failure == 0 {
+            // resource-budget observations or fused virtual streams to the direct backend.
+            if n.failure == 0 && p.vstreams_used == 0 {
                 let _ = threeReject(p, root, "straight-line");
             }
         } else if p.sink.port == 0 || sink_is_uncond || sink_elem_ty == wasmty::u8_ || sink_elem_ty == wasmty::i8_ ||
-            sink_elem_ty == wasmty::f32_ || sink_elem_ty == wasmty::f64_ {
+            sink_elem_ty == wasmty::f32_ || sink_elem_ty == wasmty::f64_ || p.vstreams_used != 0 {
             for &stream in p.streams[..] {
                 let elem_ty, eerr = elementOf(g, f, stream.source.ty, stream.site);
                 if eerr != Error.none { return neverVal(), true, eerr; }
@@ -6346,7 +6929,7 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
             }
             streams_typed = true;
             threePrepLoop(n, p, outputs, prep_preloop, prep_uses_read, prep_alias, prep_init_seed, prep_loop_uses, prep_total_uses, prep_loop_live);
-            if !threeLoopIsProfitable(g, f, n, p, outputs[..], result_count, prep_preloop[..], prep_uses_read[..], prep_init_seed[..], prep_loop_uses[..], prep_loop_live[..]) {
+            if p.vstreams_used == 0 && !threeLoopIsProfitable(g, f, n, p, outputs[..], result_count, prep_preloop[..], prep_uses_read[..], prep_init_seed[..], prep_loop_uses[..], prep_loop_live[..]) {
                 let _ = threeReject(p, root, "loop-branch-cost");
             }
         }
@@ -6367,6 +6950,35 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         return neverVal(), false, Error.none;
     }
     for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+    // Guarded Wave 10 cross-loop stream fusion: emit a lightweight runtime OOM-sufficiency
+    // check before the fused SIMD body and deliver directly to the function's exit label;
+    // when near OOM, fall straight through to the exact unfused `stmt(g, f, root)`.
+    let guarded_fusion = p.vstreams_used != 0;
+    var guard_if: u32 = 0;
+    var saved_checked_views: i64 = 0;
+    var saved_append_slot: u32 = 0xffffffff;
+    var saved_append_entry: u32 = 0xffffffff;
+    var saved_append_base: u32 = 0xffffffff;
+    var saved_append_length: u32 = 0xffffffff;
+    var saved_append_limit: u32 = 0xffffffff;
+    if guarded_fusion {
+        let serr0 = threeBindStreamPort(g, f, n, p.streams[0], streams_typed);
+        if serr0 != Error.none { return neverVal(), true, serr0; }
+        var sink_stride: u32 = 0;
+        if p.sink.port != 0 {
+            let ss, sserr = stride(g, f, g.types.node(p.sink.ty).a, p.sink.seed);
+            if sserr != Error.none { return neverVal(), true, sserr; }
+            sink_stride = ss;
+        }
+        threeEmitFusionOomGuard(g, f, p, n.words[p.streams[0].length].a, sink_stride);
+        guard_if = open(g, f, OP_if_);
+        saved_checked_views = f.checked_views_len;
+        saved_append_slot = f.append_slot;
+        saved_append_entry = f.append_entry;
+        saved_append_base = f.append_base;
+        saved_append_length = f.append_length;
+        saved_append_limit = f.append_limit;
+    }
     if p.sink.port != 0 {
         let sink_elem = g.types.node(p.sink.ty).a;
         let children = m.children(p.sink.seed);
@@ -6400,55 +7012,10 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         if err != Error.none { return neverVal(), true, err; }
         p.sink.handle = handle;
     }
-    for &stream in p.streams[..] {
-        if !streams_typed {
-            let elem_ty, eerr = elementOf(g, f, stream.source.ty, stream.site);
-            if eerr != Error.none { return neverVal(), true, eerr; }
-            let step, serr = stride(g, f, elem_ty, stream.site);
-            if serr != Error.none { return neverVal(), true, serr; }
-            stream.elem_ty = elem_ty;
-            stream.stride = step;
-        }
-        let step = stream.stride;
-        if tagOf(g, stream.source.ty) == wasmty::Tag.array {
-            let base, length = ensureCheckedArray(g, f, stream.source);
-            let _ = recordStorageLengthLimit(g, f, stream.source, length);
-            if !wasm::memory64Enabled() {
-                stream.base = base;
-                stream.mem_idx = 0;
-            }
-            threeSetPort(n, stream.length, length);
-        } else {
-            let length, err = lengthOf(g, f, stream.source, stream.site);
-            if err != Error.none { return neverVal(), true, err; }
-            if !wasm::memory64Enabled() && tagOf(g, stream.source.ty) == wasmty::Tag.view {
-                let vm = viewMemKind(g, f, stream.source);
-                if vm == 1 {
-                    let base_bytes, is_zero = hostRoViewBaseBytes(g, f, w(g, stream.source, 2), step);
-                    stream.base = base_bytes;
-                    stream.zero_base = is_zero;
-                    stream.mem_idx = 1;
-                } else if vm == 0 {
-                    let slot = w(g, stream.source, 0);
-                    let gen = w(g, stream.source, 1);
-                    let worker = findWorkerV(g, f, slot, gen);
-                    if worker >= 0 {
-                        stream.base = g.s.worker_facts[worker].base;
-                        stream.mem_idx = 0;
-                    } else {
-                        let cv = findCheckedView(f, slot, gen, w(g, stream.source, 2), w(g, stream.source, 3));
-                        if cv >= 0 {
-                            stream.base = f.checked_views[cv].base;
-                            stream.mem_idx = 0;
-                        } else if !three::isScalar(stream.elem_ty) {
-                            stream.base = ensureCheckedGuestView(g, f, stream.source, step, stream.site);
-                            stream.mem_idx = 0;
-                        }
-                    }
-                }
-            }
-            threeSetPort(n, stream.length, length);
-        }
+    let stream_start: i64 = if guarded_fusion { 1 } else { 0 };
+    for si in stream_start..p.streams.len {
+        let serr = threeBindStreamPort(g, f, n, p.streams[si], streams_typed);
+        if serr != Error.none { return neverVal(), true, serr; }
     }
     for read in p.reads[..] { threeSetPort(n, read.item, threeLocalSlot(g, f, n.words[read.item].ty)); }
     let need_bool_norm = body && f.exported;
@@ -6463,6 +7030,29 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
         }
     }
     threeReport(g, f, root, if body { "body" } else { "region" }, "ok", p, n);
+    if guarded_fusion {
+        let fast_val = if p.sink.port != 0 {
+            Val { expected, p.sink.handle.start, p.sink.handle.len }
+        } else {
+            threeResult(g, f, n, word, 0, need_bool_norm)
+        };
+        let fn_label = g.s.labels[f.labels_base];
+        let derr = deliver(g, f, fast_val, fn_label.result, root);
+        if derr != Error.none { return neverVal(), true, derr; }
+        br(g, f, OP_br, fn_label.depth);
+        popCheckedArraysAt(f, guard_if);
+        f.checked_views_len = saved_checked_views;
+        f.append_slot = saved_append_slot;
+        f.append_entry = saved_append_entry;
+        f.append_base = saved_append_base;
+        f.append_length = saved_append_length;
+        f.append_limit = saved_append_limit;
+        close(g, f);
+        f.lead.body = 0;
+        f.lead.choice = 0;
+        f.direct_returns = false;
+        return neverVal(), false, Error.none;
+    }
     if loop_region {
         for carry, i in m.loopCarries(root) {
             let value = threeResult(g, f, n, p.breaks[i], 0, need_bool_norm);
