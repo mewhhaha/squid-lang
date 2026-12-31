@@ -90,19 +90,21 @@ class Decisions:
                 result.append(self.xor(differs, borrow))
                 borrow = self.choose(differs, y, borrow)
             return tuple(result)
-        if op == "shr_u":
+        if op in ("shr_u", "shl"):
             for k in range(len(a).bit_length() - 1):
                 step = 1 << k
-                a = self.merge(b[k], a[step:] + (0,) * step, a)
+                zeros = (0,) * step
+                shifted = a[step:] + zeros if op == "shr_u" else zeros + a[:-step]
+                a = self.merge(b[k], shifted, a)
             return a
         if op in ("eq", "ne"):
             value = self.difference(a, b)
             if op == "eq":
                 value = self.flip(value)
-        elif op in ("lt_u", "le_u", "gt_u"):
-            value = int(op == "le_u")
+        elif op in ("lt_u", "le_u", "gt_u", "ge_u"):
+            value = int(op in ("le_u", "ge_u"))
             for x, y in parts:
-                value = self.choose(self.xor(x, y), x if op == "gt_u" else y, value)
+                value = self.choose(self.xor(x, y), x if op in ("gt_u", "ge_u") else y, value)
         else:
             raise Unsupported(op)
         return (value,) + (0,) * 31
@@ -151,7 +153,7 @@ def instructions(body, helpers):
         elif op == "call" and args[0] in helpers:
             arg = args[0]
         elif op in ("nop", "select", "return", "i64.extend_i32_u") or re.fullmatch(
-                r"i(?:32|64)\.(?:and|or|xor|sub|shr_u|eq|ne|lt_u|le_u|gt_u)", op):
+                r"i(?:32|64)\.(?:and|or|xor|sub|shr_u|shl|eq|ne|lt_u|le_u|gt_u|ge_u)", op):
             arg = None
         else:
             raise Unsupported(s)

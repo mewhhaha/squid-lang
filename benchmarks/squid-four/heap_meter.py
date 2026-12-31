@@ -77,8 +77,7 @@ def wasm_sections(raw):
 def instrument(wasm, output, *, calls=None):
     """Measure heap writes, or count selected function entries in a separate run."""
     points = writers(wasm) if calls is None else {}
-    metrics = METRICS if calls is None else tuple(calls.values())
-    assert len(set(metrics)) == len(metrics)
+    metrics = METRICS if calls is None else tuple(dict.fromkeys(calls.values()))
     raw = wasm.read_bytes()
     sections = list(wasm_sections(raw))
     imports = ""
@@ -126,7 +125,7 @@ def instrument(wasm, output, *, calls=None):
                         groups, at = read(body, 0)
                         for _ in range(groups):
                             _, at = read(body, at)
-                            assert body[at] in (0x7f, 0x7e)  # integer locals only
+                            assert body[at] in (0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f)
                             at += 1
                         body = body[:at] + increment(metrics.index(calls[index])) + body[at:]
                     for offset in sorted(points, reverse=True):

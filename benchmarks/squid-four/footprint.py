@@ -35,7 +35,8 @@ def groups(root):
             elif p.name.startswith("test_") or p.name == "clock.sq":
                 key = "tests"
             result[key][str(p.relative_to(root))] = p
-    for name in ("tests/cli/instance.mjs", "tests/cli/test_collection_segments.py", "tests/tooling/test_four.py"):
+    for name in ("tests/cli/instance.mjs", "tests/cli/test_collection_segments.py", "tests/tooling/test_four.py",
+                 "tests/cli/test_three.py", "tests/cli/three.mjs"):
         if (root / name).is_file():
             result["tests"][name] = root / name
     return result

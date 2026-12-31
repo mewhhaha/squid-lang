@@ -30,13 +30,30 @@ from project_client import ProjectClient
 BUDGETS = ["--stack-mb", "1024", "--heap-mb", "1024", "--transport-mb", "512"]
 LIMIT = 100_000_000
 TSC = Path("src/tsc.sq")
-TAGS = (*VARIANTS, "off", "four")
+TAGS = (*VARIANTS, "off", "four", "bare", "rebuild", "literal", "trim", "substitute")
+GRAPH_TAGS = ("rebuild", "literal", "substitute")
 COMPARISONS = ["stock", "four", "slice", "buffered", "three", "full"]
-CUTS = ("no-collections", "no-cases", "both-deleted")
+CUTS = ("no-collections", "no-cases", "both-deleted", "no-unroll")
 
 
 def flags(tag):
-    return [] if tag in ("stock", "off", *CUTS) else ["--squid-four"]
+    if tag in GRAPH_TAGS:
+        return ["--squid-three-bits" if tag == "literal" else "--squid-three"]
+    return [] if tag in ("stock", "bare", "trim", "off", *CUTS) else ["--squid-four"]
+
+
+def compiler_for(args, tag):
+    if tag == "stock":
+        return args.main
+    if tag in ("bare", "rebuild", "literal") and args.rebuilt:
+        return args.rebuilt
+    if tag in ("trim", "substitute"):
+        if not args.trim:
+            raise ValueError(f"{tag} needs --trim EXECUTABLE")
+        return args.trim
+    if tag in CUTS:
+        return getattr(args, tag.replace("-", "_"))
+    return args.compiler
 
 
 def server(executable, tag, directory, entry, workers=1, **options):
@@ -190,7 +207,95 @@ def measure(cmd, path, stderr, sample=False, memusage=None):
                                            "write_us", "teardown_us")})
 
 
-def cold(executable, tag, root, entry, test, workers, out, report=False, sample=False, memusage=None):
+def graph_coverage(lines, root, wasm, stats, dump=None):
+    """Distinguish plans from final definitions after inlining and pruning."""
+    files = sorted(p.relative_to(root) for d in ("src", "tests/squid") for p in (root / d).rglob("*.sq"))
+    ordinals = {path: i for i, path in enumerate(files)}
+    bodies, regions, local = {}, {}, {}
+    remap = []
+    for line in lines:
+        if line.startswith(b"source-unit: "):
+            _, unit, path = line.decode().strip().split(" ", 2)
+            if Path(path).is_relative_to(root):
+                local[int(unit)] = ordinals[Path(path).relative_to(root)]
+        if line.startswith(b"three-live: "):
+            mask = line.split()[1]
+            assert set(mask) <= {48, 49}
+            live = [i for i, bit in enumerate(mask) if bit == 49]
+            # The unused-result pass can append new specialized copies
+            # between two pruning passes. Keep these out of the original
+            # definition counts even if their new index reuses an old one.
+            if remap:
+                assert len(mask) >= len(remap)
+                remap.extend([None] * (len(mask) - len(remap)))
+            remap = [remap[i] for i in live] if remap else live
+        if not line.startswith(b"three: "):
+            continue
+        prefix, reason = line.decode().strip().split(" reason=", 1)
+        _, kind, *pairs = prefix.split()
+        fields = {k: int(v) for k, v in (pair.split("=") for pair in pairs)}
+        site = tuple(fields[k] for k in ("function", "instance", "unit", "node"))
+        row = dict(kind=kind, reason=reason, **fields)
+        (regions if kind == "region" else bodies)[site] = row
+    plans = [*bodies.values(), *regions.values()]
+    successful = [r for r in plans if r["kind"] != "residual"]
+    # A survivor can also contain inlined code from other definitions.
+    # Its category describes the emitter of its original definition.
+    kinds = {r["function"]: "residual" for r in bodies.values()}
+    for r in regions.values():
+        kinds[r["function"]] = "region"
+    shapes = {}
+    for r in bodies.values():
+        if r["kind"] == "body":
+            index = r["function"]
+            kinds[index] = "body"
+            # Classify complete bodies only. A function can contain many
+            # disjoint regions, and a call does not have to reach any of them.
+            origin = "client" if r["unit"] in local else "library"
+            feature = next((k for k in ("collect", "budget", "stream", "loop") if r[k]), "scalar")
+            label = f"{origin}_{feature}"
+            assert shapes.setdefault(index, label) == label
+    from heap_meter import read, wasm_sections
+    sections = {kind: data for kind, _, data in wasm_sections(wasm.read_bytes()) if kind in (2, 10)}
+    imported = 0
+    if 2 in sections:
+        listing = subprocess.check_output(["wasm-objdump", "-x", "-j", "Import", wasm], text=True)
+        imported = len(re.findall(r" - func\[", listing))
+    code = sections[10]
+    count, at = read(code, 0)
+    if not remap:
+        remap = list(range(imported + count))
+    assert count == stats["emitted_functions"] and len(remap) <= imported + count
+    remap.extend([None] * (imported + count - len(remap)))
+    classes, sizes, complete = {}, Counter(), {}
+    for i, source in enumerate(remap[imported:], imported):
+        length, start = read(code, at)
+        at = start + length
+        classes[i] = "specialized" if source is None else kinds.get(source, "unclassified")
+        if source in shapes:
+            complete[i] = shapes[source]
+        sizes[classes[i]] += length
+    assert at == len(code)
+    if dump is not None:
+        write_json(dump, dict(wasm=stats["wasm_sha256"], definitions=classes, bodies=complete))
+    assert local
+    # Unit IDs are local to one compilation. Number the client paths in
+    # sorted order so shared modules can be counted once across all roots.
+    by_kind = {kind: sorted({local[r["unit"]] for r in plans if r["unit"] in local and r["kind"] == kind})
+               for kind in ("body", "region", "residual")}
+    by_kind["compiled"] = sorted(set(local.values()))
+    return dict(counts=Counter(r["kind"] for r in plans),
+                client=Counter(r["kind"] for r in plans if r["unit"] in local),
+                client_files=by_kind,
+                client_units=len({r["unit"] for r in successful if r["unit"] in local}),
+                surviving=Counter(classes.values()), surviving_bytes=sizes, surviving_bodies=Counter(complete.values()),
+                decline=Counter(r["reason"] for r in bodies.values() if r["kind"] == "residual"),
+                units=len({r["unit"] for r in successful}), instances=len({r["instance"] for r in successful}),
+                **{k: sum(r[k] for r in successful)
+                   for k in ("visits", "loop", "stream", "collect", "reads", "budget", "cells", "cases", "past")})
+
+
+def cold(executable, tag, root, entry, test, workers, out, report=False, sample=False, memusage=None, dump=None):
     dest = out / (entry.stem + ".wasm")
     cmd = [executable, "build-project", root / entry, dest, "--std-root", STD, "--prelude", STD / "prelude.sq",
            *BUDGETS, "--inference-budget", str(LIMIT), "--profile", *flags(tag)]
@@ -207,6 +312,9 @@ def cold(executable, tag, root, entry, test, workers, out, report=False, sample=
             # Preserve the reason for every candidate, without storing paths or source text.
             result["census"] = dict(Counter(line.split(b"destination=")[1].strip().decode()
                                             for line in stderr if line.startswith(b"collection: ")))
+            if tag in GRAPH_TAGS:
+                stderr.seek(0)
+                result["graphs"] = graph_coverage(stderr, root, dest, result, dump)
         elif not memusage:
             assert not stderr.read(1)
     return result
@@ -288,8 +396,7 @@ def staging(dest):
 
 
 def run(args):
-    executables = {"stock": args.main, **{k: getattr(args, k.replace("-", "_")) for k in CUTS}}
-    targets = {tag: executables.get(tag, args.compiler).resolve() for tag in args.tags}
+    targets = {tag: compiler_for(args, tag).resolve() for tag in args.tags}
     source = args.controls.resolve()
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -350,8 +457,9 @@ def run(args):
                         records = retained(compiler, tag, root, args.workers, build,
                                            verify=args.kind == "verify", sample=args.sample_memory)
                     else:
+                        dump = out / f"{tag}-functions.json" if entry == TSC and tag in GRAPH_TAGS else None
                         records = [cold(compiler, tag, root, entry, test, args.workers, build,
-                                        args.kind == "audit", args.sample_memory, args.memusage)]
+                                        args.kind == "audit", args.sample_memory, args.memusage, dump)]
                         (out / tag).mkdir(exist_ok=True)
                         name = entry.stem + ".wasm"
                         (build / name).replace(out / tag / name)
@@ -374,6 +482,8 @@ if __name__ == "__main__":
     cli.add_argument("out", type=Path)
     cli.add_argument("--main", type=Path, required=True)
     cli.add_argument("--compiler", type=Path, default=COMPILER)
+    cli.add_argument("--rebuilt", type=Path, help="compiler for bare and rebuild, defaults to --compiler")
+    cli.add_argument("--trim", type=Path, help="compiler with the old specializations removed")
     cli.add_argument("--sample-memory", action="store_true", help="untimed Linux group PSS sampling")
     cli.add_argument("--memusage", type=Path, help="path to glibc libmemusage.so for single-worker allocation counts")
     cli.add_argument("--workers", type=int, default=0, help="zero uses the standard adaptive policy")

@@ -58,7 +58,73 @@ The experiment adds no grammar. Existing Squid still owns storage, checked
 accesses, host effects, rollback, error delivery and the ABI. Tree evaluation
 does not model these boundaries or replace general Squid inference.
 
-## Squid integration
+## Compiling unchanged Squid
+
+The compiler has an independent Goose implementation. After `just build`,
+compile the same source through either target.
+
+```sh
+fixture=benchmarks/squid-four/primitives.sq
+build/squid run "$fixture" swap 8 --squid-three-only
+build/squid build "$fixture" /tmp/packed.wasm --squid-three-only --report-alloc
+build/squid build "$fixture" /tmp/bits.wasm --squid-three-only --squid-three-bits
+wasm2wat /tmp/bits.wasm
+```
+
+Both produce `1973` for `swap 8`. The two loop variables exchange values
+on each tick. Computing one new value and writing it before reading the
+other would incorrectly make them equal.
+
+| Option | Behavior |
+| --- | --- |
+| `--squid-three` | Try each checked function or worker as a graph. If that fails, use ordinary lowering and try smaller expressions or loops within the body. |
+| `--squid-three-only` | Require graph emission at those body boundaries. Fail on the first refusal. |
+| `--squid-three-bits` | Emit literal cases over bits. This enables the experiment and can be combined with strict mode. |
+
+These are compiler options, also accepted by `squid test` and the project
+server. Every combination participates in the compiler identity. The
+parser, type and ownership checks, runtime helpers, ABI wrappers, adapters,
+storage driver and final Wasm passes remain shared in strict mode. A strict
+build tests the checked bodies that reach this emitter. It does not certify
+that every instruction in the module came from the graph.
+
+### Reading the implementation
+
+1. [The planner](../compiler-goose/src/direct/function_three.goose) translates
+   typed Core. It uses wires for single-assignment bindings, known products
+   for records, constructor tags for sums and presence plus payload for
+   eligible two-way alternatives. It can expand saturated static calls.
+   Branches mask the clock. A return carries a result on the terminating
+   tick. Loop variables read the old vector until every successor has been
+   computed. A later loop samples its seeds only once the earlier loop stops.
+2. [The network](../compiler-goose/src/direct/three.goose) starts with
+   `zero = past(zero)` and `one = pair(zero, zero)`. Integer values are
+   low-bit-first products with 8, 16, 32 or 64 Boolean leaves. Static
+   projections simply reuse wires. Shared cases implement arithmetic,
+   comparisons, shifts, counts and divisions with a proven safe divisor.
+   Each past cell retains its own identity. The validator checks all
+   dependencies before following live outputs through the feedback edges.
+3. The packed target uses whole-word instructions for groups of wires
+   constructed by the planner. The literal target emits the Boolean
+   equations and packs and unpacks at the boundary. Both retain the clock
+   and failures as observations. Conditional reads can drop the load for
+   an unused item while preserving its bounds failure and source location.
+   A collection can send the driver one U32 per enabled tick. It uses
+   Squid's ordinary array initialization, growth and failure protocol.
+4. Unsupported shapes, recursive workers, nested loops, unresolved
+   ownership obligations and unproved resource limits cause refusals.
+   Each plan has limits of 1,024 Core visits, 1,024 word slots and
+   65,535 cells. These cap expansion per attempt. A failed whole-body
+   attempt can still cost time in mixed mode.
+
+Use `--report-alloc` with one frontend and one semantic worker for
+an untimed census. A `three: body` record describes a successful body,
+`three: residual` gives the first obstacle, and `three: region` describes
+a successful piece inside ordinary lowering. Definitions can be inlined,
+specialized or pruned afterwards. The benchmark distinguishes those plans
+from surviving definitions and measures entry counts on a separate guest.
+
+## Independent length rule
 
 After `just build`, try the opt-in rule with existing syntax.
 

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadGuest } from "../../tests/cli/instance.mjs";
+import { lookup, random, reference, reset, seed, shuffle } from "./lines.mjs";
 import { heap } from "./meter.mjs";
 
 const [action, lib, dir] = process.argv.slice(2);
@@ -14,41 +15,6 @@ const load = name => loadGuest(join(dir, name + ".wasm"));
 const guests = Object.fromEntries(targets.map(name => [name, load(name)]));
 const emit = row => process.stdout.write(JSON.stringify(row) + "\n");
 const hash = createHash("sha256");
-let seed = 333;
-function random() {
-  seed ^= seed << 13;
-  seed ^= seed >>> 17;
-  seed ^= seed << 5;
-  return seed >>> 0;
-}
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; --i) {
-    const j = random() % (i + 1);
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function reference(bytes) {
-  const starts = [0];
-  const rank = new Uint32Array(bytes.length + 1);
-  // Match complete sequences starting at i. Malformed/truncated input
-  // consumes only one byte. No decoding through UTF-16 offsets.
-  for (let i = 0; i < bytes.length;) {
-    const c = bytes[i++];
-    if (c === 13 && bytes[i] === 10) ++i;
-    else if (c === 226 && bytes[i] === 128 && (bytes[i + 1] === 168 || bytes[i + 1] === 169)) i += 2;
-    else if (c !== 10 && c !== 13) continue;
-    starts.push(i);
-  }
-  for (let i = 0, at = 0; i <= bytes.length; i++) {
-    if (starts[at + 1] === i) at++;
-    rank[i] = at;
-  }
-  return { count: starts.length, starts: Uint32Array.from(starts), rank,
-    every_other: Uint32Array.from(starts.filter((_, i) => !(i & 1))),
-    breaks: Uint32Array.from(starts.slice(1)) };
-}
 function equal(name, what, actual, expected, bytes) {
   if (actual.length === expected.length) {
     let i = 0;
@@ -56,19 +22,6 @@ function equal(name, what, actual, expected, bytes) {
     if (i === actual.length) return;
   }
   assert.deepEqual(actual, expected, [name, what, bytes.length, bytes.subarray(0, 60).toString("hex")].join(" "));
-}
-function lookup(bytes, file, ref) {
-  const positions = [0, bytes.length, bytes.length + 1, 0xffffffff];
-  for (const pos of ref.starts) positions.push(pos - 1, pos, pos + 1);
-  // Keep an identical query budget for all builds.
-  for (let j = 0; j < 118 + (file < 65); ++j) positions.push(random() % (bytes.length + 1));
-  shuffle(positions);
-  const answers = Uint32Array.from(positions, q => ref.rank[Math.min(q >>> 0, bytes.length)]);
-  const queries = Buffer.alloc(4 + bytes.length + 4 * answers.length);
-  queries.writeUInt32LE(bytes.length);
-  bytes.copy(queries, 4);
-  positions.forEach((q, i) => queries.writeUInt32LE(q >>> 0, 4 + bytes.length + 4 * i));
-  return { queries, answers };
 }
 function check(bytes, file) {
   hash.update(bytes);
@@ -129,7 +82,7 @@ function validate() {
   check(all);
   emit({fixtures: fixtures.length, alignment, short, random: 512, triples: 65536, targets});
   const totals = [files.length, 0, 0, 0];
-  seed = 333;
+  reset();
   files.forEach((bytes, i) => {
     const [lines, answers] = check(bytes, i);
     totals[1] += bytes.length;
@@ -176,7 +129,7 @@ function time() {
   }
   // Same shuffled queries as validation. Build each index once per file.
   // Both vector targets decline rank, so time their common word fallback.
-  seed = 333;
+  reset();
   const packets = files.map((bytes, i) => lookup(bytes, i, reference(bytes)).queries);
   for (const [what, inputs, count] of [["queries", packets, 239564], ["rank", files, 3785183]]) {
     for (let i = -4; i < 15; ++i) {

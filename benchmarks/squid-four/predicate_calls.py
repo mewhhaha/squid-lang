@@ -1,16 +1,18 @@
-"""Prove the standalone U32 predicate bodies we can identify in the full CLI.
-Count only entries to those functions. Inlined work is outside this count.
+"""Count function entries by proof of a predicate body or by the compiler's
+post-pruning definition map. Inlined work is outside this count.
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 from common import digest, write_json
-from guest import AOT, identity, training_project, tree
+from guest import AOT, PROJECTS, identity, project_command, training_project, tree
 from heap_meter import host, instrument, part, read, wasm_sections
 from validate import Decisions, Unsupported, evaluate, instructions, symbolic
 
@@ -64,18 +66,40 @@ def identify(wasm, predicates, work):
     return found, skipped
 
 
-def check(ts, guest, predicates, out):
+def counters(run, found):
+    counts = {k: int(v) for k, v in re.findall(r"^meter (\w+) (\d+)$", run.stderr.decode(), re.M)}
+    assert set(counts) == set(found.values()) and len(counts) == len(run.stderr.splitlines())
+    return counts
+
+
+def groups(counts):
+    bodies = {k.removeprefix("body_"): v for k, v in counts.items() if k.startswith("body_")}
+    totals = {k: v for k, v in counts.items() if not k.startswith("body_")}
+    totals["body"] = sum(bodies.values())
+    assert sum(totals.values()) == sum(counts.values())
+    return dict(calls=totals, body_calls=bodies, total=sum(counts.values()))
+
+
+def check(ts, guest, predicates, out, *, graphs=None, inputs=None):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         build = root / "build"
         build.mkdir()
         wasm = guest / "build/tsc.wasm"
         digest_ = identity(guest)["input"]
-        found, skipped = identify(wasm, predicates, root)
-        print(guest.name, len(found), "proved", skipped, flush=True)
+        if graphs:
+            data = json.loads(graphs.read_text())
+            assert digest_ == data["wasm"] == digest(wasm.read_bytes())
+            found = {int(i): "body_" + data["bodies"][i] if group == "body" else group
+                     for i, group in data["definitions"].items()}
+            skipped = {}
+            print(guest.name, Counter(found.values()), flush=True)
+        else:
+            found, skipped = identify(wasm, predicates, root)
+            print(guest.name, len(found), "proved", skipped, flush=True)
         for p in ("lib", "build/library.bin", "build/library.proofs"):
             (root / p).symlink_to(guest / p)
-        host(ts / "tools/tsc.c", build / "host.c", found.values())
+        host(ts / "tools/tsc.c", build / "host.c", tuple(dict.fromkeys(found.values())))
         subprocess.run([os.environ.get("CC", "cc"), "-O2", build / "host.c", "-o", build / "tsc"], check=True)
         instrument(wasm, build / "tsc.wasm", calls=found)
         subprocess.run(["wtime-aot", "build/tsc.wasm", "-o", "build/tsc.so", *AOT], cwd=root, check=True)
@@ -87,9 +111,27 @@ def check(ts, guest, predicates, out):
         assert run.returncode == reference["status"]
         assert digest(run.stdout) == reference["diagnostics"]
         assert tree(cwd / "build/training") == reference["outputs"]
-        counts = {k: int(v) for k, v in re.findall(r"^meter (\w+) (\d+)$", run.stderr.decode(), re.M)}
-        assert set(counts) == set(found.values()) and len(counts) == len(run.stderr.splitlines())
-        return dict(wasm=digest_, functions=found, calls=counts, declined=skipped, total=sum(counts.values()))
+        counts = counters(run, found)
+        if not graphs:
+            return dict(wasm=digest_, functions=found, calls=counts, declined=skipped, total=sum(counts.values()))
+        projects = {"training": groups(counts)}
+        if inputs:
+            sys.path.insert(0, str(ts.resolve() / "tools"))
+            import bench
+            stock = guest.parent / "stock"
+            identity(stock)
+            for name in PROJECTS:
+                if name == "training":
+                    continue
+                cmd, cwd, errors = project_command(bench, stock, inputs.resolve(), name, True)
+                base = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=300)
+                probe = subprocess.run([build / "tsc", *cmd[1:]], cwd=cwd, capture_output=True, timeout=300)
+                assert base.returncode in (0, 1, 2) and not base.stderr
+                assert len(re.findall(rb"error TS[0-9]+:", base.stdout)) == errors, name
+                assert (probe.returncode, probe.stdout) == (base.returncode, base.stdout), name
+                projects[name] = dict(diagnostics=digest(base.stdout), **groups(counters(probe, found)))
+        return dict(wasm=digest_, functions=Counter(data["definitions"].values()), projects=projects,
+                    body_functions=Counter(data["bodies"].values()), **projects["training"])
 
 
 if __name__ == "__main__":
@@ -99,6 +141,12 @@ if __name__ == "__main__":
     cli.add_argument("predicates", type=Path)
     cli.add_argument("out", type=Path, help="directory with end-to-end.json from guest.py check")
     cli.add_argument("--tags", nargs="+", default=["stock", "full"])
+    cli.add_argument("--graphs", type=Path, nargs="+", help="one audit function map per tag in the same order")
+    cli.add_argument("--inputs", type=Path, help="count entries across all single-threaded projects as well")
     args = cli.parse_args()
-    evidence = {k: check(args.ts, args.guests.resolve() / k, args.predicates, args.out) for k in args.tags}
-    write_json(args.out / "predicate-calls.json", evidence)
+    if args.graphs and len(args.graphs) != len(args.tags):
+        cli.error("provide a function map for each build")
+    evidence = {k: check(args.ts, args.guests.resolve() / k, args.predicates, args.out,
+                         graphs=args.graphs[i] if args.graphs else None, inputs=args.inputs)
+                for i, k in enumerate(args.tags)}
+    write_json(args.out / ("graph-calls.json" if args.graphs else "predicate-calls.json"), evidence)

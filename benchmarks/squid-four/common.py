@@ -40,16 +40,18 @@ def copy_client(ts, dest, *, full=True):
         shutil.copytree(ts / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
 
 
-def compile_guest(compiler, source, output):
+def compile_guest(compiler, source, output, *options, reports=None):
     cmd = [compiler.resolve(), "build-project", source.resolve(), output.resolve(), "--std-root", STD,
            "--prelude", STD / "prelude.sq", "--inference-budget", "100000000", "--profile",
            "--frontend-workers", "1", "--semantic-workers", "1",
-           "--heap-mb", "128", "--transport-mb", "64", "--stack-mb", "64"]
+           "--heap-mb", "128", "--transport-mb", "64", "--stack-mb", "64", *options]
     start = time.perf_counter_ns()
     res = subprocess.run(cmd, capture_output=True, env={}, timeout=300)
     elapsed = time.perf_counter_ns() - start
     if res.returncode:
         raise RuntimeError(source.name, res.stdout[:1300], res.stderr[-400:])
+    if reports is not None:
+        reports.extend(line.decode() for line in res.stderr.splitlines() if line.startswith(b"three: "))
     record = json.loads(res.stdout)
     assert record["success"]
     subprocess.run(["wasm-validate", output], check=True)

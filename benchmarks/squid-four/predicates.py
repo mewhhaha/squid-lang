@@ -118,10 +118,17 @@ def source(group, p, target, flip=None):
 
 def build(root, out, compiler, group, p, target, flip=None):
     probe = root / "probe.sq"
-    probe.write_text(source(group, p, target, flip))
+    # Both graph targets import the original Squid functions. The Python
+    # extractor only supplies the names and bit positions for these builds.
+    flags = []
+    if target in ("rebuild", "rebuild-bits"):
+        flags.append("--squid-three-only")
+        if target == "rebuild-bits":
+            flags.append("--squid-three-bits")
+    probe.write_text(source(group, p, "stock" if flags else target, flip))
     suffix = "" if flip is None else "-" + str(flip)
     output = out / (group + "-" + target + suffix + ".wasm")
-    record = compile_guest(compiler, probe, output)
+    record = compile_guest(compiler, probe, output, *flags)
     code = subprocess.check_output(["wasm-objdump", "-x", "-j", "Code", output], text=True)
     record["body_bytes"] = int(re.search(r"size=(\d+) <named\.packed#", code)[1])
     return record
@@ -141,6 +148,10 @@ def main(args):
             for t in ("stock", "words", "bits"):
                 row = info["targets"][t] = build(root, out, args.compiler, group, p, t)
                 print(group, t, row["body_bytes"], flush=True)
+            if args.rebuilt:
+                for t in ("rebuild", "rebuild-bits"):
+                    row = info["targets"][t] = build(root, out, args.rebuilt, group, p, t)
+                    print(group, t, row["body_bytes"], flush=True)
             for x in ((0x85, 0x10ffff) if group == "chars" else (127, 0xffffffff)):
                 info["controls"][x] = build(root, out, args.compiler, group, p, "words", x)
             path = root / ("src/internal/" + MODULES[group][0] + ".sq")
@@ -154,4 +165,5 @@ if __name__ == "__main__":
     cli.add_argument("ts", type=Path)
     cli.add_argument("output", type=Path)
     cli.add_argument("--compiler", type=Path, default=COMPILER)
+    cli.add_argument("--rebuilt", type=Path, help="also compile the originals with both strict graph targets")
     main(cli.parse_args())
