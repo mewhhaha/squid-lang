@@ -390,3 +390,196 @@ io soa_packed_extend (n: U32): #[U32] =>
             self.assertEqual(cli("run", wasm, "grow_extend", "77"), "#[6, 11, 22]")
             self.assertEqual(cli("run", wasm, "flat_packed_extend", "77"), "#[166, 11, 22, 33]")
             self.assertEqual(cli("run", wasm, "soa_packed_extend", "77"), "#[186, 11, 1, 22, 2, 33, 3]")
+
+    def test_layout_aware_extend_matrix_and_rejections(self):
+        positive = """@[noinline]
+func add_arr (dst: own #[a]) -> src: #[a] => return dst.extend src
+@[noinline]
+func add_pak (dst: own %[a]) -> src: %[a] => return dst.extend src
+@[noinline]
+func add_seq (dst: own ~[a]) -> src: ~[a] => return dst.extend src
+
+io all_twelve (n: U32): #[U32] =>
+  let sa: #[U32] = #[n, n + 1]
+  let sp: %[U32] = %[n + 2, n + 3]
+  let ss: ~[U32] = ~[n + 4, n + 5]
+  let sv: &[U32] = &sa[0..2]
+  let da: #[U32] = #[1u32]
+  da := add_arr self sa
+  da := add_arr self sp
+  da := add_arr self ss
+  da := add_arr self sv
+  let dp: %[U32] = %[1u32]
+  dp := add_pak self sa
+  dp := add_pak self sp
+  dp := add_pak self ss
+  dp := add_pak self sv
+  let ds: ~[U32] = ~[1u32]
+  ds := add_seq self sa
+  ds := add_seq self sp
+  ds := add_seq self ss
+  ds := add_seq self sv
+  let sum = func (xs: #[U32]): U32 =>
+    let acc = 0u32
+    for x in xs:
+      acc := self + x
+    return acc
+  return #[da.length, dp.length, ds.length, sum da, sum dp.to_array, sum ds.to_array]
+
+type Pt is data = $Pt { x: U32, y: U32 }
+type Ev is data = $Zero | $Val U32
+
+io host_view_extend (xs: &[U32]): #[U32] =>
+  let p_soa: %[Pt] = %[$Pt { x: 1u32, y: 2u32 }]
+  let pts: #[Pt] = #[$Pt { x: x, y: x + 1u32 } | x <- xs]
+  p_soa := add_pak self (&pts[..])
+  let p_sum: %[Ev] = %[$Zero]
+  let evs: #[Ev] = #[if (x & 1u32) == 0u32 then $Zero else $Val x | x <- xs]
+  p_sum := add_pak self (&evs[..])
+  let sq: ~[U32] = ~[9u32]
+  sq := add_seq self xs
+  let pk: %[U32] = %[9u32]
+  pk := add_pak self xs
+  let a_sum = 0u32
+  for p in p_soa:
+    a_sum := self + p.x + p.y
+  let e_sum = 0u32
+  for e in p_sum:
+    case e of
+      $Zero => e_sum := self + 1u32
+      $Val v => e_sum := self + v
+  let s_sum = 0u32
+  for v in sq:
+    s_sum := self + v
+  let k_sum = 0u32
+  for v in pk:
+    k_sum := self + v
+  return #[a_sum, e_sum, s_sum, k_sum]
+"""
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / "matrix.sq"
+            wasm1 = Path(work) / "w1.wasm"
+            wasm2 = Path(work) / "w2.wasm"
+            src.write_text(positive)
+            for out, workers in ((wasm1, "1"), (wasm2, "2")):
+                subprocess.run([COMPILER, "build-project", src, out,
+                                "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq",
+                                "--frontend-workers", workers],
+                               check=True, stdout=subprocess.PIPE, timeout=60)
+            self.assertEqual(wasm1.read_bytes(), wasm2.read_bytes())
+            # 1 + (10+11) + (12+13) + (14+15) + (10+11) = 97
+            self.assertEqual(cli("run", wasm1, "all_twelve", "10"), "#[9, 9, 9, 97, 97, 97]")
+            # host_view_extend #[3, 4, 5]:
+            # p_soa: (1+2) + (3+4) + (4+5) + (5+6) = 30
+            # p_sum: $Zero(1) + $Val 3(3) + $Zero(1) + $Val 5(5) = 10
+            # sq/pk: 9 + 3 + 4 + 5 = 21
+            self.assertEqual(cli("run", wasm1, "host_view_extend", "#[3, 4, 5]"), "#[30, 10, 21, 21]")
+
+        rejections = [
+            ("let_capture_raw_array", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  let _ = @storage.extend xs #[1u32]
+  return xs.length
+""", ("let_capture",)),
+            ("let_capture_raw_packed", """io run (n: U32): U32 =>
+  let xs: %[U32] = %[n]
+  let _ = @storage.extend xs #[1u32]
+  return xs.length
+""", ("let_capture",)),
+            ("let_capture_raw_seq", """io run (n: U32): U32 =>
+  let xs: ~[U32] = ~[n]
+  let _ = @storage.extend xs #[1u32]
+  return xs.length
+""", ("let_capture",)),
+            ("let_capture_raw_min_array", """io run (n: U32): U32 =>
+  let xs: #[1..; U32] = #[n]
+  let _ = @storage.extend xs #[1u32]
+  return xs.length
+""", ("let_capture",)),
+            ("let_capture_do_rebind", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  let d = do:
+    xs := self.extend %[1u32]
+    return xs.length
+  return d
+""", ("let_capture",)),
+            ("nested_borrow_packed_mutate_backing", """io run (n: U32): U32 =>
+  let backing: #[U32] = #[n, 2]
+  let src: %[&[U32]] = %[&backing[0..2]]
+  let dst: #[&[U32]] = #[]
+  dst := self.extend src
+  backing := self.push 9u32
+  return dst.length
+""", ("aliased_update", "borrow_conflict", "own_argument")),
+            ("nested_borrow_seq_mutate_backing", """io run (n: U32): U32 =>
+  let backing: #[U32] = #[n, 2]
+  let src: ~[&[U32]] = ~[&backing[0..2]]
+  let dst: #[&[U32]] = #[]
+  dst := self.extend src
+  backing := self.push 9u32
+  return dst.length
+""", ("aliased_update", "borrow_conflict", "own_argument")),
+            ("nested_borrow_view_mutate_backing", """io run (n: U32): U32 =>
+  let backing: #[U32] = #[n, 2]
+  let rows: #[&[U32]] = #[&backing[0..2]]
+  let src: &[&[U32]] = &rows[0..1]
+  let dst: #[&[U32]] = #[]
+  dst := self.extend src
+  backing := self.push 9u32
+  return dst.length
+""", ("aliased_update", "borrow_conflict", "own_argument")),
+            ("moved_by_extend_then_read", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  let ys = xs.extend %[1u32]
+  return xs.length + ys.length
+""", ("spent_value",)),
+            ("borrowed_destination", """func bad (xs: #[U32]) -> (ys: &[U32]): #[U32] =>
+  return xs.extend ys
+io run (n: U32): U32 =>
+  let xs = #[n]
+  return (bad xs (&xs[..])).length
+""", ("aliased_update", "own_argument")),
+            ("frozen_destination", """io run (n: U32): U32 =>
+  let xs: *#[U32] = @freeze #[n]
+  let ys = xs.extend #[1u32]
+  return ys.length
+""", ("type_mismatch", "missing_member")),
+            ("self_alias_extend", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  xs := self.extend xs
+  return xs.length
+""", ("own_argument",)),
+            ("self_view_extend", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  xs := self.extend (&xs[..])
+  return xs.length
+""", ("own_argument",)),
+            ("non_iterable_source", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  xs := self.extend 42u32
+  return xs.length
+""", ("type_mismatch",)),
+            ("element_mismatch_packed_to_array", """io run (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  let ps: %[U8] = %[1u8, 2u8]
+  xs := self.extend ps
+  return xs.length
+""", ("type_mismatch",)),
+            ("element_mismatch_view_to_seq", """io run (n: U32): U32 =>
+  let xs: ~[U32] = ~[n]
+  let ys: #[F32] = #[1.0]
+  xs := self.extend (&ys[..])
+  return xs.length
+""", ("type_mismatch",)),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            for name, source, codes in rejections:
+                with self.subTest(case=name):
+                    src = Path(work) / f"{name}.sq"
+                    src.write_text(source)
+                    with ProjectClient(executable=COMPILER, entry=src, std_root=ROOT / "std",
+                                       prelude=ROOT / "std/prelude.sq", frontend_workers=1) as client:
+                        res = client.build()
+                        self.assertFalse(res.success, f"{name} unexpectedly succeeded")
+                        got = [d["code"] for d in res.diagnostics]
+                        self.assertTrue(any(c in codes for c in got), (name, got, codes))

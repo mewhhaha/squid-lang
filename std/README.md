@@ -426,7 +426,12 @@ The prelude exposes `Packed.length`, `Packed.is_empty`, `Packed.with_capacity`,
 `Packed.reserve`, `Packed.push`, `Packed.pop`, `Packed.extend`,
 `Packed.extend_array`, `Packed.extend_view`, `Packed.copy`, `Packed.concat`,
 `Packed.to_array`, and `Packed.from_array`, alongside `Array.to_packed`,
-`Array.from_packed`, and `Array.extend_packed`. `%[T]` also supports `for`
+`Array.from_packed`, and `Array.extend_packed`. `Array.extend`,
+`MinArray.extend`, `Packed.extend`, and `Seq.extend` accept any iterable source
+(`#[T]`, `&[T]`, `%[T]`, `~[T]`, sized/min-length, and frozen collections);
+sources whose layout comes only from expected type (like `collect` or bare
+`@storage.with_capacity`) should name their target collection explicitly.
+`%[T]` also supports `for`
 iteration, comprehensions (`%[x * 2 | x <- xs]`), spreads (`%[a, ...xs, b]`),
 `@freeze` (`*%[T]`), `fork` rollback, and module `const` values.
 

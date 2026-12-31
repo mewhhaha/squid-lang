@@ -95,13 +95,27 @@ fn tupleTypeEqual(m: const core::Module&, lhs: u32, rhs: u32) -> bool {
     return error == err::Error.none && equal;
 }
 
-fn zipItemMatches(m: const core::Module&, source: u32, item: u32) -> bool {
-    let elem = storage::iterableElement(m.types, source);
+fn iterableItemMatches(m: const core::Module&, source: u32, item: u32) -> bool {
+    var src = source;
+    for _ in 0..128 {
+        if m.types.node(src).tag != types::Tag.usage { break; }
+        src = m.types.node(src).a;
+    }
+    if m.types.node(src).tag == types::Tag.usage { return false; }
+    let elem = storage::iterableElement(m.types, src);
     if elem.present { return tupleTypeEqual(m, elem.value, item); }
-    if m.types.node(source).tag != types::Tag.variable { return false; }
-    // A generic column gets its storage layout at the call site.
+    let stag = m.types.node(src).tag;
+    if stag != types::Tag.variable && stag != types::Tag.projection { return false; }
+    // A generic iterable source gets its storage layout at the call site.
     for goal in m.obligations {
-        if goal.kind != types::ObligationKind.collection || goal.signature != storage::iteration || goal.ty != source { continue; }
+        if goal.kind != types::ObligationKind.collection || goal.signature != storage::iteration { continue; }
+        var goal_ty = goal.ty;
+        for _ in 0..128 {
+            if m.types.node(goal_ty).tag != types::Tag.usage { break; }
+            goal_ty = m.types.node(goal_ty).a;
+        }
+        if m.types.node(goal_ty).tag == types::Tag.usage { continue; }
+        if !tupleTypeEqual(m, goal_ty, src) { continue; }
         if tupleTypeEqual(m, goal.result, item) { return true; }
     }
     return false;
@@ -221,7 +235,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             let item_types = m.types.list(types::List{start:items.a,len:items.b});
             let sources = m.types.list(types::List{start:input_shape.a,len:input_shape.b});
             for source, index in sources {
-                if !zipItemMatches(m, source, item_types[index]) { return Contract {..}, err::Error.invalid_artifact; }
+                if !iterableItemMatches(m, source, item_types[index]) { return Contract {..}, err::Error.invalid_artifact; }
             }
         },
         unzip, map_tuple, sequence => {
@@ -381,9 +395,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
         },
         extend => {
             if (!is_growable && !is_min_arr) || !iter_element.present { return Contract {..}, err::Error.invalid_artifact; }
-            let src_elem = storage::iterableElement(m.types, m.typeOf(args[1]));
-            if !src_elem.present { return Contract {..}, err::Error.invalid_artifact; }
-            same(result, iter_element.value, src_elem.value);
+            if !iterableItemMatches(m, m.typeOf(args[1]), iter_element.value) { return Contract {..}, err::Error.invalid_artifact; }
             same(result, input, n.ty);
         },
         push_front => {

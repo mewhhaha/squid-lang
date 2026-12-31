@@ -6953,6 +6953,24 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if holds { return neverVal(), g.fail(m, id, "@freeze of a generic array requires a flat element without borrows, storage or callables"); }
                 }
             }
+            if tagOf(g, value.ty) == wasmty::Tag.seq {
+                let shdr = local32(g, f);
+                lget(g, ensureCheckedGrow(g, f, value));
+                loadI32(g, rt::entry_base);
+                ltee(g, shdr);
+                loadI32(g, SEQ_HDR_EPOCH);
+                lget(g, shdr); loadI32(g, SEQ_HDR_FAST_APPEND_EP); op(g, OP_i32_or);
+                lget(g, shdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP); op(g, OP_i32_or);
+                let _ = open(g, f, OP_if_);
+                if mayFork(g, f) {
+                    recordBeforeWrite(g, f, w(g, value, 0), shdr, SEQ_HDR_EPOCH, 4);
+                    recordBeforeWrite(g, f, w(g, value, 0), shdr, SEQ_HDR_FAST_APPEND_EP, 8);
+                }
+                lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+                lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+                lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+                close(g, f);
+            }
             return Val { ty, value.start, value.len }, Error.none;
         },
         zeroize => {
