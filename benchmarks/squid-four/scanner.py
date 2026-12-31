@@ -43,15 +43,16 @@ def build(compiler, root, out, name, text):
                                                            "i8x16.bitmask", "i32.popcnt", "i32.ctz")}
     sizes = subprocess.check_output(["wasm-objdump", "-x", "-j", "Code", wasm], text=True)
     record["body_bytes"] = {k: int(v) for v, k in re.findall(r"size=(\d+) <named\.([^#]+)#", sizes)}
+    record["worker_bytes"] = {k: int(v) for v, k in re.findall(r"size=(\d+) <worker\.(scan_\w+)>", sizes)}
     return record
 
 
 def check_erasure(compiler, root, out):
     results = {}
-    for target in ("words", "buffered"):
+    for target in TARGETS[1:]:
         group = {}
         for payload in ("index", "byte", "prev", "true", "no-first"):
-            text = 'import * as simd from "std/simd"\n\n' if target == "buffered" else ""
+            text = 'import * as simd from "std/simd"\n\n' if target in ("buffered", "streaming") else ""
             text += entry("count", target, initial=payload != "no-first",
                           payload="index" if payload == "no-first" else payload)
             group[payload] = build(compiler, root, out, f"{target}-{payload}", text)

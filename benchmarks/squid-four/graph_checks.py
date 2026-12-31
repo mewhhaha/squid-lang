@@ -1,5 +1,6 @@
 """Record graph size and repeat deterministic checks. Times describe this host only."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import resource
@@ -9,9 +10,12 @@ import time
 import unittest
 
 from common import FOUR  # puts the prototype on the module path
+from equations import scanner
+from four import run
 from graph import BIT, Graph
 from lower import bits, reduce_tree
 from streams import ordinal, brackets
+from test_graph import scan_oracle
 
 
 def sticky(n):
@@ -42,6 +46,25 @@ def stress(n):
                           build_ns=build_ns, live_ns=elapsed, peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)))
 
 
+def corpus(directory):
+    """Run the actual default interpreter separately from the eight compiled targets."""
+    plan = scanner()
+    files = sorted(directory.glob("*.d.ts"))
+    n = starts = 0
+    inputs = hashlib.sha256()
+    for i, path in enumerate(files):
+        data = path.read_bytes()
+        inputs.update(data)
+        actual = run(plan, data)
+        assert actual == scan_oracle(data), i
+        n += len(data)
+        starts += actual["count"]
+        print(json.dumps(dict(file=i, bytes=len(data), starts=actual["count"], ranks=len(actual["rank"]))), flush=True)
+    assert (len(files), n, starts) == (108, 3785075, 75441)
+    print(json.dumps(dict(target="three", files=len(files), bytes=n, starts=starts, ranks=n + len(files),
+                          input_sha256=inputs.hexdigest())))
+
+
 class Checks(unittest.TextTestResult):
     def startTest(self, test):
         super().startTest(test)
@@ -55,8 +78,11 @@ class Checks(unittest.TextTestResult):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--bits", type=int)
+    cli.add_argument("--lib", type=Path)
     args = cli.parse_args()
-    if args.bits:
+    if args.lib:
+        corpus(args.lib)
+    elif args.bits:
         stress(args.bits)
     else:
         for name, plan in [("brackets", brackets()), ("ordinal", ordinal())]:

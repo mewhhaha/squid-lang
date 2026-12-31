@@ -56,21 +56,25 @@ function equal(name, what, actual, expected, bytes) {
   }
   assert.deepEqual(actual, expected, [name, what, bytes.length, bytes.subarray(0, 60).toString("hex")].join(" "));
 }
+function lookup(bytes, file, ref) {
+  const positions = [0, bytes.length, bytes.length + 1, 0xffffffff];
+  for (const pos of ref.starts) positions.push(pos - 1, pos, pos + 1);
+  // Keep an identical query budget for all builds.
+  for (let j = 0; j < 118 + (file < 65); ++j) positions.push(random() % (bytes.length + 1));
+  shuffle(positions);
+  const answers = Uint32Array.from(positions, q => ref.rank[Math.min(q >>> 0, bytes.length)]);
+  const queries = Buffer.alloc(4 + bytes.length + 4 * answers.length);
+  queries.writeUInt32LE(bytes.length);
+  bytes.copy(queries, 4);
+  positions.forEach((q, i) => queries.writeUInt32LE(q >>> 0, 4 + bytes.length + 4 * i));
+  return { queries, answers };
+}
 function check(bytes, file) {
   hash.update(bytes);
   const ref = reference(bytes);
   let queries, answers;
   if (file !== undefined) {
-    const positions = [0, bytes.length, bytes.length + 1, 0xffffffff];
-    for (const pos of ref.starts) positions.push(pos - 1, pos, pos + 1);
-    // Keep an identical query budget for all builds.
-    for (let j = 0; j < 118 + (file < 65); ++j) positions.push(random() % (bytes.length + 1));
-    shuffle(positions);
-    answers = Uint32Array.from(positions, q => ref.rank[Math.min(q >>> 0, bytes.length)]);
-    queries = Buffer.alloc(4 + bytes.length + 4 * answers.length);
-    queries.writeUInt32LE(bytes.length);
-    bytes.copy(queries, 4);
-    positions.forEach((q, i) => queries.writeUInt32LE(q >>> 0, 4 + bytes.length + 4 * i));
+    ({ queries, answers } = lookup(bytes, file, ref));
     hash.update(queries.subarray(4 + bytes.length));
   }
   for (const [name, guest] of Object.entries(guests)) {
@@ -87,9 +91,13 @@ function validate() {
   const alphabet = [0, 10, 13, 226, 128, 168, 169];
   assert.equal(fixtures.length, 18);
   for (const bytes of fixtures) check(bytes);
-  for (const t of ["words", "buffered"]) {
+  for (const t of targets.filter(t => t !== "stock")) {
     const omitted = load(t + "-no-first");
     for (const bytes of fixtures) assert.equal(omitted.invoke("count", bytes), reference(bytes).count - 1);
+    for (const payload of ["index", "byte", "prev", "true"]) {
+      const count = load(t + "-" + payload);
+      for (const bytes of fixtures) assert.equal(count.invoke("count", bytes), reference(bytes).count);
+    }
   }
   const spans = [[13], [10], [13, 10], [226, 128, 168], [226, 128, 169], [226, 13, 10], [226, 128]];
   let alignment = 0;
@@ -120,6 +128,7 @@ function validate() {
   check(all);
   emit({fixtures: fixtures.length, alignment, short, random: 512, triples: 65536, targets});
   const totals = [files.length, 0, 0, 0];
+  seed = 333;
   files.forEach((bytes, i) => {
     const [lines, answers] = check(bytes, i);
     totals[1] += bytes.length;
@@ -130,21 +139,21 @@ function validate() {
   emit({files: totals[0], bytes: totals[1], starts: totals[2], ranks: totals[3], targets, sha256: hash.digest("hex")});
 }
 
-function sweep(target, what, loops) {
+function sweep(target, what, loops, inputs = files, expected = 75441) {
   const guest = guests[target];
   let total = 0, checksum = 0;
   const start = process.hrtime.bigint();
-  for (let n = 0; n < loops; ++n) for (const text of files) {
+  for (let n = 0; n < loops; ++n) for (const text of inputs) {
     if (what === "count") {
       total += guest.invoke("count", text);
     } else {
-      const starts = guest.invoke("starts", text, Uint32Array);
+      const starts = guest.invoke(what, text, Uint32Array);
       total += starts.length;
       for (const offset of starts) checksum = (checksum + offset) >>> 0;
     }
   }
   const ns = Number(process.hrtime.bigint() - start);
-  assert.equal(total, loops * 75441);
+  assert.equal(total, loops * expected);
   return {target, what, loops, ns, checksum, pages: guest.memory.buffer.byteLength / 65536};
 }
 
@@ -163,6 +172,18 @@ function time() {
       const rows = shuffle([...targets]).map(t => sweep(t, what, 1));
       assert.equal(new Set(rows.map(r => r.checksum)).size, 1);
       emit({pair: "shuffle", what, round: i, rows});
+    }
+  }
+  // Same shuffled queries as validation. Build each index once per file.
+  // Both vector targets decline rank, so time their common word fallback.
+  seed = 333;
+  const packets = files.map((bytes, i) => lookup(bytes, i, reference(bytes)).queries);
+  for (const [what, inputs, count] of [["queries", packets, 239564], ["rank", files, 3785183]]) {
+    for (let i = -4; i < 15; ++i) {
+      const pair = i % 2 ? ["stock", "words"] : ["words", "stock"];
+      const rows = pair.map(t => sweep(t, what, 1, inputs, count));
+      assert.equal(rows[0].checksum, rows[1].checksum);
+      emit({pair: "words", what, round: i, rows});
     }
   }
 }

@@ -107,7 +107,7 @@ def parse(text, outputs=None, *, source="scanner", history=True):
 
 def scanner(outputs=OUTPUTS, *, payload="index", initial=True, history=True):
     """Vary the payload or remove the first event for erasure controls."""
-    data = {"index": "index()", "byte": "byte", "prev": "b", "true": "true"}[payload]
+    data = {"index": "index()", "byte": "byte", "prev": "prev(byte)", "true": "true"}[payload]
     clock = "first or newline" if initial else "newline"
     text = PROGRAM.replace("when(first or newline, index())", f"when({clock}, {data})")
     return parse(text, outputs, history=history)

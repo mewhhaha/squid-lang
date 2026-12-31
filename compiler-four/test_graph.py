@@ -27,6 +27,32 @@ def scan_oracle(text):
                 rank=[bisect.bisect_right(starts, i) - 1 for i in range(len(text) + 1)])
 
 
+def ordinal_schedule(left, right):
+    """Lengths suffice to predict the exact tick of each output independently of its data."""
+    incoming, frozen, ready = [0, 0], [0, 0], [0, 0]
+    lanes, ticks = (left, right), []
+    for t in range(4 * (len(left) + len(right) + 1)):
+        for i, data in enumerate(lanes):
+            if t < len(data):
+                incoming[i] += data[t] is not None
+            elif incoming[i] + frozen[i] + ready[i] == 0:
+                return ticks, t
+        if all(ready) and not any(frozen):
+            ticks.append(t)
+            for i in range(2):
+                ready[i] -= 1
+            continue
+        for i in range(2):
+            if not (ready[i] or frozen[i]):
+                frozen[i], incoming[i] = incoming[i], 0
+        for i in range(2):
+            if frozen[i]:
+                frozen[i] -= 1
+                ready[i] += 1
+                break
+    raise AssertionError("queue did not drain")
+
+
 class Validation(unittest.TestCase):
     def test_equations(self):
         p = parse("""x = prev(byte, 97)
@@ -312,6 +338,18 @@ class Streams(unittest.TestCase):
                 for text in FIXTURES:
                     self.assertEqual(scan(text, history=history, target=mode), scan_oracle(text), (history, mode, text))
 
+    def test_erased_and_shared_payloads(self):
+        text = b"a\r\nb\n"
+        values = dict(index=[0, 3, 5], byte=[97, 98, 0], prev=[0, 10, 10], true=[1, 1, 1])
+        for mode in TARGETS:
+            for payload, expected in values.items():
+                count = scanner(["count"], payload=payload)
+                self.assertEqual(count.stats()["state_bits"], 42)
+                self.assertEqual(run(count, text, mode), {"count": 3})
+                both = scanner(["count", "starts"], payload=payload)
+                self.assertEqual(run(both, text, mode), {"count": 3, "starts": expected})
+            self.assertEqual(run(scanner(["count"], initial=False), text, mode), {"count": 2})
+
     @staticmethod
     def lane(t, trace):
         x = trace[t] if t < len(trace) else None
@@ -335,16 +373,15 @@ class Streams(unittest.TestCase):
         else:
             self.fail("queue failed to drain")
         self.assertEqual(out, list(zip(*([T if v else F for v in x if v is not None] for x in (left, right)))))
-        return times, t
+        self.assertEqual((times, t), ordinal_schedule(left, right))
 
     def test_ordinal(self):
         traces = [s for n in range(5) for s in itertools.product([None, 0, 1], repeat=n)]
         self.assertEqual(len(traces), 121)
         machines = [evaluator(ordinal(), mode) for mode in TARGETS]
         for left, right in itertools.product(traces, repeat=2):
-            a, b, c = [self.check_fifo(m, left, right) for m in machines]
-            self.assertEqual(a, b)
-            self.assertEqual(b, c)
+            for m in machines:
+                self.check_fifo(m, left, right)
 
     def test_skew(self):
         for mode in TARGETS:
