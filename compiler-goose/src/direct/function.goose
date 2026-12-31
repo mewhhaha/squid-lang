@@ -52,6 +52,7 @@ import .function_trace;
 import .function_kernels;
 import .function_lambda_sets;
 import .function_batch;
+import .function_memories;
 
 type Ty = u32;
 type Error = wasmty::Error;
