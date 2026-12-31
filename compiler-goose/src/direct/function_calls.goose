@@ -8302,6 +8302,169 @@ fn canInlineBody(g: const Generator&, tm: const Module&, id: u32, target: Bindin
     return canInlineBodyMargin(g, tm, id, InlineCandidate { target, 0 }, budget, margin, allow_closures);
 }
 
+fn isGrowingStorageOp(op: ops::Op) -> bool {
+    match op {
+        push, push_sized, pop, pop_sized, push_front, pop_front, insert, remove, truncate, with_capacity, reserve, extend => { return true; },
+        _ => { return false; },
+    }
+}
+
+recursive fn bodyHasGrowingStorageSmall(g: const Generator&, owner: const Module&, id: u32, left: i64&, depth: i64) -> bool {
+    if id == 0 || left <= 0 || depth > 2 { return false; }
+    left -= 1;
+    let n = owner.node(id);
+    match n.tag {
+        storage => {
+            let op, ok = ops::opFromCode(n.c);
+            return ok == squid_error::Error.none && isGrowingStorageOp(op);
+        },
+        call => {
+            if depth >= 1 { return false; }
+            let callee_ref = g.resolve(owner, owner.call(id).target);
+            return callForwardsGrowingStorage(g, callee_ref, depth + 1);
+        },
+        block_, suite, product => {
+            for child in owner.children(id) {
+                if bodyHasGrowingStorageSmall(g, owner, child, left, depth) { return true; }
+            }
+            return false;
+        },
+        bind => { return bodyHasGrowingStorageSmall(g, owner, n.b, left, depth); },
+        return_ => { return bodyHasGrowingStorageSmall(g, owner, n.a, left, depth); },
+        _ => { return false; },
+    }
+}
+
+recursive fn callForwardsGrowingStorage(g: const Generator&, target: BindingRef, depth: i64 = 0) -> bool {
+    if depth > 1 || target.binding == 0 || !g.hasUnit(target.unit) { return false; }
+    let owner .= g.units[target.unit - 1];
+    if (target.binding as i64) >= owner.bindings.len { return false; }
+    let body .= owner.body(target.binding);
+    if !body || !body.is_function || body.root == 0 { return false; }
+    var left: i64 = 12;
+    return bodyHasGrowingStorageSmall(g, owner, body.root, left, depth);
+}
+
+fn scoreCalleeWeight(g: const Generator&, callee_ref: BindingRef, grow_ops: i64&, call_weight: i64&) {
+    if callForwardsGrowingStorage(g, callee_ref) {
+        grow_ops += 1;
+    } else if callee_ref.binding != 0 && g.hasUnit(callee_ref.unit) &&
+        (callee_ref.binding as i64) < g.units[callee_ref.unit - 1].bindings.len &&
+        g.units[callee_ref.unit - 1].binding(callee_ref.binding).capability_parameters.inline_hint == ast::compiler_hint_inline {
+        call_weight += 12;
+    } else {
+        call_weight += 4;
+    }
+}
+
+// Count expansion-heavy operations in a candidate body so multi-caller
+// duplication budgets reflect actual Wasm code growth (e.g. repeated pushes
+// or @[inline] helper calls) rather than bare AST node counts alone.
+recursive fn bodyDuplicateWeight(g: const Generator&, tm: const Module&, id: u32, left: i64&,
+    grow_ops: i64&, call_weight: i64&, has_loop: bool&) {
+    if id == 0 || left <= 0 { return; }
+    left -= 1;
+    let n = tm.node(id);
+    match n.tag {
+        storage => {
+            let op_kind, ok = ops::opFromCode(n.c);
+            if ok == squid_error::Error.none && isGrowingStorageOp(op_kind) { grow_ops += 1; }
+            for child in tm.children(id) { bodyDuplicateWeight(g, tm, child, left, grow_ops, call_weight, has_loop); }
+        },
+        call => {
+            let info = tm.call(id);
+            scoreCalleeWeight(g, g.resolve(tm, info.target), grow_ops, call_weight);
+            for arg in info.arguments { bodyDuplicateWeight(g, tm, arg, left, grow_ops, call_weight, has_loop); }
+        },
+        apply => {
+            // Walk a curried apply chain once at its head so direct curried calls
+            // to storage forwarders or @[inline] helpers receive the same weight.
+            var head = n.a;
+            while left > 0 && tm.node(head).tag == core::Tag.apply {
+                left -= 1;
+                bodyDuplicateWeight(g, tm, tm.node(head).b, left, grow_ops, call_weight, has_loop);
+                head = tm.node(head).a;
+            }
+            if tm.node(head).tag == core::Tag.reference {
+                let rref = tm.reference(head);
+                if rref.unit != 0 || ((rref.binding as i64) < tm.bindings.len &&
+                    tm.bindings[rref.binding].kind != iface::Kind.local &&
+                    tm.bindings[rref.binding].kind != iface::Kind.parameter) {
+                    scoreCalleeWeight(g, g.resolve(tm, rref), grow_ops, call_weight);
+                }
+            } else {
+                bodyDuplicateWeight(g, tm, head, left, grow_ops, call_weight, has_loop);
+            }
+            bodyDuplicateWeight(g, tm, n.b, left, grow_ops, call_weight, has_loop);
+        },
+        block_, suite, product, record, array, array_op, break_, contract_method => {
+            for child in tm.children(id) { bodyDuplicateWeight(g, tm, child, left, grow_ops, call_weight, has_loop); }
+        },
+        if_value, if_stmt => {
+            bodyDuplicateWeight(g, tm, n.a, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, n.b, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, n.c, left, grow_ops, call_weight, has_loop);
+        },
+        bind, construct => { bodyDuplicateWeight(g, tm, n.b, left, grow_ops, call_weight, has_loop); },
+        pattern_bind => {
+            bodyDuplicateWeight(g, tm, n.b, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, n.c, left, grow_ops, call_weight, has_loop);
+        },
+        return_, project, result_associated => { bodyDuplicateWeight(g, tm, n.a, left, grow_ops, call_weight, has_loop); },
+        scalar, logical, associated => {
+            bodyDuplicateWeight(g, tm, n.a, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, n.b, left, grow_ops, call_weight, has_loop);
+        },
+        update => {
+            let uinfo = tm.updateInfo(id);
+            bodyDuplicateWeight(g, tm, uinfo.root, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, uinfo.value, left, grow_ops, call_weight, has_loop);
+            for sel in tm.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index { bodyDuplicateWeight(g, tm, sel.index, left, grow_ops, call_weight, has_loop); }
+            }
+        },
+        match_ => {
+            for inp in tm.matchInputs(id) { bodyDuplicateWeight(g, tm, inp, left, grow_ops, call_weight, has_loop); }
+            for arm in tm.matchArms(id) {
+                bodyDuplicateWeight(g, tm, arm.guard_, left, grow_ops, call_weight, has_loop);
+                bodyDuplicateWeight(g, tm, arm.body, left, grow_ops, call_weight, has_loop);
+            }
+        },
+        loop_ => {
+            has_loop = true;
+            let linfo = tm.loopInfo(id);
+            bodyDuplicateWeight(g, tm, linfo.first, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, linfo.end, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, linfo.body, left, grow_ops, call_weight, has_loop);
+        },
+        spark => {
+            has_loop = true;
+            let sinfo = tm.sparkInfo(id);
+            bodyDuplicateWeight(g, tm, sinfo.source, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, sinfo.end, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, sinfo.init, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, sinfo.combine, left, grow_ops, call_weight, has_loop);
+            bodyDuplicateWeight(g, tm, sinfo.body, left, grow_ops, call_weight, has_loop);
+            let edims = tm.sparkExtraDimCount(id);
+            for dim in 0..edims {
+                bodyDuplicateWeight(g, tm, tm.sparkExtraDimStart(id, dim), left, grow_ops, call_weight, has_loop);
+                bodyDuplicateWeight(g, tm, tm.sparkExtraDimEnd(id, dim), left, grow_ops, call_weight, has_loop);
+            }
+        },
+        _ => {},
+    }
+}
+
+fn wholeProgramUses(g: Generator&, tm: const Module&, target: BindingRef) -> i64 {
+    let local_refs = bindingUses(g, tm, target.binding) as i64;
+    let packed, found = g.s.direct_call_sites.get(emit::key64(target.unit, target.binding));
+    if found {
+        let total = ((packed & 0xffff) as i64) + (if (packed & 0x10000) != 0 { 2 } else { 0 });
+        if total > local_refs { return total; }
+    }
+    return local_refs;
+}
+
 fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_caller: bool = false) -> bool {
     let uid = (target.unit - 1) as i64;
     if ast::isNoInlineHint(g.units[uid].binding(target.binding).capability_parameters.inline_hint) {
@@ -8323,10 +8486,11 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
         if body && body.is_function && !body.exported {
             var b240: i64 = 240;
             var margin: i64 = 240;
-            // Count same-module sites once, independent of emission order.
-            // Cap the penalty at four sites so tiny hot loops can still inline.
-            let refs = bindingUses(g, tm, target.binding) as i64;
-            let extra = min(3, max(0, refs - 1));
+            // Count sites deterministically across the whole program (frozen before
+            // parallel emission), independent of worker count or emission order.
+            let refs = wholeProgramUses(g, tm, target);
+            let total_extra = max(0, refs - 1);
+            let extra = min(3, total_extra);
             if canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, extra }, b240, margin) {
                 let slack = min(b240, margin);
                 // Keep substantial call-bearing loop bodies out of the caller's
@@ -8337,6 +8501,28 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
                 if extra > 0 && slack < 176 && bodyContainsLoop(tm, body.root, scan) && bodyContainsCall(tm, body.root, cscan) {
                     g.s.inline_ok_vals[slot] = mask;
                     return false;
+                }
+                // Budget duplicate inlining across callers. Single-use functions and
+                // tiny wrappers/leaves stay inline (preserving `Array.with_capacity`,
+                // `Array.push`, direct-array lowering, and hot math helpers); multi-caller
+                // storage builders (such as repeated-push geometry/UI helpers) stay out of
+                // line once total replicated cost exceeds the cross-caller budget.
+                if total_extra > 0 {
+                    var wleft: i64 = 240;
+                    var grow_ops: i64 = 0;
+                    var call_weight: i64 = 0;
+                    var has_loop = false;
+                    bodyDuplicateWeight(g, tm, body.root, wleft, grow_ops, call_weight, has_loop);
+                    let ast_cost = 240 - slack;
+                    let effective_cost = ast_cost + grow_ops * 12 + call_weight;
+                    let tiny_wrapper = !has_loop && grow_ops <= 1 && ast_cost <= 24;
+                    if !tiny_wrapper {
+                        let dup_budget: i64 = if grow_ops >= 2 { 640 } else if has_loop { 960 } else { 2400 };
+                        if total_extra * effective_cost > dup_budget {
+                            g.s.inline_ok_vals[slot] = mask;
+                            return false;
+                        }
+                    }
                 }
                 mask |= 1;
                 if slack >= 16 { mask |= 2; }
@@ -8435,7 +8621,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                     if body && body.is_function && !body.exported {
                         var cb: i64 = 384;
                         var lb: i64 = 384;
-                        if !bodyContainsCall(tm, body.root, cb) && !bodyContainsLoop(tm, body.root, lb) {
+                        var wrem: i64 = 384;
+                        var wgrow: i64 = 0;
+                        var wcall: i64 = 0;
+                        var wloop = false;
+                        bodyDuplicateWeight(g, tm, body.root, wrem, wgrow, wcall, wloop);
+                        let wide_multi_builder = wgrow >= 2 && wholeProgramUses(g, tm, target) >= 3;
+                        if !wide_multi_builder && !bodyContainsCall(tm, body.root, cb) && !bodyContainsLoop(tm, body.root, lb) {
                             var b384: i64 = 384;
                             var m384: i64 = 384;
                             if canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, 0 }, b384, m384) {

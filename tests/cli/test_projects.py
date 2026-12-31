@@ -5283,3 +5283,201 @@ io run (): U32 => (path.join "a" "b").length
         self.assertEqual(b_fa.wasm, s_fa.wasm)
         self.assertEqual(b_u.wasm, s0.wasm)
 
+    def test_cross_caller_duplicate_inline_budget_and_replay(self):
+        def wasm_func_names(wasm_bytes):
+            def read_uleb(b, pos):
+                val = shift = 0
+                while True:
+                    c = b[pos]
+                    pos += 1
+                    val |= (c & 0x7f) << shift
+                    if not (c & 0x80):
+                        return val, pos
+                    shift += 7
+            i = 8
+            names = []
+            while i < len(wasm_bytes):
+                sec = wasm_bytes[i]
+                i += 1
+                sz, i = read_uleb(wasm_bytes, i)
+                end = i + sz
+                if sec == 0:
+                    nlen, j = read_uleb(wasm_bytes, i)
+                    if wasm_bytes[j:j + nlen] == b"name":
+                        j += nlen
+                        while j < end:
+                            sub = wasm_bytes[j]
+                            j += 1
+                            ssz, j = read_uleb(wasm_bytes, j)
+                            send = j + ssz
+                            if sub == 1:
+                                cnt, k = read_uleb(wasm_bytes, j)
+                                for _ in range(cnt):
+                                    _, k = read_uleb(wasm_bytes, k)
+                                    fl, k = read_uleb(wasm_bytes, k)
+                                    names.append(wasm_bytes[k:k + fl].decode("utf8", "ignore"))
+                                    k += fl
+                            j = send
+                i = end
+            return names
+
+        lib = self.tmp / "builders.sq"
+        lib.write_text("""pub func push6 (out: own #[U32]) -> (a: U32) -> (b: U32): #[U32] =>
+  out := self.push a
+  out := self.push (a + b)
+  out := self.push (a + b * 2u32)
+  out := self.push (a + b * 3u32)
+  out := self.push (a + b * 4u32)
+  return out.push (a + b * 5u32)
+
+pub func push6_once (out: own #[U32]) -> (a: U32) -> (b: U32): #[U32] =>
+  out := self.push a
+  out := self.push (a + b)
+  out := self.push (a + b * 2u32)
+  out := self.push (a + b * 3u32)
+  out := self.push (a + b * 4u32)
+  return out.push (a + b * 5u32)
+
+@[inline]
+pub func push6_forced (out: own #[U32]) -> (a: U32) -> (b: U32): #[U32] =>
+  out := self.push a
+  out := self.push (a + b)
+  out := self.push (a + b * 2u32)
+  out := self.push (a + b * 3u32)
+  out := self.push (a + b * 4u32)
+  return out.push (a + b * 5u32)
+""")
+        peer = self.tmp / "peer.sq"
+        peer.write_text("""import * as b from "./builders"
+pub func add_some (out: own #[U32]) -> (n: U32): #[U32] =>
+  out := b.push6 self n 1u32
+  out := b.push6 self n 2u32
+  out := b.push6 self n 3u32
+  out := b.push6 self n 4u32
+  out := b.push6 self n 5u32
+  return b.push6 out n 6u32
+""")
+
+        def make_entry(calls, delta=0):
+            body = ["import * as b from \"./builders\"",
+                    "import * as p from \"./peer\"",
+                    "io run (n: U32): U32 =>",
+                    "  let out: #[U32] = Array.with_capacity 128u32",
+                    "  out := b.push6_once self n 1u32"]
+            for i in range(calls):
+                body.append(f"  out := b.push6 self (n + {i + delta}u32) 1u32")
+            if calls >= 6:
+                body.append("  out := p.add_some self n")
+            body.append("  let forced: #[U32] = Array.with_capacity 64u32")
+            for i in range(10):
+                body.append(f"  forced := b.push6_forced self (n + {i}u32) 1u32")
+            body.append("  let sum = 0u32")
+            body.append("  for x in out:")
+            body.append("    sum := self + x")
+            body.append("  for x in forced:")
+            body.append("    sum := self + x")
+            body.append("  return sum")
+            return "\n".join(body) + "\n"
+
+        few_src = make_entry(2)
+        many_src = make_entry(8)
+        many_lit_src = make_entry(8, delta=1)
+        self.entry.write_text(many_src)
+
+        # Cross-module multi-caller builder stays out of line; single-caller and @[inline] stay inline;
+        # tiny wrapper Array.with_capacity stays inline; w1 == w2 byte-identical.
+        w1 = subprocess.run(
+            [COMPILER, "build-project", self.entry, self.wasm,
+             "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq",
+             "--frontend-workers", "1"],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        wasm_w1 = self.wasm.read_bytes()
+        w2 = subprocess.run(
+            [COMPILER, "build-project", self.entry, self.wasm,
+             "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq",
+             "--frontend-workers", "2"],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        self.assertEqual(self.wasm.read_bytes(), wasm_w1)
+        names = wasm_func_names(wasm_w1)
+        self.assertTrue(any("push6#" in n or n.endswith(".push6") for n in names), names)
+        self.assertFalse(any("push6_once" in n for n in names), names)
+        self.assertFalse(any("push6_forced" in n for n in names), names)
+        self.assertFalse(any("Array.with_capacity" in n for n in names), names)
+        # Verify runtime result matches independent reference.
+        def ref_push6(a, b):
+            return sum((a + b * k) & 0xffffffff for k in range(6))
+        expected = ref_push6(5, 1)
+        for i in range(8):
+            expected += ref_push6(5 + i, 1)
+        for b_arg in range(1, 7):
+            expected += ref_push6(5, b_arg)
+        for i in range(10):
+            expected += ref_push6(5 + i, 1)
+        self.assertEqual(cli("run", self.wasm, "run", "5"), str(expected & 0xffffffff))
+
+        # Incremental edit crossing the duplicate-inlining threshold must match fresh build
+        # byte-for-byte, and literal edits with unchanged call counts must preserve parity.
+        self.entry.write_text(few_src)
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as srv:
+            r_few = srv.build()
+            self.assertTrue(r_few.success, r_few.diagnostics)
+            r_many = srv.build(sources={self.entry: many_src})
+            self.assertTrue(r_many.success, r_many.diagnostics)
+            r_lit = srv.build(sources={self.entry: many_lit_src})
+            self.assertTrue(r_lit.success, r_lit.diagnostics)
+            r_undo = srv.build()
+            self.assertTrue(r_undo.success, r_undo.diagnostics)
+            self.assertEqual(r_undo.wasm, r_few.wasm)
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as fresh:
+            f_many = fresh.build(sources={self.entry: many_src})
+            self.assertTrue(f_many.success, f_many.diagnostics)
+            self.assertEqual(r_many.wasm, f_many.wasm)
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as fresh_lit:
+            f_lit = fresh_lit.build(sources={self.entry: many_lit_src})
+            self.assertTrue(f_lit.success, f_lit.diagnostics)
+            self.assertEqual(r_lit.wasm, f_lit.wasm)
+
+        # Editing an out-of-line multi-caller builder to shrink across the duplicate-inlining
+        # threshold without changing call/reference counts (removing direct `@storage.push` ops)
+        # must match a fresh build byte-for-byte.
+        raw_lib_big = """pub func push_raw (out: own #[U32]) -> (a: U32) -> (b: U32): #[U32] =>
+  out := @storage.push self a
+  out := @storage.push self (a + b)
+  out := @storage.push self (a + b * 2u32)
+  out := @storage.push self (a + b * 3u32)
+  out := @storage.push self (a + b * 4u32)
+  return @storage.push out (a + b * 5u32)
+"""
+        raw_lib_small = """pub func push_raw (out: own #[U32]) -> (a: U32) -> (b: U32): #[U32] =>
+  return @storage.push out (a + b)
+"""
+        raw_lib = self.tmp / "raw_builder.sq"
+        raw_lib.write_text(raw_lib_big)
+        raw_entry = self.tmp / "raw_entry.sq"
+        raw_lines = ['import * as r from "./raw_builder"', "io run (n: U32): U32 =>",
+                     "  let out: #[U32] = Array.with_capacity 128u32"]
+        for i in range(12):
+            raw_lines.append(f"  out := r.push_raw self (n + {i}u32) 1u32")
+        raw_lines.extend(["  let s = 0u32", "  for x in out:", "    s := self + x", "  return s"])
+        raw_entry.write_text("\n".join(raw_lines) + "\n")
+        with ProjectClient(executable=COMPILER, entry=raw_entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as srv_raw:
+            rb0 = srv_raw.build()
+            self.assertTrue(rb0.success, rb0.diagnostics)
+            self.assertTrue(any("push_raw" in n for n in wasm_func_names(rb0.wasm)))
+            rb1 = srv_raw.build(sources={raw_lib: raw_lib_small})
+            self.assertTrue(rb1.success, rb1.diagnostics)
+            rb_undo = srv_raw.build()
+            self.assertTrue(rb_undo.success, rb_undo.diagnostics)
+            self.assertEqual(rb_undo.wasm, rb0.wasm)
+        with ProjectClient(executable=COMPILER, entry=raw_entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq", frontend_workers=1) as fresh_raw:
+            fb1 = fresh_raw.build(sources={raw_lib: raw_lib_small})
+            self.assertTrue(fb1.success, fb1.diagnostics)
+            self.assertEqual(rb1.wasm, fb1.wasm)
+            self.assertFalse(any("push_raw" in n for n in wasm_func_names(fb1.wasm)))
