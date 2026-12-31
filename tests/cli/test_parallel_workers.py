@@ -1062,6 +1062,10 @@ type DualCell is effect = {
   bump_b: U32 -> U32,
 }
 
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
 func use_counter (depth: U32) -> (step: U32): U32 ! { Counter } =>
   if depth == 0: return use Counter.peek ()
   use a <- Counter.bump step
@@ -1104,17 +1108,20 @@ func run_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell }): U32 
   return @handle dh body
 
 func work_one (seed: U32) -> (factor: U32): U32 =>
-  let c_res = run_counter (seed * factor) (func () => return use use_counter 3 seed)
-  let d_res = run_dual seed (seed * factor) (func () => return use use_dual 1 seed)
+  let c_res = run_counter (seed * factor) (func () =>
+    return use invoke (func () => return use use_counter 3 seed))
+  let d_res = run_dual seed (seed * factor) (func () =>
+    return use invoke (func () => return use use_dual 1 seed))
   return c_res + d_res
 
 io parallel_effects (factor: U32): U32 =>
-  // Keep an active outer Counter handler across the multithreaded spark to verify
-  // both per-thread isolation and restoration of the caller's promoted global.
+  // Keep an active outer Counter handler across the multithreaded spark and route
+  // both outer and worker calls through open-row `invoke` so every thread reads
+  // both promoted env (Counter) and frame (DualCell) globals.
   return run_counter (factor * 10u32) (func () =>
-    use before <- use_counter 1 factor
+    use before <- invoke (func () => return use use_counter 1 factor)
     let xs = @par_spark #[work_one (i + 1u32) factor | i <- 0u32..32u32]
-    use after <- use_counter 1 factor
+    use after <- invoke (func () => return use use_counter 1 factor)
     let sum = before + after
     for v in xs:
       sum := self + v
@@ -1124,7 +1131,21 @@ io parallel_effects (factor: U32): U32 =>
         path.write_text(src)
         wasm = self.work / "parallel_effect_globals.wasm"
         cli("build", path, wasm, "--no-cache")
-        self.assertIn(b"runtime.set_effect_context", wasm.read_bytes())
+        wat = subprocess.check_output(["wasm2wat", str(wasm)], text=True, timeout=30)
+        sync_fn, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", wat, re.M | re.S)
+        env_globals = re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", sync_fn)
+        frame_globals = re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", sync_fn)
+        self.assertEqual(len(env_globals), 1, sync_fn)
+        self.assertEqual(len(frame_globals), 1, sync_fn)
+        counter_bodies = re.findall(r"^  \(func \$named\.use_counter#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(counter_bodies)
+        self.assertTrue(all(f"global.get {env_globals[0]}" in b for b in counter_bodies), "\n".join(counter_bodies))
+        dual_bodies = re.findall(r"^  \(func \$named\.use_dual#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(dual_bodies)
+        self.assertTrue(
+            all(f"global.get {frame_globals[0]}" in b and "i32.load offset=16" in b for b in dual_bodies),
+            "\n".join(dual_bodies),
+        )
         lib = wasm.with_suffix(".so")
         subprocess.run([ROOT / "build/wtime-aot", wasm, "-o", lib, "--cdylib", "--backend", "x64", "--guard-pages"],
                        check=True, timeout=120)

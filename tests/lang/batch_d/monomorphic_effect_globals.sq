@@ -40,6 +40,12 @@ type OuterCell is effect = {
   enter: U32 -> U32,
 }
 
+// Open-row indirect boundary prevents lexical handler specialization so
+// tests genuinely execute through operations::run promoted globals.
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
 func run_counter (init: U32) -> (body: Unit -> U32 ! { Counter | e }): (U32, U32) ! { | e } =>
   let h: Counter = handler run:
     let total = init
@@ -118,7 +124,8 @@ func run_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell | e }): 
 
 @[test.suite]
 test "single handler with two distinct mutable cells keeps separate operation environments":
-  let got = run_dual 10u32 40u32 (func () => return use use_dual_rec 1)
+  let got = run_dual 10u32 40u32 (func () =>
+    return use invoke (func () => return use use_dual_rec 1))
   // a: 10+2=12, then 12+3=15; b: 40+5=45, then 45+7=52
   use test.eq "dual cells" (12u32 * 10000 + 45 * 100 + 15 + 52) got
 
@@ -145,10 +152,12 @@ func run_split_single (f1: U32 -> U32)
 test "distinct closures from same factory for operations of one effect stay isolated":
   let f1 = make_adder 10
   let f2 = make_adder 20
-  let got = run_split_nested f1 f2 (func () => return use use_split_rec 1)
+  let got = run_split_nested f1 f2 (func () =>
+    return use invoke (func () => return use use_split_rec 1))
   // left: 10+3=13, 10+7=17; right: 20+5=25, 20+11=31
   use test.eq "separate cells" (13u32 * 10000 + 25 * 100 + 17 + 31) got
-  let got2 = run_split_single f1 f2 (func () => return use use_split_rec 1)
+  let got2 = run_split_single f1 f2 (func () =>
+    return use invoke (func () => return use use_split_rec 1))
   use test.eq "single handler factory closures" (13u32 * 10000 + 25 * 100 + 17 + 31) got2
 
 @[test.suite]
@@ -189,7 +198,8 @@ func use_pure_rec (n: U32): U32 ! { PurePair } =>
 
 @[test.suite]
 test "zero-capture monomorphic effect operations work across nested calls":
-  let got = run_pure_pair (func () => return use use_pure_rec 1)
+  let got = run_pure_pair (func () =>
+    return use invoke (func () => return use use_pure_rec 1))
   use test.eq "zero-capture" (13u32 + 67) got
 
 func run_counter_value (init: U32) -> (body: Unit -> U32 ! { Counter | e }): U32 ! { | e } =>
@@ -246,7 +256,8 @@ test "partial handler keeps outer operation environment":
   let extra_beta = make_adder 100
   let got = run_partial_outer 10u32 (func () =>
     use a0 <- Partial.alpha 1
-    use inner_val <- run_partial_inner extra_beta (func () => return use use_partial_rec 1)
+    use inner_val <- run_partial_inner extra_beta (func () =>
+      return use invoke (func () => return use use_partial_rec 1))
     use b2 <- Partial.beta 4
     return a0 * 1000000 + inner_val * 10 + b2)
   // outer base: 10+1=11 (a0); inside partial override, alpha (entry 1) uses outer base (11+2=13),
@@ -262,27 +273,23 @@ func use_nested_cells_rec (n: U32): U32 ! { NestedCells } =>
     return a * 10000 + b * 100 + c + d
   return use use_nested_cells_rec (n - 1)
 
-@[noinline]
-func run_nested_inner (body: Unit -> U32 ! { NestedCells | e }) -> (init: U32): U32 ! { | e } =>
-  let outer_v = 10u32
-  let inner_h: NestedCells = handler run2:
-    let inner_v = init
-    func bump_outer d =>
-      outer_v := self + d
-      return outer_v
-    func bump_inner d =>
-      inner_v := self + d
-      return inner_v
-    try:
-      return use run2 ()
-  return use @handle inner_h body
-
 @[test.suite]
 test "inner handler mixing outer and inner mutable cells keeps distinct environments":
   let outer_h: OuterCell = handler run:
     let outer_v = 10u32
     func enter init =>
-      return run_nested_inner (func () => return use use_nested_cells_rec 1) init
+      let inner_h: NestedCells = handler run2:
+        let inner_v = init
+        func bump_outer d =>
+          outer_v := self + d
+          return outer_v
+        func bump_inner d =>
+          inner_v := self + d
+          return inner_v
+        try:
+          return use run2 ()
+      return @handle inner_h (func () =>
+        return use invoke (func () => return use use_nested_cells_rec 1))
     try:
       use r <- run ()
       return (r, outer_v)

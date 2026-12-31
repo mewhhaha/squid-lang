@@ -37,6 +37,12 @@ fn read(code: const u8[:], steps: Step[>..<]&) -> bool {
             let index, ok = wasm::codeU32(code, at);
             if !ok { return false; }
             operand = index;
+        } else if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
+            let sig, ok1 = wasm::codeU32(code, at);
+            if !ok1 { return false; }
+            let _, ok2 = wasm::codeU32(code, at);
+            if !ok2 { return false; }
+            operand = sig;
         } else if opcode == 0x1c { // typed select
             let count, ok = wasm::codeU32(code, at);
             if !ok { return false; }
@@ -99,27 +105,34 @@ fn readsEnv(module: const wasm::Module&, fn_idx: u32, steps: Step[>..<]&) -> boo
     return false;
 }
 
-// Functions reachable from exports, start, or the function table.
+// Functions reachable from exports, start, or reachable indirect/table dispatch.
 fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[:], live: bool[>..<]&, steps: Step[>..<]&) {
     let imports = module.imports.len;
     let count = imports + orig_count;
     live.clear();
     live.resize(count, false);
     var work: u32[>..<] = [];
+    var table_all = false;
+    var sig_live: bool[>..<] = [];
+    sig_live.resize(module.signatures.len, false);
     for item in module.exports {
         if item.kind == wasm::EXPORT_function && (item.index as i64) < count && !live[item.index] {
             live[item.index] = true;
             work.push(item.index);
+        } else if item.kind == wasm::EXPORT_table {
+            table_all = true;
         }
     }
     if module.has_start && (module.start as i64) < count && !live[module.start] {
         live[module.start] = true;
         work.push(module.start);
     }
-    for index in module.table {
-        if (index as i64) < count && !live[index] {
-            live[index] = true;
-            work.push(index);
+    if table_all {
+        for index in module.table {
+            if (index as i64) < count && !live[index] {
+                live[index] = true;
+                work.push(index);
+            }
         }
     }
     var next: i64 = 0;
@@ -132,11 +145,49 @@ fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[
             for j in 0..count { live[j] = true; }
             return;
         }
+        var need_table_all = false;
         for step in steps {
-            if step.opcode != wasm::OP_call && step.opcode != wasm::OP_return_call && step.opcode != 0xd2 { continue; }
-            if (step.operand as i64) < count && !live[step.operand] {
-                live[step.operand] = true;
-                work.push(step.operand);
+            if step.opcode == wasm::OP_call || step.opcode == wasm::OP_return_call {
+                if (step.operand as i64) < imports { need_table_all = true; }
+                if (step.operand as i64) < count && !live[step.operand] {
+                    live[step.operand] = true;
+                    work.push(step.operand);
+                }
+            } else if step.opcode == 0xd2 {
+                if (step.operand as i64) < count && !live[step.operand] {
+                    live[step.operand] = true;
+                    work.push(step.operand);
+                }
+            } else if step.opcode == wasm::OP_table_get {
+                need_table_all = true;
+            } else if step.opcode == wasm::OP_call_indirect || step.opcode == wasm::OP_return_call_indirect {
+                let sig = step.operand as i64;
+                if sig >= sig_live.len { need_table_all = true; }
+                else if !sig_live[sig] {
+                    sig_live[sig] = true;
+                    if !table_all {
+                        for index in module.table {
+                            let idx = index as i64;
+                            if idx >= count { continue; }
+                            if idx < imports {
+                                need_table_all = true;
+                                if !live[idx] { live[idx] = true; work.push(index); }
+                            } else if !live[idx] && module.functions[idx - imports].signature == step.operand {
+                                live[idx] = true;
+                                work.push(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if need_table_all && !table_all {
+            table_all = true;
+            for index in module.table {
+                if (index as i64) < count && !live[index] {
+                    live[index] = true;
+                    work.push(index);
+                }
             }
         }
         for target in targets {

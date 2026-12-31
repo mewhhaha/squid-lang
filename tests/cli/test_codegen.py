@@ -6282,8 +6282,8 @@ io run_stride8_owner_loop (n: U32): U32 => loop_stride8_owner_store n
     def test_monomorphic_effect_global_promotion_and_zero_capture_scaling(self):
         # 1) Uniform-env effect gets direct env global (0 frame loads); distinct-cell
         #    and reversed-order partial effects get frame globals (reading entry 1 at offset=16).
-        #    Higher-order @[noinline] runners prevent lexical handler specialization so
-        #    every effect actually executes through operations::run promotion.
+        #    An open-row `invoke` helper prevents lexical handler specialization so
+        #    every call genuinely executes through its promoted global.
         src = """
 type Uniform is effect = {
   bump: U32 -> U32,
@@ -6299,6 +6299,10 @@ type Partial is effect = {
   beta: U32 -> U32,
   alpha: U32 -> U32,
 }
+
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
 
 func use_uniform (n: U32): U32 ! { Uniform } =>
   if n == 0: return use Uniform.peek ()
@@ -6369,16 +6373,19 @@ func run_partial_inner (extra: U32 -> U32) -> (body: Unit -> U32 ! { Partial }):
     return use body ()
 
 io run_uniform (n: U32): U32 =>
-  return with_uniform 1u32 (func () => return use use_uniform n)
+  return with_uniform 1u32 (func () =>
+    return use invoke (func () => return use use_uniform n))
 
 io run_dual (n: U32): U32 =>
-  return with_dual 10u32 40u32 (func () => return use use_dual n)
+  return with_dual 10u32 40u32 (func () =>
+    return use invoke (func () => return use use_dual n))
 
 io run_partial (n: U32): U32 =>
   let extra = func x => return x + 100
   return with_partial_outer 10u32 (func () =>
     use a0 <- Partial.alpha 1
-    use inner <- run_partial_inner extra (func () => return use use_partial 1)
+    use inner <- run_partial_inner extra (func () =>
+      return use invoke (func () => return use use_partial 1))
     use b2 <- Partial.beta 4
     return a0 * 1000000 + inner * 10 + b2 + n)
 """
@@ -6396,21 +6403,26 @@ io run_partial (n: U32): U32 =>
         self.assertEqual(len(env_globals), 1, sync_fn)
         self.assertEqual(len(frame_globals), 2, sync_fn)
         env_g = env_globals[0]
+        # Verify EVERY emitted copy of use_uniform/use_dual/use_partial uses the promoted
+        # global (no lexical shadow bypasses promotion).
         uniform_bodies = re.findall(r"^  \(func \$named\.use_uniform#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(uniform_bodies)
         self.assertTrue(
-            any(f"global.get {env_g}" in b and "i32.load offset=4" not in b and "i32.load offset=16" not in b
+            all(f"global.get {env_g}" in b and "i32.load offset=4" not in b and "i32.load offset=16" not in b
                 for b in uniform_bodies),
             "\n".join(uniform_bodies),
         )
         dual_bodies = re.findall(r"^  \(func \$named\.use_dual#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(dual_bodies)
         self.assertTrue(
-            any(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+            all(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
                 for b in dual_bodies),
             "\n".join(dual_bodies),
         )
         partial_bodies = re.findall(r"^  \(func \$named\.use_partial#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(partial_bodies)
         self.assertTrue(
-            any(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+            all(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
                 for b in partial_bodies),
             "\n".join(partial_bodies),
         )
@@ -6418,10 +6430,14 @@ io run_partial (n: U32): U32 =>
         self.assertEqual(cli("run", module, "run_dual", "1"), str(12 * 10000 + 45 * 100 + 15 + 52))
         self.assertEqual(cli("run", module, "run_partial", "0"), str(11 * 1000000 + (13 * 1000 + 103) * 10 + 21))
 
-        # 2) Zero-capture monomorphic effects (even behind @[noinline] higher-order
-        #    runners) and lexically-dispatched-only stateful effects must not allocate
-        #    promoted globals or emit runtime.set_effect_context.
-        lines = []
+        # 2) Zero-capture monomorphic effects (even behind open-row indirect `invoke`)
+        #    and lexically-dispatched-only stateful effects must not allocate promoted
+        #    globals or emit runtime.set_effect_context.
+        lines = [
+            "@[noinline]",
+            "func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>",
+            "  return use f ()",
+        ]
         for i in range(32):
             lines.append(f"type Z{i} is effect = {{ op: U32 -> U32 }}")
             lines.append(f"func call_z{i} (n: U32): U32 ! {{ Z{i} }} =>")
@@ -6439,7 +6455,7 @@ io run_partial (n: U32): U32 =>
         lines.append("io run_zero (x: U32): U32 =>")
         lines.append("  let acc = x")
         for i in range(32):
-            lines.append(f"  acc := self + with_z{i} (func () => return use call_z{i} 1)")
+            lines.append(f"  acc := self + with_z{i} (func () => return use invoke (func () => return use call_z{i} 1))")
         lines.append("  let s = 5u32")
         lines.append("  handler hl: LexOnly =>")
         lines.append("    step d =>")
@@ -6453,3 +6469,34 @@ io run_partial (n: U32): U32 =>
         self.assertNotIn("runtime.set_effect_context", zwat)
         expected = sum((i + 1) + i for i in range(32)) + 8 + 7
         self.assertEqual(cli("run", zmod, "run_zero", "7"), str(expected))
+
+        # 3) Many stateful effects whose higher-order runners are fully lexically
+        #    specialized leave dead generic copies in the private function table,
+        #    which must not root unused promoted globals when no indirect call exists.
+        slines = []
+        for i in range(32):
+            slines.append(f"type S{i} is effect = {{ bump: U32 -> U32, peek: Unit -> U32 }}")
+            slines.append(f"func call_s{i} (n: U32): U32 ! {{ S{i} }} =>")
+            slines.append(f"  if n == 0: return use S{i}.peek ()")
+            slines.append(f"  use a <- S{i}.bump n")
+            slines.append(f"  use r <- call_s{i} (n - 1)")
+            slines.append("  return a + r")
+            slines.append("@[noinline]")
+            slines.append(f"func with_s{i} (init: U32) -> (body: Unit -> U32 ! {{ S{i} }}): U32 =>")
+            slines.append(f"  let h: S{i} = handler r:")
+            slines.append("    let total = init")
+            slines.append("    func bump d =>")
+            slines.append("      total := self + d")
+            slines.append("      return total")
+            slines.append("    func peek () => return total")
+            slines.append("    try:")
+            slines.append("      return use r ()")
+            slines.append("  return @handle h body")
+            slines.append(f"io run_s{i} (n: U32): U32 =>")
+            slines.append(f"  return with_s{i} {i + 1}u32 (func () => return use call_s{i} n)")
+        stateful_path = self.work / "stateful_lexical_scaling.sq"
+        stateful_path.write_text("\n".join(slines) + "\n")
+        smod, swat = self.build(str(stateful_path.with_suffix("")), "--no-cache")
+        self.assertNotIn("runtime.set_effect_context", swat)
+        self.assertEqual(cli("run", smod, "run_s0", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", smod, "run_s31", "3"), str(35 + 37 + 38 + 38))
