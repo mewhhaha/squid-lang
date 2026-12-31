@@ -1055,10 +1055,9 @@ io run_dag_stream (buf: #[U8]): U32 => postloop_doublings_stream buf[..]
                 img = w / f"{name}.wasm"
                 rep = build(src, img, *flags).stderr
                 if name == "words":
-                    # Neither scan_len_vs_limit nor scan_with_nonterm_helper may fast-forward.
-                    self.assertEqual(rep.count("three: fastforward"), 0, rep)
+                    # scan_with_nonterm_helper must never fast-forward; scan_len_vs_limit may use Mode B
+                    # preloop-guarded fast-forward as long as `text.length != limit` still returns 777.
                     wat = subprocess.check_output(["wasm2wat", img], text=True)
-                    self.assertNotIn("v128.load", loop_body(wat, "scan_len_vs_limit"))
                     self.assertNotIn("v128.load", loop_body(wat, "scan_with_nonterm_helper"))
                     self.assertLess(named_body(wat, "postloop_doublings_affine").count("i32.add"), 32)
                     self.assertLess(loop_body(wat, "postloop_doublings_stream").count("i32.add"), 32)
@@ -1401,3 +1400,194 @@ io run_dl (buf: #[U8]): U32 => scan_dl buf[..]
                         r2 = lc.build(sources={str(len_path): seq[2][0]}, timeout_ms=30_000)
                         self.assertTrue(r2.success, r2.diagnostics)
                         self.assertEqual(r2.wasm, seq[2][1], f"{label} step2 w={workers}")
+
+    def test_wave7_fastforward2_and_byte_sinks(self):
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            src = w / "wave7.sq"
+            src.write_text("""@[noinline]
+func count_lines_ff (text: &[U8]): (U32, U32) =>
+  let count: U32 = 0
+  let start: U32 = 0
+  let position: U32 = 0
+  while position < text.length:
+    let byte = text.get position |> Maybe.unwrap_or 0u8
+    if byte < 0x80u8 and byte != 10u8 and byte != 13u8:
+      position := self + 1
+      continue
+    if byte == 10u8:
+      count := self + 1
+      position := self + 1
+      start := position
+    else:
+      position := self + 1
+  return (count, text.length - start)
+
+@[noinline]
+func scan_string_ff (text: &[U8]) -> (start: U32) -> (quote: U8): U32 =>
+  let p = start
+  while p < text.length:
+    let b = text[p]
+    if b == quote: return p + 1
+    if b == 92u8 or b == 10u8 or b == 13u8: return 0xffffffffu32
+    p := self + 1
+  return 0xffffffffu32
+
+@[noinline]
+func scan_block_comment_ff (text: &[U8]) -> (start: U32): (U32, Bool) =>
+  let p = start
+  let on_nl = false
+  while p < text.length and p + 1 < text.length:
+    let c = text[p]
+    if c == 42u8 and text[p + 1] == 47u8:
+      return (p + 2, on_nl)
+    if c == 10u8 or c == 13u8:
+      on_nl := true
+    else if c == 64u8 or c >= 0x80u8:
+      return (0xffffffffu32, on_nl)
+    p := self + 1
+  return (0xffffffffu32, on_nl)
+
+@[noinline]
+func skip_ws_nl_ff (text: &[U8]) -> (pos: U32): (U32, Bool) =>
+  let start = pos
+  let on_nl = false
+  while start < text.length:
+    let b = text[start]
+    if b == 32u8: start := self + 1
+    else if b == 10u8 or b == 13u8:
+      on_nl := true
+      start := self + 1
+    else if b == 9u8: start := self + 1
+    else: break
+  return (start, on_nl)
+
+@[noinline]
+func last_line_bwd_ff (text: &[U8]) -> (start: U32) -> (end: U32): U32 =>
+  let at = end
+  while at > start:
+    let prev = at - 1
+    if prev < text.length:
+      let b = text[prev]
+      if b < 0x80u8:
+        if b == 10u8 or b == 13u8: return at
+        at := prev
+        continue
+    return at
+  return start
+
+@[noinline]
+func scan_count_nl_ff (text: &[U8]): (U32, U32) =>
+  let i = 0u32
+  let nl = 0u32
+  while i < text.length:
+    let b = text[i]
+    if b == 0u8: return (i, nl)
+    if b == 10u8: nl := self + 1
+    i := self + 1
+  return (i, nl)
+
+@[noinline]
+func ascii_upper_map (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..text.length:
+    let b = text[i]
+    let u = if b >= 97u8 and b <= 122u8 then b - 32u8 else b
+    out := self.push u
+  return out
+
+@[noinline]
+func strip_spaces_filter (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..text.length:
+    let b = text[i]
+    if b != 32u8 and b != 9u8:
+      out := self.push b
+  return out
+
+io run_cl (buf: #[U8]): U32 =>
+  let (c, r) = count_lines_ff buf[..]
+  return (c << 16) | r
+io run_str (pkt: #[U8]): U32 =>
+  if pkt.length < 1: return 0
+  return scan_string_ff pkt[1..pkt.length] 0 pkt[0]
+io run_blk (buf: #[U8]): U32 =>
+  let (p, nl) = scan_block_comment_ff buf[..] 0
+  return if nl then p ^ 0x80000000u32 else p
+io run_ws (buf: #[U8]): U32 =>
+  let (p, nl) = skip_ws_nl_ff buf[..] 0
+  return if nl then p ^ 0x80000000u32 else p
+io run_bwd (pkt: #[U8]): U32 =>
+  if pkt.length < 2: return 0
+  return last_line_bwd_ff pkt[2..pkt.length] pkt[0].to_u32 pkt[1].to_u32
+io run_cnl (buf: #[U8]): U32 =>
+  let (i, nl) = scan_count_nl_ff buf[..]
+  return (i << 16) | nl
+io run_map (buf: #[U8]): #[U8] => ascii_upper_map buf[..]
+io run_flt (buf: #[U8]): #[U8] => strip_spaces_filter buf[..]
+""")
+            stock_wasm = w / "stock.wasm"
+            three_wasm = w / "three.wasm"
+            three_w4 = w / "three_w4.wasm"
+            build(src, stock_wasm)
+            build(src, three_wasm, MIXED, "--frontend-workers", "1")
+            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 7 w1 != w4")
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
+                self.assertIn("v128.load", loop_body(wat, "count_lines_ff"))
+                self.assertIn("v128.load", loop_body(wat, "scan_string_ff"))
+                self.assertGreaterEqual(loop_body(wat, "scan_block_comment_ff").count("v128.load"), 2)
+                self.assertIn("v128.load", loop_body(wat, "skip_ws_nl_ff"))
+                self.assertIn("i32.clz", loop_body(wat, "last_line_bwd_ff"))
+                self.assertIn("v128.load", loop_body(wat, "last_line_bwd_ff"))
+                self.assertIn("v128.load", loop_body(wat, "scan_count_nl_ff"))
+                self.assertIn("v128.store", loop_body(wat, "ascii_upper_map"))
+                self.assertIn("i8x16.swizzle", loop_body(wat, "strip_spaces_filter"))
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+for (const n of [0, 1, 7, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 97]) {
+  const b1 = Buffer.alloc(n, 97);
+  if (n > 20) b1[20] = 10;
+  assert.equal(th.invoke("run_cl", b1), st.invoke("run_cl", b1), `cl ${n}`);
+  const b2 = Buffer.alloc(n + 1, 97); b2[0] = 34;
+  if (n > 25) b2[26] = 34;
+  assert.equal(th.invoke("run_str", b2), st.invoke("run_str", b2), `str ${n}`);
+  b2[0] = 39;
+  assert.equal(th.invoke("run_str", b2), st.invoke("run_str", b2), `str2 ${n}`);
+  const b3 = Buffer.alloc(n, 97);
+  if (n > 18) b3[18] = 10;
+  if (n > 35) { b3[34] = 42; b3[35] = 47; }
+  assert.equal(th.invoke("run_blk", b3), st.invoke("run_blk", b3), `blk ${n}`);
+  const b4 = Buffer.alloc(n, 32);
+  if (n > 19) b4[19] = 10;
+  if (n > 37) b4[37] = 65;
+  assert.equal(th.invoke("run_ws", b4), st.invoke("run_ws", b4), `ws ${n}`);
+  const b5 = Buffer.alloc(n + 2, 97); b5[0] = 0; b5[1] = n;
+  if (n > 12) b5[14] = 10;
+  assert.equal(th.invoke("run_bwd", b5), st.invoke("run_bwd", b5), `bwd ${n}`);
+  if (n >= 5) { b5[0] = 3; assert.equal(th.invoke("run_bwd", b5), st.invoke("run_bwd", b5), `bwd2 ${n}`); }
+  const b6 = Buffer.alloc(n, 97);
+  for (let k = 3; k < n; k += 7) b6[k] = 10;
+  if (n > 40) b6[40] = 0;
+  assert.equal(th.invoke("run_cnl", b6), st.invoke("run_cnl", b6), `cnl ${n}`);
+  const b7 = Buffer.from(Array.from({length: n}, (_, i) => (i % 2 === 0 ? 97 + (i % 26) : 32 + (i % 60))));
+  assert.deepEqual(th.invoke("run_map", b7), st.invoke("run_map", b7), `map ${n}`);
+  assert.deepEqual(th.invoke("run_flt", b7), st.invoke("run_flt", b7), `flt mixed ${n}`);
+  assert.deepEqual(th.invoke("run_flt", Buffer.alloc(n, 32)), st.invoke("run_flt", Buffer.alloc(n, 32)), `flt empty ${n}`);
+  assert.deepEqual(th.invoke("run_flt", Buffer.alloc(n, 65)), st.invoke("run_flt", Buffer.alloc(n, 65)), `flt all ${n}`);
+}
+for (let mask = 0; mask < 256; mask++) {
+  const buf = Buffer.alloc(32, 65);
+  for (let i = 0; i < 8; i++) {
+    buf[i] = (mask & (1 << i)) ? (65 + i) : 32;
+    buf[8 + i] = ((mask ^ 0x5a) & (1 << i)) ? (75 + i) : 9;
+    buf[16 + i] = ((mask >> 1) & (1 << i)) ? (85 + i) : 32;
+    buf[24 + i] = ((~mask) & (1 << i)) ? (97 + i) : 9;
+  }
+  assert.deepEqual(th.invoke("run_flt", buf), st.invoke("run_flt", buf), `mask ${mask}`);
+}
+""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
