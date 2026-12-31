@@ -62,7 +62,7 @@ fn sameCode(g: const Generator&, left: u32, right: u32) -> bool {
 // operation are known. A program usually has one handler for an effect. Then
 // the operation is a direct call, also where its handler is not in sight: in
 // recursive functions and in functions that are values.
-fn finishOperations(g: Generator&) {
+fn finishOperations(g: Generator&, plan: operations::SyncPlan&) {
     if !g.s.has_rt || g.s.rt.effect_open == 0 { return; }
     rt::emitEffectOpen(g.module, g.s.rt, g.s.effect_ids.count as u32);
     // A later build replays single bodies, and they may install another closure.
@@ -87,7 +87,7 @@ fn finishOperations(g: Generator&) {
     }
     var uniform: bool[>..<] = [];
     for kind in g.s.effect_env_kind { uniform.push(kind == 1); }
-    operations::run(g.module, g.s.rt.effect_context, targets[..], uniform[..]);
+    operations::run(g.module, g.s.rt.effect_context, targets[..], uniform[..], plan);
 }
 fn stateAccess(g: const Generator&, instance: u32) -> bool {
     let kind = g.s.instances[instance].key.kind;

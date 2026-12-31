@@ -6510,3 +6510,27 @@ io run_partial (n: U32): U32 =>
         self.assertEqual(cli("run", smod, "run_s0", "3"), str(4 + 6 + 7 + 7))
         self.assertEqual(cli("run", smod, "run_s31", "3"), str(35 + 37 + 38 + 38))
         self.assertEqual(cli("run", smod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))
+
+        # 4) Mixed lexical + single promoted effect: routing only the final stateful
+        #    effect through open-row `invoke` must promote ONLY that 1 effect (not
+        #    the other 31 lexically-specialized stateful effects).
+        mlines = [
+            "@[noinline]",
+            "func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>",
+            "  return use f ()",
+            *slines[:-8],
+            "io run_s31 (n: U32): U32 =>",
+            "  return with_s31 32u32 (func () => return use invoke (func () => return use call_s31 n))",
+            *slines[-6:],
+        ]
+        mixed_path = self.work / "stateful_mixed_scaling.sq"
+        mixed_path.write_text("\n".join(mlines) + "\n")
+        mmod, mwat = self.build(str(mixed_path.with_suffix("")), "--no-cache")
+        msync, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", mwat, re.M | re.S)
+        # Exactly 1 promoted uniform-env global (S31) and 0 promoted globals for S0..S30.
+        self.assertEqual(msync.count("local.tee 1"), 1, msync)
+        self.assertEqual(len(re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", msync)), 1, msync)
+        self.assertEqual(len(re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", msync)), 0, msync)
+        self.assertEqual(cli("run", mmod, "run_s0", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", mmod, "run_s31", "3"), str(35 + 37 + 38 + 38))
+        self.assertEqual(cli("run", mmod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))

@@ -163,6 +163,21 @@ fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[
         let fn_idx = work[next];
         next += 1;
         if (fn_idx as i64) < imports { continue; }
+        // Rewritten monomorphic operation trampolines will replace their original
+        // indirect call with a direct call to `target.called`. Follow `target.called`
+        // directly so the stale trampoline's `call_indirect` cannot root dead table entries.
+        var rewritten = false;
+        for target in targets {
+            if target.operation == fn_idx {
+                rewritten = true;
+                if (target.called as i64) < count && !live[target.called] {
+                    live[target.called] = true;
+                    work.push(target.called);
+                }
+                break;
+            }
+        }
+        if rewritten { continue; }
         let i = (fn_idx as i64) - imports;
         if !read(wasm::text(module, module.functions[i].body), steps) {
             for j in 0..count { live[j] = true; }
@@ -216,16 +231,11 @@ fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[
                 }
             }
         }
-        for target in targets {
-            if target.operation == fn_idx && (target.called as i64) < count && !live[target.called] {
-                live[target.called] = true;
-                work.push(target.called);
-            }
-        }
     }
 }
 
 struct Promoted { table: u32, global: u32, is_env: bool }
+root struct SyncPlan { context: u32 = 0, promoted: Promoted[>..] = [] }
 
 fn load(out: u8[>..<]&, offset: u32) { out.push(wasm::OP_i32_load); wasm::uleb(out, 2); wasm::uleb(out, offset); }
 fn indexed(out: u8[>..<]&, opcode: u8, index: u32) { out.push(opcode); wasm::uleb(out, index); }
@@ -352,7 +362,9 @@ fn findSwitch(steps: const Step[:], first: i64, context: u32, uses: const bool[:
     return none;
 }
 
-fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_effects: const bool[:] = []) {
+fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_effects: const bool[:], plan: SyncPlan&) {
+    plan.context = context;
+    plan.promoted.clear();
     var steps: Step[>..<] = [];
     var uses: bool[>..<] = [];
     var out: u8[>..<] = [];
@@ -416,6 +428,7 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
         wasm::setBody(module, (module.imports.len + i) as! u32, out[..]);
     }
     if sync_fn != 0 {
+        for p in promoted { plan.promoted.push(p); }
         for i in 0..orig_count {
             let body = module.functions[i].body;
             if !uses[module.imports.len + i] || !read(wasm::text(module, body), steps) { continue; }
@@ -437,4 +450,89 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
             wasm::setBody(module, (module.imports.len + i) as! u32, out[..]);
         }
     }
+}
+
+// After inlining and pruning, drop any promoted globals that no remaining function reads.
+// Returns true when `runtime.set_effect_context` was unlinked from all callers and can be pruned.
+fn trimUnused(module: wasm::Module&, plan: const SyncPlan&) -> bool {
+    if plan.promoted.len == 0 { return false; }
+    let imports = module.imports.len;
+    var sync_i: i64 = none;
+    for item, idx in module.names {
+        if idx < imports || idx >= imports + module.functions.len || !item.present { continue; }
+        if wasm::text(module, item.text) == "runtime.set_effect_context" {
+            sync_i = idx - imports;
+            break;
+        }
+    }
+    if sync_i == none { return false; }
+    let sync_fn = (imports + sync_i) as! u32;
+    var steps: Step[>..<] = [];
+    var read_globals: bool[>..<] = [];
+    read_globals.resize(module.globals.len, false);
+    var sync_pinned = false;
+    for item in module.exports {
+        if item.kind == wasm::EXPORT_function && item.index == sync_fn { sync_pinned = true; }
+    }
+    if module.has_start && module.start == sync_fn { sync_pinned = true; }
+    for index in module.table {
+        if index == sync_fn { sync_pinned = true; }
+    }
+    for i in 0..module.functions.len {
+        if i == sync_i { continue; }
+        if !read(wasm::text(module, module.functions[i].body), steps) { return false; }
+        for step in steps {
+            if step.opcode == wasm::OP_global_get && (step.operand as i64) < read_globals.len {
+                read_globals[step.operand] = true;
+            } else if step.opcode == 0xd2 && step.operand == sync_fn {
+                sync_pinned = true;
+            }
+        }
+    }
+    var kept: Promoted[>..<] = [];
+    for p in plan.promoted {
+        if (p.global as i64) < read_globals.len && read_globals[p.global] { kept.push(p); }
+    }
+    if kept.len == plan.promoted.len { return false; }
+    var out: u8[>..<] = [];
+    if kept.len != 0 {
+        writeSyncContext(plan.context, kept[..], out);
+        wasm::setBody(module, sync_fn, out[..]);
+        return false;
+    }
+    if sync_pinned {
+        out.clear();
+        wasm::uleb(out, 0);
+        indexed(out, wasm::OP_local_get, 0);
+        indexed(out, wasm::OP_global_set, plan.context);
+        out.push(wasm::OP_end);
+        wasm::setBody(module, sync_fn, out[..]);
+        return false;
+    }
+    for i in 0..module.functions.len {
+        if i == sync_i { continue; }
+        let body = module.functions[i].body;
+        if !read(wasm::text(module, body), steps) { continue; }
+        var found = false;
+        for step in steps {
+            if (step.opcode == wasm::OP_call || step.opcode == wasm::OP_return_call) && step.operand == sync_fn {
+                found = true;
+                break;
+            }
+        }
+        if !found { continue; }
+        let text = wasm::text(module, body);
+        out.clear();
+        var from: i64 = 0;
+        for step, k in steps {
+            if (step.opcode != wasm::OP_call && step.opcode != wasm::OP_return_call) || step.operand != sync_fn { continue; }
+            out.append(text[from..step.at]);
+            indexed(out, wasm::OP_global_set, plan.context);
+            if step.opcode == wasm::OP_return_call { out.push(wasm::OP_return_); }
+            from = if k + 1 < steps.len { steps[k + 1].at } else { text.len };
+        }
+        out.append(text[from..]);
+        wasm::setBody(module, (imports + i) as! u32, out[..]);
+    }
+    return true;
 }

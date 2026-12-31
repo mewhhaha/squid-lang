@@ -138,8 +138,8 @@ test "single handler with two distinct mutable cells keeps separate operation en
 func run_split_nested (f1: U32 -> U32)
   -> (f2: U32 -> U32)
   -> (body: Unit -> U32 ! { Split | e }): U32 ! { | e } =>
-    return do (@effect.provider Split.left f1):
-      return do (@effect.provider Split.right f2):
+    return do (@effect.provider Split.left (func d => return f1 d)):
+      return do (@effect.provider Split.right (func d => return f2 d)):
         return use body ()
 
 func use_split_single_rec (n: U32): U32 ! { SplitSingle } =>

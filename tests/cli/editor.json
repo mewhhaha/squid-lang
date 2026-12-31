@@ -1280,7 +1280,7 @@
     "lint": "5be2df39125519d7e5995f74863870b1e9c7d7ace35c8286a52952ffffc575ff"
   },
   "tests/lang/batch_d/monomorphic_effect_globals.sq": {
-    "fmt": "7547f34ffcc9c16e0c2386b75c67aa5988061bf559c4da5633f635cb2eaf376a",
+    "fmt": "582cc76dcec9dcac9cd6940572d9eca854969f90b1c46994998ccfef6db9298f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/nested_field_inference.sq": {
