@@ -60,6 +60,8 @@ fn width(t: Ty) -> u32 {
     if t == ty::u32_ || t == ty::i32_ { return 32; }
     return 0;
 }
+fn isFloat(t: Ty) -> bool { return t == ty::f32_ || t == ty::f64_; }
+fn isScalar(t: Ty) -> bool { return width(t) != 0 || isFloat(t); }
 fn isWide(t: Ty) -> bool { return t == ty::u64_ || t == ty::i64_; }
 fn isSigned(t: Ty) -> bool { return t == ty::i64_ || t == ty::i32_ || t == ty::i16_ || t == ty::i8_; }
 
@@ -127,10 +129,10 @@ fn isLiteral(n: const Net&, id: u32) -> bool {
     return id != 0 && n.words[id].form == Form.literal;
 }
 fn isLitZero(n: const Net&, id: u32) -> bool {
-    return isLiteral(n, id) && n.words[id].a == 0 && n.words[id].b == 0;
+    return isLiteral(n, id) && !isFloat(n.words[id].ty) && n.words[id].a == 0 && n.words[id].b == 0;
 }
 fn isLitOne(n: const Net&, id: u32) -> bool {
-    return isLiteral(n, id) && n.words[id].a == 1 && n.words[id].b == 0;
+    return isLiteral(n, id) && !isFloat(n.words[id].ty) && n.words[id].a == 1 && n.words[id].b == 0;
 }
 fn isLitAllOnes(n: const Net&, id: u32) -> bool {
     if !isLiteral(n, id) { return false; }
@@ -180,6 +182,16 @@ fn opTag(op: Op) -> u64 {
         trailing_zeros => { return 28; },
         popcnt => { return 29; },
         numeric_convert => { return 30; },
+        sqrt => { return 32; },
+        floor => { return 33; },
+        ceil => { return 34; },
+        trunc => { return 35; },
+        min => { return 36; },
+        max => { return 37; },
+        convert_u32_f32 => { return 38; },
+        convert_i32_f32 => { return 39; },
+        convert_f32_u32 => { return 40; },
+        convert_f32_i32 => { return 41; },
         _ => { return 31; },
     }
 }
@@ -219,6 +231,15 @@ fn addWord(n: Net&, w: Word) -> u32 {
     return id;
 }
 fn literal(n: Net&, t: Ty, value: u32, high: u32 = 0) -> u32 {
+    if isFloat(t) {
+        if !n.packed { n.broken = true; return 0; }
+        let hi: u32 = if t == ty::f64_ { high } else { 0 };
+        let existing = lookupWord(n, Form.literal, t, Op.none, value, hi, 0);
+        if existing != 0 { return existing; }
+        let id = addWord(n, Word { form: Form.literal, ty: t, a: value, b: hi });
+        if id != 0 { recordWord(n, id); }
+        return id;
+    }
     let count = width(t);
     let mask = widthMask(count);
     let masked = (((high as u64) << 32) | value) & mask;
@@ -255,6 +276,10 @@ fn intern(n: Net&, w: Word) -> u32 {
 }
 fn input(n: Net&, t: Ty, local: u32) -> u32 {
     var w = Word { form: Form.input, ty: t, a: local };
+    if isFloat(t) {
+        if !n.packed { n.broken = true; return 0; }
+        return addWord(n, w);
+    }
     for k in 0..width(t) {
         w.bits[k] = cell(n, Cell { gate: Gate.input, a: local, b: k, c: t });
     }
@@ -299,6 +324,17 @@ recursive fn mux(n: Net&, cond: u32, yes: u32, no: u32) -> u32 {
         let tail = mux(n, c_id, n.words[y_id].b, n.words[n_id].b);
         return pair(n, t, head, tail);
     }
+    if isFloat(t) {
+        if !n.packed { n.broken = true; return 0; }
+        if n.words[y_id].form == Form.choose && n.words[y_id].a == c_id { y_id = n.words[y_id].b; }
+        if n.words[n_id].form == Form.choose && n.words[n_id].a == c_id { n_id = n.words[n_id].c; }
+        if y_id == n_id { return y_id; }
+        let existing = lookupWord(n, Form.choose, t, Op.none, c_id, y_id, n_id);
+        if existing != 0 { return existing; }
+        let id = addWord(n, Word { form: Form.choose, ty: t, a: c_id, b: y_id, c: n_id });
+        if id != 0 { recordWord(n, id); }
+        return id;
+    }
     if width(t) == 0 { n.broken = true; return 0; }
     if n.words[y_id].form == Form.choose && n.words[y_id].a == c_id { y_id = n.words[y_id].b; }
     if n.words[n_id].form == Form.choose && n.words[n_id].a == c_id { n_id = n.words[n_id].c; }
@@ -324,6 +360,10 @@ recursive fn mux(n: Net&, cond: u32, yes: u32, no: u32) -> u32 {
 // Allocate the register first. Only the successor may refer forward.
 fn past(n: Net&, t: Ty) -> u32 {
     var w = Word { form: Form.past, ty: t, a: missing };
+    if isFloat(t) {
+        if !n.packed { n.broken = true; return 0; }
+        return addWord(n, w);
+    }
     for k in 0..width(t) { w.bits[k] = cell(n, Cell { gate: Gate.past, a: missing }); }
     return addWord(n, w);
 }
@@ -339,6 +379,7 @@ recursive fn connect(n: Net&, reg: u32, next: u32) {
     }
     if n.words[reg].form != Form.past || n.words[reg].a != missing { n.broken = true; return; }
     n.words[reg].a = next;
+    if isFloat(n.words[reg].ty) { return; }
     for k in 0..width(n.words[reg].ty) {
         let gate = n.words[reg].bits[k];
         n.cells[gate].a = n.words[next].bits[k];
@@ -353,8 +394,8 @@ recursive fn seeded(n: Net&, seed: u32) -> u32, u32 {
         let value = pair(n, t, head, tail);
         return value, pair(n, t, first, rest);
     }
-    if width(n.words[seed].ty) == 0 { n.broken = true; return 0, 0; }
     let t = n.words[seed].ty;
+    if width(t) == 0 && !(n.packed && isFloat(t)) { n.broken = true; return 0, 0; }
     let reg = past(n, t);
     // At the root clock, a product of empty leaves already has the
     // required reset value. Later loops have their own start tick.
@@ -619,9 +660,52 @@ fn foldConstOp(n: Net&, op: Op, t: Ty, result: Ty, a: u32, b: u32) -> u32, bool 
     return literal(n, result, (out & 0xffffffff) as u32, (out >> 32) as u32), true;
 }
 recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
-    if n.broken || a == 0 || width(result) == 0 { return 0; }
+    if n.broken || a == 0 { return 0; }
     let t = n.words[a].ty;
     let u = n.words[b].ty;
+    // Exact IEEE-754 float operations in packed mode (zero reassociation, NaN/signed-zero safe).
+    if isFloat(t) || isFloat(result) {
+        if !n.packed { return 0; }
+        var ok = false;
+        match op {
+            add, sub, mul, div, min, max => {
+                ok = b != 0 && isFloat(t) && t == u && result == t;
+            },
+            neg, abs, sqrt, floor, ceil, trunc => {
+                ok = b == 0 && isFloat(t) && result == t;
+            },
+            equal, not_equal, less, less_equal, greater, greater_equal => {
+                ok = b != 0 && isFloat(t) && t == u && result == ty::boolean;
+            },
+            numeric_convert => {
+                ok = b == 0 && ((isFloat(result) && (isFloat(t) || width(t) >= 8)) ||
+                    (isFloat(t) && (result == ty::u32_ || result == ty::i32_ || result == ty::u64_ || result == ty::i64_)));
+                if ok && t == result { return a; }
+            },
+            convert_u32_f32 => {
+                ok = b == 0 && t == ty::u32_ && result == ty::f32_;
+            },
+            convert_i32_f32 => {
+                ok = b == 0 && t == ty::i32_ && result == ty::f32_;
+            },
+            convert_f32_u32 => {
+                ok = b == 0 && t == ty::f32_ && result == ty::u32_;
+            },
+            convert_f32_i32 => {
+                ok = b == 0 && t == ty::f32_ && result == ty::i32_;
+            },
+            _ => {},
+        }
+        if !ok { return 0; }
+        let existing = lookupWord(n, Form.operation, result, op, a, b, 0);
+        if existing != 0 { return existing; }
+        var w = Word { form: Form.operation, ty: result, a: a, b: b, op: op };
+        if !isFloat(result) { w.bits = opaqueBits(n, result); }
+        let id = addWord(n, w);
+        if id != 0 { recordWord(n, id); }
+        return id;
+    }
+    if width(result) == 0 { return 0; }
     let count = width(t);
     if count == 0 || (b != 0 && width(u) == 0) { return 0; }
     var code = op;
@@ -680,7 +764,8 @@ recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
         _ => { return 0; },
     }
     // Algebraic identities that hold across all widths and both targets.
-    if code == Op.not_ && n.words[lhs].form == Form.operation {
+    // Never invert float comparisons (NaN breaks `!(a < b) == (a >= b)`).
+    if code == Op.not_ && n.words[lhs].form == Form.operation && !isFloat(n.words[n.words[lhs].a].ty) {
         let lo = n.words[lhs].op;
         if lo == Op.not_ { return n.words[lhs].a; }
         if lo == Op.equal { return operation(n, Op.not_equal, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
@@ -876,7 +961,7 @@ fn seal(n: Net&, outputs: const u32[:]) -> bool {
     if n.failure >= n.words.len || (n.failure != 0 && n.words[n.failure].ty != ty::boolean) { return false; }
     if n.failure != 0 { pending.push(n.failure); }
     for id in pending[..] {
-        if id == 0 || id >= n.words.len || width(n.words[id].ty) == 0 { return false; }
+        if id == 0 || id >= n.words.len || (width(n.words[id].ty) == 0 && !(n.packed && isFloat(n.words[id].ty))) { return false; }
         if !n.packed {
             let w .= n.words[id];
             gates.append(w.bits[..width(w.ty)]);

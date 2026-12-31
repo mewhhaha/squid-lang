@@ -1591,3 +1591,262 @@ for (let mask = 0; mask < 256; mask++) {
   assert.deepEqual(th.invoke("run_flt", buf), st.invoke("run_flt", buf), `mask ${mask}`);
 }
 """, RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
+
+    def test_wave8_floats_and_flat_records(self):
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            src = w / "wave8.sq"
+            src.write_text("""data Vec2 = $Vec2 { x: F32, y: F32 }
+data Vec4P = $Vec4P { x: F32, y: F32, z: F32, tag: U32 }
+data Span = $Span { start: U32, len: U32 }
+
+@[noinline]
+func f32_scale_map (xs: &[F32]) -> (scale: F32) -> (bias: F32): #[F32] =>
+  let out: #[F32] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] * scale + bias)
+  return out
+
+@[noinline]
+func f32_filter_pos (xs: &[F32]) -> (hi: F32): #[F32] =>
+  let out: #[F32] = #[]
+  for x in xs:
+    if x > 0.0f32:
+      out := self.push (F32.min (F32.sqrt x) hi)
+  return out
+
+@[noinline]
+func f32_latch_diff (a: &[F32]) -> (b: &[F32]): Bool =>
+  let n = if a.length < b.length then a.length else b.length
+  let changed = false
+  for i in 0u32..n:
+    if a[i] != b[i]:
+      changed := true
+  return changed
+
+@[noinline]
+func f32_all_finite (xs: &[F32]): Bool =>
+  let ok = true
+  for x in xs:
+    ok := self and (x == x)
+  return ok
+
+@[noinline]
+func vec2_dist_map (pts: &[Vec2]): #[F32] =>
+  let out: #[F32] = #[]
+  for p in pts:
+    out := self.push (F32.sqrt (p.x * p.x + p.y * p.y))
+  return out
+
+@[noinline]
+func vec4_demanded_count (pts: &[Vec4P]) -> (thresh: F32): U32 =>
+  let count: U32 = 0
+  for $Vec4P { x: _, y, z: _, tag } in pts:
+    if y > thresh and (tag & 1u32) != 0u32:
+      count := self + 1
+  return count
+
+@[noinline]
+func span_filter_u32 (spans: &[Span]) -> (min_len: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for s in spans:
+    if s.len >= min_len:
+      out := self.push s.start
+  return out
+
+@[noinline]
+func f64_affine_map (xs: &[F64]) -> (s: F64) -> (b: F64): #[F64] =>
+  let out: #[F64] = #[]
+  for x in xs:
+    out := self.push (x * s + b)
+  return out
+
+@[noinline]
+func f64_count_gt (xs: &[F64]) -> (t: F64): U32 =>
+  let c: U32 = 0
+  for x in xs:
+    if x > t:
+      c := self + 1
+  return c
+
+@[noinline]
+func f32_bits_out (xs: #[F32]): #[U32] =>
+  let out: #[U32] = #[]
+  for x in xs:
+    out := self.push (F32.to_bits x)
+  return out
+
+@[noinline]
+func f64_bits_out (xs: #[F64]): #[U64] =>
+  let out: #[U64] = #[]
+  for x in xs:
+    out := self.push (F64.to_bits x)
+  return out
+
+io run_f32_map (pkt: #[U32]): #[U32] =>
+  if pkt.length < 2: return #[]
+  let xs: #[F32] = #[]
+  for i in 2u32..pkt.length:
+    xs := self.push (F32.from_bits pkt[i])
+  return f32_bits_out (f32_scale_map xs[..] (F32.from_bits pkt[0]) (F32.from_bits pkt[1]))
+
+io run_f32_flt (pkt: #[U32]): #[U32] =>
+  if pkt.length < 1: return #[]
+  let xs: #[F32] = #[]
+  for i in 1u32..pkt.length:
+    xs := self.push (F32.from_bits pkt[i])
+  return f32_bits_out (f32_filter_pos xs[..] (F32.from_bits pkt[0]))
+
+io run_f32_diff (pkt: #[U32]): U32 =>
+  let half = pkt.length >> 1
+  let a: #[F32] = #[]
+  let b: #[F32] = #[]
+  let i = 0u32
+  while i < half and i < pkt.length:
+    a := self.push (F32.from_bits pkt[i])
+    if half + i < pkt.length:
+      b := self.push (F32.from_bits pkt[half + i])
+    i := self + 1
+  return if f32_latch_diff a[..] b[..] then 1u32 else 0u32
+
+io run_f32_fin (raw: #[U32]): U32 =>
+  let xs: #[F32] = #[]
+  for w in raw:
+    xs := self.push (F32.from_bits w)
+  return if f32_all_finite xs[..] then 1u32 else 0u32
+
+io run_vec2 (raw: #[U32]): #[U32] =>
+  let pts: #[Vec2] = #[]
+  let i = 0u32
+  while i < raw.length:
+    if i + 1 < raw.length:
+      pts := self.push ($Vec2 { x: F32.from_bits raw[i], y: F32.from_bits raw[i + 1] })
+    i := self + 2
+  return f32_bits_out (vec2_dist_map pts[..])
+
+io run_vec4 (pkt: #[U32]): U32 =>
+  if pkt.length < 1: return 0u32
+  let pts: #[Vec4P] = #[]
+  let k = 1u32
+  while k < pkt.length:
+    if k + 1 < pkt.length and k + 2 < pkt.length and k + 3 < pkt.length:
+      pts := self.push ($Vec4P { x: F32.from_bits pkt[k], y: F32.from_bits pkt[k + 1], z: F32.from_bits pkt[k + 2], tag: pkt[k + 3] })
+    k := self + 4
+  return vec4_demanded_count pts[..] (F32.from_bits pkt[0])
+
+io run_spans (pkt: #[U32]): #[U32] =>
+  if pkt.length < 1: return #[]
+  let spans: #[Span] = #[]
+  let i = 1u32
+  while i < pkt.length:
+    if i + 1 < pkt.length:
+      spans := self.push ($Span { start: pkt[i], len: pkt[i + 1] })
+    i := self + 2
+  return span_filter_u32 spans[..] pkt[0]
+
+io run_f64_map (pkt: #[U64]): #[U64] =>
+  if pkt.length < 2: return #[]
+  let xs: #[F64] = #[]
+  for i in 2u32..pkt.length:
+    xs := self.push (F64.from_bits pkt[i])
+  return f64_bits_out (f64_affine_map xs[..] (F64.from_bits pkt[0]) (F64.from_bits pkt[1]))
+
+io run_f64_cnt (pkt: #[U64]): U32 =>
+  if pkt.length < 1: return 0u32
+  let xs: #[F64] = #[]
+  for i in 1u32..pkt.length:
+    xs := self.push (F64.from_bits pkt[i])
+  return f64_count_gt xs[..] (F64.from_bits pkt[0])
+""")
+            stock_wasm = w / "stock.wasm"
+            three_wasm = w / "three.wasm"
+            three_w4 = w / "three_w4.wasm"
+            build(src, stock_wasm)
+            build(src, three_wasm, MIXED, "--frontend-workers", "1")
+            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 8 w1 != w4")
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
+                self.assertIn("f32x4.mul", loop_body(wat, "f32_scale_map"))
+                self.assertIn("v128.store", loop_body(wat, "f32_scale_map"))
+                self.assertIn("f32x4.sqrt", loop_body(wat, "f32_filter_pos"))
+                self.assertIn("i32x4.bitmask", loop_body(wat, "f32_filter_pos"))
+                self.assertIn("f32x4.ne", loop_body(wat, "f32_latch_diff"))
+                self.assertIn("v128.any_true", loop_body(wat, "f32_latch_diff"))
+                self.assertIn("i32x4.all_true", loop_body(wat, "f32_all_finite"))
+                self.assertIn("i8x16.shuffle", loop_body(wat, "vec2_dist_map"))
+                self.assertIn("v128.store", loop_body(wat, "vec2_dist_map"))
+                v4 = loop_body(wat, "vec4_demanded_count")
+                self.assertIn("f32x4.gt", v4)
+                # Demanded-field elision: 4 f32.loads (for y) + 4 i32.loads (for tag), NOT 12 f32.loads!
+                self.assertLessEqual(v4.count("f32.load"), 6)
+                self.assertIn("i8x16.shuffle", loop_body(wat, "span_filter_u32"))
+                self.assertIn("i32x4.bitmask", loop_body(wat, "span_filter_u32"))
+                self.assertIn("f64x2.mul", loop_body(wat, "f64_affine_map"))
+                self.assertIn("v128.store", loop_body(wat, "f64_affine_map"))
+                self.assertIn("f64x2.gt", loop_body(wat, "f64_count_gt"))
+                self.assertIn("i64x2.bitmask", loop_body(wat, "f64_count_gt"))
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+const f32Bits = (v) => { const b = new ArrayBuffer(4); new DataView(b).setFloat32(0, v, true); return new DataView(b).getUint32(0, true); };
+const f64Bits = (v) => { const b = new ArrayBuffer(8); new DataView(b).setFloat64(0, v, true); return new DataView(b).getBigUint64(0, true); };
+const SPECIAL_F32 = [
+  0x00000000, 0x80000000, 0x00000001, 0x80000001, 0x3f800000, 0xbf800000,
+  0x40800000, 0x7f800000, 0xff800000, 0x7fc00000, 0x7fc12345, 0xffc0abcd,
+  f32Bits(3.5), f32Bits(-0.25), f32Bits(1e20), f32Bits(0.0625),
+];
+const SPECIAL_F64 = [
+  0x0000000000000000n, 0x8000000000000000n, 0x0000000000000001n,
+  0x3ff0000000000000n, 0xbff0000000000000n, 0x4010000000000000n,
+  0x7ff0000000000000n, 0xfff0000000000000n, 0x7ff8000000000000n, 0x7ff8123456789abcn,
+  f64Bits(2.25), f64Bits(-0.5),
+];
+for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 23]) {
+  const xs = Array.from({length: n}, (_, i) => SPECIAL_F32[i % SPECIAL_F32.length]);
+  for (const [s, b] of [[f32Bits(2.0), f32Bits(-0.0)], [f32Bits(0.0), f32Bits(-0.0)], [f32Bits(-1.0), f32Bits(0.0)]]) {
+    const pkt = Uint32Array.from([s, b, ...xs]);
+    const got = [...th.invoke("run_f32_map", pkt, Uint32Array)];
+    const exp = [...st.invoke("run_f32_map", pkt, Uint32Array)];
+    assert.deepEqual(got, exp, `f32_map n=${n}`);
+    for (const w of got) {
+      if ((w & 0x7f800000) === 0x7f800000 && (w & 0x007fffff) !== 0) {
+        assert.equal(w, 0x7fc00000, `non-canonical f32 NaN 0x${w.toString(16)}`);
+      }
+    }
+  }
+  const fpkt = Uint32Array.from([f32Bits(10.0), ...xs]);
+  assert.deepEqual([...th.invoke("run_f32_flt", fpkt, Uint32Array)], [...st.invoke("run_f32_flt", fpkt, Uint32Array)], `f32_flt ${n}`);
+  const dpkt1 = Uint32Array.from([...xs, ...xs]);
+  assert.equal(th.invoke("run_f32_diff", dpkt1), st.invoke("run_f32_diff", dpkt1), `f32_diff same ${n}`);
+  const ys = xs.slice();
+  if (n > 0) ys[n - 1] = f32Bits(42.0);
+  const dpkt2 = Uint32Array.from([...xs, ...ys]);
+  assert.equal(th.invoke("run_f32_diff", dpkt2), st.invoke("run_f32_diff", dpkt2), `f32_diff mut ${n}`);
+  assert.equal(th.invoke("run_f32_fin", Uint32Array.from(xs)), st.invoke("run_f32_fin", Uint32Array.from(xs)), `f32_fin nan ${n}`);
+  const fin = Uint32Array.from({length: n}, (_, i) => f32Bits(i * 0.5 - 3.0));
+  assert.equal(th.invoke("run_f32_fin", fin), st.invoke("run_f32_fin", fin), `f32_fin ok ${n}`);
+  const v2 = Uint32Array.from({length: n * 2}, (_, i) => SPECIAL_F32[(i * 3) % SPECIAL_F32.length]);
+  assert.deepEqual([...th.invoke("run_vec2", v2, Uint32Array)], [...st.invoke("run_vec2", v2, Uint32Array)], `vec2 ${n}`);
+  const v4 = Uint32Array.from([f32Bits(0.0), ...Array.from({length: n * 4}, (_, i) => (i % 4 === 3) ? (i & 3) : SPECIAL_F32[i % SPECIAL_F32.length])]);
+  assert.equal(th.invoke("run_vec4", v4), st.invoke("run_vec4", v4), `vec4 ${n}`);
+  const sp = Uint32Array.from([3, ...Array.from({length: n * 2}, (_, i) => (i % 2 === 0) ? (i * 10) : (i % 7))]);
+  assert.deepEqual([...th.invoke("run_spans", sp, Uint32Array)], [...st.invoke("run_spans", sp, Uint32Array)], `spans ${n}`);
+  const ds = Array.from({length: n}, (_, i) => SPECIAL_F64[i % SPECIAL_F64.length]);
+  const dmpkt = BigUint64Array.from([f64Bits(0.5), f64Bits(-0.0), ...ds]);
+  const dgot = [...th.invoke("run_f64_map", dmpkt, BigUint64Array)];
+  const dexp = [...st.invoke("run_f64_map", dmpkt, BigUint64Array)];
+  assert.deepEqual(dgot, dexp, `f64_map ${n}`);
+  for (const w of dgot) {
+    if ((w & 0x7ff0000000000000n) === 0x7ff0000000000000n && (w & 0x000fffffffffffffn) !== 0n) {
+      assert.equal(w, 0x7ff8000000000000n, `non-canonical f64 NaN 0x${w.toString(16)}`);
+    }
+  }
+  const dcpkt = BigUint64Array.from([f64Bits(0.0), ...ds]);
+  assert.equal(th.invoke("run_f64_cnt", dcpkt), st.invoke("run_f64_cnt", dcpkt), `f64_cnt ${n}`);
+}
+// Verify -0.0 == +0.0 (not diff!)
+assert.equal(th.invoke("run_f32_diff", Uint32Array.from([0x00000000, 0x80000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000, 0x00000000])), 0);
+""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
