@@ -214,6 +214,15 @@ def bits(plan):
     t = g.pair(f, f)
 
     def mux(x, yes, no):
+        # These wires are canonical Booleans. Exchange the arms of a
+        # negated test and substitute its known value in either arm.
+        n = g.nodes[x.index]
+        if n.op == "case" and n.args[1:] == (f.index, t.index):
+            x, yes, no = Wire(g, n.args[0]), no, yes
+        if yes == x:
+            yes = t
+        if no == x:
+            no = f
         return x if yes == t and no == f else g.choose(x, yes, no)
 
     def inv(x):

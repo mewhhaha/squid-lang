@@ -1,9 +1,10 @@
-// node scanner.mjs check|time PATH_TO_LIB BUILD_DIR
+// node scanner.mjs check|time|heap PATH_TO_LIB BUILD_DIR
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadGuest } from "../../tests/cli/instance.mjs";
+import { heap } from "./meter.mjs";
 
 const [action, lib, dir] = process.argv.slice(2);
 const files = readdirSync(lib).filter(s => s.endsWith(".d.ts")).sort().map(f => readFileSync(join(lib, f)));
@@ -139,8 +140,7 @@ function validate() {
   emit({files: totals[0], bytes: totals[1], starts: totals[2], ranks: totals[3], targets, sha256: hash.digest("hex")});
 }
 
-function sweep(target, what, loops, inputs = files, expected = 75441) {
-  const guest = guests[target];
+function sweep(target, what, loops, inputs = files, expected = 75441, guest = guests[target]) {
   let total = 0, checksum = 0;
   const start = process.hrtime.bigint();
   for (let n = 0; n < loops; ++n) for (const text of inputs) {
@@ -190,4 +190,16 @@ function time() {
 
 if (action === "check") validate();
 else if (action === "time") time();
-else throw Error("select check or time");
+else if (action === "heap") {
+  const packets = files.map((bytes, i) => lookup(bytes, i, reference(bytes)).queries);
+  for (const [what, inputs, count] of [["count", files, 75441], ["starts", files, 75441],
+                                      ["queries", packets, 239564], ["rank", files, 3785183]]) {
+    const control = sweep("stock", what, 1, inputs, count);
+    for (const target of targets) {
+      const m = load("meter-" + target);
+      const {checksum} = sweep(target, what, 1, inputs, count, m);
+      assert.equal(checksum, control.checksum);
+      emit({what, target, files: inputs.length, count, checksum, ...heap(m)});
+    }
+  }
+} else throw Error("select check, time or heap");

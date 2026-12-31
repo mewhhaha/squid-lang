@@ -232,6 +232,19 @@ class Machines(unittest.TestCase):
                         want = (0x8100000000000035 >> (x & 63)) & 1 if k == "table" else arithmetic(k, x, y, w)
                         self.assertEqual(got[k], want, (k, mode, w, x, y))
 
+    def test_boolean_selectors(self):
+        g = Graph()
+        x, y = g.input("x", BIT), g.input("y", BIT)
+        terms = [x, y, g.op("not", x), g.op("not", y), g.const(0, BIT), g.const(1, BIT)]
+        raw = g.finish({str(i): g.choose(*args) for i, args in enumerate(itertools.product(terms, repeat=3))})
+        ref = Reference(raw)
+        for mode in TARGETS:
+            m = evaluator(bits(raw), mode)
+            for a, b in itertools.product(range(2), repeat=2):
+                args = dict(x=a, y=b)
+                got = m.tick(pack_inputs(args, dict(x=BIT, y=BIT)))
+                self.assertEqual(unpack_outputs(got, dict.fromkeys(raw.outputs, BIT)), ref.tick(args))
+
     def test_brackets(self):
         inputs = {c: dict(push=T if c in "([" else F, kind=T if c in "[]" else F) for c in "()[]"}
         for mode in TARGETS:
