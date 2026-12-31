@@ -1049,6 +1049,131 @@ io stage1_then_spark (n: U32): U32 =>
             self.assertEqual(prog.call("stage1_then_spark", 6), exp2)
             self.assertGreater(prog.chunks, before)
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64", "loads native x64 code")
+    def test_monomorphic_effect_globals_threads(self):
+        src = """
+type Counter is effect = {
+  bump: U32 -> U32,
+  peek: Unit -> U32,
+}
+
+type DualCell is effect = {
+  bump_a: U32 -> U32,
+  bump_b: U32 -> U32,
+}
+
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
+func use_counter (depth: U32) -> (step: U32): U32 ! { Counter } =>
+  if depth == 0: return use Counter.peek ()
+  use a <- Counter.bump step
+  use rest <- use_counter (depth - 1) step
+  return a + rest
+
+func use_dual (depth: U32) -> (step: U32): U32 ! { DualCell } =>
+  if depth == 0:
+    use a <- DualCell.bump_a step
+    use b <- DualCell.bump_b (step * 2u32)
+    return a * 100u32 + b
+  return use use_dual (depth - 1) step
+
+@[noinline]
+func run_counter (init: U32) -> (body: Unit -> U32 ! { Counter }): U32 =>
+  let ch: Counter = handler run:
+    let total = init
+    func bump d =>
+      total := self + d
+      return total
+    func peek () => return total
+    try:
+      use r <- run ()
+      return r + total
+  return @handle ch body
+
+@[noinline]
+func run_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell }): U32 =>
+  let dh: DualCell = handler run:
+    let a = a0
+    let b = b0
+    func bump_a d =>
+      a := self + d
+      return a
+    func bump_b d =>
+      b := self + d
+      return b
+    try:
+      return use run ()
+  return @handle dh body
+
+func work_one (seed: U32) -> (factor: U32): U32 =>
+  let c_res = run_counter (seed * factor) (func () =>
+    return use invoke (func () => return use use_counter 3 seed))
+  let d_res = run_dual seed (seed * factor) (func () =>
+    return use invoke (func () => return use use_dual 1 seed))
+  return c_res + d_res
+
+io parallel_effects (factor: U32): U32 =>
+  // Keep an active outer Counter handler across the multithreaded spark and route
+  // both outer and worker calls through open-row `invoke` so every thread reads
+  // both promoted env (Counter) and frame (DualCell) globals.
+  return run_counter (factor * 10u32) (func () =>
+    use before <- invoke (func () => return use use_counter 1 factor)
+    let xs = @par_spark #[work_one (i + 1u32) factor | i <- 0u32..32u32]
+    use after <- invoke (func () => return use use_counter 1 factor)
+    let sum = before + after
+    for v in xs:
+      sum := self + v
+    return sum)
+"""
+        path = self.work / "parallel_effect_globals.sq"
+        path.write_text(src)
+        wasm = self.work / "parallel_effect_globals.wasm"
+        cli("build", path, wasm, "--no-cache")
+        wat = subprocess.check_output(["wasm2wat", str(wasm)], text=True, timeout=30)
+        sync_fn, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", wat, re.M | re.S)
+        env_globals = re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", sync_fn)
+        frame_globals = re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", sync_fn)
+        self.assertEqual(len(env_globals), 1, sync_fn)
+        self.assertEqual(len(frame_globals), 1, sync_fn)
+        counter_bodies = re.findall(r"^  \(func \$named\.use_counter#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(counter_bodies)
+        self.assertTrue(all(f"global.get {env_globals[0]}" in b for b in counter_bodies), "\n".join(counter_bodies))
+        dual_bodies = re.findall(r"^  \(func \$named\.use_dual#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(dual_bodies)
+        self.assertTrue(
+            all(f"global.get {frame_globals[0]}" in b and "i32.load offset=16" in b for b in dual_bodies),
+            "\n".join(dual_bodies),
+        )
+        lib = wasm.with_suffix(".so")
+        subprocess.run([ROOT / "build/wtime-aot", wasm, "-o", lib, "--cdylib", "--backend", "x64", "--guard-pages"],
+                       check=True, timeout=120)
+        prog = Program(lib, 4)
+        self.addCleanup(prog.close)
+        for factor in (3, 7):
+            before_chunks = prog.chunks
+            outer_total = factor * 10
+            outer_total += factor
+            before_val = outer_total + outer_total
+            total_sum = before_val
+            for i in range(32):
+                seed = i + 1
+                total = seed * factor
+                r = 0
+                for _ in range(3):
+                    total += seed
+                    r += total
+                r += total
+                c_res = (r + total) & 0xffffffff
+                d_res = ((seed + seed) * 100 + (seed * factor + seed * 2)) & 0xffffffff
+                total_sum = (total_sum + c_res + d_res) & 0xffffffff
+            outer_total += factor
+            after_val = outer_total + outer_total
+            expected = (total_sum + after_val + outer_total) & 0xffffffff
+            self.assertEqual(prog.call("parallel_effects", factor), expected)
+            self.assertGreater(prog.chunks, before_chunks)
+
     @staticmethod
     def _ref_make_row_total(g):
         s = 0

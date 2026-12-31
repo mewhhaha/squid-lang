@@ -1279,6 +1279,10 @@
     "fmt": "9ee5e96c465f2cdad52fce5c69e81d245c8c4f2d9c70f2e03353b728b70e9efb",
     "lint": "5be2df39125519d7e5995f74863870b1e9c7d7ace35c8286a52952ffffc575ff"
   },
+  "tests/lang/batch_d/monomorphic_effect_globals.sq": {
+    "fmt": "582cc76dcec9dcac9cd6940572d9eca854969f90b1c46994998ccfef6db9298f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/nested_field_inference.sq": {
     "fmt": "5d0c89212eba4370df42815599963c5474edade024e8ce146335b24bb058fe68",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
