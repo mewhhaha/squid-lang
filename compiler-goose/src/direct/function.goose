@@ -3379,8 +3379,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     }
     if n.tag == core::Tag.apply && keepsInput(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_function_value, ""); }
     if wasm::threeEnabled() && !first_statement_done && !flat_sum_here && !dest_here &&
-        (n.tag == core::Tag.loop_ || n.tag == core::Tag.scalar || n.tag == core::Tag.associated ||
-         (wasm::threeBits() && (n.tag == core::Tag.logical || n.tag == core::Tag.if_value ||
+        (n.tag == core::Tag.loop_ ||
+         (wasm::threeBits() && (n.tag == core::Tag.scalar || n.tag == core::Tag.associated ||
+                                n.tag == core::Tag.logical || n.tag == core::Tag.if_value ||
                                 (n.tag == core::Tag.match_ && !m.matchInfo(id).statement)))) {
         let made, ok, err = tryThree(g, f, m, id, false);
         if ok || err != Error.none { return made, err; }

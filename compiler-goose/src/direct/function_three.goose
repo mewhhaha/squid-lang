@@ -4149,8 +4149,9 @@ fn threeLoopIsProfitable(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         let ok_simd32, _ = threeTrySimd32(g, f, n, p, preloop, loop_uses, top_guard, 0, false, true);
         if ok_simd32 { return true; }
     }
-    // 4. 4x register-only counted loop unroll (must be a top-guarded counted loop with no reads).
-    if top_guard && !has_live_read && p.reads.len == 0 {
+    // 4. 4x register-only counted loop unroll (must be a top-guarded multi-register counted loop
+    //    with no reads and no division/remainder).
+    if top_guard && !has_live_read && p.reads.len == 0 && live_past_count >= 2 {
         let clk_w = n.words[n.clock];
         if clk_w.form == three::Form.operation && clk_w.op == core::Op.less &&
             n.words[clk_w.a].form == three::Form.past && n.words[clk_w.a].ty == wasmty::u32_ &&
@@ -4158,13 +4159,20 @@ fn threeLoopIsProfitable(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             let idx = clk_w.a;
             let step_w = n.words[n.words[idx].a];
             var body_ops: u32 = 0;
+            var has_div = false;
             for id in 1..count {
-                if loop_live[id] && !preloop[id] &&
-                    (n.words[id].form == three::Form.operation || n.words[id].form == three::Form.choose) {
-                    body_ops += 1;
+                if loop_live[id] && !preloop[id] {
+                    let w .= n.words[id];
+                    if w.form == three::Form.operation && (w.op == core::Op.div || w.op == core::Op.rem) {
+                        has_div = true;
+                        break;
+                    }
+                    if w.form == three::Form.operation || w.form == three::Form.choose {
+                        body_ops += 1;
+                    }
                 }
             }
-            if step_w.form == three::Form.operation && step_w.op == core::Op.add &&
+            if !has_div && step_w.form == three::Form.operation && step_w.op == core::Op.add &&
                 step_w.a == idx && three::isLitOne(n, step_w.b) && body_ops <= 24 {
                 return true;
             }
@@ -4579,21 +4587,11 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
     var streams_typed = false;
     if p.reason.len == 0 && !wasm::threeOnly() && !wasm::threeBits() {
         if n.clock == 0 {
-            var choose_count: u32 = 0;
-            var cmp_count: u32 = 0;
-            for w in n.words[..] {
-                if !w.live { continue; }
-                if w.form == three::Form.choose { choose_count += 1; }
-                else if w.form == three::Form.operation &&
-                    (w.op == core::Op.equal || w.op == core::Op.not_equal ||
-                     w.op == core::Op.less || w.op == core::Op.less_equal ||
-                     w.op == core::Op.greater || w.op == core::Op.greater_equal) {
-                    cmp_count += 1;
-                }
-            }
-            let max_choose: u32 = if body { 3 } else { 2 };
-            if choose_count > max_choose || cmp_count > 4 {
-                let _ = threeReject(p, root, "branch-cost");
+            // In default `--squid-three` mode, leave straight-line bodies without
+            // resource-budget observations to the direct backend (which preserves
+            // narrow-mask/NaN elision, constant division, and zero-temp stack codegen).
+            if n.failure == 0 {
+                let _ = threeReject(p, root, "straight-line");
             }
         } else if p.sink.port == 0 {
             for &stream in p.streams[..] {
@@ -5750,15 +5748,54 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     }
     if !any_continue { return Error.none; }
 
-    // Commit constant/dependency records and resolve stream length + base.
-    for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
-    for dep in lut_deps[..] { g.recordInlined(dep.unit, dep.binding); }
-
+    // Validate stream addressing mode and local non-aliasing BEFORE emitting Wasm or recording deps.
     var stream = p.streams[0];
     var len_loc = stream_len_loc;
     var guest_view = false;
+    let is_arr = tagOf(g, stream.source.ty) == wasmty::Tag.array;
+    if len_loc == idx_loc { return Error.none; }
+    var vm: u32 = 0;
+    if !is_arr {
+        vm = viewMemKind(g, f, stream.source);
+        if vm > 1 { return Error.none; }
+        if vm == 0 {
+            let slot = w(g, stream.source, 0);
+            let gen = w(g, stream.source, 1);
+            let worker = findWorkerV(g, f, slot, gen);
+            if worker >= 0 {
+                stream.base = g.s.worker_facts[worker].base;
+                stream.mem_idx = 0;
+                if stream.base == idx_loc { return Error.none; }
+            } else {
+                let cv = findCheckedView(f, slot, gen, w(g, stream.source, 2), w(g, stream.source, 3));
+                if cv >= 0 {
+                    stream.base = f.checked_views[cv].base;
+                    stream.mem_idx = 0;
+                    if stream.base == idx_loc { return Error.none; }
+                } else {
+                    guest_view = true;
+                }
+            }
+        }
+    } else {
+        let s0 = w(g, stream.source, 0);
+        let s1 = w(g, stream.source, 1);
+        let wr = findWorkerR(g, f, s0, s1);
+        if wr >= 0 && (g.s.worker_facts[wr].base == idx_loc || (len_loc == three::missing && g.s.worker_facts[wr].length == idx_loc)) {
+            return Error.none;
+        }
+        let ca = findCheckedArray(f, s0, s1);
+        if ca >= 0 && (f.checked_arrays[ca].base == idx_loc || (len_loc == three::missing && f.checked_arrays[ca].length == idx_loc)) {
+            return Error.none;
+        }
+    }
+
+    // Commit constant/dependency records and materialize stream length + base.
+    for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+    for dep in lut_deps[..] { g.recordInlined(dep.unit, dep.binding); }
+
     let saved_ca_len = f.checked_arrays_len;
-    if tagOf(g, stream.source.ty) == wasmty::Tag.array {
+    if is_arr {
         let base, arr_len = ensureCheckedArray(g, f, stream.source);
         let _ = recordStorageLengthLimit(g, f, stream.source, arr_len);
         stream.base = base;
@@ -5772,30 +5809,11 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
             if lerr != Error.none { return lerr; }
             len_loc = l;
         }
-        let vm = viewMemKind(g, f, stream.source);
         if vm == 1 {
             let base_bytes, is_zero = hostRoViewBaseBytes(g, f, w(g, stream.source, 2), 1);
             stream.base = base_bytes;
             stream.zero_base = is_zero;
             stream.mem_idx = 1;
-        } else if vm == 0 {
-            let slot = w(g, stream.source, 0);
-            let gen = w(g, stream.source, 1);
-            let worker = findWorkerV(g, f, slot, gen);
-            if worker >= 0 {
-                stream.base = g.s.worker_facts[worker].base;
-                stream.mem_idx = 0;
-            } else {
-                let cv = findCheckedView(f, slot, gen, w(g, stream.source, 2), w(g, stream.source, 3));
-                if cv >= 0 {
-                    stream.base = f.checked_views[cv].base;
-                    stream.mem_idx = 0;
-                } else {
-                    guest_view = true;
-                }
-            }
-        } else {
-            return Error.none;
         }
     }
     if len_loc == idx_loc || (stream.base != three::missing && stream.base == idx_loc) { return Error.none; }
@@ -5822,39 +5840,48 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     op(g, OP_i32_le_u);
     let has_rem = open(g, f, OP_if_);
 
-    if guest_view {
-        stream.base = ensureCheckedGuestView(g, f, stream.source, 1, stream.site);
-        stream.mem_idx = 0;
-    }
-
-    var lo_loc: u32 = three::missing;
-    var hi_loc: u32 = three::missing;
-    var pow2_loc: u32 = three::missing;
-    var m7_loc: u32 = three::missing;
-    var s16_loc: u32 = three::missing;
-    threeHoistByteSetShared(g, f, stop_kind >= 4, stop_kind >= 6, pow2_loc, m7_loc, s16_loc);
-    threeHoistByteSetTables(g, f, stop_kind, stop_bits[..], 0, lo_loc, hi_loc);
-
-    let ptr_loc = local32(g, f);
-    if stream.zero_base {
+    if stop_kind == 0 {
         lget(g, idx_loc);
-    } else {
-        lget(g, stream.base);
+        lget(g, len_loc);
         lget(g, idx_loc);
+        op(g, OP_i32_sub);
+        i32Const(g, 0xfffffff0);
+        op(g, OP_i32_and);
         op(g, OP_i32_add);
-    }
-    lset(g, ptr_loc);
+        lset(g, idx_loc);
+    } else {
+        if guest_view {
+            stream.base = ensureCheckedGuestView(g, f, stream.source, 1, stream.site);
+            stream.mem_idx = 0;
+        }
 
-    let chunk_loc = local(g, f, VT_v128);
-    let hits_loc = local32(g, f);
-    let ff_done = open(g, f, OP_block);
-    let ff_again = open(g, f, OP_loop);
+        var lo_loc: u32 = three::missing;
+        var hi_loc: u32 = three::missing;
+        var pow2_loc: u32 = three::missing;
+        var m7_loc: u32 = three::missing;
+        var s16_loc: u32 = three::missing;
+        threeHoistByteSetShared(g, f, stop_kind >= 4, stop_kind >= 6, pow2_loc, m7_loc, s16_loc);
+        threeHoistByteSetTables(g, f, stop_kind, stop_bits[..], 0, lo_loc, hi_loc);
 
-    lget(g, ptr_loc);
-    simdMemOpMem(g, SIMD_v128_load, 0, 0, stream.mem_idx);
-    lset(g, chunk_loc);
+        let ptr_loc = local32(g, f);
+        if stream.zero_base {
+            lget(g, idx_loc);
+        } else {
+            lget(g, stream.base);
+            lget(g, idx_loc);
+            op(g, OP_i32_add);
+        }
+        lset(g, ptr_loc);
 
-    if stop_kind != 0 {
+        let chunk_loc = local(g, f, VT_v128);
+        let hits_loc = local32(g, f);
+        let ff_done = open(g, f, OP_block);
+        let ff_again = open(g, f, OP_loop);
+
+        lget(g, ptr_loc);
+        simdMemOpMem(g, SIMD_v128_load, 0, 0, stream.mem_idx);
+        lset(g, chunk_loc);
+
         threeEmitByteSetMask(g, f, chunk_loc, stop_kind, lo_loc, hi_loc, pow2_loc, m7_loc, s16_loc, true);
         simdOp(g, SIMD_i8x16_bitmask);
         ltee(g, hits_loc);
@@ -5867,15 +5894,15 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
         br(g, f, OP_br, ff_done);
         popCheckedArraysAt(f, hit_if);
         close(g, f);
-    }
 
-    lget(g, ptr_loc); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_loc);
-    lget(g, idx_loc); i32Const(g, 16); op(g, OP_i32_add); ltee(g, idx_loc);
-    lget(g, simd_limit);
-    op(g, OP_i32_le_u);
-    br(g, f, OP_br_if, ff_again);
-    close(g, f);
-    close(g, f);
+        lget(g, ptr_loc); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_loc);
+        lget(g, idx_loc); i32Const(g, 16); op(g, OP_i32_add); ltee(g, idx_loc);
+        lget(g, simd_limit);
+        op(g, OP_i32_le_u);
+        br(g, f, OP_br_if, ff_again);
+        close(g, f);
+        close(g, f);
+    }
 
     popCheckedArraysAt(f, has_rem);
     close(g, f);

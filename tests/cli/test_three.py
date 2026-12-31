@@ -60,6 +60,11 @@ class PrimitiveBackend(unittest.TestCase):
             src.write_text("""io quotient (n: U32): U32 => (n + 1) / (n - 7)
 io guarded (n: U32): U32 => if n != 0 and 4u32 / n > 1 then 11 else 17
 io owned (n: U32): #[U32] => #[i + 1u32 | i <- 0u32..n]
+io partial_loop (n: U32): U32 =>
+  let s: U32 = 0
+  for i in 0u32..n:
+    s := self + i
+  return s + (10u32 / (n + 1))
 """)
             rejected = Path(work) / "strict.wasm"
             failure = build(src, rejected, STRICT, check=False)
@@ -80,6 +85,7 @@ const { invoke } = loadGuest(process.argv[2]);
 assert.deepEqual([...invoke("owned", 3, Uint32Array)], [1, 2, 3]);
 assert.equal(invoke("guarded", 0), 17);
 assert.equal(invoke("guarded", 1), 11);
+assert.equal(invoke("partial_loop", 4), 8);
 assert.throws(() => invoke("quotient", 7), WebAssembly.RuntimeError);
 """, RUN.with_name("instance.mjs").as_uri(), output], check=True, timeout=30)
 
@@ -773,6 +779,9 @@ io dispatch (pkt: #[U8]): U32 =>
                     self.assertGreaterEqual(rep.count("collect=1"), 2, rep)
                     self.assertGreaterEqual(rep.count("three: fastforward"), 5, rep)
                     self.assertGreaterEqual(rep.count("simd=1"), 12, rep)
+                    par = Path(work) / "words_par.wasm"
+                    build(src, par, *flags, "--frontend-workers", "4", "--semantic-workers", "4")
+                    self.assertEqual(img.read_bytes(), par.read_bytes(), "serial vs parallel Wasm mismatch under --squid-three")
                 elif name == "mem64":
                     self.assertEqual(rep.count("simd=1"), 0, rep)
                     self.assertEqual(rep.count("three: fastforward"), 0, rep)
