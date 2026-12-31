@@ -197,6 +197,11 @@ class Graph:
     def leaf(self):
         return self._add("leaf", (), TREE)
 
+    def as_tree(self, x):
+        """Materialize the static product only at an untyped observation."""
+        self.check(x)
+        return x if x.width == TREE else self._add("product", (x,), TREE)
+
     def pair(self, left, right):
         self.check(left)
         self.check(right)
@@ -339,6 +344,13 @@ class Reference(Machine):
                 case "leaf" | "const": v[i] = n.data
                 case "alias": v[i] = v[a[0]]
                 case "pair": v[i] = v[a[0]], v[a[1]]
+                case "product":
+                    width = self.plan.nodes[a[0]].width
+                    value, tail = v[a[0]], F
+                    for j in reversed(range(width)):
+                        head = T if value >> j & 1 else F
+                        tail = head if width == BIT else (head, tail)
+                    v[i] = tail
                 case "left" | "right":
                     t = v[a[0]]
                     v[i] = None if t is None else t[int(n.op == "right")]

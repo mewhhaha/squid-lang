@@ -1,7 +1,8 @@
 """Optional bounded check of the actual packed i32 -> i32 Wasm bodies.
 
-Use WABT's unfolded output after validation. Reject calls, loads, floats,
-loops, traps and anything outside the measured, forward-only subset. This
+Use WABT's unfolded output after validation. Allow one level of direct calls
+to checked i32 -> i32 helpers. Reject loads, floats, loops, traps and anything
+outside the measured, forward-only subset. This
 is a differential test independent of the graph builder. It does not reason
 about the ABI, dynamic execution costs, or allocation. Never run at build time.
 """
@@ -119,14 +120,8 @@ class Decisions:
         return result
 
 
-def instructions(path):
-    subprocess.run(["wasm-validate", path], check=True)
-    text = subprocess.check_output(["wasm2wat", path], text=True)
-    match = re.findall(r"^  \(func \$named\.packed#\d+ \(type \d+\) \(param i32\) \(result i32\)\n"
-                       r"(.*?)(?=^  \()", text, re.M | re.S)
-    if len(match) != 1:
-        raise Unsupported("expected one named packed scalar body")
-    lines = match[0].strip().removesuffix(")").splitlines()
+def instructions(body, helpers):
+    lines = body.strip().removesuffix(")").splitlines()
     widths = []
     code, frames, ends, alternatives, jumps = [], [], {}, {}, {}
     for line in lines:
@@ -153,6 +148,8 @@ def instructions(path):
             arg = None
         elif op in ("i32.const", "i64.const", "local.get", "local.set"):
             arg = int(args[0])
+        elif op == "call" and args[0] in helpers:
+            arg = args[0]
         elif op in ("nop", "select", "return", "i64.extend_i32_u") or re.fullmatch(
                 r"i(?:32|64)\.(?:and|or|xor|sub|shr_u|eq|ne|lt_u|le_u|gt_u)", op):
             arg = None
@@ -165,10 +162,21 @@ def instructions(path):
 
 
 def symbolic(path, d):
-    code, widths, ends, alternatives, jumps = instructions(path)
+    subprocess.run(["wasm-validate", path], check=True)
+    text = subprocess.check_output(["wasm2wat", path], text=True)
+    bodies = dict(re.findall(r"^  \(func (\$named\.\w+#\d+) \(type \d+\) \(param i32\) \(result i32\)\n"
+                             r"(.*?)(?=^  \()", text, re.M | re.S))
+    packed, = (name for name in bodies if name.startswith("$named.packed#"))
+    body = bodies.pop(packed)
+    helpers = {k: instructions(v, {}) for k, v in bodies.items()}
+    return evaluate(instructions(body, helpers), d, d.x, helpers)
+
+
+def evaluate(program, d, x, helpers):
+    code, widths, ends, alternatives, jumps = program
     # Each edge carries a path condition, locals and operand stack.
     # All targets are forward. Merge once all predecessors have arrived.
-    incoming = {0: (1, [d.x, *((0,) * w for w in widths)], [])}
+    incoming = {0: (1, [x, *((0,) * w for w in widths)], [])}
     height = {}
     seen, answer = 0, (0,) * 32
 
@@ -217,6 +225,8 @@ def symbolic(path, d):
             stack.append(values[arg])
         elif op == "local.set":
             values[arg] = stack.pop()
+        elif op == "call":
+            stack.append(evaluate(helpers[arg], d, stack.pop(), {}))
         elif op.endswith(".const"):
             stack.append(tuple((arg >> k) & 1 for k in range(int(op[1:3]))))
         elif op == "i64.extend_i32_u":
@@ -240,7 +250,7 @@ def check(directory):
             results[tag] = dict(nodes=len(d.nodes))
             return out
         stock = run("stock")
-        for t in ("bits", "words"):
+        for t in sorted(set(build[name]["targets"]) - {"stock"}):
             if d.difference(stock, run(t)):
                 raise AssertionError((name, t))
             results[t]["equal"] = True

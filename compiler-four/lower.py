@@ -57,7 +57,7 @@ def simplify(plan, history=False):
                     out = Wire(g, source.args[int(n.op == "right")])
                 else:
                     out = g._add(n.op, args, TREE)
-            case "leaf" | "pair" | "D": out = g._add(n.op, args, TREE)
+            case "leaf" | "pair" | "product": out = g._add(n.op, args, TREE)
             case "eq" if history:
                 x, y = n.args
                 if y in histories:
@@ -253,6 +253,10 @@ def bits(plan):
                 out = g.input(n.data, boolean=n.data in plan.boolean_ports)
             elif n.op == "alias":
                 out = args[0][0]
+            elif n.op == "product":
+                out = f
+                for bit in reversed(args[0]):
+                    out = bit if len(args[0]) == BIT else g.pair(bit, out)
             else:
                 out = g._add(n.op, [a[0] for a in args], TREE, n.data)
             v[i] = [out]

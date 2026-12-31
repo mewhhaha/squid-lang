@@ -50,11 +50,15 @@ class Stream:
     def zip(self, other):
         if self.clock != other.clock:
             raise Invalid("independent clocks need explicit alignment")
-        return Stream(self.clock, self.clock.graph.pair(self.item, other.item))
+        return self._paired(self.clock, other)
 
     def coincide(self, other):
         g = self.clock.graph
-        return Stream(g.op("and", self.clock, other.clock), g.pair(self.item, other.item))
+        return self._paired(g.op("and", self.clock, other.clock), other)
+
+    def _paired(self, clock, other):
+        g = clock.graph
+        return Stream(clock, g.pair(g.as_tree(self.item), g.as_tree(other.item)))
 
 
 @dataclass(frozen=True)

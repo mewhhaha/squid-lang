@@ -19,11 +19,12 @@ const values = Uint32Array.from({ length: 0x110000 + 512 + 333333 }, (_, i) =>
 
 for (const [group, details] of Object.entries(build)) {
   const guest = t => loadGuest(join(dir, group + "-" + t + ".wasm"));
-  const [stock, words, bits] = ["stock", "words", "bits"].map(guest);
+  const targets = Object.keys(details.targets).filter(t => t !== "stock");
+  const stock = guest("stock");
+  const others = targets.map(guest);
   for (const x of values) {
     const expected = stock.invoke("packed", x);
-    assert.equal(words.invoke("packed", x), expected);
-    assert.equal(bits.invoke("packed", x), expected);
+    for (const other of others) assert.equal(other.invoke("packed", x), expected);
   }
   for (const value of Object.keys(details.controls)) {
     const bad = guest("words-" + value);
@@ -31,5 +32,5 @@ for (const [group, details] of Object.entries(build)) {
     assert.equal(bad.invoke("packed", +value + 1), stock.invoke("packed", +value + 1));
   }
   console.log(JSON.stringify({group, inputs: values.length, per_target: values.length * details.predicates.length,
-    predicates: details.predicates.length, targets: ["words", "bits"]}));
+    predicates: details.predicates.length, targets}));
 }

@@ -245,6 +245,21 @@ class Streams(unittest.TestCase):
             trace = (unpack_outputs(m.tick(pack_inputs(t, dict(on=BIT, x=TREE))), widths) for t in ticks)
             self.assertEqual(consume(trace, collect=["out"], last=["n"]), dict(out=[(F, T), ((T, T), F)], n=2))
 
+    def test_product_zip(self):
+        g = Graph()
+        c, item = g.input("on", BIT), g.input("x", BYTE)
+        stream = Stream(c, item)
+        pair = stream.zip(Stream(c, g.const(0, BIT)))
+        p = observe(g, dict(pair=Observation.collect(pair)))
+        value = F
+        for bit in (1, 0, 0, 0, 0, 0, 1, 1):
+            value = (T if bit else F), value
+        inputs = dict(on=1, x=131)
+        self.assertEqual(Reference(p).tick(inputs)["pair"], (value, F))
+        for target in TARGETS:
+            machine = evaluator(bits(p), target)
+            self.assertEqual(machine.tick(pack_inputs(inputs, dict(on=BIT, x=BYTE)))["pair"], (value, F))
+
     def test_clocks(self):
         g = Graph()
         a, b = g.input("a", BIT), g.input("b", BIT)

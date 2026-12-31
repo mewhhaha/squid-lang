@@ -88,8 +88,19 @@ def extract(root, group):
     return simplify(g.finish(values))
 
 
+def replace_bodies(text, plan):
+    """Keep the original API, attributes and source-level call sites intact."""
+    for name in plan.outputs:
+        pattern = rf"^(pub func {name} \((\w+): U32\): Bool =>).*(?:\n +.+)*$"
+        found, = re.finditer(pattern, text, re.M)
+        step = Step(plan.live([name]), dict(x=found[2]))
+        body = "\n".join([found[1], *indent(step.body), "  return " + step.out[name]])
+        text = text[:found.start()] + body + text[found.end():]
+    return text
+
+
 def source(group, p, target, flip=None):
-    if target == "stock":
+    if target in ("stock", "individual"):
         head = [f'import * as p from "./src/internal/{MODULES[group][0]}.sq"', ""]
         body = []
         values = {k: "p." + k + " x" for k in p.outputs}
@@ -132,6 +143,9 @@ def main(args):
                 print(group, t, row["body_bytes"], flush=True)
             for x in ((0x85, 0x10ffff) if group == "chars" else (127, 0xffffffff)):
                 info["controls"][x] = build(root, out, args.compiler, group, p, "words", x)
+            path = root / ("src/internal/" + MODULES[group][0] + ".sq")
+            path.write_text(replace_bodies(path.read_text(), p))
+            info["targets"]["individual"] = build(root, out, args.compiler, group, p, "individual")
     write_json(out / "build.json", result)
 
 
