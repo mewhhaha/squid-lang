@@ -48,7 +48,8 @@ def redact(item, labels):
 
 def collect(root):
     labels = aliases(root)
-    files = ("metadata.json", "footprint.jsonl", "ports.json", "checks.json", "core/*.jsonl", "words.jsonl", "strict.jsonl",
+    files = ("metadata.json", "footprint.jsonl", "ports.json", "checks.json", "capacity.json",
+             "core/*.jsonl", "words.jsonl", "strict.jsonl",
              "scanner/build.json", "scanner/*.jsonl", "predicates/build.json", "predicates/*.jsonl",
              "primitive-predicates/build.json", "primitive-predicates/*.jsonl",
              "lookup/build.json", "lookup/*.jsonl",
@@ -57,6 +58,7 @@ def collect(root):
              "primitive-slices/build.json", "primitive-slices/*.jsonl",
              "guest-check/end-to-end.json", "guest-check/predicate-calls.json",
              "primitive-check/end-to-end.json", "primitive-check/graph-calls.json",
+             "literal-check/end-to-end.json", "literal-check/graph-calls.json",
              "audit-*/*-functions.json",
              "*/manifest.json", "*/samples.jsonl", "*/answers.json")
     for pattern in files:

@@ -61,7 +61,7 @@ def training_project(guest):
     return project
 
 
-def build(ts, wasm, root, meter=False):
+def build(ts, wasm, root, meter=False, untrained=False):
     """Match tools/build.sh. Compile a separate, untimed host for heap counts."""
     build = root / "build"
     result = root / "built.json"
@@ -69,7 +69,8 @@ def build(ts, wasm, root, meter=False):
     if result.exists():
         doc = identity(root)
         assert doc["input"] == h and doc["meter"] == meter
-        if not meter:
+        assert doc.get("untrained", False) == untrained
+        if not meter and not untrained:
             assert doc["training_path_sha256"] == digest(os.fsencode(root.parent / "_training"))
         return doc
     build.mkdir(parents=True, exist_ok=True)
@@ -95,19 +96,24 @@ def build(ts, wasm, root, meter=False):
         counts = build / "tsc.counts"
         for name in ("library.bin", "library.proofs", "tsc.counts"):
             (build / name).unlink(missing_ok=True)
-        aot("--count-blocks", counts)
-        project = training_project(root)
-        trained = subprocess.run([exe, "-p", "tests/inputs/training.json"], cwd=project, capture_output=True)
-        assert trained.returncode in (1, 2) and b"error TS2322:" in trained.stdout and not trained.stderr, trained.stderr
-        assert (project / "build/training").is_dir()
-        aot("--block-counts", counts)
-        counts.unlink()
-        shutil.rmtree(project / "build/training")
+        if untrained:
+            aot()
+        else:
+            aot("--count-blocks", counts)
+            project = training_project(root)
+            trained = subprocess.run([exe, "-p", "tests/inputs/training.json"], cwd=project, capture_output=True)
+            assert trained.returncode in (1, 2) and b"error TS2322:" in trained.stdout and not trained.stderr, trained.stderr
+            assert (project / "build/training").is_dir()
+            aot("--block-counts", counts)
+            counts.unlink()
+            shutil.rmtree(project / "build/training")
         subprocess.run([exe, "--make-library"], cwd=root, check=True)
     doc = dict(input=h, meter=meter, aot=AOT, host=digest(host.read_bytes()),
                binaries={p: digest((build / p).read_bytes()) for p in
                          ("tsc", "tsc.wasm", "tsc.so", "library.bin", "library.proofs")})
-    if not meter:
+    if untrained:
+        doc["untrained"] = True
+    elif not meter:
         doc["training_path_sha256"] = digest(os.fsencode(project))
     write_json(result, doc)
     return doc
@@ -207,6 +213,8 @@ def run(args, bench, guests):
     projects = dict.fromkeys(args.projects, args.inputs.resolve())
     configs = list(guests)
     binaries = {tag: identity(root) for tag, root in guests.items()}
+    if len({bool(record.get("untrained")) for record in binaries.values()}) != 1:
+        raise ValueError("use the same training policy for the entire comparison")
     answers, info = check_answers(bench, projects, guests, args.single, args.meter, args.pss_runs)
     manifest = dict(rounds=args.runs, tags=configs, projects=list(projects), single=args.single, meter=args.meter,
                     pss_runs=args.pss_runs,
@@ -257,7 +265,10 @@ if __name__ == "__main__":
     cli.add_argument("--pss-runs", type=int, default=3, help="untimed group-memory samples per target")
     cli.add_argument("--single", action="store_true")
     cli.add_argument("--meter", action="store_true")
+    cli.add_argument("--untrained", action="store_true", help="build without profiling for the separate capacity study")
     args = cli.parse_args()
+    if args.untrained and args.task != "build":
+        cli.error("--untrained applies at build time")
     if args.pss_runs < 1:
         cli.error("--pss-runs must be positive")
     if args.task == "time" and (not args.inputs or (args.meter and not args.single)):
@@ -280,7 +291,7 @@ if __name__ == "__main__":
         for tag, root in guests.items():
             wasm = args.out / tag / "tsc.wasm"
             print("build", tag, flush=True)
-            build(ts, wasm, root)
+            build(ts, wasm, root, untrained=args.untrained)
             if args.meter:
                 build(ts, wasm, root / "extra/meter", True)
     elif args.task == "time":

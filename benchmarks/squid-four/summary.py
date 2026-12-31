@@ -310,9 +310,10 @@ def main(root):
         result[prefix + "changed_outputs"] = changed_outputs(all_entries)
     if audited:
         result["audit"] = audit(audited)
-    counts = root / "primitive-check/graph-calls.json"
-    if counts.exists():
-        result["function_entries"] = {tag: entries(record) for tag, record in json.loads(counts.read_text()).items()}
+    for folder, key in (("primitive-check", "function_entries"), ("literal-check", "capacity_function_entries")):
+        counts = root / folder / "graph-calls.json"
+        if counts.exists():
+            result[key] = {tag: entries(record) for tag, record in json.loads(counts.read_text()).items()}
     times = root / "scanner/time.jsonl"
     if times.exists():
         result["scanner"] = scanner(rows(times))
