@@ -6359,14 +6359,18 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
         let is_full_pool = end == length ||
             (ca >= 0 && end == f.checked_arrays[ca].length) ||
             (cp >= 0 && f.checked_pools[cp].length != 0xffffffff && end == f.checked_pools[cp].length);
-        if ks && cs.value == 0 && is_full_pool && cp >= 0 && findCheckedPoolByHandle(f, rslot, rgen) < 0 && f.checked_pools_len < 32 {
-            useConstU32(cs);
-            let e = f.checked_pools[cp];
-            f.checked_pools[f.checked_pools_len] = CheckedPool {
-                unit: e.unit, binding: e.binding, ty: e.ty, slot: rslot, generation: rgen,
-                base: e.base, length: e.length, exact_length: e.exact_length, depth: f.depth,
-            };
-            f.checked_pools_len += 1;
+        if ks && is_full_pool && cp >= 0 && findCheckedPoolByHandle(f, rslot, rgen) < 0 && f.checked_pools_len < 32 {
+            if cs.value == 0 {
+                useConstU32(cs);
+                let e = f.checked_pools[cp];
+                f.checked_pools[f.checked_pools_len] = CheckedPool {
+                    unit: e.unit, binding: e.binding, ty: e.ty, slot: rslot, generation: rgen,
+                    base: e.base, length: e.length, exact_length: e.exact_length, depth: f.depth,
+                };
+                f.checked_pools_len += 1;
+            } else if wasm::threeEnabled() {
+                useConstU32(cs);
+            }
         }
         let already_checked = findDirectArrayBySlot(f, cslot) >= 0 || wr >= 0 || ca >= 0;
         if already_checked {

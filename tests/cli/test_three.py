@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -1306,3 +1307,97 @@ assert.notEqual(base.invoke("run_aff", 10), aff7.invoke("run_aff", 10));
 """, RUN.with_name("instance.mjs").as_uri(),
                 str(w / "s_base.wasm"), str(w / "s_dupb0.wasm"), str(w / "s_lit0.wasm"),
                 str(w / "s_imp.wasm"), str(w / "s_aff7.wasm")], check=True, timeout=60)
+
+            # 3. Round 3 incremental LUT length and view-start transitions (both directions, w=1 and w=4):
+            #    - dual LUT comprehension length 16 -> 17 -> 16 and 17 -> 16 -> 17
+            #    - single LUT comprehension endpoint 256 -> 257 -> 256 and 257 -> 256 -> 257
+            #    - LUT view start offset 0 -> 1 -> 0 and 1 -> 0 -> 1
+            len_path = w / "inc_len.sq"
+            def len_src(n_single: int, n_dual_b: int, view_start: int = 0) -> str:
+                return f"""const big: #[U8] = #[if i == 97u32 then 1u8 else 0u8 | i <- 0..{n_single}u32]
+const da: #[U8] = #[if i == 0u32 then 1u8 else 0u8 | i <- 0..16u32]
+const db: #[U8] = #[if i == 0u32 then 1u8 else 0u8 | i <- 0..{n_dual_b}u32]
+
+@[noinline]
+func scan_big (text: &[U8]): U32 =>
+  let i = 0u32
+  let t = big[{view_start}u32..]
+  while i < text.length:
+    let idx = text[i].to_u32
+    let c = if idx < t.length then t[idx] else 0u8
+    if c == 1u8: i := self + 1
+    else: break
+  return i
+
+@[noinline]
+func scan_dl (text: &[U8]): U32 =>
+  let i = 0u32
+  let t = da[..]
+  let r = db[..]
+  while i < text.length:
+    let idx = text[i].to_u32
+    let x = if idx < t.length then t[idx] else 0u8
+    let y = if idx < r.length then r[idx] else 0u8
+    if x == 1u8 and y == 1u8: i := self + 1
+    else: break
+  return i
+
+io run_big (buf: #[U8]): U32 => scan_big buf[..]
+io run_dl (buf: #[U8]): U32 => scan_dl buf[..]
+"""
+            src_256_16 = len_src(256, 16, 0)
+            src_257_16 = len_src(257, 16, 0)
+            src_256_17 = len_src(256, 17, 0)
+            src_view1 = len_src(256, 16, 1)
+            def fresh_len(s_text: str) -> bytes:
+                len_path.write_text(s_text)
+                with ProjectClient(executable=str(wrap), entry=str(len_path),
+                                   prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
+                                   frontend_workers=1) as fc:
+                    res = fc.build(timeout_ms=30_000)
+                    self.assertTrue(res.success, res.diagnostics)
+                    return res.wasm
+
+            fl_256_16 = fresh_len(src_256_16)
+            fl_257_16 = fresh_len(src_257_16)
+            fl_256_17 = fresh_len(src_256_17)
+            fl_view1 = fresh_len(src_view1)
+            if shutil.which("wasm2wat"):
+                for fn_name, wasm_bytes, expect_simd in (
+                    ("scan_big", fl_256_16, True),
+                    ("scan_dl", fl_256_16, True),
+                    ("scan_big", fl_257_16, False),
+                    ("scan_dl", fl_256_17, False),
+                    ("scan_big", fl_view1, False),
+                ):
+                    p_tmp = w / f"chk_{fn_name}_{int(expect_simd)}.wasm"
+                    p_tmp.write_bytes(wasm_bytes)
+                    wat_chk = subprocess.run(["wasm2wat", str(p_tmp)], capture_output=True, text=True, check=True).stdout
+                    body_chk = loop_body(wat_chk, fn_name)
+                    if expect_simd:
+                        self.assertIn("v128.load", body_chk)
+                        self.assertIn("i8x16.bitmask", body_chk)
+                    else:
+                        self.assertNotIn("v128.load", body_chk)
+            for label, seq in (
+                ("256->257->256", [(src_256_16, fl_256_16), (src_257_16, fl_257_16), (src_256_16, fl_256_16)]),
+                ("257->256->257", [(src_257_16, fl_257_16), (src_256_16, fl_256_16), (src_257_16, fl_257_16)]),
+                ("16->17->16", [(src_256_16, fl_256_16), (src_256_17, fl_256_17), (src_256_16, fl_256_16)]),
+                ("17->16->17", [(src_256_17, fl_256_17), (src_256_16, fl_256_16), (src_256_17, fl_256_17)]),
+                ("view0->1->0", [(src_256_16, fl_256_16), (src_view1, fl_view1), (src_256_16, fl_256_16)]),
+                ("view1->0->1", [(src_view1, fl_view1), (src_256_16, fl_256_16), (src_view1, fl_view1)]),
+            ):
+                for workers in (1, 4):
+                    len_path.write_text(seq[0][0])
+                    with ProjectClient(executable=str(wrap), entry=str(len_path),
+                                       prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
+                                       frontend_workers=workers) as lc:
+                        r0 = lc.build(timeout_ms=30_000)
+                        self.assertTrue(r0.success, r0.diagnostics)
+                        self.assertEqual(r0.wasm, seq[0][1], f"{label} step0 w={workers}")
+                        r1 = lc.build(sources={str(len_path): seq[1][0]}, timeout_ms=30_000)
+                        self.assertTrue(r1.success, r1.diagnostics)
+                        self.assertEqual(r1.wasm, seq[1][1], f"{label} step1 w={workers}")
+                        r2 = lc.build(sources={str(len_path): seq[2][0]}, timeout_ms=30_000)
+                        self.assertTrue(r2.success, r2.diagnostics)
+                        self.assertEqual(r2.wasm, seq[2][1], f"{label} step2 w={workers}")
