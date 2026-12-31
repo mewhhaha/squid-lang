@@ -92,11 +92,11 @@ def compare(samples, baseline="stock"):
     return out
 
 
-def series(samples, group):
+def series(samples, group, baseline="stock"):
     work = defaultdict(list)
     for row in samples:
         work[row[group]].append(row)
-    return {name: compare(data) for name, data in work.items()}
+    return {name: compare(data, baseline) for name, data in work.items()}
 
 
 def totals(samples, workload, baseline="stock"):
@@ -186,6 +186,21 @@ def audit(samples):
                 different.append(key)
         results[tag] = dict(census=census, different=sorted(different),
                             bytes=sum(r["wasm_bytes"] for r in entries.values()))
+        if tag in ("rebuild", "literal", "substitute", "bodies", "regions"):
+            # Each standalone root compiles its own copies of shared dependency
+            # functions. Do not equate that sum with unique source functions.
+            rows = [r["graphs"] for r in entries.values()]
+            tally = {k: sum((Counter(r[k]) for r in rows), Counter())
+                     for k in ("counts", "client", "surviving", "surviving_bytes", "surviving_bodies", "decline")}
+            for k in ("instances", "units", "client_units", "visits", "loop", "stream", "collect", "reads",
+                      "budget", "cells", "cases", "past"):
+                tally[k] = sum(r[k] for r in rows)
+            files = {k: set().union(*(r["client_files"][k] for r in rows))
+                     for k in ("compiled", "body", "region", "residual")}
+            assert files["compiled"] == set(range(572))
+            files["any_graph"] = files["body"] | files["region"]
+            tally["distinct_client_files"] = {k: len(v) for k, v in files.items()}
+            results[tag].update(all_root_plans=tally, cli_plans=entries["src/tsc.sq"]["graphs"])
     return results
 
 
@@ -195,6 +210,42 @@ def changed_outputs(samples):
         previous = by[r["tag"]].setdefault(r["entry"], r["wasm_sha256"])
         assert previous == r["wasm_sha256"], (r["tag"], r["entry"])
     return {tag: sum(v != by["stock"][k] for k, v in outputs.items()) for tag, outputs in by.items()}
+
+
+def entries(record):
+    """Pool entries, never count a call into a mixed function as executing its region."""
+    projects = record["projects"].values()
+    calls = Counter()
+    bodies = Counter()
+    for row in projects:
+        calls.update(row["calls"])
+        bodies.update(row["body_calls"])
+    total = sum(calls.values())
+    assert total == sum(r["total"] for r in projects)
+    assert calls["body"] == sum(bodies.values())
+    return dict(calls=calls, total=total, bodies=bodies,
+                body_fraction=calls["body"] / total,
+                region_container_fraction=calls["region"] / total)
+
+
+def paired_effects(samples, group=None):
+    """Isolate graph selection and deletion using the corresponding controls."""
+    tags = {r["tag"] for r in samples}
+    out = {}
+    for base, new in (("bare", "rebuild"), ("trim", "substitute"), ("rebuild", "literal"),
+                      ("bare", "bodies"), ("bare", "regions"), ("bodies", "rebuild"), ("regions", "rebuild"),
+                      ("bare", "trim"), ("rebuild", "substitute")):
+        if not {base, new} <= tags:
+            continue
+        pair = [r for r in samples if r["tag"] in (base, new)]
+        if group == "edit":
+            result = {k: v[new] for k, v in series(pair, group, base).items()}
+        elif group:
+            result = totals(pair, group, base)[new]
+        else:
+            result = compare(pair, base)[new]
+        out[new + "/" + base] = result
+    return out
 
 
 def main(root):
@@ -213,7 +264,7 @@ def main(root):
                 tag = "no-collections" if name == "audit-ablation" else row["tag"]
                 audited.append((tag, row))
             continue
-        if name in ("cold", "suite"):
+        if name in ("cold", "suite", "primitive-cold", "primitive-suite"):
             inventory[name] = manifest, data
         if manifest.get("native"):
             info = compare(data)
@@ -234,36 +285,54 @@ def main(root):
         else:
             info = compile_stats(data)
         result[name] = info
+        if (name.startswith(("primitive-", "literal-")) or name in ("native", "extended")) and (
+                manifest.get("experiment") != "verify"):
+            group = ("project" if "projects" in manifest and not manifest.get("native") else
+                     {"retained": "edit", "suite": "entry"}.get(manifest["experiment"]))
+            result[name + "_effects"] = paired_effects(data, group)
     if rebuilds:
         result["independent_builds"] = compare(rebuilds)
-    if len(inventory) == 2:
+        result["independent_builds_effects"] = paired_effects(rebuilds)
+    for prefix in ("", "primitive-"):
+        if not {prefix + "cold", prefix + "suite"} <= inventory.keys():
+            continue
         # Combine only matching numbered rounds using the same compilers,
         # source digests, worker policy and budgets. CLI and suite are timed separately.
-        (a, cold), (b, suite) = inventory["cold"], inventory["suite"]
+        (a, cold), (b, suite) = inventory[prefix + "cold"], inventory[prefix + "suite"]
         for key in ("tags", "binaries", "controls", "workers", "budget", "inference", "sample_memory"):
             assert a[key] == b[key], key
         count = min(a["rounds"], b["rounds"])
         all_entries = [r for r in cold + suite if 0 <= r["round"] < count]
         assert len({r["entry"] for r in all_entries}) == 39
-        result["all_entries"] = totals(all_entries, "entry")
-        result["changed_outputs"] = changed_outputs(all_entries)
+        result[prefix + "all_entries"] = totals(all_entries, "entry")
+        if prefix:
+            result[prefix + "all_entries_effects"] = paired_effects(all_entries, "entry")
+        result[prefix + "changed_outputs"] = changed_outputs(all_entries)
     if audited:
         result["audit"] = audit(audited)
+    counts = root / "primitive-check/graph-calls.json"
+    if counts.exists():
+        result["function_entries"] = {tag: entries(record) for tag, record in json.loads(counts.read_text()).items()}
     times = root / "scanner/time.jsonl"
     if times.exists():
         result["scanner"] = scanner(rows(times))
-    slices = root / "slices/time.jsonl"
-    if slices.exists():
-        result["slices"] = series(rows(slices), "program")
-    predicates = root / "predicates/time.jsonl"
-    if predicates.exists():
-        result["predicates"] = compare(rows(predicates))
+    for folder in ("slices", "primitive-slices"):
+        slices = root / folder / "time.jsonl"
+        if slices.exists():
+            result[folder] = series(rows(slices), "program")
+    for folder in ("predicates", "primitive-predicates", "lookup"):
+        predicates = root / folder / "time.jsonl"
+        if predicates.exists():
+            result[folder] = compare(rows(predicates))
     probes = root / "collections/time.jsonl"
     if probes.exists():
         data = rows(probes)
         for r in data:
             r["per_call_ns"] = r["ns"] / r["batch"]
         result["collections"] = series(data, "name")
+    kernels = root / "kernels/time.jsonl"
+    if kernels.exists():
+        result["kernels"] = series(rows(kernels), "name")
     return result
 
 
