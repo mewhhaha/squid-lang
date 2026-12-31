@@ -31,7 +31,7 @@ fn read(code: const u8[:], steps: Step[>..<]&) -> bool {
         let opcode = code[at];
         at += 1;
         var operand: u32 = 0;
-        let has_index = opcode == wasm::OP_call || opcode == wasm::OP_return_call ||
+        let has_index = opcode == wasm::OP_call || opcode == wasm::OP_return_call || opcode == 0xd2 ||
             (opcode >= wasm::OP_local_get && opcode <= wasm::OP_global_set);
         if has_index {
             let index, ok = wasm::codeU32(code, at);
@@ -88,6 +88,66 @@ fn findUsers(module: const wasm::Module&, context: u32, targets: const Target[:]
     }
 }
 
+// Whether a handler function reads its environment parameter (local 0).
+fn readsEnv(module: const wasm::Module&, fn_idx: u32, steps: Step[>..<]&) -> bool {
+    let idx = fn_idx as i64 - module.imports.len;
+    if idx < 0 || idx >= module.functions.len { return true; }
+    if !read(wasm::text(module, module.functions[idx].body), steps) { return true; }
+    for step in steps {
+        if step.opcode == wasm::OP_local_get && step.operand == 0 { return true; }
+    }
+    return false;
+}
+
+// Functions reachable from exports, start, or the function table.
+fn findLive(module: const wasm::Module&, orig_count: i64, targets: const Target[:], live: bool[>..<]&, steps: Step[>..<]&) {
+    let imports = module.imports.len;
+    let count = imports + orig_count;
+    live.clear();
+    live.resize(count, false);
+    var work: u32[>..<] = [];
+    for item in module.exports {
+        if item.kind == wasm::EXPORT_function && (item.index as i64) < count && !live[item.index] {
+            live[item.index] = true;
+            work.push(item.index);
+        }
+    }
+    if module.has_start && (module.start as i64) < count && !live[module.start] {
+        live[module.start] = true;
+        work.push(module.start);
+    }
+    for index in module.table {
+        if (index as i64) < count && !live[index] {
+            live[index] = true;
+            work.push(index);
+        }
+    }
+    var next: i64 = 0;
+    while next < work.len {
+        let fn_idx = work[next];
+        next += 1;
+        if (fn_idx as i64) < imports { continue; }
+        let i = (fn_idx as i64) - imports;
+        if !read(wasm::text(module, module.functions[i].body), steps) {
+            for j in 0..count { live[j] = true; }
+            return;
+        }
+        for step in steps {
+            if step.opcode != wasm::OP_call && step.opcode != wasm::OP_return_call && step.opcode != 0xd2 { continue; }
+            if (step.operand as i64) < count && !live[step.operand] {
+                live[step.operand] = true;
+                work.push(step.operand);
+            }
+        }
+        for target in targets {
+            if target.operation == fn_idx && (target.called as i64) < count && !live[target.called] {
+                live[target.called] = true;
+                work.push(target.called);
+            }
+        }
+    }
+}
+
 struct Promoted { table: u32, global: u32, is_env: bool }
 
 fn load(out: u8[>..<]&, offset: u32) { out.push(wasm::OP_i32_load); wasm::uleb(out, 2); wasm::uleb(out, offset); }
@@ -97,9 +157,19 @@ fn findPromoted(promoted: const Promoted[:], table: u32) -> i64 {
     return none;
 }
 fn writeOperation(module: const wasm::Module&, context: u32, target: Target, sees_context: bool,
-    promoted: const Promoted[:], sync_fn: u32, out: u8[>..<]&) {
+    needs_env: bool, promoted: const Promoted[:], sync_fn: u32, out: u8[>..<]&) {
     let signature = module.functions[target.operation - module.imports.len].signature;
     let params = module.signatures[signature].params.len as! u32;
+    if !sees_context && !needs_env {
+        out.clear();
+        wasm::uleb(out, 0);
+        out.push(wasm::OP_i32_const);
+        out.push(0);
+        for param in 1..params { indexed(out, wasm::OP_local_get, param); }
+        indexed(out, wasm::OP_call, target.called);
+        out.push(wasm::OP_end);
+        return;
+    }
     let pi = if !sees_context { findPromoted(promoted, target.table) } else { none };
     if pi != none {
         let p = promoted[pi];
@@ -218,11 +288,15 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
             if !read(wasm::text(module, module.functions[i].body), steps) { all_readable = false; break; }
         }
     }
+    var needs_env: bool[>..<] = [];
+    for target in targets { needs_env.push(readsEnv(module, target.called, steps)); }
     var promoted: Promoted[>..<] = [];
     var sync_fn: u32 = 0;
     if all_readable {
-        for target in targets {
-            if uses[target.called] || findPromoted(promoted[..], target.table) != none { continue; }
+        var live: bool[>..<] = [];
+        findLive(module, orig_count, targets, live, steps);
+        for target, t in targets {
+            if uses[target.called] || !needs_env[t] || !live[target.operation] || findPromoted(promoted[..], target.table) != none { continue; }
             let effect = (target.table / 4) as i64;
             let is_env = effect < uniform_effects.len && uniform_effects[effect];
             let g = wasm::addGlobal(module, wasm::VT_i32, true, 0);
@@ -238,8 +312,8 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
             uses.push(true);
         }
     }
-    for target in targets {
-        writeOperation(module, context, target, uses[target.called], promoted[..], sync_fn, out);
+    for target, t in targets {
+        writeOperation(module, context, target, uses[target.called], needs_env[t], promoted[..], sync_fn, out);
         wasm::setBody(module, target.operation, out[..]);
     }
     var cuts: Cut[>..<] = [];

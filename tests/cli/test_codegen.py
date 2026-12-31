@@ -6278,3 +6278,178 @@ io run_stride8_owner_loop (n: U32): U32 => loop_stride8_owner_store n
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+
+    def test_monomorphic_effect_global_promotion_and_zero_capture_scaling(self):
+        # 1) Uniform-env effect gets direct env global (0 frame loads); distinct-cell
+        #    and reversed-order partial effects get frame globals (reading entry 1 at offset=16).
+        #    Higher-order @[noinline] runners prevent lexical handler specialization so
+        #    every effect actually executes through operations::run promotion.
+        src = """
+type Uniform is effect = {
+  bump: U32 -> U32,
+  peek: Unit -> U32,
+}
+
+type DualCell is effect = {
+  bump_a: U32 -> U32,
+  bump_b: U32 -> U32,
+}
+
+type Partial is effect = {
+  beta: U32 -> U32,
+  alpha: U32 -> U32,
+}
+
+func use_uniform (n: U32): U32 ! { Uniform } =>
+  if n == 0: return use Uniform.peek ()
+  use a <- Uniform.bump n
+  use r <- use_uniform (n - 1)
+  return a + r
+
+func use_dual (n: U32): U32 ! { DualCell } =>
+  if n == 0:
+    use a <- DualCell.bump_a 2
+    use b <- DualCell.bump_b 5
+    use c <- DualCell.bump_a 3
+    use d <- DualCell.bump_b 7
+    return a * 10000 + b * 100 + c + d
+  return use use_dual (n - 1)
+
+func use_partial (n: U32): U32 ! { Partial } =>
+  if n == 0:
+    use a <- Partial.alpha 2
+    use b <- Partial.beta 3
+    return a * 1000 + b
+  return use use_partial (n - 1)
+
+@[noinline]
+func with_uniform (init: U32) -> (body: Unit -> U32 ! { Uniform }): U32 =>
+  let h: Uniform = handler run:
+    let total = init
+    func bump d =>
+      total := self + d
+      return total
+    func peek () => return total
+    try:
+      return use run ()
+  return @handle h body
+
+@[noinline]
+func with_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell }): U32 =>
+  let h: DualCell = handler run:
+    let a = a0
+    let b = b0
+    func bump_a d =>
+      a := self + d
+      return a
+    func bump_b d =>
+      b := self + d
+      return b
+    try:
+      return use run ()
+  return @handle h body
+
+@[noinline]
+func with_partial_outer (init: U32) -> (body: Unit -> U32 ! { Partial }): U32 =>
+  let outer: Partial = handler run:
+    let base = init
+    func beta x =>
+      base := self + x * 2
+      return base
+    func alpha x =>
+      base := self + x
+      return base
+    try:
+      return use run ()
+  return @handle outer body
+
+@[noinline]
+func run_partial_inner (extra: U32 -> U32) -> (body: Unit -> U32 ! { Partial }): U32 ! { Partial.alpha } =>
+  return do (@effect.provider Partial.beta extra):
+    return use body ()
+
+io run_uniform (n: U32): U32 =>
+  return with_uniform 1u32 (func () => return use use_uniform n)
+
+io run_dual (n: U32): U32 =>
+  return with_dual 10u32 40u32 (func () => return use use_dual n)
+
+io run_partial (n: U32): U32 =>
+  let extra = func x => return x + 100
+  return with_partial_outer 10u32 (func () =>
+    use a0 <- Partial.alpha 1
+    use inner <- run_partial_inner extra (func () => return use use_partial 1)
+    use b2 <- Partial.beta 4
+    return a0 * 1000000 + inner * 10 + b2 + n)
+"""
+        path = self.work / "monomorphic_promotion.sq"
+        path.write_text(src)
+        module, wat = self.build(str(path.with_suffix("")), "--no-cache")
+        sync_fn, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", wat, re.M | re.S)
+        # Exactly one uniform-env effect (Uniform -> local.tee 1 + local.get 1 / i32.load offset=4)
+        # and two frame-promoted effects (DualCell, Partial -> direct table load into global).
+        self.assertEqual(sync_fn.count("local.tee 1"), 1, sync_fn)
+        self.assertEqual(len(re.findall(r"local\.get 1\s+i32\.load offset=4", sync_fn)), 1, sync_fn)
+        self.assertEqual(len(re.findall(r"global\.set \d+", sync_fn)), 8, sync_fn)
+        env_globals = re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", sync_fn)
+        frame_globals = re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", sync_fn)
+        self.assertEqual(len(env_globals), 1, sync_fn)
+        self.assertEqual(len(frame_globals), 2, sync_fn)
+        env_g = env_globals[0]
+        uniform_bodies = re.findall(r"^  \(func \$named\.use_uniform#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(
+            any(f"global.get {env_g}" in b and "i32.load offset=4" not in b and "i32.load offset=16" not in b
+                for b in uniform_bodies),
+            "\n".join(uniform_bodies),
+        )
+        dual_bodies = re.findall(r"^  \(func \$named\.use_dual#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(
+            any(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+                for b in dual_bodies),
+            "\n".join(dual_bodies),
+        )
+        partial_bodies = re.findall(r"^  \(func \$named\.use_partial#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(
+            any(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+                for b in partial_bodies),
+            "\n".join(partial_bodies),
+        )
+        self.assertEqual(cli("run", module, "run_uniform", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", module, "run_dual", "1"), str(12 * 10000 + 45 * 100 + 15 + 52))
+        self.assertEqual(cli("run", module, "run_partial", "0"), str(11 * 1000000 + (13 * 1000 + 103) * 10 + 21))
+
+        # 2) Zero-capture monomorphic effects (even behind @[noinline] higher-order
+        #    runners) and lexically-dispatched-only stateful effects must not allocate
+        #    promoted globals or emit runtime.set_effect_context.
+        lines = []
+        for i in range(32):
+            lines.append(f"type Z{i} is effect = {{ op: U32 -> U32 }}")
+            lines.append(f"func call_z{i} (n: U32): U32 ! {{ Z{i} }} =>")
+            lines.append(f"  if n == 0: return use Z{i}.op {i + 1}u32")
+            lines.append(f"  return use call_z{i} (n - 1)")
+            lines.append("@[noinline]")
+            lines.append(f"func with_z{i} (body: Unit -> U32 ! {{ Z{i} }}): U32 =>")
+            lines.append(f"  let h: Z{i} = handler r:")
+            lines.append(f"    func op v => return v + {i}u32")
+            lines.append("    try:")
+            lines.append("      return use r ()")
+            lines.append("  return @handle h body")
+        lines.append("type LexOnly is effect = { step: U32 -> U32 }")
+        lines.append("func use_lex (x: U32): U32 ! { LexOnly } => return use LexOnly.step x")
+        lines.append("io run_zero (x: U32): U32 =>")
+        lines.append("  let acc = x")
+        for i in range(32):
+            lines.append(f"  acc := self + with_z{i} (func () => return use call_z{i} 1)")
+        lines.append("  let s = 5u32")
+        lines.append("  handler hl: LexOnly =>")
+        lines.append("    step d =>")
+        lines.append("      s := self + d")
+        lines.append("      return s")
+        lines.append("  acc := self + (use_lex.handle hl).run 3u32")
+        lines.append("  return acc")
+        zero_path = self.work / "zero_capture_scaling.sq"
+        zero_path.write_text("\n".join(lines) + "\n")
+        zmod, zwat = self.build(str(zero_path.with_suffix("")), "--no-cache")
+        self.assertNotIn("runtime.set_effect_context", zwat)
+        expected = sum((i + 1) + i for i in range(32)) + 8 + 7
+        self.assertEqual(cli("run", zmod, "run_zero", "7"), str(expected))
