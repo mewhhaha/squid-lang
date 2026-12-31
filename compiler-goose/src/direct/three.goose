@@ -664,8 +664,15 @@ recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
         _ => { return 0; },
     }
     // Algebraic identities that hold across all widths and both targets.
-    if code == Op.not_ && n.words[lhs].form == Form.operation && n.words[lhs].op == Op.not_ {
-        return n.words[lhs].a;
+    if code == Op.not_ && n.words[lhs].form == Form.operation {
+        let lo = n.words[lhs].op;
+        if lo == Op.not_ { return n.words[lhs].a; }
+        if lo == Op.equal { return operation(n, Op.not_equal, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
+        if lo == Op.not_equal { return operation(n, Op.equal, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
+        if lo == Op.less { return operation(n, Op.greater_equal, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
+        if lo == Op.greater_equal { return operation(n, Op.less, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
+        if lo == Op.less_equal { return operation(n, Op.greater, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
+        if lo == Op.greater { return operation(n, Op.less_equal, ty::boolean, n.words[lhs].a, n.words[lhs].b); }
     }
     if code == Op.bit_not && n.words[lhs].form == Form.operation && n.words[lhs].op == Op.bit_not {
         return n.words[lhs].a;
@@ -712,6 +719,38 @@ recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
     if lhs == rhs {
         if code == Op.equal || code == Op.less_equal || code == Op.greater_equal { return literal(n, ty::boolean, 1); }
         if code == Op.not_equal || code == Op.less || code == Op.greater { return literal(n, ty::boolean, 0); }
+    }
+    // Narrow comparisons on zero-extended U8 values (`x.to_u32 < 0x80` -> `x < 0x80u8`).
+    if (code == Op.equal || code == Op.not_equal || code == Op.less || code == Op.less_equal ||
+        code == Op.greater || code == Op.greater_equal) && t != ty::u8_ && count > 8 &&
+        n.words[lhs].form == Form.operation && n.words[lhs].op == Op.numeric_convert &&
+        n.words[n.words[lhs].a].ty == ty::u8_ {
+        let narrow_l = n.words[lhs].a;
+        if isLiteral(n, rhs) {
+            if isSigned(t) {
+                let sv = literalI64(n, rhs);
+                if sv < 0 {
+                    let ans: u32 = if code == Op.not_equal || code == Op.greater || code == Op.greater_equal { 1 } else { 0 };
+                    return literal(n, ty::boolean, ans);
+                }
+                if sv >= 256 {
+                    let ans: u32 = if code == Op.not_equal || code == Op.less || code == Op.less_equal { 1 } else { 0 };
+                    return literal(n, ty::boolean, ans);
+                }
+                return operation(n, code, ty::boolean, narrow_l, literal(n, ty::u8_, sv as u32));
+            } else {
+                let uv = literalU64(n, rhs);
+                if uv >= 256 {
+                    let ans: u32 = if code == Op.not_equal || code == Op.less || code == Op.less_equal { 1 } else { 0 };
+                    return literal(n, ty::boolean, ans);
+                }
+                return operation(n, code, ty::boolean, narrow_l, literal(n, ty::u8_, uv as u32));
+            }
+        }
+        if n.words[rhs].form == Form.operation && n.words[rhs].op == Op.numeric_convert &&
+            n.words[n.words[rhs].a].ty == ty::u8_ {
+            return operation(n, code, ty::boolean, narrow_l, n.words[rhs].a);
+        }
     }
     // Constant folding (avoids bit-blasting constants in both modes).
     let folded, is_const = foldConstOp(n, code, t, result, lhs, rhs);

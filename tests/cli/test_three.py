@@ -288,3 +288,226 @@ for (const g of guests) {
   }
 }
 """, RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=60)
+
+    def test_wave4_scanner_simd_and_latches(self):
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / "scanner_simd.sq"
+            src.write_text("""func is_space (ch: U32): Bool => return
+  case ch of
+    ' ' | '\\t' | 0x0b | 0x0c | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200b | 0x202f | 0x205f | 0x3000 | 0xfeff => true
+    _ => false
+
+@[noinline]
+func scan_plain_ws (text: &[U8]) -> (position: U32): (U32, Bool) =>
+  let start = position
+  let on_new_line = false
+  while start < text.length:
+    let b = text[start]
+    if b == ' ' or b == '\\t':
+      start := self + 1
+    else if b == '\\n':
+      on_new_line := true
+      start := self + 1
+    else:
+      break
+  return (start, on_new_line)
+
+@[noinline]
+func scan_string_norm (text: &[U8]) -> (start: U32) -> (quote: U32): U32 =>
+  let at = start
+  while at < text.length:
+    let ch = text[at].to_u32
+    if not (ch != quote and ch != '\\\\' and ch != '\\n' and ch != '\\r'): break
+    at := self + 1
+  return at
+
+@[noinline]
+func scan_jsdoc (text: &[U8]) -> (start: U32) -> (prev0: U32) -> (in_bt: Bool): (U32, U32) =>
+  let at = start
+  let previous = prev0
+  while at < text.length:
+    let b = text[at]
+    if b >= 0x80 or b == '\\n' or b == '\\r' or b == '`': break
+    if not in_bt:
+      if b == '{': break
+      if b == '@' and (previous == ' ' or previous == '\\t' or previous == 0x0b or previous == 0x0c or (previous >= 0x80 and is_space previous)): break
+    previous := b.to_u32
+    at := self + 1
+  return (at, previous)
+
+@[noinline]
+func scan_and_latch (text: &[U8]) -> (start: U32): (U32, Bool) =>
+  let at = start
+  let all_lower = true
+  while at < text.length:
+    let b = text[at]
+    if b == ';': break
+    if b >= 'A' and b <= 'Z': all_lower := false
+    at := self + 1
+  return (at, all_lower)
+
+@[noinline]
+func scan_mut_on_break (text: &[U8]) -> (start: U32): U32 =>
+  let at = start
+  let hits = 0u32
+  while at < text.length:
+    let b = text[at]
+    if b == '!':
+      hits := self + 100
+      break
+    if b == 'a': hits := self + 1
+    at := self + 1
+  return at * 1000 + hits
+
+@[noinline]
+func scan_signed_quote (text: &[U8]) -> (start: U32) -> (q: I32): U32 =>
+  let at = start
+  while at < text.length:
+    let ch = text[at].to_i32
+    if ch == q or ch < 0i32 or ch >= 256i32 or ch == 10i32: break
+    at := self + 1
+  return at
+
+@[noinline]
+func scan_signed_hist (text: &[U8]) -> (start: U32) -> (prev0: I32): (U32, I32) =>
+  let at = start
+  let prev = prev0
+  while at < text.length:
+    let b = text[at]
+    if b == '!' and (prev < 0i32 or prev >= 256i32 or prev == 32i32): break
+    prev := b.to_i32
+    at := self + 1
+  return (at, prev)
+
+@[noinline]
+func scan_skip_and_latch (text: &[U8]) -> (start: U32): (U32, Bool) =>
+  let at = start
+  let ok = true
+  while at < text.length:
+    let b = text[at]
+    if b == ';': break
+    if b != '#':
+      if b >= 'A' and b <= 'Z': ok := false
+    at := self + 1
+  return (at, ok)
+
+// Packet format: [mode, start_lo, arg_lo, arg_hi, ...text]
+io dispatch (pkt: #[U8]): U32 =>
+  if pkt.length < 4: return 0
+  let mode = pkt[0].to_u32
+  let start = pkt[1].to_u32
+  let arg = pkt[2].to_u32 | (pkt[3].to_u32 << 8)
+  let sarg = (arg.to_i32 << 16i32) >> 16i32
+  let text = &pkt[4..pkt.length]
+  if mode == 0:
+    let (p, nl) = scan_plain_ws text start
+    return (p << 1) | (if nl then 1 else 0)
+  if mode == 1:
+    return scan_string_norm text start arg
+  if mode == 2:
+    let (at, prev) = scan_jsdoc text start arg false
+    return (at << 16) | (prev & 0xffff)
+  if mode == 3:
+    let (at, prev) = scan_jsdoc text start arg true
+    return (at << 16) | (prev & 0xffff)
+  if mode == 4:
+    let (at, ok) = scan_and_latch text start
+    return (at << 1) | (if ok then 1 else 0)
+  if mode == 5:
+    return scan_mut_on_break text start
+  if mode == 6:
+    return scan_signed_quote text start sarg
+  if mode == 7:
+    let (at, prev) = scan_signed_hist text start sarg
+    return (at << 16) | (prev.to_u32 & 0xffff)
+  let (at, ok) = scan_skip_and_latch text start
+  return (at << 1) | (if ok then 1 else 0)
+""")
+            images = []
+            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+                img = Path(work) / (name + ".wasm")
+                rep = build(src, img, *flags).stderr
+                if name == "words":
+                    self.assertGreaterEqual(rep.count("simd=1"), 7, rep)
+                elif name == "mem64":
+                    self.assertEqual(rep.count("simd=1"), 0, rep)
+                images.append(str(img))
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+const pkt = (mode, start, arg, text) => Buffer.concat([
+  Buffer.from([mode, start & 255, arg & 255, (arg >> 8) & 255]),
+  Buffer.from(text),
+]);
+const cases = [];
+for (const text of [
+  "", "x", " x", "\\nx", "  x", " \\n x", "   \\t  \\n   foo",
+  " ".repeat(17) + "x", " ".repeat(18) + "x", " ".repeat(19) + "x",
+  " ".repeat(35) + "foo", " ".repeat(20) + "\\n" + " ".repeat(20) + "bar",
+  "x" + " ".repeat(40) + "\\n" + " ".repeat(5) + "end",
+  "  " + "\\n" + " ".repeat(15) + "x",
+  "  " + " ".repeat(15) + "\\n" + "x",
+]) {
+  for (const st of [0, 1, 2, 15, 16, 17, text.length, text.length + 3]) {
+    if (st <= 255) cases.push(pkt(0, st, 0, text));
+  }
+}
+for (const text of [
+  "", '"', "abc\\"def", "0123456789abcdefghij\\"tail",
+  "0123456789abcdefghij\\\\tail", "0123456789abcdefghij\\ntail",
+  "0123456789abcdefghij'tail", "a".repeat(50),
+]) {
+  for (const st of [0, 1, 2, 5, text.length]) {
+    for (const q of [34, 39, 0x122, 0xffff]) {
+      cases.push(pkt(1, st, q, text));
+    }
+  }
+}
+for (const text of [
+  "@tag", "a@tag", " @tag", "x".repeat(25) + " @param foo",
+  "x".repeat(25) + "a@not_tag " + "y".repeat(20) + " @real",
+  "x".repeat(20) + "{type}", "x".repeat(20) + "`code`",
+  "x".repeat(20) + "\\nnext", "plain ascii line with no markers at all",
+]) {
+  for (const st of [0, 1, 2, 5, text.length]) {
+    for (const prev0 of [32, 97, 0x2000, 0x3000]) {
+      cases.push(pkt(2, st, prev0, text));
+      cases.push(pkt(3, st, prev0, text));
+    }
+  }
+}
+for (const text of [
+  "", ";", "abc;", "abC;", "a".repeat(30) + ";", "a".repeat(20) + "Z" + "a".repeat(10) + ";",
+  "a".repeat(25) + ";Z", "A" + "a".repeat(30) + ";",
+  "a".repeat(17) + ";", "a".repeat(18) + ";", "a".repeat(19) + ";",
+]) {
+  for (const st of [0, 1, 2, 16, text.length]) {
+    cases.push(pkt(4, st, 0, text));
+    cases.push(pkt(8, st, 0, text));
+  }
+}
+for (const text of ["!", "a!", "aaaa!", "a".repeat(25) + "!", "b".repeat(25) + "a!"]) {
+  for (const st of [0, 1, 2, 10]) cases.push(pkt(5, st, 0, text));
+}
+for (const text of ["a".repeat(25) + '"z', "a".repeat(25) + "\\nz", "a".repeat(40)]) {
+  for (const st of [0, 1, 2]) {
+    for (const sq of [34, -1 & 0xffff, -254 & 0xffff, 256, -32768 & 0xffff]) {
+      cases.push(pkt(6, st, sq, text));
+    }
+  }
+}
+for (const text of ["!rest", "x!rest", "x".repeat(25) + " !hit", "x".repeat(25) + "a!miss"]) {
+  for (const st of [0, 1, 2]) {
+    for (const sp of [-1 & 0xffff, 32, 97, 300]) {
+      cases.push(pkt(7, st, sp, text));
+    }
+  }
+}
+for (const c of cases) {
+  const exp = normal.invoke("dispatch", c) >>> 0;
+  assert.equal(words.invoke("dispatch", c) >>> 0, exp);
+  assert.equal(bits.invoke("dispatch", c) >>> 0, exp);
+  assert.equal(mem64.invoke("dispatch", c) >>> 0, exp);
+}
+""", RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
