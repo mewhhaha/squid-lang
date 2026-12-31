@@ -6534,3 +6534,103 @@ io run_partial (n: U32): U32 =>
         self.assertEqual(cli("run", mmod, "run_s0", "3"), str(4 + 6 + 7 + 7))
         self.assertEqual(cli("run", mmod, "run_s31", "3"), str(35 + 37 + 38 + 38))
         self.assertEqual(cli("run", mmod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))
+
+    def test_fast_runtime_hotpaths(self):
+        src = self.work / "fast_runtime_hotpaths.sq"
+        src.write_text(
+            "func items (n: U32): [U32] => produce:\n"
+            "  let i = 0u32\n"
+            "  for ever:\n"
+            "    if i >= n: break\n"
+            "    yield i + 1u32\n"
+            "    i := self + 1u32\n"
+            "\n"
+            "func build_temp (n: U32): U32 =>\n"
+            "  let total = 0u32\n"
+            "  for i in 0u32..n:\n"
+            "    let a: #[U32] = Array.with_capacity 4\n"
+            "    a := self.push (i + 1u32)\n"
+            "    a := self.push (i + 2u32)\n"
+            "    a := self.reserve 8u32\n"
+            "    a := self.push (i + 3u32)\n"
+            "    if a.length >= 3u32:\n"
+            "      total := self + a[0] + a[1] + a[2]\n"
+            "  let streamed: #[U32] = #[]\n"
+            "  for x in items 8u32:\n"
+            "    streamed := self.push x\n"
+            "  for i in 0u32..streamed.length:\n"
+            "    total := self + streamed[i]\n"
+            "  return total\n"
+            "\n"
+            "@[noinline]\n"
+            "func sum_view (xs: &[U32]) -> (reps: U32): U32 =>\n"
+            "  let acc = 0u32\n"
+            "  for r in 0u32..reps:\n"
+            "    for i in 0u32..xs.length:\n"
+            "      acc := self + xs[i] + r\n"
+            "  return acc\n"
+            "\n"
+            "io run_temp (n: U32): U32 =>\n"
+            "  let first = build_temp n\n"
+            "  let second = build_temp n\n"
+            "  let buf: #[U32] = #[]\n"
+            "  buf := self.reserve 64u32\n"
+            "  for i in 0u32..64u32:\n"
+            "    buf := self.push (i + 1u32)\n"
+            "  return first + second + sum_view buf[..] 4u32\n"
+            "\n"
+            "io run_par (n: U32): U32 =>\n"
+            "  let parts = @par_spark #[build_temp (n + w) | w <- 0u32..4u32]\n"
+            "  let acc = 0u32\n"
+            "  for p in parts:\n"
+            "    acc := self + p\n"
+            "  return acc\n"
+            "\n"
+            "io run_overflow (extra: U32): U32 =>\n"
+            "  let a: #[U32] = #[1u32]\n"
+            "  a := self.reserve extra\n"
+            "  return a.length\n"
+        )
+
+        def runtime_body(wat, name):
+            body, = re.findall(rf"^  \(func \$runtime\.{re.escape(name)}\b.*?(?=^  \()", wat, re.M | re.S)
+            return body
+
+        for heap, is_flat in [("128", False), ("512", True)]:
+            mod, wat = self.build(str(src.with_suffix("")), "--no-cache", "--heap-mb", heap)
+            rel = runtime_body(wat, "release")
+            self.assertIn("i32.const 1073741824", rel)
+            self.assertIn("br_if 0", rel)
+            ov_body = named_body(wat, "run_overflow")
+            res_callees = re.findall(r"\bcall (\S+)", ov_body)
+            self.assertTrue(res_callees, ov_body)
+            res_bodies = [
+                b for target in res_callees
+                for pat in [rf"\(;{target};\)" if target.isdigit() else re.escape(target)]
+                for b in re.findall(rf"^  \(func {pat} .*?(?=^  \()", wat, re.M | re.S)
+                if "i64.mul" in b
+            ]
+            self.assertEqual(len(res_bodies), 1, res_callees)
+            self.assertNotIn("call $runtime.check", res_bodies[0])
+            self.assertNotIn("i32.div_u", res_bodies[0])
+            self.assertEqual(runtime_body(wat, "push").count("i32.mul"), 1)
+            if is_flat:
+                # Flat-owner mode tracks initialized owner blocks via owner_block_end and
+                # addresses entries directly via flat_owners (20480) in release & view hoisting.
+                self.assertIn("i32.const 20480", rel)
+                open_arr = runtime_body(wat, "open_array")
+                self.assertIn("i32.const 20480", open_arr)
+                self.assertIn("i32.ge_u", open_arr)
+                sv = named_body(wat, "sum_view")
+                self.assertIn("20480", sv)
+                self.assertNotIn("offset=1024", sv)
+            # Cross multiple 256-owner blocks, release, reallocate, sum view, and run workers.
+            n = 600
+            bt = lambda m: sum(3 * i + 6 for i in range(m)) + sum(range(1, 9))
+            expected_temp = (2 * bt(n) + sum((i + 1) + r for r in range(4) for i in range(64))) % (1 << 32)
+            self.assertEqual(cli("run", mod, "run_temp", str(n)), str(expected_temp))
+            expected_par = sum(bt(320 + w) for w in range(4)) % (1 << 32)
+            self.assertEqual(cli("run", mod, "run_par", "320"), str(expected_par))
+            # Reserve overflow must still trap cleanly.
+            ov = subprocess.run([CLI, "run", str(mod), "run_overflow", "400000000"], capture_output=True, text=True)
+            self.assertNotEqual(ov.returncode, 0)
