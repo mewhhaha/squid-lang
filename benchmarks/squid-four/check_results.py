@@ -40,7 +40,7 @@ def verify(root):
                     assert sum(g["surviving"].values()) == s["emitted_functions"]
                     assert sum(g["surviving_bodies"].values()) == g["surviving"].get("body", 0)
                     if tag == "bodies":
-                        assert not g["counts"].get("region")
+                        assert not g["counts"].get("region") and not g["counts"].get("fastforward")
                     if tag == "regions":
                         assert not g["counts"].get("body")
         elif manifest.get("native"):

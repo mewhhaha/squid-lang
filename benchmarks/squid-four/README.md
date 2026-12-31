@@ -21,7 +21,7 @@ TS=$(realpath ../squid-ts)
 OUT=$(mktemp -d)
 BASE=1aaab7528e80483ed9e837a59d35a21fa9e194f4
 EARLY=7a1e4d7051a9667f8d077b4e77ec71cd13d46e1c
-REBUILT=b389195cf48b47709733fc4065033ffb8bc6b5d2
+REBUILT=$(git rev-parse HEAD)
 BIN=compiler-goose/build/squidc-goose
 for dir in base early; do
     mkdir "$OUT/$dir"

@@ -245,14 +245,15 @@ def graph_coverage(lines, root, wasm, stats, dump=None):
         fields = {k: int(v) for k, v in (pair.split("=") for pair in pairs)}
         site = tuple(fields[k] for k in ("function", "instance", "unit", "node"))
         row = dict(kind=kind, reason=reason, **fields)
-        (regions if kind == "region" else bodies)[site] = row
+        (regions if kind in ("region", "fastforward") else bodies)[site] = row
     plans = [*bodies.values(), *regions.values()]
     successful = [r for r in plans if r["kind"] != "residual"]
     # A survivor can also contain inlined code from other definitions.
     # Its category describes the emitter of its original definition.
     kinds = {r["function"]: "residual" for r in bodies.values()}
     for r in regions.values():
-        kinds[r["function"]] = "region"
+        if r["kind"] == "region" or kinds.get(r["function"]) != "region":
+            kinds[r["function"]] = "fastforward" if r["kind"] == "fastforward" else "region"
     shapes = {}
     for r in bodies.values():
         if r["kind"] == "body":
@@ -291,7 +292,7 @@ def graph_coverage(lines, root, wasm, stats, dump=None):
     # Unit IDs are local to one compilation. Number the client paths in
     # sorted order so shared modules can be counted once across all roots.
     by_kind = {kind: sorted({local[r["unit"]] for r in plans if r["unit"] in local and r["kind"] == kind})
-               for kind in ("body", "region", "residual")}
+               for kind in ("body", "region", "fastforward", "residual")}
     by_kind["compiled"] = sorted(set(local.values()))
     return dict(counts=Counter(r["kind"] for r in plans),
                 client=Counter(r["kind"] for r in plans if r["unit"] in local),

@@ -101,9 +101,12 @@ def ablate(dest, remove, revision=BASE):
     if "graph" in remove:
         substitute(direct)
     if "regions" in remove:
-        # Try only complete bodies. Keep the planner and emitter intact.
+        # Try only complete bodies. Disable both region and fast-forward entry points.
         function.write_text(without(function.read_text(),
                             "    if wasm::threeEnabled() && !first_statement_done", "    match n.tag {"))
+        cs = control.read_text()
+        if "tryThreeLoopFastForward(" in cs:
+            control.write_text(without(cs, "    if !counted_done && wasm::threeEnabled()", "    if counted_done {"))
     if "bodies" in remove:
         # Run ordinary control flow first and only try the nested regions.
         e = entry.read_text()

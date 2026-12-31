@@ -77,9 +77,9 @@ other would incorrectly make them equal.
 
 | Option | Behavior |
 | --- | --- |
-| `--squid-three` | Try each checked function or worker as a graph. If that fails, use ordinary lowering and try smaller expressions or loops within the body. |
-| `--squid-three-only` | Require graph emission at those body boundaries. Fail on the first refusal. |
-| `--squid-three-bits` | Emit literal cases over bits. This enables the experiment and can be combined with strict mode. |
+| `--squid-three` | Try each checked function or worker as a packed graph (accepting profitable loops, SIMD, algebraic powering, collectors, and budget observations). On refusal, use ordinary lowering and try loop regions and fast-forward SIMD prefixes within the body. |
+| `--squid-three-only` | Require graph emission at those body boundaries (including straight-line functions). Fail on the first refusal. |
+| `--squid-three-bits` | Emit literal cases over bits for both bodies and nested expression/loop regions. This enables the experiment and can be combined with strict mode. |
 
 These are compiler options, also accepted by `squid test` and the project
 server. Every combination participates in the compiler identity. The
@@ -113,14 +113,15 @@ that every instruction in the module came from the graph.
    Squid's ordinary array initialization, growth and failure protocol.
 4. Unsupported shapes, recursive workers, nested loops, unresolved
    ownership obligations and unproved resource limits cause refusals.
-   Each plan has limits of 1,024 Core visits, 1,024 word slots and
-   65,535 cells. These cap expansion per attempt. A failed whole-body
-   attempt can still cost time in mixed mode.
+   Each plan has limits of 1,024 Core visits, 1,024 word slots in bit mode
+   (2,048 in packed mode) and 65,535 cells. These cap expansion per attempt.
+   A failed whole-body attempt can still cost time in mixed mode.
 
 Use `--report-alloc` with one frontend and one semantic worker for
 an untimed census. A `three: body` record describes a successful body,
-`three: residual` gives the first obstacle, and `three: region` describes
-a successful piece inside ordinary lowering. Definitions can be inlined,
+`three: residual` gives the first obstacle, `three: region` describes a
+successful region inside ordinary lowering, and `three: fastforward`
+describes a 16-byte SIMD prefix before a `for ever` / `while` loop. Definitions can be inlined,
 specialized or pruned afterwards. The benchmark distinguishes those plans
 from surviving definitions and measures entry counts on a separate guest.
 

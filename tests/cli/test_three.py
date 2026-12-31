@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from support import COMPILER, ROOT, cli
-from test_codegen import named_body
+from test_codegen import loop_body, named_body
 
 
 FIXTURE = ROOT / "benchmarks/squid-four/primitives.sq"
@@ -777,8 +777,11 @@ io dispatch (pkt: #[U8]): U32 =>
                 rep = build(src, img, *flags).stderr
                 if name == "words":
                     self.assertGreaterEqual(rep.count("collect=1"), 2, rep)
-                    self.assertGreaterEqual(rep.count("three: fastforward"), 5, rep)
-                    self.assertGreaterEqual(rep.count("simd=1"), 12, rep)
+                    self.assertGreaterEqual(rep.count("three: fastforward"), 6, rep)
+                    self.assertGreaterEqual(rep.count("simd=1"), 13, rep)
+                    wat = subprocess.check_output(["wasm2wat", img], text=True)
+                    self.assertIn("v128.load", loop_body(wat, "scan_small_lit_lut"))
+                    self.assertNotIn("v128.load", loop_body(wat, "scan_subslice_lut"))
                     par = Path(work) / "words_par.wasm"
                     build(src, par, *flags, "--frontend-workers", "4", "--semantic-workers", "4")
                     self.assertEqual(img.read_bytes(), par.read_bytes(), "serial vs parallel Wasm mismatch under --squid-three")
@@ -934,3 +937,317 @@ for (const [label, mod] of [["normal", normal], ["words", words], ["bits", bits]
   assert.equal(trapped, true, `${label} failed to trap on $NonEmpty constructor invariant!`);
 }
 """, RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
+
+    def test_soundness_postloop_dag_and_incremental_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            # 1. Blocker 1 (independent stream reductions), Blocker 2 (limit vs text.length),
+            #    Blocker 3 (nonterminating helper in fast-forward), Major 4 (post-loop DAG sharing).
+            src = w / "soundness.sq"
+            src.write_text("""@[noinline]
+func diff_streams (xs: #[U32]) -> (ys: #[U32]): U32 =>
+  let end = if xs.length < ys.length then xs.length else ys.length
+  let a = 0u32
+  let b = 0u32
+  for i in 0u32..end:
+    a := self + xs[i]
+    b := self + ys[i]
+  return a - b
+
+@[noinline]
+func scan_len_vs_limit (text: &[U8]) -> (limit: U32): U32 =>
+  if limit > text.length:
+    return 0
+  let i = 0u32
+  for ever:
+    if i >= limit:
+      break
+    let b = text[i]
+    if text.length != limit:
+      return 777u32 + i
+    if b == 97u8:
+      i := self + 1
+    else:
+      break
+  return i
+
+func check_nonterm (b: U8): Bool =>
+  let x = 0u32
+  while b == 97u8:
+    x := self + 1
+  return b != 0u8
+
+@[noinline]
+func scan_with_nonterm_helper (text: &[U8]): U32 =>
+  let i = 0u32
+  for ever:
+    if i >= text.length:
+      break
+    let b = text[i]
+    if check_nonterm b:
+      i := self + 1
+    else:
+      break
+  return i
+
+@[noinline]
+func postloop_doublings_affine (n: U32): U32 =>
+  let x = 1u32
+  for _ in 0u32..n:
+    x := self + 3
+  let a0 = x
+  let a1 = a0 + a0
+  let a2 = a1 + a1
+  let a3 = a2 + a2
+  let a4 = a3 + a3
+  let a5 = a4 + a4
+  let a6 = a5 + a5
+  let a7 = a6 + a6
+  let a8 = a7 + a7
+  let a9 = a8 + a8
+  let a10 = a9 + a9
+  let a11 = a10 + a10
+  let a12 = a11 + a11
+  let a13 = a12 + a12
+  let a14 = a13 + a13
+  let a15 = a14 + a14
+  return a15
+
+@[noinline]
+func postloop_doublings_stream (xs: &[U8]): U32 =>
+  let x = 1u32
+  for i in 0u32..xs.length:
+    if xs.at i == 97u8:
+      x := self + 1
+  let a0 = x
+  let a1 = a0 + a0
+  let a2 = a1 + a1
+  let a3 = a2 + a2
+  let a4 = a3 + a3
+  let a5 = a4 + a4
+  let a6 = a5 + a5
+  let a7 = a6 + a6
+  let a8 = a7 + a7
+  let a9 = a8 + a8
+  let a10 = a9 + a9
+  let a11 = a10 + a10
+  let a12 = a11 + a11
+  let a13 = a12 + a12
+  let a14 = a13 + a13
+  let a15 = a14 + a14
+  return a15
+
+io run_diff (xs: #[U32]): U32 =>
+  let ys: #[U32] = #[15u32, 17, 7, 42, 3, 9, 11, 21, 5, 13, 19, 23, 29, 31, 37, 41, 43, 47, 53]
+  return diff_streams xs ys
+
+io run_limit (pkt: #[U8]): U32 =>
+  if pkt.length < 1: return 0
+  return scan_len_vs_limit pkt[1..pkt.length] pkt[0].to_u32
+
+io run_nonterm_safe (buf: #[U8]): U32 => scan_with_nonterm_helper buf[..]
+io run_dag_affine (n: U32): U32 => postloop_doublings_affine n
+io run_dag_stream (buf: #[U8]): U32 => postloop_doublings_stream buf[..]
+""")
+            images = []
+            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+                img = w / f"{name}.wasm"
+                rep = build(src, img, *flags).stderr
+                if name == "words":
+                    # Neither scan_len_vs_limit nor scan_with_nonterm_helper may fast-forward.
+                    self.assertEqual(rep.count("three: fastforward"), 0, rep)
+                    wat = subprocess.check_output(["wasm2wat", img], text=True)
+                    self.assertNotIn("v128.load", loop_body(wat, "scan_len_vs_limit"))
+                    self.assertNotIn("v128.load", loop_body(wat, "scan_with_nonterm_helper"))
+                    self.assertLess(named_body(wat, "postloop_doublings_affine").count("i32.add"), 32)
+                    self.assertLess(loop_body(wat, "postloop_doublings_stream").count("i32.add"), 32)
+                images.append(str(img))
+            # Strict mode must also avoid exponential Wasm growth on post-loop doublings.
+            dag_src = w / "dag_only.sq"
+            dag_src.write_text("""io run (n: U32): U32 =>
+  let x = 1u32
+  for _ in 0u32..n:
+    x := self + 3
+  let a0 = x
+  let a1 = a0 + a0
+  let a2 = a1 + a1
+  let a3 = a2 + a2
+  let a4 = a3 + a3
+  let a5 = a4 + a4
+  let a6 = a5 + a5
+  let a7 = a6 + a6
+  let a8 = a7 + a7
+  let a9 = a8 + a8
+  let a10 = a9 + a9
+  let a11 = a10 + a10
+  let a12 = a11 + a11
+  let a13 = a12 + a12
+  let a14 = a13 + a13
+  let a15 = a14 + a14
+  return a15
+""")
+            dag_norm = w / "dag_norm.wasm"
+            dag_strict = w / "dag_strict.wasm"
+            build(dag_src, dag_norm)
+            build(dag_src, dag_strict, STRICT)
+            self.assertLess(dag_strict.stat().st_size, 4096)
+            self.assertLess(subprocess.check_output(["wasm2wat", dag_strict], text=True).count("i32.add"), 32)
+
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+
+// Blocker 1: independent stream reductions (scalar tails + SIMD lengths).
+for (const xs of [
+  Uint32Array.of(),
+  Uint32Array.of(1),
+  Uint32Array.of(1, 1, 1, 1),
+  Uint32Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19),
+]) {
+  const exp = normal.invoke("run_diff", xs) >>> 0;
+  if (xs.length === 4) assert.equal(exp | 0, -77);
+  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+    assert.equal(m.invoke("run_diff", xs) >>> 0, exp, `diff_streams ${k} len=${xs.length}`);
+  }
+}
+
+// Blocker 2: scan_len_vs_limit must return 777 when limit < text.length (including 16, 17, 32).
+for (const lim of [0, 1, 15, 16, 17, 32, 64, 65]) {
+  const pkt = Buffer.concat([Buffer.from([lim]), Buffer.alloc(64, 97)]);
+  const exp = normal.invoke("run_limit", pkt) >>> 0;
+  if (lim > 0 && lim < 64) assert.equal(exp, 777);
+  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+    assert.equal(m.invoke("run_limit", pkt) >>> 0, exp, `scan_len_vs_limit ${k} lim=${lim}`);
+  }
+}
+
+// Blocker 3: safe non-'a' inputs still run cleanly through scan_with_nonterm_helper.
+for (const buf of [Buffer.alloc(0), Buffer.from("bbbbbbbbbbbbbbbbbbbb\\0"), Buffer.alloc(32, 98)]) {
+  const exp = normal.invoke("run_nonterm_safe", buf) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+    assert.equal(m.invoke("run_nonterm_safe", buf) >>> 0, exp, `nonterm ${k}`);
+  }
+}
+
+// Major 4: post-loop 15x doublings exact parity.
+for (const n of [0, 1, 7, 1000]) {
+  const exp = normal.invoke("run_dag_affine", n) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+    assert.equal(m.invoke("run_dag_affine", n) >>> 0, exp, `dag_affine ${k} n=${n}`);
+  }
+}
+for (const len of [0, 1, 16, 35]) {
+  const buf = Buffer.alloc(len, 97);
+  const exp = normal.invoke("run_dag_stream", buf) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+    assert.equal(m.invoke("run_dag_stream", buf) >>> 0, exp, `dag_stream ${k} len=${len}`);
+  }
+}
+""", RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
+
+            # 2. Minor 6: live serve-project incremental edit & reversion under --squid-three
+            #    (imported LUT helper, small literal LUT, and affine loop constant).
+            import sys
+            sys.path.insert(0, str(ROOT / "scripts/integration"))
+            from project_client import ProjectClient
+
+            helper_path = w / "lut_helper.sq"
+            main_path = w / "inc_main.sq"
+            helper_v1 = """pub func cls_byte (i: U32): U8 =>
+  if i == 97u32: return 1u8
+  return 0u8
+"""
+            helper_v2 = """pub func cls_byte (i: U32): U8 =>
+  if i == 98u32: return 1u8
+  return 0u8
+"""
+            main_v1 = """import * as h from "./lut_helper.sq"
+const tbl: #[U8] = #[h.cls_byte i | i <- 0..256u32]
+const lit: #[U8] = #[1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+
+@[noinline]
+func scan_imp (text: &[U8]): U32 =>
+  let i = 0u32
+  let t = tbl[..]
+  while i < text.length:
+    let idx = text[i].to_u32
+    let c = if idx < t.length then t[idx] else 0u8
+    if c == 1u8: i := self + 1
+    else: break
+  return i
+
+@[noinline]
+func scan_lit (text: &[U8]): U32 =>
+  let i = 0u32
+  let t = lit[..]
+  while i < text.length:
+    let idx = text[i].to_u32
+    let c = if idx < t.length then t[idx] else 0u8
+    if c == 1u8: i := self + 1
+    else: break
+  return i
+
+@[noinline]
+func aff (n: U32): U32 =>
+  let x = 1u32
+  for _ in 0u32..n:
+    x := self * 3 + 5
+  return x
+
+io run_imp (buf: #[U8]): U32 => scan_imp buf[..]
+io run_lit (buf: #[U8]): U32 => scan_lit buf[..]
+io run_aff (n: U32): U32 => aff n
+"""
+            main_v2 = main_v1.replace("const lit: #[U8] = #[1u8,", "const lit: #[U8] = #[0u8,").replace("self * 3 + 5", "self * 3 + 7")
+            helper_path.write_text(helper_v1)
+            main_path.write_text(main_v1)
+            wrap = w / "squidc_three.sh"
+            wrap.write_text(f'#!/bin/sh\nexec "{COMPILER}" "$@" --squid-three\n')
+            wrap.chmod(0o755)
+
+            for workers in (1, 4):
+                with ProjectClient(executable=str(wrap), entry=str(main_path),
+                                   prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
+                                   frontend_workers=workers) as client:
+                    r1 = client.build(timeout_ms=30_000)
+                    self.assertTrue(r1.success, r1.diagnostics)
+                    if workers == 1:
+                        (w / "s1.wasm").write_bytes(r1.wasm)
+                    else:
+                        self.assertEqual(r1.wasm, (w / "s1.wasm").read_bytes(), "serve-project w1 != w4 initial")
+                    r2 = client.build(sources={str(helper_path): helper_v2, str(main_path): main_v2}, timeout_ms=30_000)
+                    self.assertTrue(r2.success, r2.diagnostics)
+                    if workers == 1:
+                        (w / "s2.wasm").write_bytes(r2.wasm)
+                    else:
+                        self.assertEqual(r2.wasm, (w / "s2.wasm").read_bytes(), "serve-project w1 != w4 edit")
+                    r3 = client.build(sources={str(helper_path): helper_v1, str(main_path): main_v1}, timeout_ms=30_000)
+                    self.assertTrue(r3.success, r3.diagnostics)
+                    self.assertEqual(r1.wasm, r3.wasm, f"serve-project reversion mismatch (w={workers})")
+
+            # Verify edited build matches a clean fresh serve-project session byte-for-byte.
+            helper_path.write_text(helper_v2)
+            main_path.write_text(main_v2)
+            with ProjectClient(executable=str(wrap), entry=str(main_path),
+                               prelude=str(ROOT / "std/prelude.sq"), std_root=str(ROOT / "std"),
+                               frontend_workers=1) as fresh_client:
+                fresh2 = fresh_client.build(timeout_ms=30_000)
+                self.assertTrue(fresh2.success, fresh2.diagnostics)
+                self.assertEqual((w / "s2.wasm").read_bytes(), fresh2.wasm, "serve-project edit mismatch vs fresh")
+
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const [m1, m2] = process.argv.slice(2).map(p => loadGuest(p));
+const as = Buffer.alloc(48, 97);
+const bs = Buffer.alloc(48, 98);
+const zs = Buffer.alloc(48, 0);
+assert.equal(m1.invoke("run_imp", as), 48);
+assert.equal(m1.invoke("run_imp", bs), 0);
+assert.equal(m2.invoke("run_imp", as), 0);
+assert.equal(m2.invoke("run_imp", bs), 48);
+assert.equal(m1.invoke("run_lit", zs), 48);
+assert.equal(m2.invoke("run_lit", zs), 0);
+assert.notEqual(m1.invoke("run_aff", 10), m2.invoke("run_aff", 10));
+""", RUN.with_name("instance.mjs").as_uri(), str(w / "s1.wasm"), str(w / "s2.wasm")], check=True, timeout=60)

@@ -225,7 +225,7 @@ def entries(record):
     assert calls["body"] == sum(bodies.values())
     return dict(calls=calls, total=total, bodies=bodies,
                 body_fraction=calls["body"] / total,
-                region_container_fraction=calls["region"] / total)
+                region_container_fraction=(calls["region"] + calls["fastforward"]) / total)
 
 
 def paired_effects(samples, group=None):
