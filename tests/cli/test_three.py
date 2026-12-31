@@ -1850,3 +1850,205 @@ for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 23]) {
 // Verify -0.0 == +0.0 (not diff!)
 assert.equal(th.invoke("run_f32_diff", Uint32Array.from([0x00000000, 0x80000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000, 0x00000000])), 0);
 """, RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
+
+    def test_wave9_multistream_prefix_and_tags(self):
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            src = w / "wave9.sq"
+            src.write_text("""data Tok = $Eof | $Ident | $Num | $Plus | $Minus | $Star | $Slash | $Semi
+data Stmt = $Empty | $Expr U32 | $Assign (U32, U32) | $Return U32
+
+@[noinline]
+func bytes_diff_idx (a: &[U8]) -> (b: &[U8]): U32 =>
+  let i = 0u32
+  while i < a.length and i < b.length:
+    if a[i] != b[i]: break
+    i := self + 1
+  return i
+
+@[noinline]
+func bytes_xor_zip (a: &[U8]) -> (b: &[U8]): #[U8] =>
+  let n = if a.length < b.length then a.length else b.length
+  let out: #[U8] = #[]
+  for i in 0u32..n:
+    out := self.push (a[i] ^ b[i])
+  return out
+
+@[noinline]
+func bytes_diff_latch (a: &[U8]) -> (b: &[U8]): Bool =>
+  if a.length == 0: return false
+  let n = if a.length < b.length then a.length else b.length
+  let changed = false
+  for i in 0u32..n:
+    if a[i] != b[i]:
+      changed := true
+  return changed
+
+@[noinline]
+func unquoted_commas (text: &[U8]): (U32, Bool) =>
+  let in_q = false
+  let count = 0u32
+  for b in text:
+    if b == 34u8:
+      in_q := not self
+    if not in_q and b == 44u8:
+      count := self + 1
+  return (count, in_q)
+
+@[noinline]
+func find_unquoted_semi (text: &[U8]): (U32, Bool) =>
+  let in_q = false
+  let i = 0u32
+  while i < text.length:
+    let b = text[i]
+    if not in_q and b == 59u8: break
+    if b == 34u8:
+      in_q := not self
+    i := self + 1
+  return (i, in_q)
+
+@[noinline]
+func unquoted_comma_pos (text: &[U8]): #[U32] =>
+  let in_q = false
+  let out: #[U32] = #[]
+  for i in 0u32..text.length:
+    let b = text[i]
+    if b == 34u8:
+      in_q := not self
+    if not in_q and b == 44u8:
+      out := self.push i
+  return out
+
+@[noinline]
+func count_token_ops (toks: &[Tok]): U32 =>
+  let c = 0u32
+  for t in toks:
+    case t of
+      $Plus | $Minus | $Star | $Slash => c := self + 1
+      _ => ()
+  return c
+
+@[noinline]
+func count_sum_tags (stmts: &[Stmt]): U32 =>
+  let c = 0u32
+  for s in stmts:
+    case s of
+      $Expr _ | $Return _ => c := self + 1
+      _ => ()
+  return c
+
+io run_diff (pkt: #[U8]): U32 =>
+  let half = pkt.length >> 1
+  return bytes_diff_idx pkt[0..half] pkt[half..pkt.length]
+
+io run_xor (pkt: #[U8]): #[U8] =>
+  let half = pkt.length >> 1
+  return bytes_xor_zip pkt[0..half] pkt[half..pkt.length]
+
+io run_latch (pkt: #[U8]): U32 =>
+  let half = pkt.length >> 1
+  return if bytes_diff_latch pkt[0..half] pkt[half..pkt.length] then 1u32 else 0u32
+
+io run_commas (buf: #[U8]): U32 =>
+  let (c, q) = unquoted_commas buf[..]
+  return (c << 1) | (if q then 1u32 else 0u32)
+
+io run_semi (buf: #[U8]): U32 =>
+  let (p, q) = find_unquoted_semi buf[..]
+  return (p << 1) | (if q then 1u32 else 0u32)
+
+io run_cpos (buf: #[U8]): #[U32] => unquoted_comma_pos buf[..]
+
+io run_toks (raw: #[U8]): U32 =>
+  let ts: #[Tok] = #[]
+  for b in raw:
+    let k = b & 7u8
+    let tok = if k == 0u8 then $Eof
+      else if k == 1u8 then $Ident
+      else if k == 2u8 then $Num
+      else if k == 3u8 then $Plus
+      else if k == 4u8 then $Minus
+      else if k == 5u8 then $Star
+      else if k == 6u8 then $Slash
+      else $Semi
+    ts := self.push tok
+  return count_token_ops ts[..]
+
+io run_stmts (raw: #[U8]): U32 =>
+  let ss: #[Stmt] = #[]
+  for i in 0u32..raw.length:
+    let k = raw[i] & 3u8
+    let st = if k == 0u8 then $Empty
+      else if k == 1u8 then $Expr i
+      else if k == 2u8 then $Assign (i, i + 1)
+      else $Return i
+    ss := self.push st
+  return count_sum_tags ss[..]
+""")
+            stock_wasm = w / "stock.wasm"
+            three_wasm = w / "three.wasm"
+            three_w4 = w / "three_w4.wasm"
+            build(src, stock_wasm)
+            build(src, three_wasm, MIXED, "--frontend-workers", "1")
+            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 9 w1 != w4")
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
+                self.assertGreaterEqual(loop_body(wat, "bytes_diff_idx").count("v128.load"), 2)
+                self.assertIn("i8x16.ne", loop_body(wat, "bytes_diff_idx"))
+                self.assertGreaterEqual(loop_body(wat, "bytes_xor_zip").count("v128.load"), 2)
+                self.assertIn("v128.xor", loop_body(wat, "bytes_xor_zip"))
+                self.assertIn("v128.store", loop_body(wat, "bytes_xor_zip"))
+                self.assertGreaterEqual(loop_body(wat, "bytes_diff_latch").count("v128.load"), 2)
+                self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_commas"))
+                self.assertIn("v128.xor", loop_body(wat, "unquoted_commas"))
+                self.assertIn("i8x16.shuffle", loop_body(wat, "find_unquoted_semi"))
+                self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_comma_pos"))
+                self.assertIn("v128.load", loop_body(wat, "count_token_ops"))
+                self.assertIn("i32x4.eq", loop_body(wat, "count_sum_tags"))
+            subprocess.run(["node", "--input-type=module", "-e", r"""
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+for (const n of [0, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 48, 49, 64, 73]) {
+  const a = Buffer.from(Array.from({length: n}, (_, i) => (i * 17 + 3) & 255));
+  const b = Buffer.from(a);
+  const same = Buffer.concat([a, b]);
+  assert.equal(th.invoke("run_diff", same), st.invoke("run_diff", same), `diff same ${n}`);
+  assert.deepEqual(th.invoke("run_xor", same), st.invoke("run_xor", same), `xor same ${n}`);
+  assert.equal(th.invoke("run_latch", same), st.invoke("run_latch", same), `latch same ${n}`);
+  for (const pos of [0, 1, 15, 16, n - 1]) {
+    if (pos >= 0 && pos < n) {
+      const b2 = Buffer.from(a); b2[pos] ^= 0x55;
+      const pkt = Buffer.concat([a, b2]);
+      assert.equal(th.invoke("run_diff", pkt), st.invoke("run_diff", pkt), `diff ${n}@${pos}`);
+      assert.deepEqual(th.invoke("run_xor", pkt), st.invoke("run_xor", pkt), `xor ${n}@${pos}`);
+      assert.equal(th.invoke("run_latch", pkt), st.invoke("run_latch", pkt), `latch ${n}@${pos}`);
+    }
+  }
+  const csv = Buffer.from(Array.from({length: n}, (_, i) => {
+    if (i === 0 || i === 15 || i === 16 || i === 31 || i === 32) return 34;
+    if (i % 5 === 2) return 44;
+    if (i % 13 === 11) return 34;
+    if (i === Math.floor(n * 0.7)) return 59;
+    return 97 + (i % 26);
+  }));
+  assert.equal(th.invoke("run_commas", csv), st.invoke("run_commas", csv), `commas ${n}`);
+  assert.equal(th.invoke("run_semi", csv), st.invoke("run_semi", csv), `semi ${n}`);
+  assert.deepEqual([...th.invoke("run_cpos", csv, Uint32Array)], [...st.invoke("run_cpos", csv, Uint32Array)], `cpos ${n}`);
+  assert.equal(th.invoke("run_toks", a), st.invoke("run_toks", a), `toks ${n}`);
+  assert.equal(th.invoke("run_stmts", a), st.invoke("run_stmts", a), `stmts ${n}`);
+}
+// Stress tricky quote parity patterns: consecutive "", quote at lane 15 before semicolon at lane 16, etc.
+for (const s of [
+  "", ",", ";", "\"", "\",;\"", "\"\"a,b;c", "a".repeat(15) + "\";" + "b".repeat(20) + "\";x",
+  "a".repeat(15) + "\",;" + "b".repeat(14) + "\",;z",
+  "\"".repeat(33) + ",;" + "\"".repeat(17) + ",;",
+]) {
+  const buf = Buffer.from(s);
+  assert.equal(th.invoke("run_commas", buf), st.invoke("run_commas", buf), `s commas ${s.length}`);
+  assert.equal(th.invoke("run_semi", buf), st.invoke("run_semi", buf), `s semi ${s.length}`);
+  assert.deepEqual([...th.invoke("run_cpos", buf, Uint32Array)], [...st.invoke("run_cpos", buf, Uint32Array)], `s cpos ${s.length}`);
+}
+""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)

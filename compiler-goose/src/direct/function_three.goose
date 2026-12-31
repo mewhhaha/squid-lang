@@ -305,7 +305,7 @@ recursive fn threeStream(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
     for existing, i in p.streams[..] {
         if existing.binding == source { return existing.length, i as u32; }
     }
-    if p.path != p.yes || n.clock != 0 || p.reads.len != 0 {
+    if port.b == 0 {
         return threeReject(p, id, "conditional-source"), 0;
     }
     let container = Val { port.ty, port.a, port.b };
@@ -313,6 +313,44 @@ recursive fn threeStream(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
     let position = p.streams.len as u32;
     p.streams.push(ThreeStream { source: container, site: port.c, binding: source, length: end });
     return end, position;
+}
+// Return the byte width (1, 2, or 4) of the leading offset-0 discriminant tag for an
+// unboxed, non-recursive, non-niche, non-outlined multi-variant nominal sum, or 0.
+fn threeSumTagBytes(g: Generator&, t: Ty) -> u32 {
+    if t <= wasmty::never || g.types.node(t).tag != wasmty::Tag.nominal { return 0; }
+    let boxed, berr = g.types.boxed(t);
+    if berr != Error.none || boxed || g.types.meta[t].recursive_.present { return 0; }
+    let packed, _, perr = g.types.packedBitfieldCarrier(t);
+    if packed || perr != Error.none { return 0; }
+    let cases, cerr = g.types.variants(t);
+    if cerr != Error.none || cases.len < 2 { return 0; }
+    let merr = wasmty::computeMemLayout(g.types, t);
+    if merr != Error.none { return 0; }
+    let oc = g.types.meta[t].outlined_computed;
+    if oc == 2 || oc == 3 || oc == 4 || oc == 5 { return 0; }
+    var max_tag: u32 = 0;
+    var max_psize: u32 = 0;
+    var max_palign: u32 = 1;
+    for ci in 0..(cases.len as i64) {
+        let ctag = g.types.variant_tags[cases.tags + ci];
+        if ctag > max_tag { max_tag = ctag; }
+        let pty = g.types.variant_payloads[cases.payloads + ci];
+        let is_out = wasmty::variantOutlinedBit(g.types, t, ci);
+        let psz = if is_out { 4 } else { g.types.meta[pty].flat_bytes };
+        let pal = if is_out { 4 } else { g.types.meta[pty].flat_align as u32 };
+        if psz > max_psize { max_psize = psz; }
+        if psz > 0 && pal > max_palign { max_palign = pal; }
+    }
+    if max_psize == 0 || max_palign == 1 {
+        if max_tag <= 0xff { return 1; }
+        if max_tag <= 0xffff { return 2; }
+        return 4;
+    }
+    if max_palign == 2 {
+        if max_tag <= 0xffff { return 2; }
+        return 4;
+    }
+    return 4;
 }
 // Materialize a flat unboxed record/tuple/nominal element as per-field ThreeReads
 // with demanded-field elision: unread leaves stay dead and emit zero loads.
@@ -331,6 +369,22 @@ recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, 
     }
     let count, payload = threeShape(g, t);
     if count == 0 {
+        // Multi-variant explicit-tag sum: load only its leading tag and attach a `never`
+        // sentinel leaf so tag-only matches succeed while escaping the sum is rejected.
+        let tb = threeSumTagBytes(g, t);
+        if tb != 0 && leaf_count < 16 {
+            leaf_count += 1;
+            let raw_ty = if tb == 1 { wasmty::u8_ } else if tb == 2 { wasmty::u16_ } else { wasmty::u32_ };
+            let raw_item = three::input(n, raw_ty, three::missing);
+            let inv = if first_leaf { invalid } else { 0 };
+            first_leaf = false;
+            p.reads.push(ThreeRead { stream: stream, site: site, index: index, valid: valid, item: raw_item, invalid: inv, unit: m.unit, offset: byte_off });
+            let tag_word = if tb == 4 { raw_item } else { three::operation(n, core::Op.numeric_convert, wasmty::u32_, raw_item) };
+            if tag_word == 0 { return 0; }
+            let sentinel = three::addWord(n, three::Word { form: three::Form.input, ty: wasmty::never });
+            var tag_pair: u32[2] = [tag_word, sentinel];
+            return threeTuple(n, t, tag_pair[..]);
+        }
         if depth == 0 { return 0; }
         // Opaque placeholder for an unobserved non-scalar field inside a flat record.
         return three::addWord(n, three::Word { form: three::Form.input, ty: t });
@@ -893,7 +947,13 @@ recursive fn threePattern(g: Generator&, m: const Module&, p: ThreePlan&, n: thr
         let item = three::field(n, input, 0);
         if count == 0 {
             let some, present, absent = threeOptional(g, t);
-            if some == wasmty::never { return 0; }
+            if some == wasmty::never {
+                if threeSumTagBytes(g, t) != 0 && (pat.b == 0 || m.pattern(pat.b).tag == core::PatternTag.wildcard) {
+                    let tag = three::literal(n, wasmty::u32_, m.constructor(pat.a).tag);
+                    return three::operation(n, core::Op.equal, wasmty::boolean, item, tag);
+                }
+                return 0;
+            }
             let tag = m.constructor(pat.a).tag;
             let value = three::literal(n, wasmty::u32_, tag);
             let matches = three::operation(n, core::Op.equal, wasmty::boolean, item, value);
@@ -935,7 +995,9 @@ recursive fn threePattern(g: Generator&, m: const Module&, p: ThreePlan&, n: thr
 recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
     var inputs: u32[8] = [0; 8];
     let args = m.matchInputs(id);
-    if args.len > inputs.len || m.branchMerges(id).len != 0 { return threeReject(p, id, "match-layout"); }
+    let merges = m.branchMerges(id);
+    let arms = m.matchArms(id);
+    if args.len > inputs.len || (merges.len != 0 && arms.len != 2) { return threeReject(p, id, "match-layout"); }
     for arg, at in args {
         inputs[at] = threeWalk(g, f, m, p, n, arg, depth + 1);
         if inputs[at] == 0 { return threeReject(p, id, "match-input"); }
@@ -947,7 +1009,8 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
     var result: u32 = 0;
     var complete = false;
     var coverage: u32 = 0;
-    for arm in m.matchArms(id) {
+    var arm0_matches: u32 = 0;
+    for arm, arm_idx in arms {
         var matches = p.no;
         let rows = m.armRows(arm);
         for row in rows {
@@ -980,6 +1043,7 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
             matches = threeAnd(n, p, matches, test);
         } else if matches == p.yes { complete = true; }
         let chosen = threeAnd(n, p, remaining, matches);
+        if arm_idx == 0 { arm0_matches = matches; }
         remaining = three::mux(n, matches, p.no, remaining);
         p.path = chosen;
         let arm_value = threeWalk(g, f, m, p, n, arm.body, depth + 1);
@@ -993,6 +1057,20 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
     }
     if !complete && coverage != 3 && n.words[remaining].bits[0] != 0 { return threeReject(p, id, "non-total-match"); }
     p.path = if unchanged { before } else { resumed };
+    for merge in merges {
+        var value: u32 = 0;
+        if merge.then_binding == 0 {
+            value = threeLocal(g, f, m, p, n, id, merge.else_binding);
+        } else if merge.else_binding == 0 {
+            value = threeLocal(g, f, m, p, n, id, merge.then_binding);
+        } else {
+            let left = threeLocal(g, f, m, p, n, id, merge.then_binding);
+            let right = threeLocal(g, f, m, p, n, id, merge.else_binding);
+            value = three::mux(n, arm0_matches, left, right);
+        }
+        if value == 0 { return 0; }
+        threeBind(p, merge.result, value);
+    }
     return if m.matchInfo(id).statement { 0 } else { result };
 }
 recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
@@ -3336,13 +3414,20 @@ fn threeMatchIdxOffset(n: const three::Net&, word: u32, idx_reg: u32) -> bool, i
     return false, 0;
 }
 
+fn threeIsBoundedLen(word: u32, len_word: u32, extra_lens: const u32[:]) -> bool {
+    if word == len_word { return true; }
+    for el in extra_lens { if word == el { return true; } }
+    return false;
+}
+
 // 3-valued abstract evaluation under the interior window invariant:
-// idx >= max_behind AND idx + max_ahead < stream_len, and any wide lag-k
+// idx >= max_behind AND idx + max_ahead < end_word (<= each extra_lens[i]), and any wide lag-k
 // U8->U32/I32 history register holds a value in [0..255].
 // Returns 0 = FALSE, 1 = TRUE, 2 = UNKNOWN.
 fn threeEvalInterior(n: const three::Net&, idx_reg: u32, len_word: u32,
                      max_behind: i32, max_ahead: i32,
-                     hist_lag_wide: const i32[:], out: u8[>..]&) {
+                     hist_lag_wide: const i32[:], out: u8[>..]&,
+                     extra_lens: const u32[:] = []) {
     let count = n.words.len;
     out.resize(0);
     for _ in 0..count { out.push(2); }
@@ -3403,9 +3488,9 @@ fn threeEvalInterior(n: const three::Net&, idx_reg: u32, len_word: u32,
                     }
                 }
                 if lhs_ty != wasmty::u32_ { continue; }
-                // Compare (idx + d) against stream_len.
+                // Compare (idx + d) against stream_len / bounded end_word.
                 let ok_l, dl = threeMatchIdxOffset(n, w.a, idx_reg);
-                if ok_l && w.b == len_word && dl >= -max_behind && dl <= max_ahead {
+                if ok_l && threeIsBoundedLen(w.b, len_word, extra_lens) && dl >= -max_behind && dl <= max_ahead {
                     if w.op == core::Op.less || w.op == core::Op.less_equal || w.op == core::Op.not_equal {
                         out[id] = 1;
                     } else {
@@ -3414,7 +3499,7 @@ fn threeEvalInterior(n: const three::Net&, idx_reg: u32, len_word: u32,
                     continue;
                 }
                 let ok_r, dr = threeMatchIdxOffset(n, w.b, idx_reg);
-                if ok_r && w.a == len_word && dr >= -max_behind && dr <= max_ahead {
+                if ok_r && threeIsBoundedLen(w.a, len_word, extra_lens) && dr >= -max_behind && dr <= max_ahead {
                     if w.op == core::Op.greater || w.op == core::Op.greater_equal || w.op == core::Op.not_equal {
                         out[id] = 1;
                     } else {
@@ -3441,7 +3526,8 @@ fn threeEvalInterior(n: const three::Net&, idx_reg: u32, len_word: u32,
 
 fn threeSimdSupportedOp(op: core::Op, from_ty: Ty) -> bool {
     if from_ty == wasmty::boolean {
-        return op == core::Op.and_ || op == core::Op.or_ || op == core::Op.not_;
+        return op == core::Op.and_ || op == core::Op.or_ || op == core::Op.not_ ||
+            op == core::Op.equal || op == core::Op.not_equal || op == core::Op.bit_xor;
     }
     if from_ty != wasmty::u8_ && from_ty != wasmty::i8_ { return false; }
     match op {
@@ -3495,6 +3581,27 @@ fn threeMatchNarrowEq(n: const three::Net&, id: u32, preloop: const bool[:]) -> 
     return false, 0, 0, false;
 }
 
+// Find a `less(past_u32, preloop_bound)` leaf inside a loop clock expression.
+recursive fn threeFindLessBound(n: const three::Net&, id: u32, preloop: const bool[:], depth: u32 = 0) -> u32 {
+    if depth > 12 || id == 0 { return 0; }
+    let w .= n.words[id];
+    if w.form == three::Form.operation && w.op == core::Op.less && preloop[w.b] &&
+        n.words[w.a].form == three::Form.past && n.words[w.a].ty == wasmty::u32_ {
+        return id;
+    }
+    if w.form == three::Form.operation && (w.op == core::Op.and_ || w.op == core::Op.or_) {
+        let a = threeFindLessBound(n, w.a, preloop, depth + 1);
+        if a != 0 { return a; }
+        return threeFindLessBound(n, w.b, preloop, depth + 1);
+    }
+    if w.form == three::Form.choose {
+        if three::isLitZero(n, w.b) { return threeFindLessBound(n, w.c, preloop, depth + 1); }
+        let a = threeFindLessBound(n, w.b, preloop, depth + 1);
+        if a != 0 { return a; }
+        return threeFindLessBound(n, w.c, preloop, depth + 1);
+    }
+    return 0;
+}
 // Find a `less(past_u32, len_word)` leaf inside a loop clock expression.
 recursive fn threeFindLessLen(n: const three::Net&, id: u32, len_word: u32, depth: u32 = 0) -> u32 {
     if depth > 12 || id == 0 { return 0; }
@@ -3635,12 +3742,13 @@ recursive fn threeStepIncOnClock(n: const three::Net&, step: u32, idx_reg: u32, 
 }
 
 // Check if word `id` can be evaluated as a 16-lane i8x16 / Bool-mask vector inside the SIMD loop.
-// Marks used delta slots in `used_deltas[delta + 15]` and counts SIMD uses in `simd_uses[id]`.
+// Marks used delta slots in `used_deltas[delta + 15]` (0..30 = stream 0, 31..33 = streams 1..3, 34 = toggle)
+// and counts SIMD uses in `simd_uses[id]`.
 recursive fn threeSimdCheckExpr(n: const three::Net&, id: u32,
                                 preloop: const bool[:], interior: const u8[:],
                                 read_delta: const i32[:], hist_lag: const i32[:],
                                 hist_lag_wide: const i32[:],
-                                used_deltas: bool[31]&, simd_uses: u32[>..]&,
+                                used_deltas: bool[35]&, simd_uses: u32[>..]&,
                                 checked: u8[>..]&, depth: u32) -> bool {
     if depth > 48 || id == 0 { return false; }
     if checked[id] != 0 {
@@ -3721,7 +3829,7 @@ recursive fn threeSimdEmitExpr(g: Generator&, f: const Fn&, n: const three::Net&
                                preloop: const bool[:], interior: const u8[:],
                                read_delta: const i32[:], hist_lag: const i32[:],
                                hist_lag_wide: const i32[:],
-                               chunk_locs: const u32[31]&, vlocals: const u32[:],
+                               chunk_locs: const u32[35]&, vlocals: const u32[:],
                                vmasks: const u32[:]) {
     if vlocals[id] != three::missing {
         lget(g, vlocals[id]);
@@ -3854,6 +3962,7 @@ recursive fn threeSimdEmitExpr(g: Generator&, f: const Fn&, n: const three::Net&
                 threeSimdEmitExpr(g, f, n, w.a, preloop, interior, read_delta, hist_lag, hist_lag_wide, chunk_locs, vlocals, vmasks);
                 return;
             }
+            let is_bool_op = n.words[w.a].ty == wasmty::boolean;
             let signed = n.words[w.a].ty == wasmty::i8_;
             threeSimdEmitExpr(g, f, n, w.a, preloop, interior, read_delta, hist_lag, hist_lag_wide, chunk_locs, vlocals, vmasks);
             if w.b != 0 {
@@ -3861,7 +3970,7 @@ recursive fn threeSimdEmitExpr(g: Generator&, f: const Fn&, n: const three::Net&
             }
             match w.op {
                 equal => { simdOp(g, SIMD_i8x16_eq); },
-                not_equal => { simdOp(g, SIMD_i8x16_ne); },
+                not_equal => { simdOp(g, if is_bool_op { SIMD_v128_xor } else { SIMD_i8x16_ne }); },
                 less => { simdOp(g, if signed { SIMD_i8x16_lt_s } else { SIMD_i8x16_lt_u }); },
                 less_equal => { simdOp(g, if signed { SIMD_i8x16_le_s } else { SIMD_i8x16_le_u }); },
                 greater => { simdOp(g, if signed { SIMD_i8x16_gt_s } else { SIMD_i8x16_gt_u }); },
@@ -4058,6 +4167,7 @@ recursive fn threeCollectSingleBytePred(n: const three::Net&, id: u32,
         return true;
     }
     if read_delta[id] != 100 {
+        if read_delta[id] >= 19 { return false; }
         let s = read_delta[id] + 15;
         if slot_out >= 0 && slot_out != s { return false; }
         slot_out = s;
@@ -4225,26 +4335,46 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 uses_read: const bool[:], outputs: const u32[:], result_count: i64,
                 init_seed: const u32[:], top_guard: bool, failure_word: u32,
                 need_bool_norm: bool, dry_run: bool = false) -> bool, Error {
-    if wasm::memory64Enabled() || failure_word != 0 || p.streams.len != 1 || n.clock == 0 { return false, Error.none; }
+    if wasm::memory64Enabled() || failure_word != 0 || p.streams.len == 0 || p.streams.len > 4 || n.clock == 0 { return false, Error.none; }
     var stream = p.streams[0];
     let guest_view = stream.base == three::missing && tagOf(g, stream.source.ty) == wasmty::Tag.view &&
         viewMemKind(g, f, stream.source) == 0;
     let dry_base = dry_run && (tagOf(g, stream.source.ty) == wasmty::Tag.array ||
         (tagOf(g, stream.source.ty) == wasmty::Tag.view && viewMemKind(g, f, stream.source) <= 1));
-    if (stream.base == three::missing && !guest_view && !dry_base) || stream.stride != 1 ||
-        (stream.elem_ty != wasmty::u8_ && stream.elem_ty != wasmty::i8_) {
+    if (stream.base == three::missing && !guest_view && !dry_base) || stream.stride != 1 {
         return false, Error.none;
     }
     let count = n.words.len;
-    let len_word = stream.length;
 
-    // 1. Identify the loop clock: either `idx < len` (full scan) or an early-exit
-    //    clock that implies `more_word = (idx < len)`.
-    let more_word = threeFindLessLen(n, n.clock, len_word);
+    // 1. Identify the loop clock: `idx < end_word` (and optional second bound `idx < end_word2`
+    //    for `while i < a.length and i < b.length`), optionally combined with an early-exit stop.
+    var more_word = threeFindLessLen(n, n.clock, stream.length);
+    if more_word == 0 { more_word = threeFindLessBound(n, n.clock, preloop); }
     if more_word == 0 || !threeBoolImplies(n, n.clock, more_word) { return false, Error.none; }
+    let idx_reg = n.words[more_word].a;
+    let end_word = n.words[more_word].b;
+    var more_word2: u32 = 0;
+    var end_word2: u32 = 0;
+    for id in 1..count {
+        let w .= n.words[id];
+        if w.form == three::Form.operation && w.op == core::Op.less && w.a == idx_reg &&
+            preloop[w.b] && w.b != end_word && threeBoolImplies(n, n.clock, id as u32) {
+            more_word2 = id as u32;
+            end_word2 = w.b;
+            break;
+        }
+    }
     var stop_pred: u32 = 0;
     var stop_inverted = false;
-    if n.clock != more_word {
+    let is_two_bound_only = more_word2 != 0 && (
+        (n.words[n.clock].form == three::Form.operation && n.words[n.clock].op == core::Op.and_ &&
+         ((n.words[n.clock].a == more_word && n.words[n.clock].b == more_word2) ||
+          (n.words[n.clock].a == more_word2 && n.words[n.clock].b == more_word))) ||
+        (n.words[n.clock].form == three::Form.choose && three::isLitZero(n, n.words[n.clock].c) &&
+         ((n.words[n.clock].a == more_word && n.words[n.clock].b == more_word2) ||
+          (n.words[n.clock].a == more_word2 && n.words[n.clock].b == more_word)))
+    );
+    if n.clock != more_word && !is_two_bound_only {
         let clk = n.words[n.clock];
         if clk.form == three::Form.choose && three::isLitZero(n, clk.b) && clk.c == more_word {
             stop_pred = clk.a;
@@ -4261,13 +4391,14 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             stop_inverted = true;
         }
     }
-    let idx_reg = n.words[more_word].a;
     let zero_start = init_seed[idx_reg] == 0 || three::isLitZero(n, init_seed[idx_reg]);
     if !threeStepIncOnClock(n, n.words[idx_reg].a, idx_reg, n.clock) {
         return false, Error.none;
     }
 
-    // 2. Classify every stream read offset `delta` in [-15, +15].
+    // 2. Classify every stream read offset:
+    //    stream 0 allows delta in [-15, +15] (slots 0..30),
+    //    extra streams 1..3 allow delta == 0 (slots 31..33, read_delta = 15 + stream_idx).
     var read_delta: i32[>..] = [];
     var hist_lag: i32[>..] = [];
     var hist_lag_wide: i32[>..] = [];
@@ -4292,28 +4423,60 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     var max_ahead: i32 = 0;
     var uncond_zero_item: u32 = 0;
     var live_reads: u32 = 0;
+    var extra_used: bool[4] = [false; 4];
+    var extra_guest: bool[4] = [false; 4];
+    var stream_bounded_lens: u32[>..] = [];
+    if end_word2 != 0 { stream_bounded_lens.push(end_word2); }
     for read in p.reads[..] {
-        if !n.words[read.item].live && (read.invalid == 0 || three::isLitZero(n, read.invalid)) { continue; }
-        if read.stream != 0 { return false, Error.none; }
+        let live_item = n.words[read.item].live;
+        let has_inv = read.invalid != 0 && !three::isLitZero(n, read.invalid);
+        if !live_item && !has_inv { continue; }
+        let sidx = read.stream;
+        if sidx >= 4 || read.offset != 0 { return false, Error.none; }
+        let st = p.streams[sidx];
+        let s_guest = st.base == three::missing && tagOf(g, st.source.ty) == wasmty::Tag.view &&
+            viewMemKind(g, f, st.source) == 0;
+        let s_dry = dry_run && (tagOf(g, st.source.ty) == wasmty::Tag.array ||
+            (tagOf(g, st.source.ty) == wasmty::Tag.view && viewMemKind(g, f, st.source) <= 1));
+        if (st.base == three::missing && !s_guest && !s_dry) || st.stride != 1 { return false, Error.none; }
+        let rty = n.words[read.item].ty;
+        if live_item && rty != wasmty::u8_ && rty != wasmty::i8_ { return false, Error.none; }
+        let bounded = threeEndLeStream(n, end_word, st.length) ||
+            (end_word2 != 0 && threeEndLeStream(n, end_word2, st.length));
+        if !bounded { return false, Error.none; }
+        if !threeIsBoundedLen(st.length, end_word, stream_bounded_lens[..]) {
+            stream_bounded_lens.push(st.length);
+        }
         let ok, delta = threeMatchIdxOffset(n, read.index, idx_reg);
         if !ok { return false, Error.none; }
-        read_delta[read.item] = delta;
-        if delta < 0 && -delta > max_behind { max_behind = -delta; }
-        if delta > 0 && delta > max_ahead { max_ahead = delta; }
-        if delta == 0 && read.valid == more_word {
-            uncond_zero_item = read.item;
+        if sidx == 0 {
+            if live_item { read_delta[read.item] = delta; }
+            if delta < 0 && -delta > max_behind { max_behind = -delta; }
+            if delta > 0 && delta > max_ahead { max_ahead = delta; }
+            if live_item && delta == 0 && (read.valid == more_word || read.valid == n.clock || threeBoolImplies(n, n.clock, read.valid)) {
+                uncond_zero_item = read.item;
+            }
+        } else {
+            if delta != 0 { return false, Error.none; }
+            if live_item {
+                read_delta[read.item] = 15 + (sidx as i32);
+                extra_used[sidx as i64] = true;
+                extra_guest[sidx as i64] = s_guest;
+            }
         }
         live_reads += 1;
     }
     if live_reads == 0 { return false, Error.none; }
-    if guest_view && uncond_zero_item == 0 { return false, Error.none; }
+    if guest_view && uncond_zero_item == 0 && p.streams.len == 1 { return false, Error.none; }
 
     // 3. Classify all other live Form.past registers:
     //    Kind H = unconditional lag-k byte history chain from uncond_zero_item
     //             (including lag-1 zero-extended U8->U32/I32 history),
     //    Kind C = pure additive 0/1 counter (mux(pred, r + 1, r) or mux(pred, r, r + 1)),
-    //    Kind L = pure monotonic boolean latch (OR-latch / AND-latch).
+    //    Kind L = pure monotonic boolean latch (OR-latch / AND-latch),
+    //    Kind T = 1-lag boolean prefix-XOR toggle carry (`in_quote := self ^ pred`), solved via Kogge-Stone.
     var hist_count: u32 = 0;
+    let stream0_item_ty = if uncond_zero_item != 0 { n.words[uncond_zero_item].ty } else { stream.elem_ty };
     if uncond_zero_item != 0 {
         var progress = true;
         while progress {
@@ -4322,7 +4485,7 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 let w .= n.words[id];
                 if !w.live || w.form != three::Form.past || id as u32 == idx_reg || hist_lag[id] > 0 || hist_lag_wide[id] > 0 { continue; }
                 let step_w = threeUnwrapUnderClock(n, w.a, n.clock);
-                if w.ty == stream.elem_ty {
+                if w.ty == stream0_item_ty {
                     if step_w == uncond_zero_item {
                         hist_lag[id] = 1;
                         hist_count += 1;
@@ -4335,7 +4498,7 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                         if lag > max_behind { max_behind = lag; }
                         progress = true;
                     }
-                } else if stream.elem_ty == wasmty::u8_ && (w.ty == wasmty::u32_ || w.ty == wasmty::i32_) {
+                } else if stream0_item_ty == wasmty::u8_ && (w.ty == wasmty::u32_ || w.ty == wasmty::i32_) {
                     let sw .= n.words[step_w];
                     if sw.form == three::Form.operation && sw.op == core::Op.numeric_convert && sw.a == uncond_zero_item {
                         hist_lag_wide[id] = 1;
@@ -4350,6 +4513,10 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
 
     var counter_count: u32 = 0;
     var latch_count: u32 = 0;
+    var toggle_reg: u32 = 0;
+    var toggle_nxt: u32 = 0;
+    var toggle_pred: u32 = 0;
+    var toggle_inv = false;
     for id in 1..count {
         let w .= n.words[id];
         if !w.live || w.form != three::Form.past || id as u32 == idx_reg || hist_lag[id] > 0 || hist_lag_wide[id] > 0 { continue; }
@@ -4384,6 +4551,33 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                     latch_kind[id] = 1; latch_pred[id] = inner.a; latch_skip[id] = nxt.a; latch_count += 1; continue;
                 } else if inner.form == three::Form.choose && inner.c == id as u32 && three::isLitZero(n, inner.b) {
                     latch_kind[id] = 2; latch_pred[id] = inner.a; latch_skip[id] = nxt.a; latch_count += 1; continue;
+                }
+            }
+            // Match 1-lag boolean prefix-XOR toggle carry (`self := !self` on pred, or `self != pred`).
+            if toggle_reg == 0 {
+                if nxt.form == three::Form.choose {
+                    if nxt.c == id as u32 && n.words[nxt.b].form == three::Form.operation &&
+                        n.words[nxt.b].op == core::Op.not_ && n.words[nxt.b].a == id as u32 {
+                        toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.a; toggle_inv = false; continue;
+                    }
+                    if nxt.b == id as u32 && n.words[nxt.c].form == three::Form.operation &&
+                        n.words[nxt.c].op == core::Op.not_ && n.words[nxt.c].a == id as u32 {
+                        toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.a; toggle_inv = true; continue;
+                    }
+                    if nxt.a == id as u32 && n.words[nxt.b].form == three::Form.operation &&
+                        n.words[nxt.b].op == core::Op.not_ && n.words[nxt.b].a == nxt.c {
+                        toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.c; toggle_inv = false; continue;
+                    }
+                    if nxt.a == id as u32 && n.words[nxt.c].form == three::Form.operation &&
+                        n.words[nxt.c].op == core::Op.not_ && n.words[nxt.c].a == nxt.b {
+                        toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.b; toggle_inv = true; continue;
+                    }
+                } else if nxt.form == three::Form.operation && (nxt.op == core::Op.not_equal || nxt.op == core::Op.bit_xor) {
+                    if nxt.a == id as u32 { toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.b; toggle_inv = false; continue; }
+                    if nxt.b == id as u32 { toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.a; toggle_inv = false; continue; }
+                } else if nxt.form == three::Form.operation && nxt.op == core::Op.equal {
+                    if nxt.a == id as u32 { toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.b; toggle_inv = true; continue; }
+                    if nxt.b == id as u32 { toggle_reg = id as u32; toggle_nxt = nxt_id; toggle_pred = nxt.a; toggle_inv = true; continue; }
                 }
             }
             return false, Error.none;
@@ -4427,19 +4621,19 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         }
     }
 
-    // Must actually have at least one SIMD-observed output (counter, latch, sink, or early-exit).
-    if counter_count == 0 && latch_count == 0 && p.sink.port == 0 && stop_pred == 0 { return false, Error.none; }
+    // Must actually have at least one SIMD-observed output (counter, latch, toggle, sink, or early-exit).
+    if counter_count == 0 && latch_count == 0 && toggle_reg == 0 && p.sink.port == 0 && stop_pred == 0 { return false, Error.none; }
 
-    // 5. Prove all read.invalid traps are FALSE in the interior window [max_behind .. len - max_ahead).
+    // 5. Prove all read.invalid traps are FALSE in the interior window [max_behind .. end - max_ahead).
     var interior: u8[>..] = [];
-    threeEvalInterior(n, idx_reg, len_word, max_behind, max_ahead, hist_lag_wide[..], interior);
+    threeEvalInterior(n, idx_reg, end_word, max_behind, max_ahead, hist_lag_wide[..], interior, stream_bounded_lens[..]);
     for read in p.reads[..] {
         if read.invalid != 0 && interior[read.invalid] != 0 { return false, Error.none; }
     }
 
     // 6. Check that every observer predicate is 100% vectorizable into i8x16 SIMD
     //    (compressing multi-op single-byte predicates into 256-bit i8x16.swizzle tables).
-    var used_deltas: bool[31] = [false; 31];
+    var used_deltas: bool[35] = [false; 35];
     var simd_uses: u32[>..] = [];
     var checked: u8[>..] = [];
     for _ in 0..count { simd_uses.push(0); checked.push(0); }
@@ -4449,6 +4643,24 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     var sw_kind: u8[8] = [0; 8];
     var sw_bits: u8[256] = [0; 256];
     var sw_count: i64 = 0;
+
+    // Validate toggle_pred BEFORE exposing toggle_reg at slot 34 (guarantees acyclicity!).
+    if toggle_reg != 0 {
+        var t_slot: i32 = -1;
+        var t_kind: u8 = 0;
+        if sw_count < 8 && threeTryCompressBytePred(n, toggle_pred, toggle_inv, false, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], sw_bits[..], sw_count * 32, t_slot, t_kind) {
+            sw_word[sw_count] = toggle_pred;
+            sw_inv[sw_count] = toggle_inv;
+            sw_slot[sw_count] = t_slot;
+            sw_kind[sw_count] = t_kind;
+            sw_count += 1;
+            if t_kind >= 2 { used_deltas[t_slot as i64] = true; }
+        } else if !threeSimdCheckExpr(n, toggle_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], used_deltas, simd_uses, checked, 0) {
+            return false, Error.none;
+        }
+        read_delta[toggle_reg] = 19;
+        used_deltas[34] = true;
+    }
 
     if stop_pred != 0 {
         var s_slot: i32 = -1;
@@ -4574,7 +4786,21 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     // before hoisting v128 splats so 0–1-byte runs exit without vector setup overhead.
     p.vectorized = true;
     let idx_loc = n.words[idx_reg].local;
-    let len_loc = n.words[len_word].a;
+    let len_loc = local32(g, f);
+    threeWord(g, f, n, end_word, 0, need_bool_norm);
+    lset(g, len_loc);
+    if end_word2 != 0 {
+        let len2_loc = local32(g, f);
+        threeWord(g, f, n, end_word2, 0, need_bool_norm);
+        lset(g, len2_loc);
+        lget(g, len_loc);
+        lget(g, len2_loc);
+        lget(g, len_loc);
+        lget(g, len2_loc);
+        op(g, OP_i32_lt_u);
+        op(g, OP_select);
+        lset(g, len_loc);
+    }
     let pro_ticks: i32 = if !zero_start && stop_pred != 0 && max_behind < 2 { 2 } else { max_behind };
     let min_len = (pro_ticks + max_ahead + 16) as u32;
     let all_done = open(g, f, OP_block);
@@ -4607,6 +4833,13 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         stream.mem_idx = 0;
         p.streams[0].base = stream.base;
         p.streams[0].mem_idx = 0;
+    }
+    for si in 1..4 {
+        if extra_used[si] && extra_guest[si] {
+            let eb = ensureCheckedGuestView(g, f, p.streams[si].source, 1, p.streams[si].site);
+            p.streams[si].base = eb;
+            p.streams[si].mem_idx = 0;
+        }
     }
 
     // 7a. Scalar prologue for first `pro_ticks` bytes from entry `idx_loc`.
@@ -4682,9 +4915,32 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             vmasks[id] = mloc;
         }
     }
-    var chunk_locs: u32[31] = [three::missing; 31];
-    for slot in 0..31 {
+    var chunk_locs: u32[35] = [three::missing; 35];
+    for slot in 0..35 {
         if used_deltas[slot] { chunk_locs[slot] = local(g, f, VT_v128); }
+    }
+    var uses_toggle: bool[>..] = [];
+    for _ in 0..count { uses_toggle.push(false); }
+    var ks_zero_vec: u32 = three::missing;
+    var ks_t_vec: u32 = three::missing;
+    var ks_p_vec: u32 = three::missing;
+    var ks_after_vec: u32 = three::missing;
+    if toggle_reg != 0 {
+        uses_toggle[toggle_reg] = true;
+        for id in 1..count {
+            let w .= n.words[id];
+            match w.form {
+                choose => { if uses_toggle[w.a] || uses_toggle[w.b] || uses_toggle[w.c] { uses_toggle[id] = true; } },
+                operation => { if uses_toggle[w.a] || (w.b != 0 && uses_toggle[w.b]) { uses_toggle[id] = true; } },
+                _ => {},
+            }
+        }
+        ks_zero_vec = local(g, f, VT_v128);
+        v128Const4(g, 0);
+        lset(g, ks_zero_vec);
+        ks_t_vec = local(g, f, VT_v128);
+        ks_p_vec = local(g, f, VT_v128);
+        ks_after_vec = local(g, f, VT_v128);
     }
     var sw_lo: u32[8] = [three::missing; 8];
     var sw_hi: u32[8] = [three::missing; 8];
@@ -4710,6 +4966,10 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             !(n.words[id].ty == wasmty::boolean && interior[id] < 2) {
             vlocals[id] = local(g, f, VT_v128);
         }
+    }
+    if toggle_reg != 0 {
+        vlocals[toggle_nxt] = ks_after_vec;
+        vlocals[n.words[toggle_reg].a] = ks_after_vec;
     }
 
     // Hoist branchless 4-nibble i8x16.swizzle byte compaction LUTs for conditional byte sinks,
@@ -4779,6 +5039,20 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         if stream.zero_base { i32Const(g, 0); } else { lget(g, stream.base); }
     }
     lset(g, ptr_loc);
+    var extra_ptrs: u32[4] = [three::missing; 4];
+    for si in 1..4 {
+        if !extra_used[si] { continue; }
+        let ep = local32(g, f);
+        let st = p.streams[si];
+        if !zero_start || max_behind > 0 {
+            if st.zero_base { lget(g, idx_loc); }
+            else { lget(g, st.base); lget(g, idx_loc); op(g, OP_i32_add); }
+        } else {
+            if st.zero_base { i32Const(g, 0); } else { lget(g, st.base); }
+        }
+        lset(g, ep);
+        extra_ptrs[si] = ep;
+    }
 
     let hits_loc = local32(g, f);
     let simd_done = open(g, f, OP_block);
@@ -4788,7 +5062,7 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     op(g, OP_i32_gt_u);
     br(g, f, OP_br_if, simd_done);
 
-    // Load each distinct byte offset chunk once per 16-byte iteration.
+    // Load each distinct byte offset chunk once per 16-byte iteration (stream 0 + extra streams 1..3).
     for slot in 0..31 {
         if !used_deltas[slot] { continue; }
         let delta = (slot as i32) - 15;
@@ -4797,15 +5071,68 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         simdMemOpMem(g, SIMD_v128_load, 0, off, stream.mem_idx);
         lset(g, chunk_locs[slot]);
     }
-    // Materialize shared vector subexpressions in topological order.
+    for si in 1..4 {
+        if !extra_used[si] || !used_deltas[30 + si] { continue; }
+        lget(g, extra_ptrs[si]);
+        simdMemOpMem(g, SIMD_v128_load, 0, 0, p.streams[si].mem_idx);
+        lset(g, chunk_locs[30 + si]);
+    }
+    // Materialize shared vector subexpressions independent of toggle_reg first.
     for id in 1..count {
         if checked[id] == 1 && vlocals[id] != three::missing && !preloop[id] &&
-            read_delta[id] == 100 && hist_lag[id] == 0 {
+            read_delta[id] == 100 && hist_lag[id] == 0 && !uses_toggle[id] {
             let saved = vlocals[id];
             vlocals[id] = three::missing;
             threeSimdEmitExpr(g, f, n, id as u32, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
             lset(g, saved);
             vlocals[id] = saved;
+        }
+    }
+    // Kogge-Stone 4-step parallel prefix-XOR for 1-lag boolean toggle carry (`in_quote` / parity).
+    if toggle_reg != 0 {
+        let t_sw = threeFindSwizzle(sw_word, sw_inv, sw_count, toggle_pred, toggle_inv);
+        if t_sw >= 0 {
+            threeEmitByteSetMask(g, f, chunk_locs[sw_slot[t_sw] as i64], sw_kind[t_sw], sw_lo[t_sw], sw_hi[t_sw], sw_pow2, sw_m7, sw_s16, false);
+        } else {
+            threeSimdEmitExpr(g, f, n, toggle_pred, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+            if toggle_inv { simdOp(g, SIMD_v128_not); }
+        }
+        ltee(g, ks_t_vec);
+        ltee(g, ks_p_vec);
+        let sh1: u8[16] = [0, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+        let sh2: u8[16] = [0, 0, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
+        let sh4: u8[16] = [0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+        let sh8: u8[16] = [0, 0, 0, 0, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22, 23];
+        lget(g, ks_zero_vec); lget(g, ks_p_vec); simdOp(g, SIMD_i8x16_shuffle); for b in sh1[..] { op(g, b); } simdOp(g, SIMD_v128_xor);
+        ltee(g, ks_p_vec);
+        lget(g, ks_zero_vec); lget(g, ks_p_vec); simdOp(g, SIMD_i8x16_shuffle); for b in sh2[..] { op(g, b); } simdOp(g, SIMD_v128_xor);
+        ltee(g, ks_p_vec);
+        lget(g, ks_zero_vec); lget(g, ks_p_vec); simdOp(g, SIMD_i8x16_shuffle); for b in sh4[..] { op(g, b); } simdOp(g, SIMD_v128_xor);
+        ltee(g, ks_p_vec);
+        lget(g, ks_zero_vec); lget(g, ks_p_vec); simdOp(g, SIMD_i8x16_shuffle); for b in sh8[..] { op(g, b); } simdOp(g, SIMD_v128_xor);
+        // XOR with scalar carry entering lane 0 -> ks_after_vec; before_vec = after_vec ^ t_vec -> chunk_locs[34].
+        i32Const(g, 0);
+        lget(g, n.words[toggle_reg].local);
+        i32Const(g, 1); op(g, OP_i32_and);
+        op(g, OP_i32_sub);
+        simdOp(g, SIMD_i8x16_splat);
+        simdOp(g, SIMD_v128_xor);
+        lset(g, ks_after_vec);
+        lget(g, ks_after_vec);
+        lget(g, ks_t_vec);
+        simdOp(g, SIMD_v128_xor);
+        lset(g, chunk_locs[34]);
+        // Materialize shared vector subexpressions that depend on toggle_reg.
+        for id in 1..count {
+            if checked[id] == 1 && vlocals[id] != three::missing && !preloop[id] &&
+                read_delta[id] == 100 && hist_lag[id] == 0 && uses_toggle[id] &&
+                id as u32 != toggle_nxt && id as u32 != n.words[toggle_reg].a {
+                let saved = vlocals[id];
+                vlocals[id] = three::missing;
+                threeSimdEmitExpr(g, f, n, id as u32, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
+                lset(g, saved);
+                vlocals[id] = saved;
+            }
         }
     }
     // Early-exit search check (before updating counters/latches/sink on full block).
@@ -4907,6 +5234,16 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             op(g, OP_i32_ctz);
             op(g, OP_i32_add);
             lset(g, idx_loc);
+            if toggle_reg != 0 {
+                lget(g, chunk_locs[34]);
+                simdOp(g, SIMD_i8x16_bitmask);
+                lget(g, hits_loc);
+                op(g, OP_i32_ctz);
+                op(g, OP_i32_shr_u);
+                i32Const(g, 1);
+                op(g, OP_i32_and);
+                lset(g, n.words[toggle_reg].local);
+            }
             if hist_count > 0 {
                 for id in 1..count {
                     let lag = if hist_lag[id] > 0 { hist_lag[id] } else { hist_lag_wide[id] };
@@ -4922,7 +5259,7 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             }
             br(g, f, OP_br, all_done);
         } else {
-            if counter_count == 0 && latch_count == 0 && p.sink.port == 0 {
+            if counter_count == 0 && latch_count == 0 && toggle_reg == 0 && p.sink.port == 0 {
                 lget(g, idx_loc);
                 lget(g, hits_loc);
                 op(g, OP_i32_ctz);
@@ -5019,7 +5356,11 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             simdOp(g, SIMD_i8x16_bitmask);
             ltee(g, hits_loc);
             let has_hit = open(g, f, OP_if_);
-            threeEmitByteSinkEnsure16(g, f);
+            let exact_cnt = local32(g, f);
+            lget(g, hits_loc);
+            op(g, OP_i32_popcnt);
+            lset(g, exact_cnt);
+            threeEmitSinkEnsureCount(g, f, exact_cnt, 1);
             let vval_loc = local(g, f, VT_v128);
             threeSimdEmitExpr(g, f, n, p.sink.payload, preloop, interior[..], read_delta[..], hist_lag[..], hist_lag_wide[..], chunk_locs, vlocals[..], vmasks[..]);
             lset(g, vval_loc);
@@ -5038,6 +5379,12 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             lset(g, f.append_length);
             popCheckedArraysAt(f, all_if);
             op(g, OP_else_);
+            lget(g, f.append_limit);
+            lget(g, f.append_length);
+            op(g, OP_i32_sub);
+            i32Const(g, 16);
+            op(g, OP_i32_ge_u);
+            let slack16 = open(g, f, OP_if_);
             // Branchless 4-nibble i8x16.swizzle byte compaction into 4 unaligned i32 stores.
             let nib_vec = local(g, f, VT_v128);
             lget(g, hits_loc); i32Const(g, 0x000f); op(g, OP_i32_and);
@@ -5090,10 +5437,31 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 }
             }
             lget(g, f.append_length);
-            lget(g, hits_loc);
-            op(g, OP_i32_popcnt);
+            lget(g, exact_cnt);
             op(g, OP_i32_add);
             lset(g, f.append_length);
+            popCheckedArraysAt(f, slack16);
+            op(g, OP_else_);
+            // Tight heap boundary (< 16 bytes slack): exact lane-by-lane i8 stores with zero overshoot.
+            for lane in 0..16 {
+                lget(g, hits_loc);
+                i32Const(g, (1 as u32) << (lane as u32));
+                op(g, OP_i32_and);
+                let l_if = open(g, f, OP_if_);
+                lget(g, f.append_base);
+                lget(g, f.append_length);
+                op(g, OP_i32_add);
+                lget(g, vval_loc);
+                simdLaneOp(g, SIMD_i8x16_extract_lane_u, lane as u8);
+                memOp(g, OP_i32_store8, 0, 0);
+                lget(g, f.append_length);
+                i32Const(g, 1);
+                op(g, OP_i32_add);
+                lset(g, f.append_length);
+                popCheckedArraysAt(f, l_if);
+                close(g, f);
+            }
+            close(g, f);
             close(g, f);
             popCheckedArraysAt(f, has_hit);
             close(g, f);
@@ -5133,8 +5501,20 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         close(g, f);
     }
 
+    if toggle_reg != 0 {
+        lget(g, ks_after_vec);
+        simdLaneOp(g, SIMD_i8x16_extract_lane_u, 15);
+        i32Const(g, 1);
+        op(g, OP_i32_and);
+        lset(g, n.words[toggle_reg].local);
+    }
     lget(g, idx_loc); i32Const(g, 16); op(g, OP_i32_add); lset(g, idx_loc);
     lget(g, ptr_loc); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_loc);
+    for si in 1..4 {
+        if extra_ptrs[si] != three::missing {
+            lget(g, extra_ptrs[si]); i32Const(g, 16); op(g, OP_i32_add); lset(g, extra_ptrs[si]);
+        }
+    }
     br(g, f, OP_br, simd_again);
     close(g, f);
     close(g, f);
@@ -5166,6 +5546,9 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     close(g, f);
     if guest_view {
         p.streams[0].base = three::missing;
+    }
+    for si in 1..4 {
+        if extra_used[si] && extra_guest[si] { p.streams[si].base = three::missing; }
     }
 
     // 7e. Exact scalar epilogue handles the remaining bytes (and all short inputs).
@@ -8090,7 +8473,7 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     var preloop: bool[>..] = [];
     var read_delta: i32[>..] = [];
     var hist_lag: i32[>..] = [];
-    var used_deltas: bool[31] = [false; 31];
+    var used_deltas: bool[35] = [false; 35];
     var simd_uses: u32[>..] = [];
     var checked: u8[>..] = [];
     var sw_word: u32[8] = [0; 8];
@@ -8358,7 +8741,7 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
         var s16_loc: u32 = three::missing;
         var vlocals: u32[>..] = [];
         var vmasks: u32[>..] = [];
-        var chunk_locs: u32[31] = [three::missing; 31];
+        var chunk_locs: u32[35] = [three::missing; 35];
         var sw_lo: u32[8] = [three::missing; 8];
         var sw_hi: u32[8] = [three::missing; 8];
 
