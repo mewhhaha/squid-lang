@@ -113,7 +113,9 @@ CURSORS = {
       i := self + 1
 """,
     # A number that takes the old value of one that each step writes.
-    "behind": """      if ch == 47: older := prev
+    "behind": """      if ch == 47:
+        older := prev
+        total := prev.to_u32
       if ch == 226: break
       prev := ch
       i := self + 1
