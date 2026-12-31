@@ -1575,10 +1575,10 @@ for (const n of [0, 1, 7, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 97]) {
   if (n > 40) b6[40] = 0;
   assert.equal(th.invoke("run_cnl", b6), st.invoke("run_cnl", b6), `cnl ${n}`);
   const b7 = Buffer.from(Array.from({length: n}, (_, i) => (i % 2 === 0 ? 97 + (i % 26) : 32 + (i % 60))));
-  assert.deepEqual(th.invoke("run_map", b7), st.invoke("run_map", b7), `map ${n}`);
-  assert.deepEqual(th.invoke("run_flt", b7), st.invoke("run_flt", b7), `flt mixed ${n}`);
-  assert.deepEqual(th.invoke("run_flt", Buffer.alloc(n, 32)), st.invoke("run_flt", Buffer.alloc(n, 32)), `flt empty ${n}`);
-  assert.deepEqual(th.invoke("run_flt", Buffer.alloc(n, 65)), st.invoke("run_flt", Buffer.alloc(n, 65)), `flt all ${n}`);
+  assert.deepEqual([...th.invoke("run_map", b7, Uint8Array)], [...st.invoke("run_map", b7, Uint8Array)], `map ${n}`);
+  assert.deepEqual([...th.invoke("run_flt", b7, Uint8Array)], [...st.invoke("run_flt", b7, Uint8Array)], `flt mixed ${n}`);
+  assert.deepEqual([...th.invoke("run_flt", Buffer.alloc(n, 32), Uint8Array)], [...st.invoke("run_flt", Buffer.alloc(n, 32), Uint8Array)], `flt empty ${n}`);
+  assert.deepEqual([...th.invoke("run_flt", Buffer.alloc(n, 65), Uint8Array)], [...st.invoke("run_flt", Buffer.alloc(n, 65), Uint8Array)], `flt all ${n}`);
 }
 for (let mask = 0; mask < 256; mask++) {
   const buf = Buffer.alloc(32, 65);
@@ -1588,7 +1588,7 @@ for (let mask = 0; mask < 256; mask++) {
     buf[16 + i] = ((mask >> 1) & (1 << i)) ? (85 + i) : 32;
     buf[24 + i] = ((~mask) & (1 << i)) ? (97 + i) : 9;
   }
-  assert.deepEqual(th.invoke("run_flt", buf), st.invoke("run_flt", buf), `mask ${mask}`);
+  assert.deepEqual([...th.invoke("run_flt", buf, Uint8Array)], [...st.invoke("run_flt", buf, Uint8Array)], `mask ${mask}`);
 }
 """, RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm)], check=True, timeout=60)
 
@@ -2019,14 +2019,14 @@ for (const n of [0, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 48, 49, 64, 73]) {
   const b = Buffer.from(a);
   const same = Buffer.concat([a, b]);
   assert.equal(th.invoke("run_diff", same), st.invoke("run_diff", same), `diff same ${n}`);
-  assert.deepEqual(th.invoke("run_xor", same), st.invoke("run_xor", same), `xor same ${n}`);
+  assert.deepEqual([...th.invoke("run_xor", same, Uint8Array)], [...st.invoke("run_xor", same, Uint8Array)], `xor same ${n}`);
   assert.equal(th.invoke("run_latch", same), st.invoke("run_latch", same), `latch same ${n}`);
   for (const pos of [0, 1, 15, 16, n - 1]) {
     if (pos >= 0 && pos < n) {
       const b2 = Buffer.from(a); b2[pos] ^= 0x55;
       const pkt = Buffer.concat([a, b2]);
       assert.equal(th.invoke("run_diff", pkt), st.invoke("run_diff", pkt), `diff ${n}@${pos}`);
-      assert.deepEqual(th.invoke("run_xor", pkt), st.invoke("run_xor", pkt), `xor ${n}@${pos}`);
+      assert.deepEqual([...th.invoke("run_xor", pkt, Uint8Array)], [...st.invoke("run_xor", pkt, Uint8Array)], `xor ${n}@${pos}`);
       assert.equal(th.invoke("run_latch", pkt), st.invoke("run_latch", pkt), `latch ${n}@${pos}`);
     }
   }
@@ -2185,7 +2185,7 @@ for (const n of [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 64, 73]) {
   assert.equal(th.invoke("run_sum", u32s), st.invoke("run_sum", u32s), `sum ${n}`);
   assert.equal(th.invoke("run_xor", u32s), st.invoke("run_xor", u32s), `xor ${n}`);
   const bytes = Buffer.from(Array.from({length: n}, (_, i) => (i * 19 + 41) & 255));
-  assert.deepEqual(th.invoke("run_u8", bytes), st.invoke("run_u8", bytes), `u8 ${n}`);
+  assert.deepEqual([...th.invoke("run_u8", bytes, Uint8Array)], [...st.invoke("run_u8", bytes, Uint8Array)], `u8 ${n}`);
   const fbits = Uint32Array.from({length: n}, (_, i) => {
     if (i === 2) return 0x7fc00000;
     if (i === 5) return 0x7fc12345;
@@ -2220,3 +2220,363 @@ const over_f = Uint32Array.from({length: 131073}, (_, i) => i + 1);
 assert.throws(() => loadGuest(process.argv[4]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "stock over_f");
 assert.throws(() => loadGuest(process.argv[5]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "three over_f");
 """, RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm), str(oom_stock), str(oom_three)], check=True, timeout=60)
+
+    def test_waves7_10_audit_regressions(self):
+        with tempfile.TemporaryDirectory() as work:
+            w = Path(work)
+            src = w / "audit_reg.sq"
+            src.write_text("""data Tok = $Eof | $Ident | $Num | $Plus | $Minus | $Star | $Slash | $Semi
+data WrapI8 = $WrapI8 I8
+
+@[noinline]
+func flt_nonzero (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for b in text:
+    if b != 32u8:
+      out := self.push b
+  return out
+
+@[noinline]
+func bwd_stop_at_len (text: &[U8]) -> (end: U32): U32 =>
+  let at = end
+  while at > 0u32:
+    let prev = at - 1
+    if prev < text.length:
+      let b = text[prev]
+      if at == text.length and b == 97u8: return at
+      if b == 10u8: return at
+      at := prev
+      continue
+    return at
+  return 0u32
+
+io ff_and_latch (init_ok: Bool): U32 =>
+  let buf: #[U8] = #[97u8 | _ <- 0u32..32u32]
+  let i = 0u32
+  let ok = init_ok
+  while i < buf.length:
+    let b = buf[i]
+    if b == 0u8: return (i << 1) | (if ok then 1u32 else 0u32)
+    if b == 10u8: ok := false
+    i := self + 1
+  return (i << 1) | (if ok then 1u32 else 0u32)
+
+@[noinline]
+func map_lag1_from1 (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 1u32..text.length:
+    out := self.push (text[i] ^ text[i - 1])
+  return out
+
+@[noinline]
+func map_u8_cond_const (text: &[U8]): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0u32..text.length:
+    if i < text.length:
+      out := self.push (text[i] ^ 1u8)
+  return out
+
+@[noinline]
+func cond_u32_always (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..n:
+    if i < n:
+      out := self.push (i + 1u32)
+  return out
+
+@[noinline]
+func big_u32_cap (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..n:
+    out := self.push i
+  return out
+
+@[noinline]
+func seeded_popcnt_f32 (n: U32): #[F32] =>
+  let out: #[F32] = #[1.0f32]
+  for i in 0u32..n:
+    if (i & 0u32) == 0u32:
+      out := self.push (U32.to_f32 i)
+  return out
+
+@[noinline]
+func tok_prev_pair (toks: &[Tok]): U32 =>
+  let prev = $Eof
+  let c = 0u32
+  for t in toks:
+    let p_plus = case prev of
+      $Plus => true
+      _ => false
+    let t_minus = case t of
+      $Minus => true
+      _ => false
+    if p_plus and t_minus:
+      c := self + 1
+    prev := t
+  return c
+
+@[noinline]
+func tok_prev_direct_exit (toks: &[Tok]): (U32, U32) =>
+  let prev = $Eof
+  let i = 0u32
+  while i < toks.length:
+    let t = toks[i]
+    let is_semi = case t of
+      $Semi => true
+      _ => false
+    if is_semi: break
+    prev := t
+    i := self + 1
+  let pcode = case prev of
+    $Eof => 10u32
+    $Ident => 20u32
+    $Num => 30u32
+    $Plus => 40u32
+    $Minus => 50u32
+    $Star => 60u32
+    $Slash => 70u32
+    $Semi => 80u32
+  return (i, pcode)
+
+@[noinline]
+func wrapi8_prev_pair (xs: &[WrapI8]): U32 =>
+  let prev = $WrapI8 0i8
+  let c = 0u32
+  for x in xs:
+    let $WrapI8 pv = prev
+    let $WrapI8 xv = x
+    if pv == -1i8 and xv == 2i8:
+      c := self + 1
+    prev := x
+  return c
+
+@[noinline]
+func or_latch_chain (text: &[U8]): Bool =>
+  let f = false
+  for b in text:
+    if b == 1u8: f := true
+    else if b == 2u8: f := true
+    else if b == 3u8: f := true
+  return f
+
+@[noinline]
+func wrong_stream0_sum (tiny: &[U32]) -> (huge: &[U32]): U32 =>
+  let n = tiny.length
+  let a = #[x * 2u32 + 1u32 | x <- huge]
+  let s = n
+  for y in a:
+    s := self + y
+  return s
+
+@[noinline]
+func inline_after_tiny (tiny: &[U32]) -> (huge: &[U32]): U32 =>
+  let n = tiny.length
+  return n + #[x * 2u32 | x <- huge].length
+
+func helper_loop (x: U32): U32 =>
+  let t = 0u32
+  for j in 0u32..x:
+    t := self + j
+  return t
+
+@[noinline]
+func nested_loop_len_x (xs: &[U32]): U32 =>
+  let a: #[U32] = #[]
+  for x in xs:
+    let t = 0u32
+    for j in 0u32..x:
+      t := self + j
+    a := self.push t
+  return a.length
+
+@[noinline]
+func helper_comp_len (xs: &[U32]): U32 =>
+  return #[helper_loop x | x <- xs].length
+
+@[noinline]
+func nested_loop_len_diverge (xs: &[U32]) -> (n: U32): U32 =>
+  let a: #[U32] = #[]
+  for x in xs:
+    let t = 0u32
+    let k = n
+    while k > 0u32:
+      t := self + x
+      if k == 999u32: k := self else: k := self - 1u32
+    a := self.push t
+  return a.length
+
+@[noinline]
+func filtered_nested_loop_len (xs: &[U32]) -> (n: U32): U32 =>
+  let a: #[U32] = #[]
+  for x in xs:
+    let t = 0u32
+    for j in 0u32..n:
+      t := self + x
+    if t > 5u32:
+      a := self.push t
+  return a.length
+
+io run_flt (buf: #[U8]): #[U8] => flt_nonzero buf[..]
+io run_bwd_len (buf: #[U8]): U32 => bwd_stop_at_len buf[..] buf.length
+io run_from1 (buf: #[U8]): U32 => (map_lag1_from1 buf[..]).length
+io run_cond_u8 (buf: #[U8]): U32 => (map_u8_cond_const buf[..]).length
+io run_cond_u32 (n: U32): U32 => (cond_u32_always n).length
+io run_big_u32 (n: U32): U32 => (big_u32_cap n).length
+io run_seeded_f32 (n: U32): U32 =>
+  let pad: #[U32] = #[]
+  for j in 0u32..5u32:
+    if j < 5u32:
+      pad := self.push j
+  return pad.length + (seeded_popcnt_f32 n).length
+io run_tok_pair (raw: #[U8]): U32 =>
+  let ts: #[Tok] = #[]
+  for b in raw:
+    let k = b & 7u8
+    ts := self.push (if k == 0 then $Eof else if k == 1 then $Ident else if k == 2 then $Num else if k == 3 then $Plus else if k == 4 then $Minus else if k == 5 then $Star else if k == 6 then $Slash else $Semi)
+  return tok_prev_pair &ts[..]
+io run_tok_exit (raw: #[U8]): U32 =>
+  let ts: #[Tok] = #[]
+  for b in raw:
+    let k = b & 7u8
+    ts := self.push (if k == 0 then $Eof else if k == 1 then $Ident else if k == 2 then $Num else if k == 3 then $Plus else if k == 4 then $Minus else if k == 5 then $Star else if k == 6 then $Slash else $Semi)
+  let (i, p) = tok_prev_direct_exit &ts[..]
+  return (i << 8) | p
+io run_wrapi8 (raw: #[U8]): U32 =>
+  let xs: #[WrapI8] = #[]
+  for b in raw:
+    xs := self.push ($WrapI8 (U8.to_i8 b))
+  return wrapi8_prev_pair &xs[..]
+io run_or_chain (buf: #[U8]): U32 => if or_latch_chain buf[..] then 1u32 else 0u32
+io run_wrong_stream0 (xs: #[U32]): U32 =>
+  let tiny: #[U32] = #[1u32]
+  return wrong_stream0_sum &tiny[..] &xs[..]
+io run_inline_tiny (xs: #[U32]): U32 =>
+  let tiny: #[U32] = #[1u32]
+  return inline_after_tiny &tiny[..] &xs[..]
+io run_nested_x (xs: #[U32]): U32 => nested_loop_len_x &xs[..]
+io run_helper_comp (xs: #[U32]): U32 => helper_comp_len &xs[..]
+io run_diverge_empty (n: U32): U32 =>
+  let empty: #[U32] = #[]
+  return nested_loop_len_diverge &empty[..] n
+io run_flt_nested (xs: #[U32]): U32 => filtered_nested_loop_len &xs[..] 3u32
+""")
+            st_w = w / "stock.wasm"
+            th_w = w / "three.wasm"
+            th_w4 = w / "three_w4.wasm"
+            build(src, st_w, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, th_w, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, th_w4, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
+            self.assertEqual(th_w.read_bytes(), th_w4.read_bytes())
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(th_w)], text=True)
+                # Wave 9 Blocker 1: history restore on 1-byte enum/newtype must emit load8_u/load8_s, never 4-byte i32.load.
+                self.assertIn("i32.load8_u", named_body(wat, "tok_prev_pair"))
+                self.assertNotIn("i32.load\n", named_body(wat, "tok_prev_pair"))
+                self.assertIn("i32.load8_s", named_body(wat, "wrapi8_prev_pair"))
+                # Wave 9 Minor 2: OR-latch chain vectorizes.
+                self.assertIn("v128.load", named_body(wat, "or_latch_chain"))
+                # Wave 8 Major 1: 4-lane pre-reserve uses capacity_mask >> 2 (268435455), not max_elements >> 2 (67108864).
+                self.assertIn("268435455", named_body(wat, "big_u32_cap"))
+                self.assertNotIn("67108864", named_body(wat, "big_u32_cap"))
+            subprocess.run(["node", "--input-type=module", "-e", r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+// W7 Blocker 1: nibble 0b1011 across all 4 nibble positions + exact "ab cdefghijklmno" repro.
+assert.deepEqual([...th.invoke("run_flt", Buffer.from("ab cdefghijklmno"), Uint8Array)],
+                 [...st.invoke("run_flt", Buffer.from("ab cdefghijklmno"), Uint8Array)], "ab c");
+for (const mask of [0x000b, 0x00b0, 0x0b00, 0xb000, 0xbbbb, 0x000f, 0xffff, 0x0000, 0xa5b7, 0x1b3b]) {
+  const buf = Buffer.alloc(16);
+  for (let i = 0; i < 16; i++) buf[i] = (mask & (1 << i)) ? (65 + i) : 32;
+  assert.deepEqual([...th.invoke("run_flt", buf, Uint8Array)], [...st.invoke("run_flt", buf, Uint8Array)], `m=${mask}`);
+}
+// W7 Blocker 2: backward scan with at == text.length.
+for (const n of [16, 17, 31, 32, 33]) {
+  const buf = Buffer.alloc(n, 97);
+  assert.equal(th.invoke("run_bwd_len", buf), st.invoke("run_bwd_len", buf), `bwd_len ${n}`);
+}
+// W7 Blocker 3: unnormalized ABI 8 Bool(2) in FF2 AND-latch.
+const stRaw = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+const thRaw = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[3]))).exports;
+assert.equal(thRaw.ff_and_latch(2), stRaw.ff_and_latch(2), "abi8 bool=2");
+// W7 Major 4: exact-push lag-1 from 1 pre-reserves before prologue; cond_const does not.
+assert.equal(loadGuest(process.argv[3]).invoke("run_from1", Buffer.alloc(600000, 65)),
+             loadGuest(process.argv[2]).invoke("run_from1", Buffer.alloc(600000, 65)), "from1 600k");
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_cond_u8", Buffer.alloc(524289, 65)), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_cond_u8", Buffer.alloc(524289, 65)), WebAssembly.RuntimeError);
+// W8 Major 2 & Minor 3: always-true if-sink traps at 131073; seeded popcnt matches 16B heap_top.
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_cond_u32", 131073), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_cond_u32", 131073), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_seeded_f32", 131071), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_seeded_f32", 131071), WebAssembly.RuntimeError);
+// W9 Blocker 1: 1-byte enum & I8 newtype history restore (both epilogue and direct_exit).
+const altTok = Buffer.from(Array.from({length: 18}, (_, i) => (i % 2 === 0 ? 3 : 4)));
+assert.equal(th.invoke("run_tok_pair", altTok), st.invoke("run_tok_pair", altTok), "tok_pair");
+const exTok = Buffer.alloc(18, 1); exTok[15] = 3; exTok[16] = 7;
+assert.equal(th.invoke("run_tok_exit", exTok), st.invoke("run_tok_exit", exTok), "tok_exit");
+const altI8 = Buffer.from(Array.from({length: 18}, (_, i) => (i % 2 === 0 ? 0xff : 2)));
+assert.equal(th.invoke("run_wrapi8", altI8), st.invoke("run_wrapi8", altI8), "wrapi8");
+assert.equal(th.invoke("run_or_chain", Buffer.alloc(32, 97)), 0);
+const orHit = Buffer.alloc(32, 97); orHit[21] = 2;
+assert.equal(th.invoke("run_or_chain", orHit), 1);
+// W10 Blocker 1: tiny.length before huge must still enforce huge's OOM guard under --heap-mb 1.
+const huge = Uint32Array.from({length: 300000}, (_, i) => i + 1);
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_wrong_stream0", huge), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_wrong_stream0", huge), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[2]).invoke("run_inline_tiny", huge), WebAssembly.RuntimeError);
+assert.throws(() => loadGuest(process.argv[3]).invoke("run_inline_tiny", huge), WebAssembly.RuntimeError);
+// W10 Blocker 2: nested loops inside virtual `.length` never ICE, diverge on empty, or miscompile.
+const xs5 = Uint32Array.of(3, 1, 2, 3, 4);
+assert.equal(th.invoke("run_nested_x", xs5), st.invoke("run_nested_x", xs5), "nested_x");
+assert.equal(th.invoke("run_helper_comp", xs5), st.invoke("run_helper_comp", xs5), "helper_comp");
+assert.equal(th.invoke("run_diverge_empty", 999), 0, "diverge_empty");
+assert.equal(th.invoke("run_flt_nested", xs5), st.invoke("run_flt_nested", xs5), "flt_nested");
+""", RUN.with_name("instance.mjs").as_uri(), str(st_w), str(th_w)], check=True, timeout=60)
+            # W7 Major 5: out-of-line helper div-by-0 -> div-by-1 incremental serve-project parity (w=1 & w=4).
+            from support import ProjectClient
+            h_path = w / "h_ool.sq"
+            m_path = w / "m_ool.sq"
+            lets = "\n".join(f"  let x{i} = (x{i-1} + {i}u32) ^ {i*3}u32" for i in range(1, 75))
+            h_v0 = f"pub func is_stop (b: U8): Bool =>\n  let x0 = b.to_u32\n{lets}\n  let d = (x74 / 0u32) & 0u32\n  return b == 10u8 or d != 0u32\n"
+            h_v1 = h_v0.replace("/ 0u32", "/ 1u32")
+            m_src = """import * as h from "./h_ool.sq"
+@[noinline]
+func scan (text: &[U8]): U32 =>
+  let i = 0u32
+  while i < text.length:
+    if h.is_stop text[i]: break
+    i := self + 1
+  return i
+io run (buf: #[U8]): U32 => scan buf[..]
+"""
+            wrap = w / "squidc_three.sh"
+            wrap.write_text(f"#!/bin/sh\nexec '{COMPILER}' \"$@\" {MIXED}\n")
+            wrap.chmod(0o755)
+            h_path.write_text(h_v1)
+            m_path.write_text(m_src)
+            with ProjectClient(executable=str(wrap), entry=str(m_path), std_root=str(ROOT / "std"),
+                               prelude=str(ROOT / "std/prelude.sq"), frontend_workers=1) as fc:
+                fr1 = fc.build(timeout_ms=30_000)
+                self.assertTrue(fr1.success, fr1.diagnostics)
+                fresh_v1 = fr1.wasm
+            h_path.write_text(h_v0)
+            with ProjectClient(executable=str(wrap), entry=str(m_path), std_root=str(ROOT / "std"),
+                               prelude=str(ROOT / "std/prelude.sq"), frontend_workers=1) as fc:
+                fr0 = fc.build(timeout_ms=30_000)
+                self.assertTrue(fr0.success, fr0.diagnostics)
+                fresh_v0 = fr0.wasm
+            self.assertNotEqual(fresh_v0, fresh_v1)
+            for workers in (1, 4):
+                with ProjectClient(executable=str(wrap), entry=str(m_path), std_root=str(ROOT / "std"),
+                                   prelude=str(ROOT / "std/prelude.sq"), frontend_workers=workers) as client:
+                    r0 = client.build(timeout_ms=30_000)
+                    self.assertTrue(r0.success, r0.diagnostics)
+                    self.assertEqual(r0.wasm, fresh_v0, f"ool v0 w={workers}")
+                    r1 = client.build(sources={str(h_path): h_v1}, timeout_ms=30_000)
+                    self.assertTrue(r1.success, r1.diagnostics)
+                    self.assertEqual(r1.wasm, fresh_v1, f"ool v1 w={workers}")
+                    r2 = client.build(sources={str(h_path): h_v0}, timeout_ms=30_000)
+                    self.assertTrue(r2.success, r2.diagnostics)
+                    self.assertEqual(r2.wasm, fresh_v0, f"ool revert w={workers}")
