@@ -2565,6 +2565,11 @@
           "is_kernel"
         ],
         [
+          "scalar_only",
+          "bool",
+          "scalar_only"
+        ],
+        [
           "test_kind",
           "u8",
           "test_kind"

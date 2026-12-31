@@ -9882,6 +9882,19 @@ struct Requirement {
     previous: i64 = -1,
     uses: i64 = 0,
     seen: i64 = 0,
+    failed: bool = false,
+}
+
+struct SpeculativeSite {
+    unit: u32,
+    node: u32,
+    req_start: i64,
+    req_end: i64,
+}
+
+struct ReqEdge {
+    parent: i64,
+    child: i64,
 }
 
 struct ProofPass {
@@ -9893,6 +9906,10 @@ struct ProofPass {
     visited: bool[>..<]&,
     changes: Fact[>..<]&,
     observed: u32[>..<]&,
+    speculative_reqs: i64[>..<]&,
+    speculative_sites: SpeculativeSite[>..<]&,
+    dep_edges: ReqEdge[>..<]&,
+    active_requirement: i64 = -1,
     epoch: u32 = 0,
     may_shrink: bool = false,
     // Storage operations change lengths in place in this module.
@@ -9921,24 +9938,55 @@ fn recordRequirement(pass: ProofPass&, m: const Module&, ordinal: i64, item: Req
     next.previous = firstNeed(pass, next.function);
     var at = next.previous;
     while at >= 0 {
-        let old = pass.needs[at];
+        let prev_idx = at;
+        let old = pass.needs[prev_idx];
         at = old.previous;
         // A type guarantee implies a value guarantee, but a value
         // guarantee alone cannot cover a later replacement.
-        if old.parameter == next.parameter && (old.declared_only || !next.declared_only) &&
+        // In opportunistic mode match exact count and declared_only so a
+        // stricter requirement failing does not discard a weaker valid proof.
+        let count_ok = if pass.opportunistic { old.count == next.count && old.declared_only == next.declared_only }
+            else { old.count >= next.count && (old.declared_only || !next.declared_only) };
+        if old.parameter == next.parameter && count_ok &&
             old.indices == next.indices && old.stride == next.stride && old.scalar_position == next.scalar_position &&
-            old.fields.start == next.fields.start && old.count >= next.count {
+            old.fields.start == next.fields.start {
             var same = true;
             for i in next.fields.start..next.fields.items.len {
                 if fieldName(pass.units, old.fields.items[i]) != fieldName(pass.units, next.fields.items[i]) { same = false; break; }
             }
-            if same { return true; }
+            if same {
+                if pass.opportunistic {
+                    if pass.active_requirement >= 0 {
+                        if old.failed { return false; }
+                        pass.dep_edges.push(ReqEdge { pass.active_requirement, prev_idx });
+                    } else if pass.end == 0 {
+                        pass.speculative_reqs.push(prev_idx);
+                    }
+                }
+                return true;
+            }
         }
     }
     if !pass.caller_facts || (pass.opportunistic && pass.needs.len >= 64) { return false; }
-    pass.heads.insert(next.function, pass.needs.len);
+    let req_idx = pass.needs.len;
+    pass.heads.insert(next.function, req_idx);
     pass.needs.push(next);
+    if pass.opportunistic {
+        if pass.active_requirement >= 0 {
+            pass.dep_edges.push(ReqEdge { pass.active_requirement, req_idx });
+        } else if pass.end == 0 {
+            pass.speculative_reqs.push(req_idx);
+        }
+    }
     return true;
+}
+
+fn commitAccessProof(pass: ProofPass&, unit: u32, node: u32, spec_start: i64, spec_end: i64) {
+    if !pass.opportunistic || spec_end <= spec_start {
+        squid_direct_proven::markProven(unit, node);
+    } else {
+        pass.speculative_sites.push(SpeculativeSite { unit: unit, node: node, req_start: spec_start, req_end: spec_end });
+    }
 }
 
 fn withoutUsage(m: const Module&, ty: u32) -> u32 {
@@ -11693,6 +11741,79 @@ fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const 
     return params[summary.param_idx];
 }
 
+fn checkOneRequirement(pass: ProofPass&, units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, reference: bool, ni: i64, facts: const Fact[:]) -> Failure {
+    var need = pass.needs[ni];
+    if !reference && need.parameter >= m.children(id).len { return Failure {node: id, ..}; }
+    let arg = if reference { id } else { m.children(id)[need.parameter] };
+    if need.scalar_position {
+        if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
+        let position = m.children(id)[need.indices];
+        // A helper that reads one item has exactly the same precondition
+        // as writing xs[i] in the caller, including range and path facts.
+        if need.count == 1 && elementAccess(units, m, definitions, id, arg, position, facts).node == 0 { return Failure {..}; }
+        if provenSimdChunk(units, m, definitions, arg, position, need.count, facts) { return Failure {..}; }
+        let owner = local(m, arg);
+        if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
+            requireIndices(pass, m, owner, local(m, position), need) { return Failure {..}; }
+        return Failure {node: position, width: need.count, source: need.source, source_unit: need.source_unit, ..};
+    }
+    if need.stride != 0 {
+        if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
+        let list = m.children(id)[need.indices];
+        let owner = local(m, arg);
+        let indices = local(m, list);
+        if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
+            (validatedIndices(units, m, definitions, arg, indices, need.stride, facts) ||
+             requireIndices(pass, m, owner, indices, need)) { return Failure {..}; }
+        return Failure {node: list, source: need.source, source_unit: need.source_unit,
+            table_argument: need.parameter + 1, row_width: need.stride, ..};
+    }
+    var budget: i64 = 192;
+    var range = Interval {0, 0xffffffff};
+    // A function reference can be invoked with any value allowed by
+    // its signature. It never inherits a guard from a particular call.
+    if reference || need.declared_only {
+        let signature = if reference { m.typeOf(id) } else { m.call(id).callee_type };
+        let ty = instantiatedParameter(m, signature, need.parameter);
+        range = declaredMemberRange(units, m, ty, need.fields.items[need.fields.start..]);
+        if range.lo >= need.count || requireDeclaredMinimum(pass, m, ty, need) { return Failure {..}; }
+    } else {
+        var current = arg;
+        var path = OwnerPath {..};
+        while need.fields.start < need.fields.items.len {
+            let fields = need.fields.items[need.fields.start..];
+            range = memberMinimum(units, m, definitions, current, fields, facts, budget);
+            if range.lo >= need.count || range.hi < need.count { break; }
+            // A literal or replacement starts a new proof at the assigned
+            // value. Continue with the remaining suffix.
+            if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
+            let _, value, used = fieldSource(units, m, origin(m, definitions, current), fields);
+            if value == 0 {
+                path = extractOwnerPath(m, definitions, current);
+                if path.field1 == 0 {
+                    let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, LengthSelection {fields: fields, ..});
+                    if owner != 0 { path.binding = owner; }
+                }
+                break;
+            }
+            current = value;
+            need.fields.start += used;
+        }
+        if need.fields.start == need.fields.items.len {
+            range = lengthRange(units, m, definitions, current, facts, budget);
+            path = extractOwnerPath(m, definitions, current);
+        }
+        if range.lo >= need.count { return Failure {..}; }
+        if range.hi >= need.count && requireMinimum(pass, m, definitions, path, facts, need) { return Failure {..}; }
+        if path.binding == 0 && range.hi >= need.count && requireDeclaredMinimum(pass, m, m.typeOf(current), need) { return Failure {..}; }
+    }
+    return Failure {
+        node: arg, impossible: range.hi < need.count, minimum: need.count,
+        source: need.source, source_unit: need.source_unit,
+        fields: pass.needs[ni].fields, declared_only: need.declared_only,
+        callback_parameter: if reference { need.parameter + 1 } else { 0 }, ..};
+}
+
 fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> Failure {
     let reference = m.node(id).tag == core::Tag.reference;
     let ref = if reference { m.reference(id) } else { m.call(id).target };
@@ -11702,79 +11823,20 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
     var at = firstNeed(pass, target);
     while at >= pass.start {
         let ni = at;
-        var need = pass.needs[ni];
-        at = need.previous;
-        if ni >= pass.end { continue; }
+        at = pass.needs[ni].previous;
+        if ni >= pass.end || pass.needs[ni].failed { continue; }
         if !repeated { pass.needs[ni].seen++; }
-        if !reference && need.parameter >= m.children(id).len { return Failure {node: id, ..}; }
-        let arg = if reference { id } else { m.children(id)[need.parameter] };
-        if need.scalar_position {
-            if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
-            let position = m.children(id)[need.indices];
-            // A helper that reads one item has exactly the same precondition
-            // as writing xs[i] in the caller, including range and path facts.
-            if need.count == 1 && elementAccess(units, m, definitions, id, arg, position, facts).node == 0 { continue; }
-            if provenSimdChunk(units, m, definitions, arg, position, need.count, facts) { continue; }
-            let owner = local(m, arg);
-            if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
-                requireIndices(pass, m, owner, local(m, position), need) { continue; }
-            return Failure {node: position, width: need.count, source: need.source, source_unit: need.source_unit, ..};
-        }
-        if need.stride != 0 {
-            if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
-            let list = m.children(id)[need.indices];
-            let owner = local(m, arg);
-            let indices = local(m, list);
-            if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
-                (validatedIndices(units, m, definitions, arg, indices, need.stride, facts) ||
-                 requireIndices(pass, m, owner, indices, need)) { continue; }
-            return Failure {node: list, source: need.source, source_unit: need.source_unit,
-                table_argument: need.parameter + 1, row_width: need.stride, ..};
-        }
-        var budget: i64 = 192;
-        var range = Interval {0, 0xffffffff};
-        // A function reference can be invoked with any value allowed by
-        // its signature. It never inherits a guard from a particular call.
-        if reference || need.declared_only {
-            let signature = if reference { m.typeOf(id) } else { m.call(id).callee_type };
-            let ty = instantiatedParameter(m, signature, need.parameter);
-            range = declaredMemberRange(units, m, ty, need.fields.items[need.fields.start..]);
-            if range.lo >= need.count || requireDeclaredMinimum(pass, m, ty, need) { continue; }
-        } else {
-            var current = arg;
-            var path = OwnerPath {..};
-            while need.fields.start < need.fields.items.len {
-                let fields = need.fields.items[need.fields.start..];
-                range = memberMinimum(units, m, definitions, current, fields, facts, budget);
-                if range.lo >= need.count || range.hi < need.count { break; }
-                // A literal or replacement starts a new proof at the assigned
-                // value. Continue with the remaining suffix.
-                if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
-                let _, value, used = fieldSource(units, m, origin(m, definitions, current), fields);
-                if value == 0 {
-                    path = extractOwnerPath(m, definitions, current);
-                    if path.field1 == 0 {
-                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, LengthSelection {fields: fields, ..});
-                        if owner != 0 { path.binding = owner; }
-                    }
-                    break;
-                }
-                current = value;
-                need.fields.start += used;
+        let saved_req = pass.active_requirement;
+        pass.active_requirement = ni;
+        let failed = checkOneRequirement(pass, units, m, definitions, id, reference, ni, facts);
+        pass.active_requirement = saved_req;
+        if failed.node != 0 {
+            if pass.opportunistic {
+                pass.needs[ni].failed = true;
+                continue;
             }
-            if need.fields.start == need.fields.items.len {
-                range = lengthRange(units, m, definitions, current, facts, budget);
-                path = extractOwnerPath(m, definitions, current);
-            }
-            if range.lo >= need.count { continue; }
-            if range.hi >= need.count && requireMinimum(pass, m, definitions, path, facts, need) { continue; }
-            if path.binding == 0 && range.hi >= need.count && requireDeclaredMinimum(pass, m, m.typeOf(current), need) { continue; }
+            return failed;
         }
-        return Failure {
-            node: arg, impossible: range.hi < need.count, minimum: need.count,
-            source: need.source, source_unit: need.source_unit,
-            fields: pass.needs[ni].fields, declared_only: need.declared_only,
-            callback_parameter: if reference { need.parameter + 1 } else { 0 }, ..};
     }
     return Failure {..};
 }
@@ -11806,12 +11868,15 @@ fn generalizesMinimum(units: const Module[:], need: Requirement) -> bool {
 
 // Implicit dispatch and host entries have no explicit signature to
 // check at the use. They still require a local proof.
-fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pass: const ProofPass&) -> Failure {
+fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pass: ProofPass&) -> Failure {
     if target.binding != 0 {
         let resolved = referenceTarget(units, m, target);
         var at = firstNeed(pass, resolved);
         while at >= pass.start {
-            if at < pass.end { return unproven(pass.needs[at]); }
+            if at < pass.end {
+                if pass.opportunistic { pass.needs[at].failed = true; }
+                else { return unproven(pass.needs[at]); }
+            }
             at = pass.needs[at].previous;
         }
     }
@@ -11819,18 +11884,6 @@ fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pas
 }
 
 fn checkUses(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, bool {
-    var active = false;
-    for node, id in m.nodes {
-        if node.tag == core::Tag.reference || node.tag == core::Tag.call {
-            let ref = if node.tag == core::Tag.reference { m.reference(id as u32) } else { m.call(id as u32).target };
-            let target = referenceTarget(units, m, ref);
-            var at = firstNeed(pass, target);
-            while at >= pass.start {
-                if at < pass.end { pass.needs[at].uses++; active = true; }
-                at = pass.needs[at].previous;
-            }
-        }
-    }
     for method in m.associated {
         let failed = indirectUse(units, m, method.target, pass);
         if failed.node != 0 { return failed, false; }
@@ -11849,6 +11902,18 @@ fn checkUses(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
         for target in [process.init_target, process.step_target] {
             let failed = indirectUse(units, m, target, pass);
             if failed.node != 0 { return failed, false; }
+        }
+    }
+    var active = false;
+    for node, id in m.nodes {
+        if node.tag == core::Tag.reference || node.tag == core::Tag.call {
+            let ref = if node.tag == core::Tag.reference { m.reference(id as u32) } else { m.call(id as u32).target };
+            let target = referenceTarget(units, m, ref);
+            var at = firstNeed(pass, target);
+            while at >= pass.start {
+                if at < pass.end && !pass.needs[at].failed { pass.needs[at].uses++; active = true; }
+                at = pass.needs[at].previous;
+            }
         }
     }
     return Failure {..}, active;
@@ -12111,7 +12176,12 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
     let scalar_only = !opportunistic_mode && scalarProject(units, skip);
     var changes: Fact[>..<] = [];
     var observed: u32[>..<] = [];
-    var pass = ProofPass {changes: changes, observed: observed, opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
+    var speculative_reqs: i64[>..<] = [];
+    var speculative_sites: SpeculativeSite[>..<] = [];
+    var dep_edges: ReqEdge[>..<] = [];
+    var pass = ProofPass {changes: changes, observed: observed, speculative_reqs: speculative_reqs,
+        speculative_sites: speculative_sites, dep_edges: dep_edges, opportunistic: opportunistic_mode,
+        caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
             if selected.len != 0 && !selected[i] { continue; }
@@ -12142,13 +12212,42 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
                 return failed, error;
             }
         }
-        for need in needs[pass.start..pass.end] {
+        for &need in needs[pass.start..pass.end] {
+            if need.failed { continue; }
             // Even a generic requirement must be checked at every actual use.
             if need.seen != need.uses || (need.uses == 0 && (pass.opportunistic || !generalizesMinimum(units, need))) {
-                return unproven(need), err::Error.none;
+                if pass.opportunistic { need.failed = true; }
+                else { return unproven(need), err::Error.none; }
             }
         }
-        if pass.end == needs.len { return Failure {..}, err::Error.none; }
+        if pass.end == needs.len {
+            if pass.opportunistic && pass.caller_facts {
+                // Propagate failures back along requirement forwarding edges.
+                while true {
+                    var changed = false;
+                    for edge in dep_edges {
+                        if needs[edge.child].failed && !needs[edge.parent].failed {
+                            needs[edge.parent].failed = true;
+                            changed = true;
+                        }
+                    }
+                    if !changed { break; }
+                }
+                // Commit only speculative sites whose requirements all succeeded.
+                for site in speculative_sites {
+                    var all_ok = true;
+                    for ri in site.req_start..site.req_end {
+                        if needs[speculative_reqs[ri]].failed { all_ok = false; break; }
+                    }
+                    if all_ok { squid_direct_proven::markProven(site.unit, site.node); }
+                }
+                for m, i in units {
+                    if (selected.len != 0 && !selected[i]) || (skip.len != 0 && skip[i]) { continue; }
+                    propagateForwardedGetters(units, m);
+                }
+            }
+            return Failure {..}, err::Error.none;
+        }
         pass.start = pass.end;
         pass.end = needs.len;
     }
@@ -13908,9 +14007,10 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             let op = m.arrayOperation(id);
             if op == collections::Op.get || op == collections::Op.set {
                 let args = m.children(id);
+                let spec_start = pass.speculative_reqs.len;
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
                 if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
-                    squid_direct_proven::markProven(m.unit, id);
+                    commitAccessProof(pass, m.unit, id, spec_start, pass.speculative_reqs.len);
                 } else if !pass.opportunistic { return failed; }
             } else if op == collections::Op.slice {
                 let args = m.children(id);
@@ -13938,9 +14038,10 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             } else {
                 let mrecv, midx, is_poly = methodReadOperands(units, m, id);
                 if mrecv != 0 {
+                    let spec_start = pass.speculative_reqs.len;
                     let failed = access(units, m, definitions, id, mrecv, midx, facts[..]);
                     if failed.node == 0 || (pass.opportunistic && !is_poly && !failed.impossible && inferAccess(pass, m, definitions, mrecv, midx, facts[..], id)) {
-                        squid_direct_proven::markProven(m.unit, id);
+                        commitAccessProof(pass, m.unit, id, spec_start, pass.speculative_reqs.len);
                     }
                 }
             }
@@ -13988,9 +14089,10 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             if pass.end == 0 && error == err::Error.none && (operation == ops::Op.read ||
                 operation == ops::Op.at || operation == ops::Op.link || operation == ops::Op.replace_at) {
                 let args = m.children(id);
+                let spec_start = pass.speculative_reqs.len;
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
                 if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
-                    squid_direct_proven::markProven(m.unit, id);
+                    commitAccessProof(pass, m.unit, id, spec_start, pass.speculative_reqs.len);
                 } else if !pass.opportunistic { return failed; }
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.index {
@@ -14000,15 +14102,20 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.swap {
                 let args = m.children(id);
+                let spec_start = pass.speculative_reqs.len;
                 let f1 = access(units, m, definitions, id, args[0], args[1], facts[..]);
                 let ok1 = f1.node == 0 || (!f1.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id));
                 if !ok1 {
+                    pass.speculative_reqs.resize(spec_start, 0);
                     if !pass.opportunistic { return f1; }
                 } else {
                     let f2 = access(units, m, definitions, id, args[0], args[2], facts[..]);
                     let ok2 = f2.node == 0 || (!f2.impossible && inferAccess(pass, m, definitions, args[0], args[2], facts[..], id));
-                    if ok2 { squid_direct_proven::markProven(m.unit, id); }
-                    else if !pass.opportunistic { return f2; }
+                    if ok2 { commitAccessProof(pass, m.unit, id, spec_start, pass.speculative_reqs.len); }
+                    else {
+                        pass.speculative_reqs.resize(spec_start, 0);
+                        if !pass.opportunistic { return f2; }
+                    }
                 }
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.view {
@@ -14081,6 +14188,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         }
         if pass.end == 0 && n.tag == core::Tag.update {
             var complete = true;
+            let spec_start = pass.speculative_reqs.len;
             let root = m.updateInfo(id).root;
             let selectors = m.updateSelectors(id);
             for step, ordinal in selectors {
@@ -14134,6 +14242,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     }
                 }
             }
+            let sel_spec_end = pass.speculative_reqs.len;
             // The selector is evaluated before its replacement. A proof for
             // that read cannot also justify the write if the target shrinks.
             let mark = facts.len;
@@ -14147,7 +14256,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     break;
                 }
             }
-            if complete { squid_direct_proven::markProven(m.unit, id); }
+            if complete { commitAccessProof(pass, m.unit, id, spec_start, sel_spec_end); }
             return Failure {..};
         }
         if n.tag == core::Tag.logical {
@@ -14516,7 +14625,27 @@ fn streamLengths(units: const Module[:], m: const Module&, definitions: u32[:], 
     return carryStreamLengths(units, m, definitions, body, seed, input, fields[1], callback.parameter.binding);
 }
 
+fn propagateForwardedGetters(units: const Module[:], m: const Module&) {
+    for n, nid in m.nodes {
+        if n.tag != core::Tag.call { continue; }
+        let target = referenceTarget(units, m, m.call(nid as u32).target);
+        if target.binding == 0 || target.unit == 0 || (target.unit as i64) > units.len { continue; }
+        let defining .= units[target.unit - 1];
+        let body .= defining.body(target.binding);
+        if !body || !body.is_function { continue; }
+        let root = squid_direct_function::scratchReturned(defining, body.root);
+        if root != 0 && squid_direct_proven::isProven(defining.unit, root) {
+            squid_direct_proven::markProven(m.unit, nid as u32);
+        }
+    }
+}
+
 fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
+    var any_non_scalar = false;
+    for body in m.bodies {
+        if body.root != 0 && !body.scalar_only { any_non_scalar = true; break; }
+    }
+    if !any_non_scalar { return Failure {..}, err::Error.none; }
     pass.observed.resize(0, 0);
     pass.epoch = 0;
     let graph, error = squid_check_frozen_core_validation::initGraph(m);
@@ -14606,6 +14735,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     }
     var facts: Fact[>..<] = [];
     for body in m.bodies {
+        if body.root == 0 || body.scalar_only { continue; }
         pass.caller = body.binding;
         facts.resize(0, Fact {0, 0, ..});
         let failed = visit(pass, units, graph, definitions[..], graph.vertex(squid_check_frozen_core_validation::Kind.node, body.root), facts, 0);
@@ -14614,18 +14744,10 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
         }
     }
     if pass.end != 0 { return Failure {..}, err::Error.none; }
-    // Propagate proven-in-bounds facts to direct call sites of forwarded single-op getters.
-    for n, nid in m.nodes {
-        if n.tag != core::Tag.call { continue; }
-        let target = referenceTarget(units, m, m.call(nid as u32).target);
-        if target.binding == 0 || target.unit == 0 || (target.unit as i64) > units.len { continue; }
-        let defining .= units[target.unit - 1];
-        let body .= defining.body(target.binding);
-        if !body || !body.is_function { continue; }
-        let root = squid_direct_function::scratchReturned(defining, body.root);
-        if root != 0 && squid_direct_proven::isProven(defining.unit, root) {
-            squid_direct_proven::markProven(m.unit, nid as u32);
-        }
+    // In opportunistic caller-facts mode, forwarded getters are propagated in
+    // checkProject after surviving speculative sites are committed.
+    if !pass.opportunistic || !pass.caller_facts {
+        propagateForwardedGetters(units, m);
     }
     return Failure {..}, err::Error.none;
 }
