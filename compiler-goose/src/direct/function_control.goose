@@ -20425,6 +20425,7 @@ fn tryEmitByteScanLoop(
 
     let idx_loc = w(g, g.s.vals[iteration.start + idx_ci], 0);
     emitSimdByteSkip32(g, f, idx_loc, hay_base, vec_limit, vneedle, mem_idx);
+    f.scanned_loop = loop_id;
     return Error.none;
 }
 
@@ -24645,6 +24646,7 @@ recursive fn emitLoopCore(
         group_rhs = rhs;
         if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
+    let byte_cursor = if has_index || lit_skip.active { MemCursor {} } else { prepareMemoryCursor(g, f, id, info, iteration, slots) };
     let loop_start = g.s.code.len;
     let loop_allocations = f.allocations;
     var snapshot_at: i64 = -1;
@@ -24886,6 +24888,10 @@ recursive fn emitLoopCore(
     f.loop_depth += 1;
     if lit_skip.active {
         emitSimdByteSkip32(g, f, lit_skip.idx_loc, lit_skip.hay_base, lit_skip.vec_limit, lit_skip.vneedle, lit_skip.mem_idx);
+    }
+    if byte_cursor.carry != 0xffffffff {
+        let blocks = emitMemoryCursor(g, f, byte_cursor, id, info, iteration);
+        if blocks != Error.none { return blocks; }
     }
     let saved_ic_bind = f.inplace_carry_bind;
     let saved_ic_val = f.inplace_carry_val;

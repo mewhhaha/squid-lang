@@ -1,4 +1,4 @@
-"""Loops over bytes that run in blocks of 64 steps."""
+"""Loops over bytes that run in blocks of 64 steps, and cursor loops in blocks of 16."""
 
 import json
 from pathlib import Path
@@ -79,6 +79,58 @@ REFUSED = {
     "dense": "    if i - start > total: total := self + 1\n    if ch == 10: start := i\n",
     "exit": "    if ch == 10: break\n    total := self + 1\n",
 }
+# Loops that move their own index and can stop. The rounds around them start
+# again behind each stop.
+CURSORS = {
+    # Text up to the end of a part, with the byte before it.
+    "text": """      if ch >= 128 or ch == 10 or ch == 13: break
+      if ch == 34 and (prev == 32 or prev == 9): break
+      prev := ch
+      i := self + 1
+""",
+    # A look at the next byte, and a note of what was passed.
+    "block_comment": """      if ch == 42 and i + 1 < text.length and text.at (i + 1) == 47:
+        total := self + 10
+        break
+      if ch == 10 or ch == 13: odd := true
+      else if ch >= 128: return #[i, total]
+      i := self + 1
+""",
+    # Counts and last positions up to the stop, but not beyond it.
+    "counted": """      if ch == 32: total := self + 1
+      if ch == 47: start := i
+      if ch == 34 and odd: break
+      if ch == 34 or ch == 10: odd := not self
+      i := self + 1
+""",
+    # Two bytes in one step, and a step without a block form.
+    "escapes": """      if ch == 34:
+        total := self * 3 + 1
+        break
+      if ch == 47:
+        i := self + 2
+        continue
+      i := self + 1
+""",
+    # A number that takes the old value of one that each step writes.
+    "behind": """      if ch == 47: older := prev
+      if ch == 226: break
+      prev := ch
+      i := self + 1
+""",
+    # A test inside a helper, and one more limit.
+    "helper": """      if look text i == 34 or look text (i + 2) == 47: break
+      if i >= cap: break
+      total := self + 1
+      i := self + 1
+""",
+}
+STAY = {
+    # Runs too short to be worth a block.
+    "word": "      if not is_word ch: break\n      i := self + 1\n",
+    "strides": "      if ch == 10: break\n      i := self + 2\n",
+    "grows": "      if ch == 10: break\n      out := self.push i\n      i := self + 1\n",
+}
 START = """  let out: #[U32] = #[]
   let (odd, even) = (false, true)
   let (prev, older) = (0u8, 32u8)
@@ -107,6 +159,27 @@ def program(bodies):
     return text
 
 
+def cursors(bodies):
+    text = """func is_word (b: U8): Bool => (b | 32) >= 97 and (b | 32) <= 122
+func look (text: &[U8]) -> (at: U32): U32 => return if at < text.length then text[at].to_u32 else 999
+"""
+    for name, body in bodies.items():
+        for slow in [False, True]:
+            mix = "      mix := (self << 1) ^ (self >> 3) ^ ch.to_u32\n" if slow else ""
+            text += f"""
+io {name}{"_slow" if slow else ""} (text: #[U8]): #[U32] =>
+{START}  let (i, mix) = (0u32, 1u32)
+  let cap = text.length - step
+  while i < text.length:
+    while i < text.length:
+      let ch = text.at i
+{mix}{body}    out := self.push i
+    out := self.push total
+    i := self + 1
+{END}"""
+    return text
+
+
 RUN = """
 import assert from "node:assert/strict";
 import { loadGuest } from INSTANCE;
@@ -130,7 +203,7 @@ class LoopMemories(unittest.TestCase):
         self.entry = self.work / "main.sq"
         self.module = self.work / "main.wasm"
 
-    def decisions(self, source):
+    def decisions(self, source, kind="memories"):
         self.entry.write_text(source)
         done = subprocess.run(
             [COMPILER, "build-project", self.entry, self.module, "--std-root", ROOT / "std",
@@ -138,7 +211,26 @@ class LoopMemories(unittest.TestCase):
             text=True, capture_output=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return [line.split("reason=")[1] for line in (done.stdout + done.stderr).splitlines()
-                if line.startswith("opt: memories")]
+                if line.startswith(f"opt: {kind} ")]
+
+    def edits(self, source, changes):
+        self.entry.write_text(source)
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                           prelude=ROOT / "std/prelude.sq") as server:
+            self.assertTrue(server.build().success)
+            for old, new in changes:
+                edits = {self.entry: source.replace(old, new)}
+                edited = server.build(sources=edits)
+                self.assertTrue(edited.success, edited.diagnostics)
+                with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
+                                   prelude=ROOT / "std/prelude.sq") as fresh:
+                    self.assertEqual(edited.wasm, fresh.build(sources=edits).wasm)
+
+    def agree(self, names, texts):
+        script = self.work / "run.mjs"
+        script.write_text(RUN.replace("INSTANCE", repr((HERE / "instance.mjs").as_uri())))
+        subprocess.run(["node", script, self.module, *names], input=json.dumps(texts),
+                       text=True, check=True, timeout=60)
 
     def test_blocks_agree_with_single_steps(self):
         found = self.decisions(program(BODIES))
@@ -149,10 +241,39 @@ class LoopMemories(unittest.TestCase):
         for length in [0, 1, 63, 64, 65, 127, 128, 129, *(choose.randrange(700) for _ in range(120))]:
             rare = choose.choice([1, 1, 12, 90])
             texts.append([choose.choice(common) if choose.randrange(rare) == 0 else 120 for _ in range(length)])
-        script = self.work / "run.mjs"
-        script.write_text(RUN.replace("INSTANCE", repr((HERE / "instance.mjs").as_uri())))
-        subprocess.run(["node", script, self.module, *BODIES], input=json.dumps(texts),
-                       text=True, check=True, timeout=60)
+        self.agree(BODIES, texts)
+
+    def test_cursor_blocks_agree_with_single_steps(self):
+        found = self.decisions(cursors(CURSORS), "cursor-memories")
+        self.assertGreaterEqual(found.count("last-and-count"), len(CURSORS), found)
+        choose = random.Random(16)
+        common = [10, 13, 34, 47, 42, 32, 9, 226, 128, 0, 255]
+        plain = [97, 98, 120, 32]
+        texts = []
+        for length in [0, 1, 8, 15, 16, 17, 23, 24, 25, 40, *(choose.randrange(400) for _ in range(120))]:
+            rare = choose.choice([1, 6, 30, 90])
+            texts.append([choose.choice(common if choose.randrange(rare) == 0 else plain) for _ in range(length)])
+        self.agree(CURSORS, texts)
+
+    def test_other_cursors_keep_their_steps(self):
+        found = self.decisions(cursors(STAY), "cursor-memories")
+        self.assertEqual(found.count("last-and-count"), 0, found)
+
+    def test_a_cursor_past_the_end_still_fails(self):
+        self.entry.write_text("""io run (n: U32): U32 =>
+  let text: #[U8] = #[]
+  for _ in 0u32..100:
+    text := self.push 11
+  let at = 0u32
+  while at < n:
+    if text.at at == 10: return 5
+    at := self + 1
+  return at
+""")
+        cli("build", self.entry, self.module, "--no-cache")
+        self.assertEqual(cli("run", self.module, "run", "100"), "100")
+        subprocess.run(["wasm-validate", "--enable-all", self.module], check=True, timeout=30)
+        cli("run", self.module, "run", "101", status=3)
 
     def test_feedback_keeps_its_steps(self):
         found = self.decisions(program(REFUSED))
@@ -183,17 +304,19 @@ io run (text: #[U8]): U32 =>
     if ch == 10 and not inside: total := self + 7
   return total
 """
-        self.entry.write_text(source)
-        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
-                           prelude=ROOT / "std/prelude.sq") as server:
-            self.assertTrue(server.build().success)
-            for old, new in [("34", "39"), ("10 and", "11 and"), ("+ 7", "+ 9")]:
-                edits = {self.entry: source.replace(old, new)}
-                edited = server.build(sources=edits)
-                self.assertTrue(edited.success, edited.diagnostics)
-                with ProjectClient(executable=COMPILER, entry=self.entry, std_root=ROOT / "std",
-                                   prelude=ROOT / "std/prelude.sq") as fresh:
-                    self.assertEqual(edited.wasm, fresh.build(sources=edits).wasm)
+        self.edits(source, [("34", "39"), ("10 and", "11 and"), ("+ 7", "+ 9")])
+
+    def test_an_edited_constant_reaches_the_cursor(self):
+        source = """func ends (b: U8): Bool => b == 34
+io run (text: #[U8]): U32 =>
+  let (at, total) = (0u32, 0u32)
+  while at < text.length:
+    if ends (text.at at): break
+    if text.at at == 10: total := self + 7
+    at := self + 1
+  return total
+"""
+        self.edits(source, [("34", "39"), ("== 10", "== 11"), ("+ 7", "+ 9")])
 
 
 if __name__ == "__main__":

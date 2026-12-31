@@ -679,6 +679,8 @@ struct Fn {
     stream_seek_base: i64 = 0,
     // Prevents recursive loop-specialization cloning.
     in_specialized_loop: bool = false,
+    // The loop whose index a pass before it has already moved ahead.
+    scanned_loop: u32 = 0,
     spec_loop_depth: u32 = 0,
     // 6A: Local holding 1 iff the pre-scanned indirect index array is strictly increasing.
     indirect_bound_distinct_local: u32 = 0xffffffff,

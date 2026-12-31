@@ -18,6 +18,9 @@
 namespace squid_direct_function;
 namespace ast = squid_parse_ast;
 namespace core = squid_check_core;
+namespace collections = squid_backend_collection_ops;
+namespace ops = squid_check_storage_ops;
+namespace err = squid_error;
 namespace types = squid_check_types;
 namespace emit = squid_direct_emit;
 namespace reloc = squid_direct_relocations;
@@ -37,7 +40,7 @@ let mem_max_visits: u32 = 512;
 // ordinary text, more of them than this are not worth a block.
 let mem_max_dense: u32 = 90;
 
-enum MemKind { none, mask, constant, input, index, byte, carry, binary, mux, widen, array, opaque }
+enum MemKind { none, mask, constant, input, index, byte, carry, binary, mux, widen, array, opaque, source, length }
 // A number (or a Boolean, an array or something opaque) on one step.
 struct MemNum {
     kind: MemKind,
@@ -57,7 +60,7 @@ struct MemMask {
     set: MemSet = MemSet {},
     local: u32 = mem_none,
 }
-enum MemAtomKind { carry, compare, input }
+enum MemAtomKind { carry, compare, input, ahead }
 enum MemPhase { state, test, fixed }
 struct MemAtom {
     kind: MemAtomKind,
@@ -91,6 +94,8 @@ struct MemCount {
 struct MemPush { carry: u32, path: u32, item: u32, site: u32 }
 struct MemBinding { binding: u32, value: u32 }
 struct MemReturn { target: u32, path: u32, value: u32 }
+// `index + ahead` stays below this number for a whole block.
+struct MemBound { limit: u32, ahead: u32 }
 struct MemLiteral { unit: u32, node: u32 }
 struct MemCache { key: u64 = 0, value: u32 = mem_none }
 root struct MemPlan {
@@ -122,6 +127,14 @@ root struct MemPlan {
     lanes: u32[4] = [0; 4],
     vals: Vals = Vals {},
     uses_index: bool = false,
+    width: u32 = 64,
+    // A loop that moves its own index. Steps in `stop` run in the scalar loop.
+    cursor: bool = false,
+    cursor_carry: u32 = 0,
+    stop: u32 = mem_no,
+    reach: u32 = 0,
+    bounds: MemBound[>..<] = [],
+    open_blocks: u32[>..<] = [],
     work: u32 = 0,
     visited: u32 = 0,
     failed: u32 = 0,
@@ -129,6 +142,8 @@ root struct MemPlan {
 }
 
 fn memReject(p: MemPlan&, id: u32, why: Chars) -> u32 {
+    // What a step without any path here would do does not matter.
+    if p.cursor && p.path == mem_no && why != "budget" { return 0; }
     if p.reason.len == 0 { p.failed = id; p.reason = why; }
     return 0;
 }
@@ -272,12 +287,39 @@ fn memConst(p: MemPlan&, ty: Ty, value: u64) -> u32 { return memNum(p, MemNum { 
 recursive fn memPure(p: const MemPlan&, id: u32) -> bool {
     let n = p.nums[id];
     match n.kind {
-        constant, byte => { return true; },
+        constant => { return true; },
+        byte => { return n.k == 0; },
         binary => { return memPure(p, n.a) && memPure(p, n.b); },
         widen => { return memPure(p, n.a); },
         mux => { return p.masks[n.a].atom == mem_none && memPure(p, n.b) && memPure(p, n.c); },
         _ => { return false; },
     }
+}
+// The distance of the only byte a number depends on, when it is a later one.
+recursive fn memLater(p: const MemPlan&, id: u32) -> bool, u32 {
+    let n = p.nums[id];
+    match n.kind {
+        constant => { return true, 0; },
+        byte => { return n.k != 0, n.k as u32; },
+        widen => { let ok, far = memLater(p, n.a); return ok, far; },
+        binary => {
+            let left, near = memLater(p, n.a);
+            let right, far = memLater(p, n.b);
+            return left && right && (near == far || near == 0 || far == 0), if near == 0 { far } else { near };
+        },
+        _ => { return false, 0; },
+    }
+}
+// `index + distance`, for a loop that moves its own index.
+fn memDistance(p: const MemPlan&, id: u32) -> bool, u32 {
+    let n = p.nums[id];
+    if n.kind == MemKind.index { return p.cursor, 0; }
+    if !p.cursor || n.kind != MemKind.binary || n.op != core::Op.add { return false, 0; }
+    let x = p.nums[n.a];
+    let y = p.nums[n.b];
+    if x.kind == MemKind.index && y.kind == MemKind.constant && y.k <= 8 { return true, y.k as u32; }
+    if y.kind == MemKind.index && x.kind == MemKind.constant && x.k <= 8 { return true, x.k as u32; }
+    return false, 0;
 }
 fn memHas(set: MemSet, byte: u64) -> bool { return ((set.w[(byte >> 6) as i64] >> (byte & 63)) & 1) != 0; }
 fn memLess(ty: Ty, x: u64, y: u64) -> bool {
@@ -312,6 +354,14 @@ fn memBinary(p: MemPlan&, op: core::Op, ty: Ty, a: u32, b: u32) -> u32 {
     let y = p.nums[b];
     if x.kind == MemKind.constant && y.kind == MemKind.constant { return memConst(p, ty, memFold(op, ty, x.k, y.k)); }
     if (op == core::Op.add || op == core::Op.sub) && y.kind == MemKind.constant && y.k == 0 { return a; }
+    if op == core::Op.add && y.kind == MemKind.constant && x.kind == MemKind.binary {
+        let moved, far = memDistance(p, a);
+        if moved && y.k <= 8 && (far as u64) + y.k <= 8 {
+            let index = if p.nums[x.a].kind == MemKind.index { x.a } else { x.b };
+            let sum = memConst(p, ty, (far as u64) + y.k);
+            return memNum(p, MemNum { kind: MemKind.binary, ty: ty, a: index, b: sum, op: op });
+        }
+    }
     return memNum(p, MemNum { kind: MemKind.binary, ty: ty, a: a, b: b, op: op });
 }
 fn memMux(p: MemPlan&, site: u32, c: u32, a: u32, b: u32) -> u32 {
@@ -334,7 +384,23 @@ recursive fn memCompare(p: MemPlan&, op: core::Op, x: u32, y: u32) -> u32 {
     if x == y { return if op == core::Op.equal { mem_yes } else { mem_no }; }
     let a = p.nums[x];
     let b = p.nums[y];
-    if memPure(p, x) && memPure(p, y) {
+    if p.cursor {
+        // Blocks end before any limit that the index is tested against.
+        for side in 0..2 {
+            let moved, far = memDistance(p, if side == 0 { x } else { y });
+            let limit = if side == 0 { b } else { a };
+            if !moved || (limit.kind != MemKind.input && limit.kind != MemKind.length) { continue; }
+            p.bounds.push(MemBound { limit: if side == 0 { y } else { x }, ahead: far });
+            return if op == core::Op.less && side == 0 { mem_yes } else { mem_no };
+        }
+    }
+    var later: u32 = 0;
+    if p.cursor {
+        let left, near = memLater(p, x);
+        let right, far = memLater(p, y);
+        if left && right && (near == far || near == 0 || far == 0) { later = if near == 0 { far } else { near }; }
+    }
+    if later != 0 || (memPure(p, x) && memPure(p, y)) {
         var set = MemSet {};
         for byte in 0..256 {
             let left = memValue(p, x, byte as u64);
@@ -343,7 +409,9 @@ recursive fn memCompare(p: MemPlan&, op: core::Op, x: u32, y: u32) -> u32 {
                 set.w[byte >> 6] |= 1 << ((byte & 63) as u64);
             }
         }
-        return memLeaf(p, set);
+        let leaf = memLeaf(p, set);
+        if later == 0 || leaf <= mem_yes { return leaf; }
+        return memAtom(p, MemAtom { kind: MemAtomKind.ahead, a: later, b: leaf });
     }
     if a.kind == MemKind.mux {
         let yes = memCompare(p, op, a.b, y);
@@ -390,6 +458,10 @@ fn memType(g: Generator&, m: const Module&, p: const MemPlan&, id: u32) -> Ty {
     if !ok { return wasmty::never; }
     return memBase(g, ty);
 }
+fn memText(g: const Generator&, ty: Ty) -> bool {
+    let tag = tagOf(g, ty);
+    return (tag == wasmty::Tag.array || tag == wasmty::Tag.view) && g.types.node(ty).a == wasmty::u8_;
+}
 fn memBind(p: MemPlan&, binding: u32, value: u32) {
     if binding != 0 { p.bindings.push(MemBinding { binding, value }); }
 }
@@ -405,6 +477,11 @@ fn memLocal(g: Generator&, f: const Fn&, m: const Module&, p: MemPlan&, id: u32,
     let _, cell = withCellType(g, f, binding);
     if cell || !known { return memReject(p, id, "cell"); }
     let ty = memBase(g, value.ty);
+    if p.cursor && memText(g, value.ty) {
+        let text = memNum(p, MemNum { kind: MemKind.source, ty: value.ty, a: binding });
+        memBind(p, binding, text);
+        return text;
+    }
     if value.len != 1 || isShadowWord(w(g, value, 0)) { return memReject(p, id, "outer-value"); }
     var made: u32 = 0;
     if ty == wasmty::boolean {
@@ -481,11 +558,28 @@ recursive fn memBlock(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: 
     let v = m.node(id);
     if v.c != 0 { return memReject(p, id, "special-block"); }
     let first = p.exits.len;
+    let nested = p.open_blocks.len;
+    if v.tag == core::Tag.block_ { p.open_blocks.push(id); }
     var result: u32 = 0;
     for child in m.children(id) {
+        let before = p.path;
+        let known = p.bindings.len;
+        let left = p.exits.len;
         result = memWalk(g, f, m, p, child, depth + 1);
-        if p.reason.len != 0 { return 0; }
+        if p.reason.len == 0 { continue; }
+        // A cursor loop leaves what it cannot follow to its scalar form.
+        if !p.cursor || p.base != 0 || p.reason == "budget" || before == mem_yes { return 0; }
+        p.reason = "";
+        p.bindings.resize(known);
+        p.exits.resize(left);
+        p.open_blocks.resize(nested);
+        p.stop = memOr(p, p.stop, before);
+        p.path = mem_no;
+        result = 0;
+        break;
     }
+    p.open_blocks.resize(nested);
+    if p.reason.len != 0 { return 0; }
     if v.tag != core::Tag.block_ { return result; }
     var kept = first;
     for at in first..p.exits.len {
@@ -509,10 +603,11 @@ recursive fn memBranch(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id:
     let before = p.path;
     let pos = memAnd(p, before, c);
     let neg = memAnd(p, before, not_c);
-    if p.reason.len != 0 { return 0; }
+    if p.reason.len != 0 || (p.cursor && before == mem_no) { return 0; }
     if v.tag == core::Tag.logical {
         let and_op = v.op == core::Op.and_;
         let enabled = if and_op { pos } else { neg };
+        if p.cursor && enabled == mem_no { return tested; }
         p.path = enabled;
         let right = memWalk(g, f, m, p, v.b, depth + 1);
         let rhs = memMask(p, id, right);
@@ -526,9 +621,17 @@ recursive fn memBranch(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id:
     let yes = p.path;
     p.path = neg;
     let b = memWalk(g, f, m, p, v.c, depth + 1);
-    p.path = memOr(p, yes, p.path);
+    let no = p.path;
+    p.path = memOr(p, yes, no);
     if p.reason.len != 0 { return 0; }
     for merge in m.branchMerges(id) {
+        if p.cursor && (yes == mem_no || no == mem_no) {
+            if p.path == mem_no { break; }
+            let kept = memLocal(g, f, m, p, id, if yes == mem_no { merge.else_binding } else { merge.then_binding });
+            if p.reason.len != 0 { return 0; }
+            memBind(p, merge.result, kept);
+            continue;
+        }
         let left = memLocal(g, f, m, p, id, merge.then_binding);
         let right = memLocal(g, f, m, p, id, merge.else_binding);
         if p.reason.len != 0 { return 0; }
@@ -536,6 +639,8 @@ recursive fn memBranch(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id:
         memBind(p, merge.result, value);
     }
     if v.tag == core::Tag.if_stmt { return 0; }
+    if p.cursor && yes == mem_no { return b; }
+    if p.cursor && no == mem_no { return a; }
     return memMux(p, id, c, a, b);
 }
 fn memPattern(p: MemPlan&, m: const Module&, id: u32, pat: core::Pattern, input: u32, can_bind: bool) -> u32 {
@@ -605,6 +710,32 @@ recursive fn memMatch(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: 
     if remaining != mem_no { return memReject(p, id, "partial-match"); }
     p.path = resumed;
     return if m.matchInfo(id).statement { 0 } else { result };
+}
+// `text.at (i + k)` in a loop that moves `i` itself.
+recursive fn memReadAhead(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u32, source: u32, at: u32, depth: u32) -> u32 {
+    let from = memWalk(g, f, m, p, source, depth + 1);
+    let place = memWalk(g, f, m, p, at, depth + 1);
+    if p.reason.len != 0 || from == 0 || place == 0 { return memReject(p, id, "read"); }
+    let moved, far = memDistance(p, place);
+    if !moved || p.nums[from].kind != MemKind.source { return memReject(p, id, "read"); }
+    let text = p.nums[from].a;
+    if p.text != 0 && p.text != text { return memReject(p, id, "second-source"); }
+    p.text = text;
+    if far > p.reach { p.reach = far; }
+    return memNum(p, MemNum { kind: MemKind.byte, ty: wasmty::u8_, k: far as u64 });
+}
+fn memLengthOf(m: const Module&, id: u32) -> u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.length && m.children(id).len == 1 { return m.children(id)[0]; }
+    if n.tag == core::Tag.storage {
+        let kind, bad = ops::opFromCode(n.c);
+        if bad == err::Error.none && kind == ops::Op.length && m.children(id).len == 1 { return m.children(id)[0]; }
+    }
+    if n.tag == core::Tag.project {
+        let name = m.fieldSpelling(m.projection(n.b).field);
+        if name.present && name.value == "length" { return n.a; }
+    }
+    return 0;
 }
 // `text.at i` at the loop's own index reads the byte of the step.
 fn memRead(g: Generator&, m: const Module&, p: MemPlan&, id: u32, source: u32, at: u32) -> u32 {
@@ -701,7 +832,12 @@ recursive fn memCall(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
     // A generic helper would need its own type environment.
     for param, at in tm.bodyParameters(body) {
         let ty, ok = lowerInEnv(g, tm, param.ty, Env {});
-        if !ok || memBase(g, ty) != p.nums[args[at]].ty { return memReject(p, id, "parameter"); }
+        let given = p.nums[args[at]];
+        if given.kind == MemKind.source {
+            if ok && memText(g, ty) { continue; }
+            return memReject(p, id, "parameter");
+        }
+        if !ok || memBase(g, ty) != given.ty { return memReject(p, id, "parameter"); }
     }
     p.calls.push(target);
     p.inlined.push(target);
@@ -715,11 +851,12 @@ recursive fn memCall(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
     p.env = env;
     p.base = base;
     if p.reason.len != 0 { p.failed = id; return 0; }
+    if p.cursor && path == mem_no { return 0; }
     if p.exits.len != exits || p.path != path || value == 0 { return memReject(p, id, "call-exit"); }
     return value;
 }
 recursive fn memWalk(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u32, depth: u32) -> u32 {
-    if id == 0 || p.reason.len != 0 { return 0; }
+    if id == 0 || p.reason.len != 0 || (p.cursor && p.path == mem_no) { return 0; }
     if depth > 64 || p.visited >= mem_max_visits { return memReject(p, id, "budget"); }
     p.visited += 1;
     let v = m.node(id);
@@ -769,7 +906,20 @@ recursive fn memWalk(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
         },
         call, apply, project, array_op, storage => {
             let read, source, at = matchArrayGetOrAt(g, m, id, p.env);
+            if read && p.cursor { return memReadAhead(g, f, m, p, id, source, at, depth); }
             if read { return memRead(g, m, p, id, source, at); }
+            let sized = if p.cursor { memLengthOf(m, id) } else { 0 };
+            if sized != 0 {
+                let text = memWalk(g, f, m, p, sized, depth + 1);
+                if text == 0 || p.nums[text].kind != MemKind.source { return memReject(p, id, "length"); }
+                return memNum(p, MemNum { kind: MemKind.length, ty: wasmty::u32_, a: p.nums[text].a });
+            }
+            if p.cursor && v.tag == core::Tag.storage && m.children(id).len == 1 {
+                // An array given to a parameter that takes a view of it.
+                let kind, bad = ops::opFromCode(v.c);
+                let text = if bad == err::Error.none && kind == ops::Op.full_view { memWalk(g, f, m, p, m.children(id)[0], depth + 1) } else { 0 };
+                if text != 0 && p.nums[text].kind == MemKind.source { return text; }
+            }
             if v.tag == core::Tag.storage || v.tag == core::Tag.array_op { return memReject(p, id, "storage"); }
             return memCall(g, f, m, p, id, depth);
         },
@@ -783,6 +933,16 @@ recursive fn memWalk(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
             return 0;
         },
         return_ => {
+            if p.cursor {
+                var inner = false;
+                for at in p.open_blocks[..] { if at == v.b { inner = true; } }
+                if !inner {
+                    if p.base != 0 { return memReject(p, id, "call-exit"); }
+                    p.stop = memOr(p, p.stop, p.path);
+                    p.path = mem_no;
+                    return 0;
+                }
+            }
             if v.c != 0 || m.branchMerges(id).len != 0 { return memReject(p, id, "named-return"); }
             let value = memWalk(g, f, m, p, v.a, depth + 1);
             if p.path != mem_no { p.exits.push(MemReturn { v.b, p.path, value }); }
@@ -790,6 +950,11 @@ recursive fn memWalk(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
             return 0;
         },
         break_ => {
+            if p.cursor && p.base == 0 && (p.loop_id != v.a || v.op != core::Op.continue_) {
+                p.stop = memOr(p, p.stop, p.path);
+                p.path = mem_no;
+                return 0;
+            }
             if p.base != 0 || p.loop_id != v.a || v.op != core::Op.continue_ || m.breakValues(id).len != p.next.len { return memReject(p, id, "early-exit"); }
             for src, at in m.breakValues(id) {
                 let value = memWalk(g, f, m, p, src, depth + 1);
@@ -892,7 +1057,8 @@ fn memFrequency(byte: u32) -> u32 {
     if byte == 32 { return 160; }
     if byte >= 97 && byte <= 122 { return 25; }
     if byte == 10 { return 30; }
-    if byte < 32 || byte >= 127 { return 1; }
+    if byte < 32 { return if byte == 9 || byte == 13 { 2 } else { 0 }; }
+    if byte >= 127 { return if (byte & 7) == 0 { 1 } else { 0 }; }
     return 4;
 }
 recursive fn memWeight(p: const MemPlan&, id: u32, depth: u32) -> u32 {
@@ -904,7 +1070,7 @@ recursive fn memWeight(p: const MemPlan&, id: u32, depth: u32) -> u32 {
     }
     if depth > 12 { return 1000; }
     let atom = p.atoms[mask.atom];
-    let chance: u32 = if atom.phase == MemPhase.state && atom.on == atom.off { memWeight(p, atom.on, depth + 4) } else { 500 };
+    let chance: u32 = if atom.kind == MemAtomKind.ahead { memWeight(p, atom.b, depth + 4) } else if atom.phase == MemPhase.state && atom.on == atom.off { memWeight(p, atom.on, depth + 4) } else { 500 };
     return (memWeight(p, mask.hi, depth + 1) * chance + memWeight(p, mask.lo, depth + 1) * (1000 - chance)) / 1000;
 }
 fn memSpread(p: MemPlan&, atoms: u64) -> u64 {
@@ -987,7 +1153,7 @@ fn memSettle(p: MemPlan&) {
         let atom = p.atoms[at];
         let self_ = at as u32;
         at += 1;
-        if atom.kind == MemAtomKind.input { continue; }
+        if atom.kind == MemAtomKind.input || atom.kind == MemAtomKind.ahead { continue; }
         var next = mem_none;
         if atom.kind == MemAtomKind.carry { next = p.nums[p.counts[atom.a].next].a; }
         else {
@@ -997,7 +1163,7 @@ fn memSettle(p: MemPlan&) {
             let y_fixed = y.kind == MemKind.constant || y.kind == MemKind.input;
             if x.kind == MemKind.carry && y_fixed && p.counts[x.a].adds_len == 0 { next = memCompare(p, atom.op, p.counts[x.a].next, atom.b); }
             else if y.kind == MemKind.carry && x_fixed && p.counts[y.a].adds_len == 0 { next = memCompare(p, atom.op, atom.a, p.counts[y.a].next); }
-            else if (x.kind == MemKind.byte && y.kind == MemKind.input) || (y.kind == MemKind.byte && x.kind == MemKind.input) { continue; }
+            else if (x.kind == MemKind.byte && x.k == 0 && y.kind == MemKind.input) || (y.kind == MemKind.byte && y.k == 0 && x.kind == MemKind.input) { continue; }
         }
         if p.reason.len != 0 { return; }
         if next == mem_none {
@@ -1041,8 +1207,22 @@ fn memSettle(p: MemPlan&) {
         p.cond.push(push.path);
         memMarkMuxes(p, push.item);
     }
+    if p.cursor {
+        // A step whose outcome hangs on a test that has no mask is a stop.
+        p.cond.push(p.stop);
+        for i in 0..p.atoms.len {
+            if p.atoms[i].phase != MemPhase.test { continue; }
+            for r in 0..p.cond.len {
+                let demand = memDemand(p, p.cond[r], i as u32);
+                p.stop = memOr(p, p.stop, demand);
+                p.cond[p.cond.len - 1] = p.stop;
+            }
+        }
+        if p.reason.len != 0 { return; }
+        if memWeight(p, p.stop, 0) > mem_max_dense { memReject(p, 0, "dense-stop"); return; }
+    }
     var tests: u64 = 0;
-    for atom, i in p.atoms[..] { if atom.phase == MemPhase.test { tests |= 1 << (i as u64); } }
+    for atom, i in p.atoms[..] { if atom.phase == MemPhase.test && !p.cursor { tests |= 1 << (i as u64); } }
     if tests != 0 {
         var late = tests;
         for _ in 0..p.atoms.len {
@@ -1070,7 +1250,7 @@ fn memSettle(p: MemPlan&) {
             p.atoms[i].needs = c | a | b;
         }
     }
-    var wanted: u64 = 0;
+    var wanted: u64 = memSupport(p, p.stop);
     for push in p.pushes[..] {
         if memWeight(p, push.path, 0) > mem_max_dense { memReject(p, push.site, "dense-push"); return; }
         let c = memSupport(p, push.path);
@@ -1181,10 +1361,11 @@ fn memEmitSet(g: Generator&, f: const Fn&, p: const MemPlan&, set: MemSet) -> u3
     let other = memRuns(set, true);
     let invert = other < plain;
     let simple = (if invert { other } else { plain }) <= 3;
-    for lane in 0..4 {
+    for lane in 0..((p.width / 16) as i64) {
         memClass(g, set, invert, p.lanes[lane], simple);
         memGather(g, lane);
     }
+    if p.width == 16 { op(g, OP_i64_extend_i32_u); }
     if invert { i64Const(g, -1); op(g, OP_i64_xor); }
     lset(g, made);
     return made;
@@ -1282,7 +1463,7 @@ fn memEmitState(g: Generator&, f: const Fn&, p: MemPlan&, at: u32) {
     p.atoms[at].local = made;
     p.atoms[at].after = after;
 }
-fn memPrepareCount(g: Generator&, f: const Fn&, p: MemPlan&, carry: u32) {
+recursive fn memPrepareCount(g: Generator&, f: const Fn&, p: MemPlan&, carry: u32) {
     let count = p.counts[carry];
     if count.held { return; }
     memEmitMask(g, f, p, count.reset);
@@ -1322,7 +1503,7 @@ recursive fn memEmitNum(g: Generator&, f: Fn&, p: const MemPlan&, id: u32, step:
             if p.bytes != mem_none { lget(g, p.bytes); op(g, OP_i32_add); }
             if step.local != mem_none { lget(g, step.local); op(g, OP_i32_add); }
             op(g, OP_i32_load8_u);
-            emitMemArg(g, 0, if step.local != mem_none { 0 } else { step.known }, p.mem);
+            emitMemArg(g, 0, (n.k as u32) + (if step.local != mem_none { 0 } else { step.known }), p.mem);
         },
         carry => {
             let value, error = memEmitCarry(g, f, p, n.a, step, site);
@@ -1458,7 +1639,7 @@ fn memEmitTest(g: Generator&, f: Fn&, p: MemPlan&, at: u32, site: u32) -> Error 
 // does not change at all.
 fn memEmitStart(g: Generator&, f: Fn&, p: MemPlan&, at: u32, site: u32) -> Error {
     let atom = p.atoms[at];
-    if atom.phase == MemPhase.test { return Error.none; }
+    if atom.phase == MemPhase.test || atom.kind == MemAtomKind.ahead { return Error.none; }
     if atom.kind == MemAtomKind.input {
         let made = local(g, f, VT_i64);
         i64Const(g, 0); lget(g, atom.a); op(g, OP_i64_extend_i32_u); op(g, OP_i64_sub); lset(g, made);
@@ -1494,12 +1675,25 @@ fn memEmitFixed(g: Generator&, f: const Fn&, p: MemPlan&, at: u32) {
     if atom.kind == MemAtomKind.input { return; }
     let made = local(g, f, VT_i64);
     let first = p.nums[atom.a].kind == MemKind.byte;
-    for lane in 0..4 {
+    if atom.kind == MemAtomKind.ahead {
+        let here = p.lanes[0];
+        let there = local(g, f, VT_v128);
+        lget(g, p.index);
+        if p.bytes != mem_none { lget(g, p.bytes); op(g, OP_i32_add); }
+        simdMemOpMem(g, SIMD_v128_load, 0, atom.a, p.mem);
+        lset(g, there);
+        p.lanes[0] = there;
+        p.atoms[at].local = memEmitSet(g, f, p, p.masks[atom.b].set);
+        p.lanes[0] = here;
+        return;
+    }
+    for lane in 0..((p.width / 16) as i64) {
         lget(g, if first { p.lanes[lane] } else { atom.state });
         lget(g, if first { atom.state } else { p.lanes[lane] });
         simdOp(g, if atom.op == core::Op.equal { SIMD_i8x16_eq } else { SIMD_i8x16_lt_u });
         memGather(g, lane);
     }
+    if p.width == 16 { op(g, OP_i64_extend_i32_u); }
     lset(g, made);
     p.atoms[at].local = made;
 }
@@ -1533,9 +1727,24 @@ fn tryEmitMemoryLoop(
     if plan.reason.len != 0 { return Error.none; }
     return memEmitLoop(g, f, m, plan, loop_id, iteration, source, index, end, over_bytes, ptr_view);
 }
+// Steps that do not move the index by exactly one are stops.
+recursive fn memStrides(p: MemPlan&, id: u32, c: u32) {
+    if p.reason.len != 0 || c == mem_no { return; }
+    let n = p.nums[id];
+    if n.kind == MemKind.mux {
+        let not_a = memNot(p, n.a);
+        let yes = memAnd(p, c, n.a);
+        let no = memAnd(p, c, not_a);
+        memStrides(p, n.b, yes);
+        memStrides(p, n.c, no);
+        return;
+    }
+    let moved, far = memDistance(p, id);
+    if !moved || far != 1 { p.stop = memOr(p, p.stop, c); }
+}
 fn memPlanLoop(
     g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, loop_id: u32, info: core::LoopInfo,
-    iteration: Vals, carry_in_place: const bool[64]&, over_bytes: bool,
+    iteration: Vals, carry_in_place: const bool[64]&, over_bytes: bool, cursor: u32 = 0xffffffff,
 ) {
     let carries = m.loopCarries(loop_id);
     p.vals = iteration;
@@ -1545,6 +1754,8 @@ fn memPlanLoop(
     p.masks.push(MemMask {});
     p.masks.push(MemMask { set: MemSet { w: [~(0 as u64); 4] } });
     p.nums.push(MemNum { kind: MemKind.none });
+    p.cursor = cursor != mem_none;
+    p.cursor_carry = cursor;
     if info.pattern != 0 {
         let pat = m.pattern(info.pattern);
         if pat.tag == core::PatternTag.bind {
@@ -1559,7 +1770,8 @@ fn memPlanLoop(
         let _, cell = withCellType(g, f, carry.iteration);
         let scalar_ = value.len == 1 && !cell && !carry_in_place[at] && !isShadowWord(w(g, value, 0));
         var made: u32 = 0;
-        if scalar_ && ty == wasmty::boolean {
+        if at as u32 == cursor { made = memNum(p, MemNum { kind: MemKind.index, ty: wasmty::u32_ }); }
+        else if scalar_ && ty == wasmty::boolean {
             let atom = memAtom(p, MemAtom { kind: MemAtomKind.carry, a: at as u32 });
             made = memTruth(p, atom);
         } else if scalar_ && memNumber(ty) { made = memNum(p, MemNum { kind: MemKind.carry, ty: ty, a: at as u32 }); }
@@ -1571,8 +1783,11 @@ fn memPlanLoop(
     }
     memWalk(g, f, m, p, info.body, 0);
     if p.reason.len != 0 { return; }
+    var ends = memOr(p, p.path, p.again);
+    ends = memOr(p, ends, p.stop);
+    let falls = p.path != mem_no;
+    p.path = mem_yes;
     if p.exits.len != 0 { memReject(p, loop_id, "early-exit"); return; }
-    let ends = memOr(p, p.path, p.again);
     if ends != mem_yes { memReject(p, loop_id, "early-exit"); return; }
     var bytes = false;
     for n in p.nums[..] { if n.kind == MemKind.byte { bytes = true; } }
@@ -1580,11 +1795,12 @@ fn memPlanLoop(
     for carry, at in carries {
         let start = memLocal(g, f, m, p, loop_id, carry.iteration);
         var next = p.next[at];
-        if p.path != mem_no {
+        if falls {
             let back = memLocal(g, f, m, p, loop_id, carry.backedge);
             next = memMux(p, loop_id, p.again, next, back);
         }
         if p.reason.len != 0 { return; }
+        if at as u32 == cursor { memStrides(p, next, mem_yes); continue; }
         if next == start { continue; }
         if p.nums[start].kind == MemKind.mask {
             if p.nums[next].kind != MemKind.mask { memReject(p, loop_id, "carry"); return; }
@@ -1703,6 +1919,224 @@ fn memEmitLoop(
     lget(g, stop); op(g, OP_i32_lt_u); br(g, f, OP_br_if, again);
     close(g, f);
     popCheckedArraysAt(f, outer);
+    close(g, f);
+    return Error.none;
+}
+
+// A loop that moves its own index, such as `while at < end`. A block of 16
+// steps runs in front of the scalar steps of the loop. It takes the steps up
+// to the first one that leaves the loop or does something without a mask.
+// That step is scalar, and so are the first few, because most of these loops
+// end after a handful of bytes.
+struct MemCursor {
+    carry: u32 = 0xffffffff, // no cursor when it is unset
+    bytes: u32 = 0,
+    mem: u32 = 0,
+    resume: u32 = 0, // blocks start at this index, and
+    limits: u32[4] = [0; 4], // `edges` before each of these
+    edges: u32[4] = [0; 4],
+    limits_len: i64 = 0,
+}
+// Single steps before the first block.
+let mem_cursor_wait: u32 = 12;
+
+fn memPlanCursor(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, loop_id: u32, info: core::LoopInfo, iteration: Vals, at: u32) {
+    let none: bool[64] = [false; 64];
+    memPlanLoop(g, f, m, p, loop_id, info, iteration, none, false, at);
+    p.width = 16;
+    if p.reason.len == 0 && p.text == 0 { memReject(p, loop_id, "no-bytes"); }
+}
+fn prepareMemoryCursor(g: Generator&, f: Fn&, loop_id: u32, info: core::LoopInfo, iteration: Vals, slots: Words) -> MemCursor {
+    if info.kind != core::LoopKind.forever || info.body == 0 || f.scanned_loop == loop_id || mayFork(g, f) || wasm::memory64Enabled() { return MemCursor {}; }
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(loop_id);
+    if carries.len == 0 || carries.len > 12 { return MemCursor {}; }
+    var budget: i64 = 2048;
+    if !noStorageResizeInFn(g, f, m, info.body, budget) { return MemCursor {}; }
+    for at in 0..carries.len { if g.s.words[slots.start + at] != 0 { return MemCursor {}; } }
+    for carry, at in carries {
+        let value = g.s.vals[iteration.start + at];
+        if value.len != 1 || value.ty != wasmty::u32_ || carry.backedge == 0 || isShadowWord(w(g, value, 0)) { continue; }
+        var plan = MemPlan {};
+        memPlanCursor(g, f, m, plan, loop_id, info, iteration, at as u32);
+        reportDecision(g, f, loop_id, "cursor-memories", if plan.reason.len == 0 { "blocks" } else { "declined" }, if plan.reason.len == 0 { "last-and-count" } else { plan.reason });
+        if plan.reason.len != 0 { continue; }
+        return memOpenCursor(g, f, plan, loop_id, iteration, at as u32);
+    }
+    return MemCursor {};
+}
+fn memOpenCursor(g: Generator&, f: Fn&, p: MemPlan&, loop_id: u32, iteration: Vals, carry: u32) -> MemCursor {
+    let ok, base, length, mem = resolveU8ScanContainer(g, f, p.text, loop_id);
+    if !ok { return MemCursor {}; }
+    var made = MemCursor { carry: carry, bytes: base, mem: mem };
+    p.bounds.push(MemBound { limit: mem_none, ahead: p.reach });
+    for bound in p.bounds[..] {
+        var limit = length;
+        if bound.limit != mem_none {
+            let n = p.nums[bound.limit];
+            if n.kind == MemKind.input { limit = n.a; }
+            else if n.a != p.text {
+                let other, _, size, _ = resolveU8ScanContainer(g, f, n.a, loop_id);
+                if !other { return MemCursor {}; }
+                limit = size;
+            }
+        }
+        let edge = bound.ahead + 15;
+        var known = false;
+        for i in 0..made.limits_len {
+            if made.limits[i] != limit { continue; }
+            known = true;
+            if made.edges[i] < edge { made.edges[i] = edge; }
+        }
+        if known { continue; }
+        if made.limits_len == made.limits.len { return MemCursor {}; }
+        made.limits[made.limits_len] = limit;
+        made.edges[made.limits_len] = edge;
+        made.limits_len += 1;
+    }
+    made.resume = local32(g, f);
+    lget(g, w(g, g.s.vals[iteration.start + (carry as i64)], 0)); i32Const(g, mem_cursor_wait); op(g, OP_i32_add); lset(g, made.resume);
+    return made;
+}
+recursive fn memDirect(p: const MemPlan&, id: u32) -> bool {
+    let n = p.nums[id];
+    match n.kind {
+        constant => { return true; },
+        byte => { return n.k == 0; },
+        widen => { return memDirect(p, n.a); },
+        binary => { return memDirect(p, n.a) && memDirect(p, n.b); },
+        _ => { return false; },
+    }
+}
+// A number that every step writes from its own byte, and that no other
+// number reads. Only the last step matters, wherever the blocks end.
+fn memTrails(p: const MemPlan&, carry: i64) -> bool {
+    let count = p.counts[carry];
+    if count.held || p.nums[count.next].kind == MemKind.mask || count.reset != mem_yes || count.adds_len != 0 || !memDirect(p, count.payload) { return false; }
+    for other in p.counts[..] { if !other.held && other.reset != mem_no && memReads(p, other.payload, carry as u32) { return false; } }
+    return true;
+}
+fn emitMemoryCursor(g: Generator&, f: Fn&, cursor: MemCursor, loop_id: u32, info: core::LoopInfo, iteration: Vals) -> Error {
+    let m .= g.units[f.unit - 1];
+    var p = MemPlan {};
+    memPlanCursor(g, f, m, p, loop_id, info, iteration, cursor.carry);
+    if p.reason.len != 0 { return g.fail(m, loop_id, "a cursor loop has no plan"); }
+    for literal in p.constants[..] { reloc::unpatchableOperand(literal.unit, literal.node); }
+    for target in p.inlined[..] { g.recordInlined(target.unit, target.binding); }
+    p.index = w(g, g.s.vals[iteration.start + (cursor.carry as i64)], 0);
+    p.bytes = cursor.bytes;
+    p.mem = cursor.mem;
+    lget(g, p.index); lget(g, cursor.resume); op(g, OP_i32_ge_u);
+    let ready = open(g, f, OP_if_);
+    // Blocks start below this index.
+    let stop = local32(g, f);
+    for i in 0..cursor.limits_len {
+        let start = if i == 0 { stop } else { local32(g, f) };
+        lget(g, cursor.limits[i]); i32Const(g, cursor.edges[i]); op(g, OP_i32_sub); i32Const(g, 0);
+        lget(g, cursor.limits[i]); i32Const(g, cursor.edges[i]); op(g, wasm::OP_i32_gt_u); op(g, OP_select); lset(g, start);
+        if i == 0 { continue; }
+        lget(g, start); lget(g, stop); lget(g, start); lget(g, stop); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, stop);
+    }
+    lget(g, p.index); lget(g, stop); op(g, OP_i32_lt_u);
+    let fits = open(g, f, OP_if_);
+    for at in p.order[..] {
+        let error = memEmitStart(g, f, p, at, loop_id);
+        if error != Error.none { return error; }
+    }
+    p.lanes[0] = local(g, f, VT_v128);
+    let step = MemStep { local: local32(g, f), below: local(g, f, VT_i64) };
+    let from = local32(g, f);
+    lget(g, p.index); lset(g, from);
+    let again = open(g, f, OP_loop);
+    lget(g, p.index); lget(g, p.bytes); op(g, OP_i32_add);
+    simdMemOpMem(g, SIMD_v128_load, 0, 0, p.mem);
+    lset(g, p.lanes[0]);
+    for i in 0..p.order.len {
+        let at = p.order[i];
+        match p.atoms[at].phase {
+            fixed => { memEmitFixed(g, f, p, at); },
+            state => { memEmitState(g, f, p, at); },
+            test => {
+                // Steps that need it are stops, so any value will do.
+                let unknown = local(g, f, VT_i64);
+                i64Const(g, 0); lset(g, unknown);
+                p.atoms[at].local = unknown;
+            },
+        }
+    }
+    memEmitMask(g, f, p, p.stop);
+    memPut(g, p, p.stop); i64Const(g, 1 << 16); op(g, OP_i64_or); op(g, wasm::OP_i64_ctz);
+    op(g, OP_i32_wrap_i64); lset(g, step.local);
+    var numbers = false;
+    for count, i in p.counts[..] { if !count.held && p.nums[count.next].kind != MemKind.mask && !memTrails(p, i) { numbers = true; } }
+    if numbers {
+        i64Const(g, 1); lget(g, step.local); op(g, OP_i64_extend_i32_u); op(g, OP_i64_shl);
+        i64Const(g, 1); op(g, OP_i64_sub); lset(g, step.below);
+    }
+    // Every mask is right up to the first stop, and so is everything read
+    // from the bits below it.
+    for i in 0..p.counts.len {
+        let count = p.counts[i];
+        if count.held || memTrails(p, i) { continue; }
+        let next = p.nums[count.next];
+        if next.kind == MemKind.mask {
+            memEmitMask(g, f, p, next.a);
+            let after = local32(g, f);
+            memPut(g, p, next.a); i64Const(g, 1); op(g, OP_i64_shl);
+            lget(g, w(g, g.s.vals[iteration.start + i], 0)); op(g, OP_i64_extend_i32_u); op(g, OP_i64_or);
+            lget(g, step.local); op(g, OP_i64_extend_i32_u); op(g, OP_i64_shr_u);
+            op(g, OP_i32_wrap_i64); i32Const(g, 1); op(g, OP_i32_and); lset(g, after);
+            p.counts[i].after = after;
+            continue;
+        }
+        memPrepareCount(g, f, p, i as u32);
+        let after, error = memEmitCarry(g, f, p, i as u32, step, loop_id);
+        if error != Error.none { return error; }
+        p.counts[i].after = after;
+    }
+    for count, i in p.counts[..] {
+        if count.held || memTrails(p, i) { continue; }
+        lget(g, count.after); lset(g, w(g, g.s.vals[iteration.start + i], 0));
+    }
+    for at in p.order[..] {
+        let atom = p.atoms[at];
+        if atom.phase != MemPhase.state { continue; }
+        lget(g, atom.local); lget(g, step.local); op(g, OP_i64_extend_i32_u); op(g, OP_i64_shr_u);
+        i64Const(g, 1); op(g, OP_i64_and); lset(g, atom.state);
+    }
+    lget(g, p.index); lget(g, step.local); op(g, OP_i32_add); ltee(g, p.index);
+    lget(g, stop); op(g, OP_i32_lt_u);
+    lget(g, step.local); i32Const(g, 16); op(g, OP_i32_eq); op(g, OP_i32_and);
+    br(g, f, OP_br_if, again);
+    close(g, f);
+    var trails = false;
+    for i in 0..p.counts.len { if memTrails(p, i) { trails = true; } }
+    if trails {
+        lget(g, p.index); lget(g, from); op(g, OP_i32_ne);
+        let moved = open(g, f, OP_if_);
+        let last = local32(g, f);
+        i32Const(g, 0xffffffff); lset(g, last);
+        for i in 0..p.counts.len {
+            let count = p.counts[i];
+            if !memTrails(p, i) { continue; }
+            let error = memEmitNum(g, f, p, count.payload, MemStep { local: last }, loop_id);
+            if error != Error.none { return error; }
+            lset(g, w(g, g.s.vals[iteration.start + i], 0));
+        }
+        popCheckedArraysAt(f, moved);
+        close(g, f);
+    }
+    // After a short block, take a few single steps again.
+    lget(g, p.index);
+    i32Const(g, mem_cursor_wait); i32Const(g, 1);
+    lget(g, step.local); i32Const(g, mem_cursor_wait); op(g, OP_i32_lt_u); op(g, OP_select);
+    op(g, OP_i32_add); lset(g, cursor.resume);
+    popCheckedArraysAt(f, fits);
+    op(g, OP_else_);
+    // Too close to the end for good.
+    i32Const(g, 0xffffffff); lset(g, cursor.resume);
+    close(g, f);
+    popCheckedArraysAt(f, ready);
     close(g, f);
     return Error.none;
 }
