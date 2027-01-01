@@ -514,9 +514,9 @@ def main() -> None:
         args.inline = optimization
     if sys.platform == "win32":
         args.cflag = ["-std=gnu11", optimization, "-Wno-parentheses-equality"] + args.cflag
-        # MinGW LLD defaults to 1 MiB, too small for the standard library's
-        # type inference. Reserve 8 MiB and let Windows commit pages on demand.
-        link_flags = ["-lpsapi", "-lbcrypt", "-static", "-Wl,--stack,8388608"]
+        # MinGW LLD defaults to 1 MiB, and main.c cannot raise the limit as it does elsewhere. Reserve
+        # 64 MiB, as much as macOS allows, for deeply nested programs. Windows commits pages on demand.
+        link_flags = ["-lpsapi", "-lbcrypt", "-static", "-Wl,--stack,67108864"]
     else:
         args.cflag = [
             "-std=gnu11", "-D_GNU_SOURCE", optimization, "-pthread",

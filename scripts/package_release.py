@@ -36,14 +36,19 @@ def stage(bundle):
     (bundle / "source-commit").write_bytes(commit)
 
 
+def small_stack():
+    import resource
+    resource.setrlimit(resource.RLIMIT_STACK, (8 << 20, 8 << 20))
+
+
 def verify(bundle, work):
     # Avoid picking up the developer's compiler, libraries, host or AOT cache.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SQUID", "WTIME_"))}
     env.update(XDG_CACHE_HOME=str(work / "cache"), PATH=str(bundle / "bin") + os.pathsep + env["PATH"])
 
-    def run(*args, tool="squid", expected=None):
+    def run(*args, tool="squid", expected=None, **options):
         output = subprocess.check_output([bundle / "bin" / (tool + SUFFIX), *args], env=env, cwd=work,
-                                         text=True, encoding="utf-8", timeout=600).strip()
+                                         text=True, encoding="utf-8", timeout=600, **options).strip()
         if expected is not None and output != expected:
             raise SystemExit(f"{tool} {args} returned {output!r}, expected {expected!r}")
         return output
@@ -98,7 +103,10 @@ def verify(bundle, work):
     main.write_text('import { answer } from "./shape"\nio main (): U32 => answer ()\n')
     run("run", main, expected="42")
     shutil.copytree(ROOT / "tests/std", work / "tests/std")
-    report = json.loads(run("test", "tests/std", "--json"))
+    # The compiler takes as much stack as the system lets it have, up to 1 GiB on Linux. Windows has a
+    # fixed limit, so a pull request should fail here when ordinary programs begin to need far more.
+    options = {"preexec_fn": small_stack} if platform.system() == "Linux" else {}
+    report = json.loads(run("test", "tests/std", "--json", **options))
     if not report["success"] or not report["testsPassed"] or not report["nativeModules"]:
         raise SystemExit(report)
     print(f'Unpacked release passed {report["testsPassed"]} standard library tests')
