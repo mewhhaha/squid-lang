@@ -137,7 +137,7 @@ fn follow(p: const unused::Pass&, r: Runner&, param: i64, given: Value, least: u
             if chosen.bits != 0 || step.has_else { r.frames.push(Frame { begin: at - 1, height: r.stack.len }); }
             if chosen.bits == 0 { at = (if step.has_else { r.elses[at - 1] } else { r.ends[at - 1] }) + 1; }
         } else if opcode == wasm::OP_br || opcode == wasm::OP_br_if || opcode == wasm::OP_br_table {
-            var target = step.target;
+            var target: i64 = step.target;
             if opcode != wasm::OP_br {
                 let chosen = r.stack[r.stack.len - 1];
                 r.stack.pop();
@@ -261,8 +261,7 @@ fn shorten(p: const unused::Pass&, r: Runner&, param: i64, out: u8[>..<]&) -> bo
     return write(r, out, param as! u32, rest);
 }
 
-fn run(module: wasm::Module&, shortened: bool[>..<]&) -> bool {
-    var p = unused::Pass {};
+fn run(module: wasm::Module&, p: unused::Pass&, shortened: bool[>..<]&) -> bool {
     var r = Runner {};
     var out: u8[>..<] = [];
     shortened.clear();
