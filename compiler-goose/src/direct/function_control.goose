@@ -14819,7 +14819,7 @@ struct ReductionPlan {
     limit: u32 = 0
 }
 fn matchCollection(g: Generator&, f: Fn&, m: const Module&, root: u32, plan: ReductionPlan&, quiet: bool) -> bool {
-    let count_exact = wasm::threeEnabled();
+    let count_exact = true;
     if !f.exported || f.allocates || mayFork(g, f) || m.loops.len == 0 ||
         m.typeOf(root) != types::u32_type { return false; }
     // A direct expression and a block ending in return can observe the
@@ -29541,9 +29541,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     } else if body_no_resize && info.kind == core::LoopKind.forever {
         counted_done = tryEmitCursorSum(g, f, id, info, iteration, carry_in_place);
     }
-    if !counted_done && wasm::threeEnabled() && !wasm::threeBits() && !wasm::memory64Enabled() &&
+    if !counted_done && !wasm::threeBits() && !wasm::memory64Enabled() &&
         info.kind == core::LoopKind.forever {
-        let ff_err = tryThreeLoopFastForward(g, f, id, info, iteration, incoming);
+        let has_mc = hasMemoryCursor(g, f, id, info, iteration, slots);
+        let ff_err = tryThreeLoopFastForward(g, f, id, info, iteration, incoming, has_mc);
         if ff_err != Error.none { return neverVal(), ff_err; }
     }
     if counted_done {

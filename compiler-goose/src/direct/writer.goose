@@ -50,14 +50,11 @@ var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
 var opt_single_shot: bool = false;
 var opt_parallel_dispatch: bool = true;
-var opt_three: bool = false;
 var opt_three_only: bool = false;
 var opt_three_bits: bool = false;
-fn threeEnabled() -> bool { return opt_three; }
 fn threeOnly() -> bool { return opt_three_only; }
 fn threeBits() -> bool { return opt_three_bits; }
 fn setThree(strict: bool, bits: bool) {
-    opt_three = true;
     opt_three_only = opt_three_only || strict;
     opt_three_bits = opt_three_bits || bits;
 }

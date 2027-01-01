@@ -6261,10 +6261,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
 // A worker can expose a checked base/length pair instead of an owner
 // handle. Its ordinary wrapper is still responsible for checking the ABI.
 recursive fn lowerCheckedBody(g: Generator&, f: Fn&, m: const Module&, root: u32, eligible: bool) -> Val, Error {
-    if wasm::threeEnabled() {
-        let value, ok, err = tryThree(g, f, m, root, true, eligible);
-        if ok || err != Error.none { return value, err; }
-    }
+    let value, ok, err = tryThree(g, f, m, root, true, eligible);
+    if ok || err != Error.none { return value, err; }
     if f.worker_spec < 0 {
         let reduced, fused, err = tryCollectionReduction(g, f, m, root);
         if fused || err != Error.none { return reduced, err; }

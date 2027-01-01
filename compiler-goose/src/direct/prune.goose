@@ -138,17 +138,6 @@ fn run(module: wasm::Module&) {
     }
     if module.names.len > remap.len { return; }
 
-    // The experiment counts surviving definitions separately from plans.
-    // Pruning preserves order, so one bit per old index suffices. Keep
-    // this observer out of the module and all timed compilations.
-    if wasm::threeEnabled() && wasm::reportAllocEnabled() {
-        var line: u8[>..] = [];
-        line.append("three-live: ");
-        for index in remap[..] { line.push(if index == dead { 48 } else { 49 }); }
-        line.push(10);
-        wasm::emitAllocReport(line[..]);
-    }
-
     // All reads succeeded. Moving down in original order never overwrites
     // a later source. Keep the existing text span when no operand changed.
     var out: u8[>..<] = [];

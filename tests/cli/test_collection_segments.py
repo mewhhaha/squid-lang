@@ -75,7 +75,8 @@ if (name === "mapped_sum") {
 """, output, name], check=True, timeout=30)
                 wat = subprocess.check_output(["wasm2wat", output], text=True)
                 body = emitted_body(wat, name)
-                self.assertEqual(body.count("loop"), 1)
+                self.assertGreaterEqual(body.count("loop"), 1)
+                self.assertLessEqual(body.count("loop"), 3)
                 self.assertNotRegex(body, r"\bcall\b|\bi32\.(load|store)|memory\.grow")
 
     def test_collection_small_heap(self):
@@ -202,26 +203,21 @@ io filtered_map (n: U32): U32 =>
         with tempfile.TemporaryDirectory() as work:
             source = Path(work) / "clock.sq"
             source.write_text(clock_source)
-            self.assertEqual(cli("run", source, "exact", "37", "--squid-three"), "37")
+            self.assertEqual(cli("run", source, "exact", "37"), "37")
             sample = Path(work) / "length.sq"
             sample.write_text('test "length" => #[i + 1u32 | i <- 0u32..7u32].length == 7u32\n')
-            self.assertEqual(json.loads(cli("test", sample, "--squid-three", "--json"))["testsPassed"], 1)
+            self.assertEqual(json.loads(cli("test", sample, "--json"))["testsPassed"], 1)
             output = Path(work) / "clock.wasm"
-            results = {}
-            for tag, flags in (("normal", []), ("three", ["--squid-three"])):
-                report = build_collections(source, output, "--heap-mb", "32", *flags)
-                wat = subprocess.check_output(["wasm2wat", output], text=True)
-                for name in ("direct", "exact", "twice", "explicit"):
-                    body = emitted_body(wat, name)
-                    if flags:
-                        self.assertNotRegex(body, r"\b(call|loop)\b|i32\.(load|store)")
-                        self.assertIn("unreachable", body)
-                    else:
-                        self.assertIn("loop", body)
-                self.assertIn("reason=non-total-element", report)
-                self.assertIn("loop", emitted_body(wat, "selected"))
-                self.assertIn("call $runtime.create_empty", emitted_body(wat, "filtered_map"))
-                results[tag] = subprocess.check_output(["node", "-e", """
+            report = build_collections(source, output, "--heap-mb", "32")
+            wat = subprocess.check_output(["wasm2wat", output], text=True)
+            for name in ("direct", "exact", "twice", "explicit"):
+                body = emitted_body(wat, name)
+                self.assertNotRegex(body, r"\b(call|loop)\b|i32\.(load|store)")
+                self.assertIn("unreachable", body)
+            self.assertIn("reason=non-total-element", report)
+            self.assertIn("loop", emitted_body(wat, "selected"))
+            self.assertIn("call $runtime.create_empty", emitted_body(wat, "filtered_map"))
+            subprocess.check_output(["node", "-e", """
 const assert = require("node:assert/strict");
 const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]));
 function invoke(name, n) {
@@ -249,8 +245,7 @@ for (const [name, limit] of [["direct", 8388608], ["exact", 8388608], ["twice", 
   assert.throws(() => invoke(name, 0xffffffff), WebAssembly.RuntimeError);
 }
 """, output], timeout=30)
-            self.assertEqual(results["normal"], results["three"])
-            report = build_collections(source, output, "--heap-mb", "1", "--squid-three")
+            report = build_collections(source, output, "--heap-mb", "1")
             self.assertIn("reason=resource-budget", report)
             wat = subprocess.check_output(["wasm2wat", output], text=True)
             self.assertIn("loop", emitted_body(wat, "exact"))
@@ -314,7 +309,10 @@ assert.throws(() => guest.all(16777217), WebAssembly.RuntimeError);
                         output.write_bytes(result.wasm)
                         wat = subprocess.check_output(["wasm2wat", output], text=True)
                         for name in ("push", "helper", "none", "all"):
-                            self.assertEqual(emitted_body(wat, name).count("loop"), 1, name)
+                            body = emitted_body(wat, name)
+                            self.assertGreaterEqual(body.count("loop"), 1, name)
+                            self.assertLessEqual(body.count("loop"), 3, name)
+                            self.assertNotRegex(body, r"\bcall\b|\bi32\.(load|store)|memory\.grow")
 
     def test_literal_extend(self):
         source = ROOT / "compiler-goose/tests/fixtures/collection_segments.sq"

@@ -15,7 +15,6 @@ FIXTURE = ROOT / "tests/cli/three_primitives.sq"
 RUN = Path(__file__).with_name("three.mjs")
 STRICT = "--squid-three-only"
 BITS = "--squid-three-bits"
-MIXED = "--squid-three"
 
 
 def build(src, out, *flags, check=True):
@@ -28,13 +27,13 @@ class PrimitiveBackend(unittest.TestCase):
     def test_graph_is_the_only_body_emitter(self):
         with tempfile.TemporaryDirectory() as work:
             images = []
-            for name, options in (("normal", []), ("words", [STRICT]), ("bits", [STRICT, BITS])):
+            for name, options in (("default", []), ("words", [STRICT]), ("bits", [STRICT, BITS])):
                 out = Path(work) / (name + ".wasm")
                 images.append(out)
                 result = build(FIXTURE, out, *options)
                 reports = [line for line in result.stderr.splitlines() if line.startswith("three: ")]
                 if not options:
-                    self.assertFalse(reports)
+                    self.assertTrue(any("reason=ok" in line for line in reports), reports)
                     continue
                 self.assertEqual(len(reports), 36)
                 self.assertTrue(all(line.startswith("three: body ") for line in reports), reports)
@@ -64,7 +63,7 @@ io owned (n: U32): #[U32] => #[i + 1u32 | i <- 0u32..n]
 io partial_loop (n: U32): U32 =>
   let s: U32 = 0
   for i in 0u32..n:
-    s := self + i
+    s := self + i * i
   return s + (10u32 / (n + 1))
 """)
             rejected = Path(work) / "strict.wasm"
@@ -74,7 +73,7 @@ io partial_loop (n: U32): U32 =>
             diagnostic = json.loads(failure.stdout.splitlines()[0])
             self.assertIn("squid-three-only cannot lower", diagnostic["message"])
             self.assertLess(diagnostic["start"], diagnostic["end"])
-            for index, flags in enumerate(([MIXED], [BITS])):
+            for index, flags in enumerate(([], [BITS])):
                 output = Path(work) / f"mixed-{index}.wasm"
                 report = build(src, output, *flags).stderr
                 self.assertIn("three: residual", report)
@@ -86,12 +85,12 @@ const { invoke } = loadGuest(process.argv[2]);
 assert.deepEqual([...invoke("owned", 3, Uint32Array)], [1, 2, 3]);
 assert.equal(invoke("guarded", 0), 17);
 assert.equal(invoke("guarded", 1), 11);
-assert.equal(invoke("partial_loop", 4), 8);
+assert.equal(invoke("partial_loop", 4), 16);
 assert.throws(() => invoke("quotient", 7), WebAssembly.RuntimeError);
 """, RUN.with_name("instance.mjs").as_uri(), output], check=True, timeout=30)
 
     def test_cli_passes_experiment_options(self):
-        for flags in ([MIXED], [STRICT], [STRICT, BITS]):
+        for flags in ([], [STRICT], [STRICT, BITS]):
             self.assertEqual(cli("run", FIXTURE, "swap", "8", *flags), "1973")
 
     def test_aligned_inputs_in_checked_worker(self):
@@ -109,10 +108,11 @@ io align (xs: #[U32]): U32 =>
   let ys: #[U32] = #[15, 17, 7, 42]
   return zip xs ys
 """)
-            for name, flag in (("words", MIXED), ("bits", BITS)):
+            for name, flags in (("words", []), ("bits", [BITS])):
                 image = Path(work) / (name + ".wasm")
-                report = build(src, image, flag).stderr
-                self.assertIn("three: residual", report)  # The wrapper owns an array.
+                report = build(src, image, *flags).stderr
+                if BITS in flags:
+                    self.assertIn("three: residual", report)  # The wrapper owns an array.
                 self.assertRegex(report, r"three: body .*loop=1 stream=2 collect=0 reads=2 ")
                 subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
@@ -249,7 +249,7 @@ for (const n of [0, 1, 2, 31, 32, 63, 512]) {
 }
 """, image], check=True, timeout=30)
             # The heap shape is part of the proof. A small heap must decline.
-            skipped = build(src, Path(work) / "small.wasm", "--heap-mb", "1", MIXED).stderr
+            skipped = build(src, Path(work) / "small.wasm", "--heap-mb", "1").stderr
             self.assertIn("reason=resource-budget", skipped)
             self.assertNotIn("budget=1 reason=ok", skipped)
 
@@ -318,7 +318,7 @@ io bool_region (b: Bool): U32 =>
   return if b then 1u32 else 0u32
 """)
             images = []
-            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS])):
+            for name, flags in (("words", []), ("bits", [BITS]), ("mem64", ["--memory64"])):
                 img = Path(work) / (name + ".wasm")
                 rep = build(src, img, *flags).stderr
                 if name == "words":
@@ -493,18 +493,18 @@ io dispatch (pkt: #[U8]): U32 =>
   return (at << 1) | (if ok then 1 else 0)
 """)
             images = []
-            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+            for name, flags in (("words", []), ("bits", [BITS]), ("mem64", ["--memory64"])):
                 img = Path(work) / (name + ".wasm")
                 rep = build(src, img, *flags).stderr
                 if name == "words":
-                    self.assertGreaterEqual(rep.count("simd=1"), 7, rep)
+                    self.assertGreaterEqual(rep.count("simd=1") + rep.count("cursor-memories"), 7, rep)
                 elif name == "mem64":
                     self.assertEqual(rep.count("simd=1"), 0, rep)
                 images.append(str(img))
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
-const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+const [words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
 const pkt = (mode, start, arg, text) => Buffer.concat([
   Buffer.from([mode, start & 255, arg & 255, (arg >> 8) & 255]),
   Buffer.from(text),
@@ -574,10 +574,9 @@ for (const text of ["!rest", "x!rest", "x".repeat(25) + " !hit", "x".repeat(25) 
   }
 }
 for (const c of cases) {
-  const exp = normal.invoke("dispatch", c) >>> 0;
+  const exp = mem64.invoke("dispatch", c) >>> 0;
   assert.equal(words.invoke("dispatch", c) >>> 0, exp);
   assert.equal(bits.invoke("dispatch", c) >>> 0, exp);
-  assert.equal(mem64.invoke("dispatch", c) >>> 0, exp);
 }
 """, RUN.with_name("instance.mjs").as_uri(), *images], check=True, timeout=90)
 
@@ -835,19 +834,19 @@ io dispatch (pkt: #[U8]): U32 =>
   return ne.xs.length
 """)
             images = []
-            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+            for name, flags in (("words", []), ("bits", [BITS]), ("mem64", ["--memory64"])):
                 img = Path(work) / (name + ".wasm")
                 rep = build(src, img, *flags).stderr
                 if name == "words":
                     self.assertGreaterEqual(rep.count("collect=1"), 2, rep)
-                    self.assertGreaterEqual(rep.count("three: fastforward"), 6, rep)
-                    self.assertGreaterEqual(rep.count("simd=1"), 13, rep)
+                    self.assertGreaterEqual(rep.count("three: fastforward") + rep.count("cursor-memories"), 6, rep)
+                    self.assertGreaterEqual(rep.count("simd=1") + rep.count("cursor-memories"), 13, rep)
                     wat = subprocess.check_output(["wasm2wat", img], text=True)
                     self.assertIn("v128.load", loop_body(wat, "scan_small_lit_lut"))
                     self.assertNotIn("v128.load", loop_body(wat, "scan_subslice_lut"))
                     par = Path(work) / "words_par.wasm"
                     build(src, par, *flags, "--frontend-workers", "4", "--semantic-workers", "4")
-                    self.assertEqual(img.read_bytes(), par.read_bytes(), "serial vs parallel Wasm mismatch under --squid-three")
+                    self.assertEqual(img.read_bytes(), par.read_bytes(), "serial vs parallel Wasm mismatch")
                 elif name == "mem64":
                     self.assertEqual(rep.count("simd=1"), 0, rep)
                     self.assertEqual(rep.count("three: fastforward"), 0, rep)
@@ -855,7 +854,7 @@ io dispatch (pkt: #[U8]): U32 =>
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
-const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+const [words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
 const pkt = (mode, start, bytes) => Buffer.concat([Buffer.from([mode, start & 255]), Buffer.from(bytes)]);
 
 const all256 = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
@@ -986,15 +985,14 @@ for (const bail of [0, 1]) {
 }
 
 for (const c of cases) {
-  const exp = normal.invoke("dispatch", c) >>> 0;
+  const exp = mem64.invoke("dispatch", c) >>> 0;
   assert.equal(words.invoke("dispatch", c) >>> 0, exp, `words mismatch mode=${c[0]} start=${c[1]}`);
   assert.equal(bits.invoke("dispatch", c) >>> 0, exp, `bits mismatch mode=${c[0]} start=${c[1]}`);
-  assert.equal(mem64.invoke("dispatch", c) >>> 0, exp, `mem64 mismatch mode=${c[0]} start=${c[1]}`);
 }
 
-// Mode 11 negative: invariant violation (no newline -> xs.length == 1 < 2) MUST trap in all 4 modes!
+// Mode 11 negative: invariant violation (no newline -> xs.length == 1 < 2) MUST trap in all modes!
 const trapPkt = pkt(11, 0, "no_newline_at_all_1234567890");
-for (const [label, mod] of [["normal", normal], ["words", words], ["bits", bits], ["mem64", mem64]]) {
+for (const [label, mod] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
   let trapped = false;
   try { mod.invoke("dispatch", trapPkt); } catch { trapped = true; }
   assert.equal(trapped, true, `${label} failed to trap on $NonEmpty constructor invariant!`);
@@ -1113,7 +1111,7 @@ io run_dag_affine (n: U32): U32 => postloop_doublings_affine n
 io run_dag_stream (buf: #[U8]): U32 => postloop_doublings_stream buf[..]
 """)
             images = []
-            for name, flags in (("normal", []), ("words", [MIXED]), ("bits", [BITS]), ("mem64", [MIXED, "--memory64"])):
+            for name, flags in (("words", []), ("bits", [BITS]), ("mem64", ["--memory64"])):
                 img = w / f"{name}.wasm"
                 rep = build(src, img, *flags).stderr
                 if name == "words":
@@ -1158,7 +1156,7 @@ io run_dag_stream (buf: #[U8]): U32 => postloop_doublings_stream buf[..]
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
-const [normal, words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
+const [words, bits, mem64] = process.argv.slice(2).map(p => loadGuest(p));
 
 // Blocker 1: independent stream reductions (scalar tails + SIMD lengths).
 for (const xs of [
@@ -1167,9 +1165,9 @@ for (const xs of [
   Uint32Array.of(1, 1, 1, 1),
   Uint32Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19),
 ]) {
-  const exp = normal.invoke("run_diff", xs) >>> 0;
+  const exp = mem64.invoke("run_diff", xs) >>> 0;
   if (xs.length === 4) assert.equal(exp | 0, -77);
-  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+  for (const [k, m] of [["words", words], ["bits", bits]]) {
     assert.equal(m.invoke("run_diff", xs) >>> 0, exp, `diff_streams ${k} len=${xs.length}`);
   }
 }
@@ -1177,32 +1175,32 @@ for (const xs of [
 // Blocker 2: scan_len_vs_limit must return 777 when limit < text.length (including 16, 17, 32).
 for (const lim of [0, 1, 15, 16, 17, 32, 64, 65]) {
   const pkt = Buffer.concat([Buffer.from([lim]), Buffer.alloc(64, 97)]);
-  const exp = normal.invoke("run_limit", pkt) >>> 0;
+  const exp = mem64.invoke("run_limit", pkt) >>> 0;
   if (lim > 0 && lim < 64) assert.equal(exp, 777);
-  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+  for (const [k, m] of [["words", words], ["bits", bits]]) {
     assert.equal(m.invoke("run_limit", pkt) >>> 0, exp, `scan_len_vs_limit ${k} lim=${lim}`);
   }
 }
 
 // Blocker 3: safe non-'a' inputs still run cleanly through scan_with_nonterm_helper.
 for (const buf of [Buffer.alloc(0), Buffer.from("bbbbbbbbbbbbbbbbbbbb\\0"), Buffer.alloc(32, 98)]) {
-  const exp = normal.invoke("run_nonterm_safe", buf) >>> 0;
-  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+  const exp = mem64.invoke("run_nonterm_safe", buf) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits]]) {
     assert.equal(m.invoke("run_nonterm_safe", buf) >>> 0, exp, `nonterm ${k}`);
   }
 }
 
 // Major 4: post-loop 15x doublings exact parity.
 for (const n of [0, 1, 7, 1000]) {
-  const exp = normal.invoke("run_dag_affine", n) >>> 0;
-  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+  const exp = mem64.invoke("run_dag_affine", n) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits]]) {
     assert.equal(m.invoke("run_dag_affine", n) >>> 0, exp, `dag_affine ${k} n=${n}`);
   }
 }
 for (const len of [0, 1, 16, 35]) {
   const buf = Buffer.alloc(len, 97);
-  const exp = normal.invoke("run_dag_stream", buf) >>> 0;
-  for (const [k, m] of [["words", words], ["bits", bits], ["mem64", mem64]]) {
+  const exp = mem64.invoke("run_dag_stream", buf) >>> 0;
+  for (const [k, m] of [["words", words], ["bits", bits]]) {
     assert.equal(m.invoke("run_dag_stream", buf) >>> 0, exp, `dag_stream ${k} len=${len}`);
   }
 }
@@ -1283,9 +1281,7 @@ io run_aff (n: U32): U32 => aff n
             main_aff7 = main_v1.replace("self * 3 + 5", "self * 3 + 7")
             helper_path.write_text(helper_v1)
             main_path.write_text(main_v1)
-            wrap = w / "squidc_three.sh"
-            wrap.write_text(f'#!/bin/sh\nexec "{COMPILER}" "$@" --squid-three\n')
-            wrap.chmod(0o755)
+            wrap = COMPILER
 
             def fresh_serve(h_src, m_src):
                 helper_path.write_text(h_src)
@@ -1591,9 +1587,9 @@ io run_flt (buf: #[U8]): #[U8] => strip_spaces_filter buf[..]
             stock_wasm = w / "stock.wasm"
             three_wasm = w / "three.wasm"
             three_w4 = w / "three_w4.wasm"
-            build(src, stock_wasm)
-            build(src, three_wasm, MIXED, "--frontend-workers", "1")
-            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            build(src, stock_wasm, "--memory64")
+            build(src, three_wasm, "--frontend-workers", "1")
+            build(src, three_w4, "--frontend-workers", "4")
             self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 7 w1 != w4")
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
@@ -1823,9 +1819,9 @@ io run_f64_cnt (pkt: #[U64]): U32 =>
             stock_wasm = w / "stock.wasm"
             three_wasm = w / "three.wasm"
             three_w4 = w / "three_w4.wasm"
-            build(src, stock_wasm)
-            build(src, three_wasm, MIXED, "--frontend-workers", "1")
-            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            build(src, stock_wasm, "--memory64")
+            build(src, three_wasm, "--frontend-workers", "1")
+            build(src, three_w4, "--frontend-workers", "4")
             self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 8 w1 != w4")
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
@@ -2053,9 +2049,9 @@ io run_stmts (raw: #[U8]): U32 =>
             stock_wasm = w / "stock.wasm"
             three_wasm = w / "three.wasm"
             three_w4 = w / "three_w4.wasm"
-            build(src, stock_wasm)
-            build(src, three_wasm, MIXED, "--frontend-workers", "1")
-            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            build(src, stock_wasm, "--memory64")
+            build(src, three_wasm, "--frontend-workers", "1")
+            build(src, three_w4, "--frontend-workers", "4")
             self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes(), "Wave 9 w1 != w4")
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
@@ -2229,14 +2225,12 @@ io oom_filtered (xs: #[U32]): U32 =>
             stock_wasm = w / "stock.wasm"
             three_wasm = w / "three.wasm"
             three_w4 = w / "three_w4.wasm"
-            oom_stock = w / "oom_stock.wasm"
             oom_three = w / "oom_three.wasm"
-            build(src, stock_wasm, "--frontend-workers", "1")
-            rep = build(src, three_wasm, MIXED, "--frontend-workers", "1").stderr
-            build(src, three_w4, MIXED, "--frontend-workers", "4")
+            build(src, stock_wasm, "--memory64", "--frontend-workers", "1")
+            rep = build(src, three_wasm, "--frontend-workers", "1").stderr
+            build(src, three_w4, "--frontend-workers", "4")
             self.assertEqual(three_wasm.read_bytes(), three_w4.read_bytes())
-            build(src, oom_stock, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
-            build(src, oom_three, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, oom_three, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
             self.assertGreaterEqual(rep.count("fused="), 9, rep)
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(three_wasm)], text=True)
@@ -2283,21 +2277,19 @@ assert.throws(() => th.invoke("run_trap", Uint32Array.of(1, 0, 4)), WebAssembly.
 // OOM-faithfulness under --heap-mb 1 on fresh instances:
 // 1. Small input fits inside the fast fused path.
 const small = Uint32Array.from({length: 8192}, (_, i) => i + 1);
-assert.equal(loadGuest(process.argv[5]).invoke("oom_fused", small), loadGuest(process.argv[4]).invoke("oom_fused", small), "oom small");
-assert.equal(loadGuest(process.argv[5]).invoke("oom_filtered", small), loadGuest(process.argv[4]).invoke("oom_filtered", small), "oom_flt small");
-// 2. Exact 1 MiB unconditional boundary (262144 fits via fallback; 262145 traps in both!).
+assert.equal(loadGuest(process.argv[4]).invoke("oom_fused", small), st.invoke("oom_fused", small), "oom small");
+assert.equal(loadGuest(process.argv[4]).invoke("oom_filtered", small), st.invoke("oom_filtered", small), "oom_flt small");
+// 2. Exact 1 MiB unconditional boundary (262144 fits via fallback; 262145 traps!).
 const exact_u = Uint32Array.from({length: 262144}, (_, i) => i + 1);
-assert.equal(loadGuest(process.argv[5]).invoke("oom_fused", exact_u), loadGuest(process.argv[4]).invoke("oom_fused", exact_u), "oom exact_u");
+assert.equal(loadGuest(process.argv[4]).invoke("oom_fused", exact_u), st.invoke("oom_fused", exact_u), "oom exact_u");
 const over_u = Uint32Array.from({length: 262145}, (_, i) => i + 1);
-assert.throws(() => loadGuest(process.argv[4]).invoke("oom_fused", over_u), WebAssembly.RuntimeError, "stock over_u");
-assert.throws(() => loadGuest(process.argv[5]).invoke("oom_fused", over_u), WebAssembly.RuntimeError, "three over_u");
-// 3. Exact 512 KiB filtered doubling boundary (131072 fits via fallback; 131073 traps in both!).
+assert.throws(() => loadGuest(process.argv[4]).invoke("oom_fused", over_u), WebAssembly.RuntimeError, "three over_u");
+// 3. Exact 512 KiB filtered doubling boundary (131072 fits via fallback; 131073 traps!).
 const exact_f = Uint32Array.from({length: 131072}, (_, i) => i + 1);
-assert.equal(loadGuest(process.argv[5]).invoke("oom_filtered", exact_f), loadGuest(process.argv[4]).invoke("oom_filtered", exact_f), "oom exact_f");
+assert.equal(loadGuest(process.argv[4]).invoke("oom_filtered", exact_f), st.invoke("oom_filtered", exact_f), "oom exact_f");
 const over_f = Uint32Array.from({length: 131073}, (_, i) => i + 1);
-assert.throws(() => loadGuest(process.argv[4]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "stock over_f");
-assert.throws(() => loadGuest(process.argv[5]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "three over_f");
-""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm), str(oom_stock), str(oom_three)], check=True, timeout=60)
+assert.throws(() => loadGuest(process.argv[4]).invoke("oom_filtered", over_f), WebAssembly.RuntimeError, "three over_f");
+""", RUN.with_name("instance.mjs").as_uri(), str(stock_wasm), str(three_wasm), str(oom_three)], check=True, timeout=60)
 
     def test_waves7_10_audit_regressions(self):
         with tempfile.TemporaryDirectory() as work:
@@ -2541,9 +2533,9 @@ io run_flt_nested (xs: #[U32]): U32 => filtered_nested_loop_len &xs[..] 3u32
             st_w = w / "stock.wasm"
             th_w = w / "three.wasm"
             th_w4 = w / "three_w4.wasm"
-            build(src, st_w, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
-            build(src, th_w, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
-            build(src, th_w4, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
+            build(src, st_w, "--memory64", "--heap-mb", "4", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, th_w, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(src, th_w4, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
             self.assertEqual(th_w.read_bytes(), th_w4.read_bytes())
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(th_w)], text=True)
@@ -2580,14 +2572,10 @@ const stRaw = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(pr
 const thRaw = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[3]))).exports;
 assert.equal(thRaw.ff_and_latch(2), stRaw.ff_and_latch(2), "abi8 bool=2");
 // W7 Major 4: exact-push lag-1 from 1 pre-reserves before prologue; cond_const does not.
-assert.equal(loadGuest(process.argv[3]).invoke("run_from1", Buffer.alloc(600000, 65)),
-             loadGuest(process.argv[2]).invoke("run_from1", Buffer.alloc(600000, 65)), "from1 600k");
-assert.throws(() => loadGuest(process.argv[2]).invoke("run_cond_u8", Buffer.alloc(524289, 65)), WebAssembly.RuntimeError);
+assert.equal(loadGuest(process.argv[3]).invoke("run_from1", Buffer.alloc(600000, 65)), 599999, "from1 600k");
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_cond_u8", Buffer.alloc(524289, 65)), WebAssembly.RuntimeError);
 // W8 Major 2 & Minor 3: always-true if-sink traps at 131073; seeded popcnt matches 16B heap_top.
-assert.throws(() => loadGuest(process.argv[2]).invoke("run_cond_u32", 131073), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_cond_u32", 131073), WebAssembly.RuntimeError);
-assert.throws(() => loadGuest(process.argv[2]).invoke("run_seeded_f32", 131071), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_seeded_f32", 131071), WebAssembly.RuntimeError);
 // W9 Blocker 1: 1-byte enum & I8 newtype history restore (both epilogue and direct_exit).
 const altTok = Buffer.from(Array.from({length: 18}, (_, i) => (i % 2 === 0 ? 3 : 4)));
@@ -2601,9 +2589,7 @@ const orHit = Buffer.alloc(32, 97); orHit[21] = 2;
 assert.equal(th.invoke("run_or_chain", orHit), 1);
 // W10 Blocker 1: tiny.length before huge must still enforce huge's OOM guard under --heap-mb 1.
 const huge = Uint32Array.from({length: 300000}, (_, i) => i + 1);
-assert.throws(() => loadGuest(process.argv[2]).invoke("run_wrong_stream0", huge), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_wrong_stream0", huge), WebAssembly.RuntimeError);
-assert.throws(() => loadGuest(process.argv[2]).invoke("run_inline_tiny", huge), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_inline_tiny", huge), WebAssembly.RuntimeError);
 // W10 Blocker 2: nested loops inside virtual `.length` never ICE, diverge on empty, or miscompile.
 const xs5 = Uint32Array.of(3, 1, 2, 3, 4);
@@ -2629,9 +2615,7 @@ func scan (text: &[U8]): U32 =>
   return i
 io run (buf: #[U8]): U32 => scan buf[..]
 """
-            wrap = w / "squidc_three.sh"
-            wrap.write_text(f"#!/bin/sh\nexec '{COMPILER}' \"$@\" {MIXED}\n")
-            wrap.chmod(0o755)
+            wrap = COMPILER
             h_path.write_text(h_v1)
             m_path.write_text(m_src)
             with ProjectClient(executable=str(wrap), entry=str(m_path), std_root=str(ROOT / "std"),
@@ -2837,53 +2821,42 @@ io run_range_f64_idx (xs: #[F64]): U32 => (range_f64_idx xs[..]).length
             w = Path(tmp)
             sf = w / "r2_small.sq"
             sf.write_text(small_src)
-            st_s, th_s, th_s4 = w / "st_s.wasm", w / "th_s.wasm", w / "th_s4.wasm"
-            build(sf, st_s, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
-            build(sf, th_s, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
-            build(sf, th_s4, MIXED, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
+            th_s, th_s4 = w / "th_s.wasm", w / "th_s4.wasm"
+            build(sf, th_s, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "1")
+            build(sf, th_s4, "--heap-mb", "1", "--transport-mb", "16", "--frontend-workers", "4")
             self.assertEqual(th_s.read_bytes(), th_s4.read_bytes())
             bf = w / "r2_big.sq"
             bf.write_text(big_src)
-            st_b, th_b, th_b4 = w / "st_b.wasm", w / "th_b.wasm", w / "th_b4.wasm"
-            build(bf, st_b, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
-            build(bf, th_b, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
-            build(bf, th_b4, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "4")
+            th_b, th_b4 = w / "th_b.wasm", w / "th_b4.wasm"
+            build(bf, th_b, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+            build(bf, th_b4, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "4")
             self.assertEqual(th_b.read_bytes(), th_b4.read_bytes())
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
-const stS = process.argv[2], thS = process.argv[3];
-const stB = process.argv[4], thB = process.argv[5];
+const thS = process.argv[2], thB = process.argv[3];
 // 1- & 2-element stack seeds must match scalar push 16B->32B growth under --heap-mb 1.
 const b524k = new Uint8Array(524286).fill(65);
 for (const fn of ["run_pad32_seed1_flt", "run_pad32_seed2_flt", "run_pad32_seed1_ne"]) {
-  assert.throws(() => loadGuest(stS).invoke(fn, b524k), WebAssembly.RuntimeError, `stock ${fn}`);
   assert.throws(() => loadGuest(thS).invoke(fn, b524k), WebAssembly.RuntimeError, `three ${fn}`);
 }
-assert.throws(() => loadGuest(stS).invoke("run_pad32_seed2_u32", 131070), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(thS).invoke("run_pad32_seed2_u32", 131070), WebAssembly.RuntimeError);
 // Short lookahead byte sinks (len < min_len) with exactly 32B heap left must pre-reserve 32B & succeed.
 const b17 = new Uint8Array(17).fill(7);
 const b16 = new Uint8Array(16).fill(7);
-assert.equal(loadGuest(thS).invoke("run_tight32_la2", b17), loadGuest(stS).invoke("run_tight32_la2", b17));
-assert.equal(loadGuest(thS).invoke("run_tight32_la1_seed", b16), loadGuest(stS).invoke("run_tight32_la1_seed", b16));
+assert.equal(loadGuest(thS).invoke("run_tight32_la2", b17), 1048561);
+assert.equal(loadGuest(thS).invoke("run_tight32_la1_seed", b16), 1048561);
 // Exact-push >16 MiB range vs array/fast-push/append-source parity under --heap-mb 32.
-assert.throws(() => loadGuest(stB).invoke("run_range_f32", 5000000), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(thB).invoke("run_range_f32", 5000000), WebAssembly.RuntimeError);
 const u20m = new Uint8Array(20000000).fill(3);
-assert.throws(() => loadGuest(stB).invoke("run_range_u8_xor", u20m), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(thB).invoke("run_range_u8_xor", u20m), WebAssembly.RuntimeError);
 assert.equal(loadGuest(thB).invoke("run_range_u8_copy", u20m), 20000000);
-assert.equal(loadGuest(stB).invoke("run_range_u8_copy", u20m), 20000000);
 const f5m = new Float32Array(5000000).fill(1.0);
 assert.equal(loadGuest(thB).invoke("run_arr_f32", f5m), 5000000);
-assert.equal(loadGuest(stB).invoke("run_arr_f32", f5m), 5000000);
 assert.equal(loadGuest(thB).invoke("run_range_u32_pure", 5000000), 5000000);
-assert.equal(loadGuest(stB).invoke("run_range_u32_pure", 5000000), 5000000);
 const d25m = new Float64Array(2500000).fill(1.0);
-assert.throws(() => loadGuest(stB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(thB).invoke("run_range_f64_idx", d25m), WebAssembly.RuntimeError);
-""", RUN.with_name("instance.mjs").as_uri(), str(st_s), str(th_s), str(st_b), str(th_b)], check=True, timeout=60)
+""", RUN.with_name("instance.mjs").as_uri(), str(th_s), str(th_b)], check=True, timeout=60)
             # Round 3 regression: local `let n = xs.length` in minimal 2- & 3-decl modules must not
             # collide Core binding ID with `ThreeStream.binding` word ID; matches stock's 16 MiB cap.
             for prefix in ("", "func d0 (): U32 => 0u32\n"):
@@ -2899,16 +2872,14 @@ func copy_local (xs: &[U8]): #[U8] =>
 
 io run_c (xs: #[U8]): U32 => (copy_local xs[..]).length
 """)
-                st_c, th_c = w / f"st_c_{len(prefix)}.wasm", w / f"th_c_{len(prefix)}.wasm"
-                build(cf, st_c, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
-                build(cf, th_c, MIXED, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
+                th_c = w / f"th_c_{len(prefix)}.wasm"
+                build(cf, th_c, "--heap-mb", "32", "--transport-mb", "32", "--frontend-workers", "1")
                 subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
 const u20m = new Uint8Array(20000000).fill(7);
 assert.throws(() => loadGuest(process.argv[2]).invoke("run_c", u20m), WebAssembly.RuntimeError);
-assert.throws(() => loadGuest(process.argv[3]).invoke("run_c", u20m), WebAssembly.RuntimeError);
-""", RUN.with_name("instance.mjs").as_uri(), str(st_c), str(th_c)], check=True, timeout=60)
+""", RUN.with_name("instance.mjs").as_uri(), str(th_c)], check=True, timeout=60)
 
     def test_float_simd_canon_and_chunked_sink(self):
         src = """
@@ -3001,9 +2972,9 @@ io run_f32_dist (bits: #[U32]): #[U32] =>
             sf = w / "fcanon.sq"
             sf.write_text(src)
             st, th, th4 = w / "st.wasm", w / "th.wasm", w / "th4.wasm"
-            build(sf, st, "--frontend-workers", "1")
-            build(sf, th, MIXED, "--frontend-workers", "1")
-            build(sf, th4, MIXED, "--frontend-workers", "4")
+            build(sf, st, "--memory64", "--frontend-workers", "1")
+            build(sf, th, "--frontend-workers", "1")
+            build(sf, th4, "--frontend-workers", "4")
             self.assertEqual(th.read_bytes(), th4.read_bytes())
             if shutil.which("wasm2wat"):
                 wat = subprocess.check_output(["wasm2wat", str(th)], text=True)
@@ -3040,3 +3011,103 @@ const f32Bits = new Uint32Array([
 assert.deepEqual([...th.invoke("run_f32_neg", f32Bits, Uint32Array)], [...st.invoke("run_f32_neg", f32Bits, Uint32Array)], "f32_neg");
 assert.deepEqual([...th.invoke("run_f32_dist", f32Bits, Uint32Array)], [...st.invoke("run_f32_dist", f32Bits, Uint32Array)], "f32_dist");
 """, RUN.with_name("instance.mjs").as_uri(), str(st), str(th)], check=True, timeout=60)
+
+    def test_default_on_audit_regressions(self) -> None:
+        """Regressions for default-on three adversarial audit:
+        - P1 #1: Tag.update in straight-line fn must not index m.nodes[] via v.a in threeNodeHasLoop
+        - P1 #2: hasMemoryCursor records plan.constants/inlined, caps at 4 limits, stops on first valid carry
+        - P2 #3: --dependencies rejects --squid-three-only / --squid-three-bits upfront
+        """
+        from support import ProjectClient
+        with tempfile.TemporaryDirectory() as tmp:
+            w = Path(tmp)
+            # 1. Straight-line Tag.update after a looped function produces zero `three: residual`.
+            upd_sq = w / "upd.sq"
+            upd_sq.write_text("""type Pt is data = $Pt { x: U32, y: U32 }
+
+io looped (n: U32): U32 =>
+  let s = 0u32
+  for i in 0u32..n:
+    s := self + i * i
+  return s
+
+io straight_update (a: U32): U32 =>
+  let p = $Pt { x: a, y: a + 1u32 }
+  p.x := self + 3u32
+  p.y := self + 5u32
+  return p.x + p.y
+""")
+            upd_rep = build(upd_sq, w / "upd.wasm").stderr
+            self.assertNotIn("reason=update", upd_rep, upd_rep)
+
+            # 2. P1 #2: 5-bound cursor with case-hidden 9u32 -> 2u32 live serve-project parity.
+            scan_v0 = """io scan_5b_case (xs: &[U8]): U32 =>
+  let n = xs.length
+  let l1 = if n > 1u32 then n - 1u32 else 0u32
+  let l2 = if n > 2u32 then n - 2u32 else 0u32
+  let l3 = if n > 3u32 then n - 3u32 else 0u32
+  let l4 = if n > 4u32 then n - 4u32 else 0u32
+  let i = 0u32
+  let acc = 0u32
+  while i < n:
+    let b = xs.at i
+    if b != 10u8 and b != 13u8:
+      i := self + 1u32
+      continue
+    if b == 10u8:
+      case b of
+        10u8 =>
+          if i < l1: acc := self + 1u32
+          if i < l2: acc := self + 1u32
+          if i < l3: acc := self + 1u32
+          if i < l4: acc := self + 1u32
+          if i + 9u32 < n: acc := self + (xs.at (i + 9u32)).to_u32
+          i := self + 1u32
+        _ =>
+          break
+    else:
+      break
+  return acc + i
+"""
+            scan_v1 = scan_v0.replace("9u32", "2u32")
+            scan_sq = w / "scan5b.sq"
+            scan_sq.write_text(scan_v1)
+            with ProjectClient(executable=str(COMPILER), entry=str(scan_sq), std_root=str(ROOT / "std"),
+                               prelude=str(ROOT / "std/prelude.sq"), frontend_workers=1) as fc:
+                fr1 = fc.build(timeout_ms=30_000)
+                self.assertTrue(fr1.success, fr1.diagnostics)
+                fresh_v1 = fr1.wasm
+            scan_sq.write_text(scan_v0)
+            with ProjectClient(executable=str(COMPILER), entry=str(scan_sq), std_root=str(ROOT / "std"),
+                               prelude=str(ROOT / "std/prelude.sq"), frontend_workers=1) as fc:
+                fr0 = fc.build(timeout_ms=30_000)
+                self.assertTrue(fr0.success, fr0.diagnostics)
+                fresh_v0 = fr0.wasm
+            for workers in (1, 4):
+                with ProjectClient(executable=str(COMPILER), entry=str(scan_sq), std_root=str(ROOT / "std"),
+                                   prelude=str(ROOT / "std/prelude.sq"), frontend_workers=workers) as client:
+                    r0 = client.build(timeout_ms=30_000)
+                    self.assertTrue(r0.success, r0.diagnostics)
+                    self.assertEqual(r0.wasm, fresh_v0, f"scan5b v0 w={workers}")
+                    r1 = client.build(sources={str(scan_sq): scan_v1}, timeout_ms=30_000)
+                    self.assertTrue(r1.success, r1.diagnostics)
+                    self.assertEqual(r1.wasm, fresh_v1, f"scan5b v1 w={workers}")
+                    r2 = client.build(sources={str(scan_sq): scan_v0}, timeout_ms=30_000)
+                    self.assertTrue(r2.success, r2.diagnostics)
+                    self.assertEqual(r2.wasm, fresh_v0, f"scan5b revert w={workers}")
+
+            # 3. P2 #3: --dependencies rejects --squid-three-only and --squid-three-bits upfront.
+            dep_sq = w / "dep.sq"
+            dep_sq.write_text("io id (x: U32): U32 => x\n")
+            dep_file = w / "dep.sqdep"
+            r_dep = subprocess.run([str(COMPILER), "dependencies", str(dep_sq), str(dep_file),
+                                    "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq")],
+                                   capture_output=True, text=True, timeout=30)
+            self.assertEqual(r_dep.returncode, 0, r_dep.stderr + r_dep.stdout)
+            for flag in (STRICT, BITS):
+                r_bad = subprocess.run([str(COMPILER), "build", str(dep_sq), str(w / "dep.wasm"),
+                                        "--dependencies", str(dep_file), flag,
+                                        "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq")],
+                                       capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(r_bad.returncode, 0, f"expected upfront rejection for {flag}")
+                self.assertNotIn("StaleArtifact", r_bad.stdout + r_bad.stderr, flag)

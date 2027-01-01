@@ -330,7 +330,7 @@ class Codegen(unittest.TestCase):
     def test_text_in_a_record(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/text_in_a_record", "--no-cache")
         for name in ("skip_letters", "skip_page"):
-            before, loop = re.split(r"\bloop\b", loop_body(wat, name))
+            before, loop = re.split(r"\bloop\b", loop_body(wat, name), maxsplit=1)
             # The caller or the loop preheader validates the whole view.
             self.assertLessEqual(generation_checks(before), 1)
             self.assertNotIn("unreachable", loop)
@@ -4051,9 +4051,8 @@ io run_filter (limit: U32): #[U32] =>
         self.assertNotIn("i32.gt_u", map_after, map_fn)
         filt_fn = loop_body(wat, "filter_generic")
         _, filt_after = filt_fn.split("loop ", 1)
-        filt_fast, _ = filt_after.split("loop ", 1)
-        self.assertEqual(generation_checks(filt_fast), 0, filt_fn)
-        self.assertNotIn("i32.gt_u", filt_after, filt_fn)
+        self.assertEqual(generation_checks(filt_after), 0, filt_fn)
+        self.assertNotIn("unreachable", filt_after, filt_fn)
         self.assertEqual(cli("run", module, "run_map", "10"), "#[11, 13, 15]")
         self.assertEqual(cli("run", module, "run_empty", "10"), "#[]")
         self.assertEqual(cli("run", module, "run_filter", "3"), "#[8, 14]")

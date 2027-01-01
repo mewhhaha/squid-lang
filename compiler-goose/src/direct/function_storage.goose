@@ -6884,7 +6884,7 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
                     base: e.base, length: e.length, exact_length: e.exact_length, depth: f.depth,
                 };
                 f.checked_pools_len += 1;
-            } else if wasm::threeEnabled() {
+            } else {
                 useConstU32(cs);
             }
         }

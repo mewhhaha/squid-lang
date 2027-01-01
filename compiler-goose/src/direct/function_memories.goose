@@ -1995,6 +1995,85 @@ fn memPlanCursor(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, loop_id: 
     p.width = 16;
     if p.reason.len == 0 && p.text == 0 { memReject(p, loop_id, "no-bytes"); }
 }
+fn canResolveU8ScanContainer(g: Generator&, f: Fn&, hay_b: u32, id: u32) -> bool, u32 {
+    let av, aok = bindGet(g, f, hay_b);
+    if !aok { return false, 0; }
+    let atag = tagOf(g, av.ty);
+    if atag != wasmty::Tag.array && atag != wasmty::Tag.view { return false, 0; }
+    let ety, eerr = elementOf(g, f, av.ty, id);
+    if eerr != Error.none || tagOf(g, ety) != wasmty::Tag.u8_ {
+        if eerr != Error.none { g.dropFailure(); }
+        return false, 0;
+    }
+    if atag == wasmty::Tag.array {
+        let s0 = w(g, av, 0);
+        let s1 = w(g, av, 1);
+        if findDirectArrayBySlot(f, s0) >= 0 { return false, 0; }
+        let wr = findWorkerR(g, f, s0, s1);
+        if wr >= 0 { return true, g.s.worker_facts[wr].length; }
+        let cp = findCheckedPoolByHandle(f, s0, s1);
+        if cp >= 0 && f.checked_pools[cp].length != 0xffffffff { return true, f.checked_pools[cp].length; }
+        let ca = findCheckedArray(f, s0, s1);
+        if ca >= 0 { return true, f.checked_arrays[ca].length; }
+        return true, 0x80000000 | hay_b;
+    }
+    let vm = viewMemKind(g, f, av);
+    if vm == 1 { return true, w(g, av, 3); }
+    if vm == 0 {
+        if findDirectArrayBySlot(f, w(g, av, 0)) >= 0 { return false, 0; }
+        return true, w(g, av, 3);
+    }
+    return false, 0;
+}
+fn memRecordPlanDeps(g: Generator&, plan: const MemPlan&) {
+    for literal in plan.constants[..] { reloc::unpatchableOperand(literal.unit, literal.node); }
+    for target in plan.inlined[..] { g.recordInlined(target.unit, target.binding); }
+}
+fn hasMemoryCursor(g: Generator&, f: Fn&, loop_id: u32, info: core::LoopInfo, iteration: Vals, slots: Words) -> bool {
+    if info.kind != core::LoopKind.forever || info.body == 0 || f.scanned_loop == loop_id || wasm::memory64Enabled() { return false; }
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(loop_id);
+    if carries.len == 0 || carries.len > 12 { return false; }
+    var budget: i64 = 2048;
+    if !noStorageResizeInFn(g, f, m, info.body, budget) { return false; }
+    for at in 0..carries.len { if g.s.words[slots.start + at] != 0 { return false; } }
+    for carry, at in carries {
+        let value = g.s.vals[iteration.start + at];
+        if value.len != 1 || value.ty != wasmty::u32_ || carry.backedge == 0 || isShadowWord(w(g, value, 0)) { continue; }
+        var plan = MemPlan {};
+        memPlanCursor(g, f, m, plan, loop_id, info, iteration, at as u32);
+        memRecordPlanDeps(g, plan);
+        if plan.reason.len != 0 { continue; }
+        // Mirror `prepareMemoryCursor` (returns on the first valid carry) and `memOpenCursor` (4-limit cap).
+        let text_ok, text_len = canResolveU8ScanContainer(g, f, plan.text, loop_id);
+        if !text_ok { return false; }
+        var limits: u32[4] = [0; 4];
+        var limits_len: i64 = 0;
+        plan.bounds.push(MemBound { limit: mem_none, ahead: plan.reach });
+        for bound in plan.bounds[..] {
+            var lim = text_len;
+            if bound.limit != mem_none {
+                let n = plan.nums[bound.limit];
+                if n.kind == MemKind.input { lim = n.a; }
+                else if n.a != plan.text {
+                    let other_ok, other_len = canResolveU8ScanContainer(g, f, n.a, loop_id);
+                    if !other_ok { return false; }
+                    lim = other_len;
+                }
+            }
+            var known = false;
+            for i in 0..limits_len {
+                if limits[i] == lim { known = true; break; }
+            }
+            if known { continue; }
+            if limits_len == limits.len { return false; }
+            limits[limits_len] = lim;
+            limits_len += 1;
+        }
+        return true;
+    }
+    return false;
+}
 fn prepareMemoryCursor(g: Generator&, f: Fn&, loop_id: u32, info: core::LoopInfo, iteration: Vals, slots: Words) -> MemCursor {
     if info.kind != core::LoopKind.forever || info.body == 0 || f.scanned_loop == loop_id || wasm::memory64Enabled() { return MemCursor {}; }
     let m .= g.units[f.unit - 1];
@@ -2008,6 +2087,7 @@ fn prepareMemoryCursor(g: Generator&, f: Fn&, loop_id: u32, info: core::LoopInfo
         if value.len != 1 || value.ty != wasmty::u32_ || carry.backedge == 0 || isShadowWord(w(g, value, 0)) { continue; }
         var plan = MemPlan {};
         memPlanCursor(g, f, m, plan, loop_id, info, iteration, at as u32);
+        memRecordPlanDeps(g, plan);
         reportDecision(g, f, loop_id, "cursor-memories", if plan.reason.len == 0 { "blocks" } else { "declined" }, if plan.reason.len == 0 { "last-and-count" } else { plan.reason });
         if plan.reason.len != 0 { continue; }
         return memOpenCursor(g, f, plan, loop_id, iteration, at as u32);
