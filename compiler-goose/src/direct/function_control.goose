@@ -8483,11 +8483,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             }
                         }
                         if arms_ok {
-                            lazy_arr_node = arr_n;
-                            lazy_idx_node = idx_n;
-                            lazy_input_id = inputs[0];
-                            lazy_input_ty = in_ty;
-                            use_lazy_variant = true;
+                            let _, is_rd = tryResolveRodata(g, f, arr_n);
+                            if !is_rd {
+                                lazy_arr_node = arr_n;
+                                lazy_idx_node = idx_n;
+                                lazy_input_id = inputs[0];
+                                lazy_input_ty = in_ty;
+                                use_lazy_variant = true;
+                            }
                         }
                     }
                 } else if ierr != Error.none {

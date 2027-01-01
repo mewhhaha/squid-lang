@@ -3268,6 +3268,119 @@ fn resolveDirectTable(g: Generator&, target: BindingRef, replay: bool) -> emit::
     return entry, ready;
 }
 
+fn primitiveRodataStep(tag: wasmty::Tag) -> u32 {
+    match tag {
+        boolean, u8_, i8_ => { return 1; },
+        u16_, i16_ => { return 2; },
+        u32_, i32_, f32_ => { return 4; },
+        u64_, i64_, f64_ => { return 8; },
+        _ => { return 0; },
+    }
+}
+
+// Classifies constant-array elements eligible for direct .rodata storage:
+//   kind 0 = primitive scalar (1/2/4/8 bytes)
+//   kind 1 = single-constructor unboxed scalar newtype (1/2/4/8 bytes)
+//   kind 2 = multi-constructor fieldless enum (1/2/4-byte tag only)
+//   kind 3 = unboxed flat tuple of primitive scalars (2/4/8 bytes)
+fn rodataElemKind(g: Generator&, elem_ty: Ty, allow_extra: bool) -> u32, u32, wasmty::Tag, bool {
+    if g.types.isDomain(elem_ty) { return 0, 0, wasmty::Tag.unit, false; }
+    let elem_tag = tagOf(g, elem_ty);
+    let prim_step = primitiveRodataStep(elem_tag);
+    if prim_step != 0 { return prim_step, 0, elem_tag, true; }
+    if !allow_extra { return 0, 0, wasmty::Tag.unit, false; }
+    if elem_tag != wasmty::Tag.nominal && elem_tag != wasmty::Tag.tuple {
+        return 0, 0, wasmty::Tag.unit, false;
+    }
+    let boxed, berr = g.types.boxed(elem_ty);
+    if berr != Error.none || boxed { return 0, 0, wasmty::Tag.unit, false; }
+    let fb, fberr = g.types.flatBytes(elem_ty);
+    if fberr != Error.none || (fb != 1 && fb != 2 && fb != 4 && fb != 8) {
+        return 0, 0, wasmty::Tag.unit, false;
+    }
+    if elem_tag == wasmty::Tag.tuple {
+        if fb < 2 { return 0, 0, wasmty::Tag.unit, false; }
+        let items = g.types.tupleItems(elem_ty);
+        if items.len == 0 || items.len > 8 { return 0, 0, wasmty::Tag.unit, false; }
+        for idx in 0..items.len {
+            let it = items[idx];
+            if g.types.isDomain(it) { return 0, 0, wasmty::Tag.unit, false; }
+            let istep = primitiveRodataStep(tagOf(g, it));
+            if istep == 0 { return 0, 0, wasmty::Tag.unit, false; }
+            let ioff, oerr = g.types.tupleItemByteOffset(elem_ty, idx);
+            if oerr != Error.none || ioff + istep > fb { return 0, 0, wasmty::Tag.unit, false; }
+        }
+        return fb, 3, wasmty::Tag.u64_, true;
+    }
+    let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
+    if pk_err != Error.none || is_pk { return 0, 0, wasmty::Tag.unit, false; }
+    let cases, cerr = g.types.variants(elem_ty);
+    if cerr != Error.none || cases.len == 0 { return 0, 0, wasmty::Tag.unit, false; }
+    if cases.len == 1 {
+        let outlined, oerr = g.types.variantOutlined(elem_ty, 0);
+        if oerr != Error.none || outlined { return 0, 0, wasmty::Tag.unit, false; }
+        let pty = g.types.variant_payloads[cases.payloads];
+        if g.types.isDomain(pty) { return 0, 0, wasmty::Tag.unit, false; }
+        let ptag = tagOf(g, pty);
+        let pstep = primitiveRodataStep(ptag);
+        if pstep == 0 || pstep != fb { return 0, 0, wasmty::Tag.unit, false; }
+        return pstep, 1, ptag, true;
+    }
+    let is_sn, _, _, _, _, _, _, sn_err = g.types.scalarNiche(elem_ty);
+    if sn_err != Error.none || is_sn { return 0, 0, wasmty::Tag.unit, false; }
+    let is_fn, _, _, _, _, _, fn_err = g.types.fieldNiche(elem_ty);
+    if fn_err != Error.none || is_fn { return 0, 0, wasmty::Tag.unit, false; }
+    let is_dn, _, _, _, _, _, dn_err = g.types.disjointNiche(elem_ty);
+    if dn_err != Error.none || is_dn { return 0, 0, wasmty::Tag.unit, false; }
+    for ci in 0..(cases.len as i64) {
+        let outlined, oerr = g.types.variantOutlined(elem_ty, ci);
+        if oerr != Error.none || outlined { return 0, 0, wasmty::Tag.unit, false; }
+        let pty = g.types.variant_payloads[cases.payloads + ci];
+        let pb, pberr = g.types.flatBytes(pty);
+        if pberr != Error.none || pb != 0 { return 0, 0, wasmty::Tag.unit, false; }
+    }
+    let tag_bytes, _, serr = g.types.sumTagInfo(elem_ty);
+    if serr != Error.none || tag_bytes != fb { return 0, 0, wasmty::Tag.unit, false; }
+    return tag_bytes, 2, wasmty::Tag.u32_, true;
+}
+
+fn extractConstRodataElem(g: Generator&, tm: const Module&, id: u32, elem_ty: Ty, kind: u32, inner_tag: wasmty::Tag) -> u32, u32, bool {
+    if id == 0 { return 0, 0, false; }
+    if kind == 0 { return extractConstScalar(tm, id, inner_tag); }
+    let n = tm.node(id);
+    if kind == 1 {
+        if n.tag != core::Tag.construct || n.b == 0 { return 0, 0, false; }
+        if hasConstructorInvariants(g, tm, tm.typeOf(id), tm.constructor(n.a).tag) { return 0, 0, false; }
+        return extractConstScalar(tm, n.b, inner_tag);
+    }
+    if kind == 2 {
+        if n.tag != core::Tag.construct || n.b != 0 { return 0, 0, false; }
+        let tag = tm.constructor(n.a).tag;
+        if hasConstructorInvariants(g, tm, tm.typeOf(id), tag) { return 0, 0, false; }
+        return tag, 0, true;
+    }
+    if n.tag != core::Tag.product { return 0, 0, false; }
+    let items = g.types.tupleItems(elem_ty);
+    let parts = tm.children(id);
+    if parts.len != items.len { return 0, 0, false; }
+    var bits: u64 = 0;
+    for idx in 0..items.len {
+        let it = items[idx];
+        let itag = tagOf(g, it);
+        let istep = primitiveRodataStep(itag);
+        let ioff, oerr = g.types.tupleItemByteOffset(elem_ty, idx);
+        if oerr != Error.none || istep == 0 || ioff + istep > 8 { return 0, 0, false; }
+        let ilo, ihi, ok = extractConstScalar(tm, parts[idx], itag);
+        if !ok { return 0, 0, false; }
+        var val: u64 = (ilo as u64) | ((ihi as u64) << 32);
+        if istep == 1 { val &= 0xff; }
+        else if istep == 2 { val &= 0xffff; }
+        else if istep == 4 { val &= 0xffffffff; }
+        bits |= val << ((ioff * 8) as u64);
+    }
+    return bits as! u32, (bits >> 32) as! u32, true;
+}
+
 fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: u32, staged: bool) -> emit::RodataEntry, bool {
     let key = emit::key64(target.unit, target.binding);
     let cached, found = g.s.rodata_map.get(key);
@@ -3288,21 +3401,13 @@ fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: 
     }
     if tagOf(g, arr_ty) != wasmty::Tag.array { return emit::RodataEntry {}, false; }
     let elem_ty = g.types.node(arr_ty).a;
-    if g.types.isDomain(elem_ty) { return emit::RodataEntry {}, false; }
-    let elem_tag = tagOf(g, elem_ty);
-    var step: u32 = 0;
-    match elem_tag {
-        boolean, u8_, i8_ => { step = 1; },
-        u16_, i16_ => { step = 2; },
-        u32_, i32_, f32_ => { step = 4; },
-        u64_, i64_, f64_ => { step = 8; },
-        _ => { return emit::RodataEntry {}, false; },
-    }
+    let step, elem_kind, inner_tag, elem_ok = rodataElemKind(g, elem_ty, !staged);
+    if !elem_ok { return emit::RodataEntry {}, false; }
     let children = tm.children(root);
     if !staged {
         if !rodataFits(g, children.len as u32, step) { return emit::RodataEntry {}, false; }
         for child in children {
-            let _, _, ok = extractConstScalar(tm, child, elem_tag);
+            let _, _, ok = extractConstRodataElem(g, tm, child, elem_ty, elem_kind, inner_tag);
             if !ok { return emit::RodataEntry {}, false; }
         }
     }
@@ -3321,7 +3426,7 @@ fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: 
             var small_bytes: u8[16] = [0; 16];
             var sb_len: i64 = 0;
             for child in children {
-                let low, high, _ = extractConstScalar(tm, child, elem_tag);
+                let low, high, _ = extractConstRodataElem(g, tm, child, elem_ty, elem_kind, inner_tag);
                 if step >= 1 { small_bytes[sb_len] = low as! u8; sb_len += 1; }
                 if step >= 2 { small_bytes[sb_len] = (low >> 8) as! u8; sb_len += 1; }
                 if step >= 4 {
@@ -3347,7 +3452,7 @@ fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: 
     } else {
         entry = beginRodata(g, elem_ty, step, children.len as u32);
         for child in children {
-            let low, high, _ = extractConstScalar(tm, child, elem_tag);
+            let low, high, _ = extractConstRodataElem(g, tm, child, elem_ty, elem_kind, inner_tag);
             appendRodataScalar(g, step, low, high);
         }
     }
