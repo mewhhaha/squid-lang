@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/user/squid-lang/compiler-goose/build/goosew/v2026.6-35/bin/stdlib"
   },
-  "digest": "74ad58c1330860710360fd3de67ce953b36d86c10d752fe83bce8105a6ee82d5",
+  "digest": "05f68bed337c67b6f746cd7c8dcf9cfa28099a8f8790d363f4fe40b40c6a5797",
   "goose": "/home/user/squid-lang/compiler-goose/build/goosew/v2026.6-35/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -420,9 +420,9 @@
       "sha256": "530f287283e83ab1847b0be10f6cc2999c0327f1adb48fb34ffa16f03f850ee6"
     },
     {
-      "bytes": 25826,
+      "bytes": 25889,
       "path": "src/direct/direct.goose",
-      "sha256": "769e58c34692d1555f72409b356b50102d0a76c909cbadd5b32aae174599928a"
+      "sha256": "db82e66d8ecc1cca1cc9a8e5d2d762e22370362064a36c39177979a0d188695d"
     },
     {
       "bytes": 280586,
@@ -585,9 +585,9 @@
       "sha256": "a6a4ffd8f87cd1cd4347af2198dd56c4e5ab1765d8800cbb4d5f6d671dc15519"
     },
     {
-      "bytes": 33018,
+      "bytes": 49845,
       "path": "src/direct/remembered.goose",
-      "sha256": "d705ce50233887bcb9a1325a6978335f0f6b663cf50714c05fb6c4444d9dae3d"
+      "sha256": "ef5dec217b648eaf3b79602225c60674f15246b9c04b2c7ec7e514b6f19d0c40"
     },
     {
       "bytes": 139884,
@@ -1060,9 +1060,9 @@
       "sha256": "6b3d946435d8cba1c74824f53dee6740480b1701f3ec1ee4bd720a71c3ef0dd8"
     },
     {
-      "bytes": 475385,
+      "bytes": 476084,
       "path": "src/support/json_adapters.goose",
-      "sha256": "3edac884edb7aa8166c38c36fc2f9c1ace66a3cfedd4bff194384829c23a6194"
+      "sha256": "c11c2d51d6f7fa9dc5b106a6adf26ca825b9e9a172550d9f2d43112d168c4eb5"
     },
     {
       "bytes": 9789,
@@ -1120,9 +1120,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 326766,
+      "bytes": 327352,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "92bc3416623629158b44341775201cc41158d7be5e4dfe97d038138c307b853b"
+      "sha256": "d5bd3a3a32624efd8b7b69c135a9b33d295502426f2e1d5869c0b9331c9746cd"
     },
     {
       "bytes": 185,
