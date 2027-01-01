@@ -170,7 +170,7 @@ io outside (n: U32): U32 =>
                     source.write_text(module(ty, value, element))
                     output = source.with_suffix(".wasm")
                     report = build(source, output, "--runtime-index-checks").stderr
-                    self.assertRegex(report, r"three: store .* simd=1 ")
+                    self.assertRegex(report, r"three: lanes .* simd=1 .*reason=store")
                     for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130):
                         self.assertEqual(cli("run", output, "check", str(n)), "0", f"{ty} {n}")
                     for n in (1, 16, 40):
@@ -257,11 +257,102 @@ io outside (n: U32): U32 =>
                     source.write_text(module(ty, value, element))
                     output = source.with_suffix(".wasm")
                     report = build(source, output, "--runtime-index-checks").stderr
-                    self.assertRegex(report, r"three: store .* simd=1 .*reason=append")
+                    self.assertRegex(report, r"three: lanes .* simd=1 .*reason=append")
                     for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130):
                         self.assertEqual(cli("run", output, "check", str(n)), "0", f"{ty} {n}")
                     for n in (1, 16, 40):
                         cli("run", output, "outside", str(n), status=3)
+
+    def test_reductions_match_the_single_steps(self):
+        """Carries in lanes: sums of every kind, prefix sums, counts and early exits."""
+        bodies = {
+            # The counter wraps at 256. The sum does not.
+            "wrapping_step": ("U8", "  let j = 250u8\n  let s = 0u64", """
+    s := self + j.to_u64
+    j := self + 7""", "j.to_u32, s.to_u32"),
+            "narrow_sum": ("U8", "  let s = 0u32\n  let m = 0u8", """
+    s := self + x.to_u32
+    if x > m: m := x""", "s, m.to_u32"),
+            # Added in order. A negative zero stays one where nothing is added.
+            "float_sum": ("U32", "  let s = -0.0f32\n  let t = 0.1f64", """
+    if x > k: s := self + x.to_f32 * 0.37
+    t := self - x.to_f64 / 3.0f64""", "s.to_bits, (t.to_bits >> 20u64).to_u32"),
+            "prefix": ("U32", "  let s = 3u32\n  let h = 0u32\n  let u = 0u8", """
+    s := self + x
+    h := self ^ (s * 31)
+    u := self | s.to_u8""", "s, h, u.to_u32"),
+            "amounts": ("U8", "  let s = 0u32\n  let t = 9u64", """
+    let kind = case x of
+      13 => 2u32
+      34 => 1u32
+      47 => 1u32
+      _ => 0u32
+    if kind == 1 or (x | 32) == 97: s := self + k
+    if kind == 2: s := self - 1
+    if x < 40: t := self + 5""", "s, t.to_u32"),
+            "stops": ("U32", "  let s = 0u32\n  let any = false\n  let all = true", """
+    if x % 61 == 60: break
+    s := self + 3
+    if x == k: any := true
+    all := self and x != 9""", "s, if any then 1 else 0, if all then 1 else 0"),
+            # The test is the same on every step.
+            "fixed_stop": ("U8", "  let s = 0u32", """
+    if k > 2: break
+    s := self + x.to_u32""", "s"),
+        }
+        elements = {"U8": "U32.to_u8 ((i * 37 + (i >> 3)) & 127)", "U32": "(i * 2654435769u32) >> 20"}
+        parts = ["""import * as iter from "std/iter"
+
+func scans (xs: &[U32]): U32 =>
+  return iter.from_view xs |> iter.enumerate |> iter.map (func (i, x) => i * x) |> iter.sum
+"""]
+        for name, (ty, state, body, result) in bodies.items():
+            parts.append(f"""func {name}_lanes (xs: &[{ty}]) -> (k: U32): #[U32] =>
+{state}
+  for x in xs:{body}
+  return #[{result}]
+
+func {name}_steps (xs: &[{ty}]) -> (k: U32): #[U32] =>
+{state}
+  let at = 0u32
+  for ever:
+    if at >= xs.length: break
+    let x = xs[at]{body}
+    at := self + 1
+  return #[{result}]
+
+io {name} (n: U32): U32 =>
+  let wrong: U32 = 0
+  let source: #[{ty}] = #[{elements[ty]} | i <- 0 .. n + 3]
+  for start in 0u32 .. 3:
+    let fast = {name}_lanes (&source[start .. start + n]) start
+    let slow = {name}_steps (&source[start .. start + n]) start
+    for i in 0 .. fast.length:
+      if fast[i] != slow[i]: wrong := self + 1
+  return wrong
+""")
+        parts.append("""io pipeline (n: U32): U32 =>
+  let source: #[U32] = #[i * 7 | i <- 0 .. n]
+  let total = 0u32
+  let at = 0u32
+  for ever:
+    if at >= n: break
+    total := self + at * at * 7
+    at := self + 1
+  return if scans (&source[..]) == total then 0 else 1
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "reductions.sq"
+            source.write_text("\n".join(parts))
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            kinds = re.findall(r"three: lanes .* simd=1 .*reason=(reduce|search)", report)
+            # Each check counts its differences in a loop of its own.
+            self.assertEqual(len(kinds), 2 * len(bodies) + 1, report)
+            for name in (*bodies, "pipeline"):
+                for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130, 1000):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", output, name, str(n)), "0")
 
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):

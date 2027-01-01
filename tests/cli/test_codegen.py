@@ -1776,11 +1776,10 @@ io checked_view (n: U32): U32 =>
             self.assertIn("i32x4.add", body)
             if name != "packed":
                 self.assertIn("i64.mul", body)
-        # Four loads per 16 words. A second vector loop on the scalar
-        # remainder would duplicate the work of the array reduction pass.
+        # Four loads per 16 words, and one for each group of the rest.
         for name in ("via_stream", "via_loop"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
-            self.assertEqual(body.count("v128.load"), 4)
+            self.assertEqual(body.count("v128.load"), 5)
         for name in ("at", "array_tail"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
             self.assertIn("v128.load", body)

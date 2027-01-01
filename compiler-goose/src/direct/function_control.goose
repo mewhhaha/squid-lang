@@ -15949,7 +15949,7 @@ recursive fn tryEmitSingleAppendLoop(
     lset(g, cur_len);
     if pushed != 0 { copyLoadedNumbers(g, f, id, info, pushed, target_val.ty, target_step, index, end_loc, trip, entry, base_loc, cur_len); }
     if columns.mode != PACKED_SOA {
-        let _, lanes_err = tryThreeStoreLoop(g, f, id, info, carry_in_place, index, end_loc, ThreeAppend {
+        let _, _, lanes_err = tryThreeLanes(g, f, id, info, iteration, carry_in_place, neverVal(), Vals {}, 0, index, end_loc, ThreeAppend {
             array: target_val, owner: carries[target_ci].iteration, backedge: carries[target_ci].backedge,
             entry: entry, base: base_loc, length: cur_len,
         });
@@ -29221,13 +29221,34 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
     var selection = StreamSelection {};
-    if info.kind == core::LoopKind.range ||
-        (info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4)) {
-        let reduce_err = tryEmitStreamReduction(loop_plan, g, f, id, info, iteration, carry_in_place,
-            source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, seed_flags, counted_done);
-        if reduce_err != Error.none { return neverVal(), reduce_err; }
-    } else if body_no_resize && info.kind == core::LoopKind.forever {
-        counted_done = tryEmitCursorSum(g, f, id, info, iteration, carry_in_place);
+    let sparse = info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection);
+    var laned = false;
+    if body_no_resize && info.kind == core::LoopKind.range {
+        let copied, copy_err = tryEmitArrayCopyRangeLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
+        if copy_err != Error.none { return neverVal(), copy_err; }
+        counted_done = copied;
+    }
+    var sliced: u32 = 0;
+    if info.kind == core::LoopKind.array {
+        let receiver, _, _ = seqLoopSlice(g, m, info.first);
+        sliced = receiver;
+    }
+    if !counted_done && body_no_resize && !(sparse && selection.stride > 8) && sliced == 0 &&
+        (info.kind == core::LoopKind.range || info.kind == core::LoopKind.array) {
+        let made, whole, lanes_err = tryThreeLanes(g, f, id, info, iteration, carry_in_place, source, zipped_views, ptr_view_step, index, w(g, end, 0));
+        if lanes_err != Error.none { return neverVal(), lanes_err; }
+        laned = made;
+        if whole {
+            let err = assign(g, f, iteration, outgoing, id);
+            if err != Error.none { return neverVal(), err; }
+            counted_done = true;
+        }
+    }
+    let plain = !counted_done && !laned;
+    if body_no_resize && info.kind == core::LoopKind.forever && tryEmitCursorSum(g, f, id, info, iteration, carry_in_place) {
+        let err = assign(g, f, iteration, outgoing, id);
+        if err != Error.none { return neverVal(), err; }
+        counted_done = true;
     }
     if !counted_done && !wasm::threeBits() && !wasm::memory64Enabled() &&
         info.kind == core::LoopKind.forever {
@@ -29235,26 +29256,19 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let ff_err = tryThreeLoopFastForward(g, f, id, info, iteration, incoming, has_mc);
         if ff_err != Error.none { return neverVal(), ff_err; }
     }
-    if counted_done {
-        let err = assign(g, f, iteration, outgoing, id);
+    if plain && !counted_done && sparse {
+        // Skip the rejected indices altogether.
+        let limit = w(g, end, 0);
+        let trip = local32(g, f);
+        streamTripCount(g, neverVal(), index, limit, 0); lset(g, trip);
+        let _ = seekResidue(g, f, selection, index, trip);
+        let err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, limit,
+            has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step,
+            zipped_views, zipped_columns, false, selection.stride, seed_flags, selection.residue);
         if err != Error.none { return neverVal(), err; }
+        counted_done = true;
     }
-    if !counted_done && info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection) {
-        // Dense sums and XORs can process all lanes in parallel. For
-        // sparse selections, skip the rejected indices altogether.
-        if selection.stride > 8 || !matchMaskedRangeU32Reduce(g, f, id, info, iteration, carry_in_place).matched {
-            let limit = w(g, end, 0);
-            let trip = local32(g, f);
-            streamTripCount(g, neverVal(), index, limit, 0); lset(g, trip);
-            let _ = seekResidue(g, f, selection, index, trip);
-            let err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, limit,
-                has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step,
-                zipped_views, zipped_columns, false, selection.stride, seed_flags, selection.residue);
-            if err != Error.none { return neverVal(), err; }
-            counted_done = true;
-        }
-    }
-    if !counted_done && body_no_resize && info.kind == core::LoopKind.range {
+    if plain && !counted_done && body_no_resize && info.kind == core::LoopKind.range {
         let matmul2_err = tryEmitBlockedMatmulRowLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if matmul2_err != Error.none { return neverVal(), matmul2_err; }
         let matmul_err = tryEmitBlockedMatmulKLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
@@ -29269,20 +29283,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if aos_err != Error.none { return neverVal(), aos_err; }
         let soa_err = tryEmitSoaRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if soa_err != Error.none { return neverVal(), soa_err; }
-        let cp_done, cp_err = tryEmitArrayCopyRangeLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
-        if cp_err != Error.none { return neverVal(), cp_err; }
-        counted_done = cp_done;
-        var stored = false;
-        if !counted_done {
-            let made, store_err = tryThreeStoreLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
-            if store_err != Error.none { return neverVal(), store_err; }
-            stored = made;
-        }
-        if !counted_done && !stored {
+        {
             let ainit_err = tryEmitAffineInitLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if ainit_err != Error.none { return neverVal(), ainit_err; }
-            let red_err = tryEmitVectorReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-            if red_err != Error.none { return neverVal(), red_err; }
             let u8p_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if u8p_err != Error.none { return neverVal(), u8p_err; }
             let u8pk_err = tryEmitU8CasePackU64Loop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
@@ -29314,7 +29317,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
-    if !counted_done && body_no_resize && info.kind == core::LoopKind.array {
+    if plain && !counted_done && body_no_resize && info.kind == core::LoopKind.array {
         let is_ptr_u8 = ptr_view_step == 1;
         let u8p_arr_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
         if u8p_arr_err != Error.none { return neverVal(), u8p_arr_err; }
@@ -29324,10 +29327,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if u8x_arr_err != Error.none { return neverVal(), u8x_arr_err; }
         let u8s_arr_err = tryEmitU8ViewStreamLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), is_ptr_u8);
         if u8s_arr_err != Error.none { return neverVal(), u8s_arr_err; }
-    }
-    if !counted_done && info.kind == core::LoopKind.range {
-        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, seed_flags, w(g, end, 0));
-        if rvec_err != Error.none { return neverVal(), rvec_err; }
     }
     // Loops over bytes that no narrower form above has taken.
     if !counted_done && !u8_bitmask_done && selective_resize && g.s.code.len == before_blocks &&

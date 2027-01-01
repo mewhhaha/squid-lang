@@ -260,8 +260,9 @@ class LoopMemories(unittest.TestCase):
                        text=True, check=True, timeout=60)
 
     def test_blocks_agree_with_single_steps(self):
+        # A loop that only counts runs in lanes without blocks.
         found = self.decisions(program(BODIES))
-        self.assertEqual(found.count("last-and-count"), len(BODIES), found)
+        self.assertEqual(found.count("last-and-count"), len(BODIES) - 1, found)
         choose = random.Random(333)
         common = [10, 10, 13, 34, 34, 47, 47, 32, 32, 65, 97, 226, 128, 168, 169, 0, 255]
         texts = []

@@ -87,6 +87,18 @@ struct ThreeVirtual {
     consumed: bool = false,
     root_stream: i32 = -1
 }
+// A function value whose target is known, with the words it captured. It is
+// opened at its calls and never becomes a value of the graph's own.
+struct ThreeFunction {
+    word: u32,
+    unit: u32,
+    // A closure node, or the binding of a named function.
+    id: u32,
+    named: bool = false,
+    env: Env = Env {},
+    first: u32 = 0,
+    count: u32 = 0
+}
 root struct ThreePlan {
     bindings: ThreeBinding[>..<] = [],
     exits: ThreeReturn[>..<] = [],
@@ -114,6 +126,8 @@ root struct ThreePlan {
     // can be one.
     direct_sources: bool = false,
     vectorized: bool = false,
+    functions: ThreeFunction[>..<] = [],
+    captured: ThreeBinding[>..<] = [],
     reason: Chars = ""
 }
 
@@ -316,7 +330,10 @@ fn threeLocal(g: Generator&, f: const Fn&, m: const Module&, p: ThreePlan&, n: t
     var end = p.bindings.len;
     while end > p.base {
         end -= 1;
-        if p.bindings[end].binding == binding { return p.bindings[end].word; }
+        if p.bindings[end].binding == binding {
+            if p.bindings[end].word == 0 { return threeReject(p, id, "opaque-capture"); }
+            return p.bindings[end].word;
+        }
     }
     if p.base != 0 || m.unit != f.unit { return threeReject(p, id, "unbound"); }
     let v, known = bindGet(g, f, binding);
@@ -327,6 +344,12 @@ fn threeLocal(g: Generator&, f: const Fn&, m: const Module&, p: ThreePlan&, n: t
         threeBind(p, binding, port);
         return port;
     }
+    if p.direct_sources && tagOf(g, v.ty) == wasmty::Tag.function {
+        let known_fn = threeKnownFunction(g, f, p, n, v, id, 0);
+        if known_fn == 0 { return threeReject(p, id, "function-port"); }
+        threeBind(p, binding, known_fn);
+        return known_fn;
+    }
     var at: u32 = 0;
     let made = threePort(g, f, n, v, v.ty, at, id, 0);
     if made == 0 || at != v.len { return threeReject(p, id, "port"); }
@@ -334,6 +357,60 @@ fn threeLocal(g: Generator&, f: const Fn&, m: const Module&, p: ThreePlan&, n: t
     return made;
 }
 
+// A value without storage has nothing to borrow or to give back.
+recursive fn threePlain(g: Generator&, t: Ty, depth: u32) -> bool {
+    if three::isScalar(t) || t == wasmty::unit { return true; }
+    if t <= wasmty::never || depth > 6 { return false; }
+    if g.types.node(t).tag == wasmty::Tag.function { return true; }
+    let count, payload = threeShape(g, t);
+    if count == 0 {
+        let some, _, _ = threeOptional(g, t);
+        return some != wasmty::never;
+    }
+    if payload == wasmty::unit { return true; }
+    if count > 16 { return false; }
+    for i in 0..(count as i64) { if !threePlain(g, threeMember(g, t, payload, i), depth + 1) { return false; } }
+    return true;
+}
+fn threeFindFunction(p: const ThreePlan&, word: u32) -> i64 {
+    if word == 0 { return -1; }
+    for known, at in p.functions[..] { if known.word == word { return at; } }
+    return -1;
+}
+// Only the outermost function has to be known. A capture can go unused.
+fn threeUnknownFunction(p: ThreePlan&, site: u32, depth: u32, why: Chars) -> u32 {
+    return if depth == 0 { threeReject(p, site, why) } else { 0 };
+}
+// A closure which the surrounding function built or received by a known path.
+// A capture that has no word rejects the plan only where the body reads it.
+// Its evidence does not matter: no plan contains an effect.
+recursive fn threeKnownFunction(g: Generator&, f: const Fn&, p: ThreePlan&, n: three::Net&, v: Val, site: u32, depth: u32) -> u32 {
+    if v.len != 2 || depth > 12 || p.functions.len >= 64 { return 0; }
+    let at = findKnownClosure(f, w(g, v, 0), w(g, v, 1));
+    if at < 0 { return threeUnknownFunction(p, site, depth, "unknown-function"); }
+    let kc = f.known_closures[at];
+    if kc.caps_from_env { return threeUnknownFunction(p, site, depth, "function-environment"); }
+    if kc.kind < 1 || kc.kind > 3 || !g.hasUnit(kc.unit) { return threeUnknownFunction(p, site, depth, "function-kind"); }
+    var caught: u32[16] = [0; 16];
+    if kc.cap_count > caught.len { return 0; }
+    for ci in 0..(kc.cap_count as i64) {
+        let value = knownCapture(g, kc, ci);
+        if tagOf(g, value.ty) == wasmty::Tag.function { caught[ci] = threeKnownFunction(g, f, p, n, value, site, depth + 1); }
+        else {
+            var part: u32 = 0;
+            let port = if value.len == 0 { 0 } else { threePort(g, f, n, value, value.ty, part, site, 0) };
+            caught[ci] = if part == value.len { port } else { 0 };
+        }
+        if caught[ci] == 0 && kc.kind != 2 { return 0; }
+    }
+    let word = three::addWord(n, three::Word { form: three::Form.input, ty: v.ty, a: v.start, b: v.len, c: site });
+    let first = p.captured.len as u32;
+    for ci in 0..(kc.cap_count as i64) {
+        p.captured.push(ThreeBinding { if kc.kind != 2 { 0 } else { knownCaptureBinding(g, kc, ci) }, caught[ci] });
+    }
+    p.functions.push(ThreeFunction { word: word, unit: kc.unit, id: kc.id, named: kc.kind != 2, env: kc.lambda_env, first: first, count: kc.cap_count });
+    return word;
+}
 fn threeAnd(n: three::Net&, p: const ThreePlan&, a: u32, b: u32) -> u32 {
     if a == p.yes { return b; }
     if b == p.yes || a == b { return a; }
@@ -845,6 +922,8 @@ recursive fn threeBranch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
     if v.tag == core::Tag.logical {
         let and_op = v.op == core::Op.and_;
         let enabled = if and_op { pos } else { neg };
+        // An operand that cannot run has no result.
+        if n.words[enabled].bits[0] == 0 { return cond; }
         p.path = enabled;
         let rhs = threeWalk(g, f, m, p, n, v.b, depth + 1);
         if n.words[rhs].ty != wasmty::boolean { return threeReject(p, id, "logical"); }
@@ -852,21 +931,23 @@ recursive fn threeBranch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&,
         else { p.path = threeOr(n, p, p.path, if and_op { neg } else { pos }); }
         return three::mux(n, cond, if and_op { rhs } else { p.yes }, if and_op { p.no } else { rhs });
     }
+    // An arm that cannot run binds nothing and has no result.
+    let taken = n.words[pos].bits[0] != 0;
+    let missed = n.words[neg].bits[0] != 0;
     p.path = pos;
-    let a = threeWalk(g, f, m, p, n, v.b, depth + 1);
+    let a = if taken { threeWalk(g, f, m, p, n, v.b, depth + 1) } else { 0 };
     let yes = p.path;
     p.path = neg;
-    let b = threeWalk(g, f, m, p, n, v.c, depth + 1);
+    let b = if missed { threeWalk(g, f, m, p, n, v.c, depth + 1) } else { 0 };
     if p.reason.len != 0 || n.broken { return 0; }
     if yes == pos && p.path == neg { p.path = before; }
     else { p.path = threeOr(n, p, yes, p.path); }
     for merge in m.branchMerges(id) {
         let _, mc = withCellType(g, f, merge.result);
         if mc { return threeReject(p, id, "cell-merge"); }
-        let left = threeLocal(g, f, m, p, n, id, merge.then_binding);
-        let right = threeLocal(g, f, m, p, n, id, merge.else_binding);
-        let value = three::mux(n, cond, left, right);
-        threeBind(p, merge.result, value);
+        let left = if taken || !missed { threeLocal(g, f, m, p, n, id, merge.then_binding) } else { 0 };
+        let right = if missed { threeLocal(g, f, m, p, n, id, merge.else_binding) } else { left };
+        threeBind(p, merge.result, if left == 0 { right } else { three::mux(n, cond, left, right) });
     }
     if v.tag == core::Tag.if_stmt { return 0; }
     if a == 0 { return b; }
@@ -1124,7 +1205,7 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     }
     let _ = threeWalk(g, f, m, p, n, info.body, depth + 1);
     if p.reason.len != 0 || n.broken { return 0; }
-    if p.sink.port != 0 && (p.exits.len != first_exit || p.again != p.no) {
+    if p.sink.port != 0 && (p.exits.len != first_exit || p.again != p.no || p.sink.present == 0) {
         return threeReject(p, id, "collector-exit");
     }
     let filtered_virtual = item_active != p.yes && loop_alive != 0;
@@ -1196,6 +1277,63 @@ recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     return 0;
 }
 
+// Apply a known function to one argument after another. A closure's body sees
+// its captures and its parameter, as in a frame of its own.
+recursive fn threeApply(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, head: u32, supplied: const u32[:], t: Ty, depth: u32) -> u32 {
+    var callee = if m.node(head).tag == core::Tag.closure { threeWalk(g, f, m, p, n, head, depth + 1) }
+                 else { threeLocal(g, f, m, p, n, id, localRef(m, head)) };
+    var args: u32[16] = [0; 16];
+    for arg, at in supplied {
+        args[at] = threeWalk(g, f, m, p, n, arg, depth + 1);
+        if args[at] == 0 { return threeReject(p, id, "call-input"); }
+    }
+    var at: i64 = 0;
+    while at < supplied.len {
+        let known = threeFindFunction(p, callee);
+        if known < 0 || p.calls.len >= 24 || depth > 90 { return threeReject(p, id, "callee"); }
+        let func_ = p.functions[known];
+        if func_.named {
+            let total = func_.count as i64 + supplied.len - at;
+            if total > args.len { return threeReject(p, id, "call-arity"); }
+            var all: u32[16] = [0; 16];
+            for ci in 0..(func_.count as i64) { all[ci] = p.captured[func_.first + ci].word; }
+            for k in at..supplied.len { all[func_.count as i64 + k - at] = args[k]; }
+            if (func_.id & primitive_node_bit) == 0 { g.recordInlined(func_.unit, func_.id); }
+            return threeCallNamed(g, f, p, n, id, BindingRef { func_.unit, func_.id }, all[..total], t, depth);
+        }
+        let tm .= g.units[func_.unit - 1];
+        if tm.node(func_.id).tag != core::Tag.closure { return threeReject(p, id, "callee"); }
+        let closure = tm.closure(func_.id);
+        let env = p.env;
+        let base = p.base;
+        let start = p.bindings.len;
+        let exits = p.exits.len;
+        let path = p.path;
+        p.calls.push(BindingRef { 0, 0 });
+        p.bindings.push(ThreeBinding { 0, 0 });
+        p.base = start + 1;
+        p.env = func_.env;
+        for ci in 0..(func_.count as i64) {
+            let caught = p.captured[func_.first + ci];
+            threeBind(p, caught.binding, caught.word);
+        }
+        threeBind(p, closure.parameter.binding, args[at]);
+        let value = threeWalk(g, f, tm, p, n, closure.body, depth + 1);
+        p.bindings.resize(start);
+        p.calls.pop();
+        p.env = env;
+        p.base = base;
+        p.path = path;
+        if p.reason.len != 0 { p.failed = id; return 0; }
+        if p.exits.len != exits { return threeReject(p, id, "callee-exit"); }
+        if value == 0 { return threeReject(p, id, "callee-value"); }
+        callee = value;
+        at += 1;
+    }
+    if n.words[callee].ty != t { return threeReject(p, id, "callee-result"); }
+    return callee;
+}
+
 // Only method projections with a statically resolved target can expand.
 // Actual fields and callbacks keep their own semantics.
 fn threeMethod(g: Generator&, m: const Module&, p: const ThreePlan&, id: u32) -> BindingRef {
@@ -1249,6 +1387,8 @@ recursive fn threeCall(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         target = recordAliasChain(g, g.resolve(m, call.target));
     } else if node.tag == core::Tag.reference && localRef(m, head) == 0 {
         target = recordAliasChain(g, g.resolve(m, m.reference(head)));
+    } else if p.direct_sources && (node.tag == core::Tag.reference || node.tag == core::Tag.closure) {
+        return threeApply(g, f, m, p, n, id, head, supplied[start_arg..], t, depth);
     } else { return threeReject(p, id, emit::nodeTagName(node.tag)); }
     if !g.hasUnit(target.unit) || target.binding == 0 { return threeReject(p, id, "callee"); }
     g.recordInlined(target.unit, target.binding);
@@ -1259,16 +1399,28 @@ recursive fn threeCall(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         args[at] = threeWalk(g, f, m, p, n, arg, depth + 1);
         if args[at] == 0 { return threeReject(p, id, "call-input"); }
     }
+    return threeCallNamed(g, f, p, n, id, target, args[..count], t, depth);
+}
+recursive fn threeCallNamed(g: Generator&, f: Fn&, p: ThreePlan&, n: three::Net&, id: u32, target: BindingRef, args: const u32[:], t: Ty, depth: u32) -> u32 {
+    let count = args.len;
     let tm .= g.units[target.unit - 1];
-    if target.binding >= tm.bindings.len || ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
-        return threeReject(p, id, "separate-call");
+    let direct_node = (target.binding & primitive_node_bit) != 0;
+    var alias = target.binding & ~primitive_node_bit;
+    var primitive = direct_node;
+    if !direct_node {
+        if target.binding >= tm.bindings.len || ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
+            return threeReject(p, id, "separate-call");
+        }
+        alias, primitive = primitiveAlias(tm, target.binding);
     }
-    let alias, primitive = primitiveAlias(tm, target.binding);
     if primitive {
         let machine = tm.primitive(alias);
         if machine.kind == core::PrimitiveKind.scalar && machine.arity == count && count <= 2 {
-            let value = three::operation(n, machine.op, t, args[0], args[1]);
-            if value != 0 { g.recordInlined(target.unit, target.binding); return value; }
+            let value = three::operation(n, machine.op, t, args[0], if count == 2 { args[1] } else { 0 });
+            if value != 0 {
+                if !direct_node { g.recordInlined(target.unit, target.binding); }
+                return value;
+            }
         }
         return threeReject(p, id, "primitive");
     }
@@ -1289,7 +1441,7 @@ recursive fn threeCall(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     p.env = Env {};
     for param, at in tm.bodyParameters(body) {
         g.types.match_(tm, param.ty, n.words[args[at]].ty, p.env);
-        if threeConcrete(g, tm, p.env, param.ty) != n.words[args[at]].ty {
+        if threeFindFunction(p, args[at]) < 0 && threeConcrete(g, tm, p.env, param.ty) != n.words[args[at]].ty {
             return threeReject(p, id, "parameter");
         }
         threeBind(p, param.binding, args[at]);
@@ -1548,6 +1700,8 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         let chosen = threeAnd(n, p, remaining, matches);
         if arm_idx == 0 { arm0_matches = matches; }
         remaining = three::mux(n, matches, p.no, remaining);
+        // An arm that cannot run binds nothing and has no result.
+        if n.words[chosen].bits[0] == 0 { unchanged = false; continue; }
         p.path = chosen;
         let arm_value = threeWalk(g, f, m, p, n, arm.body, depth + 1);
         if p.reason.len != 0 || n.broken { return 0; }
@@ -1564,9 +1718,9 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         let _, mc = withCellType(g, f, merge.result);
         if mc { return threeReject(p, id, "cell-merge"); }
         var value: u32 = 0;
-        if merge.then_binding == 0 {
+        if merge.then_binding == 0 || n.words[arm0_matches].bits[0] == 0 {
             value = threeLocal(g, f, m, p, n, id, merge.else_binding);
-        } else if merge.else_binding == 0 {
+        } else if merge.else_binding == 0 || arm0_matches == p.yes {
             value = threeLocal(g, f, m, p, n, id, merge.then_binding);
         } else {
             let left = threeLocal(g, f, m, p, n, id, merge.then_binding);
@@ -1621,9 +1775,10 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     }
     // Leave any deferred ownership obligation to the regular checker at
     // its original site. A read-only input is never returned as storage.
-    if v.borrow != 0 && (m.freshResult(v.borrow) || v.borrow == core::read_plain ||
+    let plain = p.direct_sources && threePlain(g, threeConcrete(g, m, p.env, m.typeOf(id)), 0);
+    if v.borrow != 0 && !plain && (m.freshResult(v.borrow) || v.borrow == core::read_plain ||
         (v.tag != core::Tag.reference && v.tag != core::Tag.project)) { return threeReject(p, id, "ownership"); }
-    if v.tag == core::Tag.apply && p.base == 0 && keepsInput(g, f, m, id) { return threeReject(p, id, "own-function"); }
+    if v.tag == core::Tag.apply && p.base == 0 && !plain && keepsInput(g, f, m, id) { return threeReject(p, id, "own-function"); }
     match v.tag {
         constant => {
             if t == wasmty::unit { return 0; }
@@ -1650,18 +1805,46 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             let expected_ref = threeConcrete(g, m, p.env, m.typeOf(id));
             if n.words[value].ty != expected_ref &&
                 !(p.sink.port != 0 && value == p.sink.port && threeUnwrapArraySink(g, expected_ref) == p.sink.ty) &&
-                !(p.direct_sources && tagOf(g, n.words[value].ty) == wasmty::Tag.array) {
+                !(p.direct_sources && (tagOf(g, n.words[value].ty) == wasmty::Tag.array || threeFindFunction(p, value) >= 0)) {
                 return threeReject(p, id, "local-type");
             }
             return value;
         },
         scalar, associated => {
-            let machine = wirePrimitive(g, f, m, v);
-            if machine == core::Op.none { return threeReject(p, id, "dispatch"); }
+            var machine = v.op;
+            var target = BindingRef { 0, 0 };
+            var from = wasmty::never;
+            if v.tag == core::Tag.associated || v.c != 0 {
+                // A generic callee names the operand type through its own frame.
+                let operand, lowered = lowerInEnv(g, m, m.typeOf(v.a), p.env);
+                if !lowered || !three::isScalar(operand) { return threeReject(p, id, "dispatch"); }
+                from = operand;
+                let found_op, found, known = resolveSparkScalarOp(g, m, v.op, if v.tag == core::Tag.associated { v.c } else { 0 }, true, from);
+                if !known || (found_op == core::Op.none && found.unit == 0) { return threeReject(p, id, "dispatch"); }
+                machine = found_op;
+                target = found;
+            }
+            var concrete = threeConcrete(g, m, p.env, m.typeOf(id));
+            if concrete == wasmty::never && v.tag == core::Tag.associated && machine != core::Op.none {
+                // Only the chosen member says what a generic operator returns.
+                let compares = machine == core::Op.equal || machine == core::Op.not_equal || machine == core::Op.less ||
+                    machine == core::Op.less_equal || machine == core::Op.greater || machine == core::Op.greater_equal;
+                g.types.match_(m, m.typeOf(id), if compares { wasmty::boolean } else { from }, p.env);
+                concrete = threeConcrete(g, m, p.env, m.typeOf(id));
+            }
+            if machine == core::Op.none {
+                var operands: u32[2] = [0; 2];
+                operands[0] = threeWalk(g, f, m, p, n, v.a, depth + 1);
+                operands[1] = threeWalk(g, f, m, p, n, v.b, depth + 1);
+                if operands[0] == 0 || (v.b != 0 && operands[1] == 0) { return threeReject(p, id, "call-input"); }
+                g.recordInlined(target.unit, target.binding);
+                return threeCallNamed(g, f, p, n, id, target, operands[..(if v.b == 0 { 1 } else { 2 })], concrete, depth);
+            }
+            if target.unit != 0 { g.recordInlined(target.unit, target.binding); }
             // These three intrinsics return the checked subrange 0..=width
             // of U32. The equations establish that range by construction.
             let count = machine == core::Op.leading_zeros || machine == core::Op.trailing_zeros || machine == core::Op.popcnt;
-            let result = if count { wasmty::u32_ } else { t };
+            let result = if count { wasmty::u32_ } else { concrete };
             if three::width(result) == 0 && !(n.packed && three::isFloat(result)) { return threeReject(p, id, "result-type"); }
             let left = threeWalk(g, f, m, p, n, v.a, depth + 1);
             let right = threeWalk(g, f, m, p, n, v.b, depth + 1);
@@ -1710,6 +1893,19 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             if value == 0 { return threeReject(p, id, "binding"); }
             threeBind(p, v.a, value);
             return 0;
+        },
+        closure => {
+            if !p.direct_sources || p.functions.len >= 64 { return threeReject(p, id, "closure"); }
+            let caught = m.closureCaptures(id);
+            let first = p.captured.len as u32;
+            for binding in caught {
+                let word = threeLocal(g, f, m, p, n, id, binding);
+                if word == 0 { return threeReject(p, id, "closure-capture"); }
+                p.captured.push(ThreeBinding { binding, word });
+            }
+            let word = three::addWord(n, three::Word { form: three::Form.input, ty: threeConcrete(g, m, p.env, m.typeOf(id)), c: id });
+            p.functions.push(ThreeFunction { word: word, unit: m.unit, id: id, env: p.env, first: first, count: caught.len as u32 });
+            return word;
         },
         loop_ => { return threeLoop(g, f, m, p, n, id, depth); },
         break_ => { return threeBreak(g, f, m, p, n, id, depth); },
@@ -10453,382 +10649,9 @@ struct ThreeStore { binding: u32, array: Val, elem: Ty, index: u32, value: u32 }
 // The array to which a loop appends one element on every step. It has room for
 // all of them, so that its elements stay at `base` while `length` grows.
 struct ThreeAppend { array: Val = Val {}, owner: u32 = 0, backedge: u32 = 0, entry: u32 = 0, base: u32 = 0, length: u32 = 0 }
-// A word is the loop counter plus loop-invariant terms, so that consecutive
-// steps address consecutive elements even if the sum wraps.
-recursive fn threeUnitStride(n: const three::Net&, id: u32, counter: u32, preloop: const bool[:], depth: u32 = 0) -> bool {
-    if id == counter { return true; }
-    let w .= n.words[id];
-    if depth > 24 || w.form != three::Form.operation { return false; }
-    if w.op == core::Op.add && preloop[w.a] { return threeUnitStride(n, w.b, counter, preloop, depth + 1); }
-    return (w.op == core::Op.add || w.op == core::Op.sub) && preloop[w.b] &&
-        threeUnitStride(n, w.a, counter, preloop, depth + 1);
-}
 fn threeStoreUpdate(m: const Module&, id: u32) -> u32 {
     let v = m.node(id);
     if v.tag == core::Tag.update { return id; }
     if v.tag == core::Tag.bind && v.c < 2 && m.node(v.b).tag == core::Tag.update { return v.b; }
     return 0;
-}
-// Leave the loop to the scalar code, and say why in the allocation report.
-fn threeUnstored(g: const Generator&, f: const Fn&, p: const ThreePlan&, n: const three::Net&, id: u32, why: Chars) -> bool, Error {
-    threeReport(g, f, id, "unstored", if p.reason.len != 0 { p.reason } else { why }, p, n);
-    return false, Error.none;
-}
-// One sixteen-byte group of a counted loop, in lanes as wide as its elements.
-root struct ThreeLanes {
-    width: u32,
-    counter: u32,
-    counters: u32 = 0,
-    nan: u32 = three::missing,
-    nan_used: bool = false,
-    // The byte emitter names its chunks by their distance from the counter.
-    // Here each source has its own number instead.
-    interior: u8[>..] = [],
-    delta: i32[>..] = [],
-    none: i32[>..] = [],
-    deltas: bool[35] = [false; 35]
-}
-fn threeLaneWidth(t: Ty) -> u32 {
-    if t == wasmty::f32_ { return 4; }
-    if t == wasmty::f64_ { return 8; }
-    return if t == wasmty::boolean { 0 } else { three::width(t) / 8 };
-}
-fn threeLaneCheck(n: const three::Net&, lane: ThreeLanes&, id: u32, preloop: const bool[:], slots: const i32[:],
-                  used: u32[>..]&, checked: u8[>..]&) -> bool {
-    if lane.width == 4 { return threeSimd32CheckExpr(n, id, lane.counter, preloop, slots, used, checked, lane.nan_used, 0); }
-    if lane.width == 8 { return threeSimdF64CheckExpr(n, id, preloop, slots, used, checked, 0, true); }
-    return threeSimdCheckExpr(n, id, preloop, lane.interior[..], lane.delta[..], lane.none[..], lane.none[..], lane.deltas, used, checked, 0);
-}
-fn threeLaneEmit(g: Generator&, f: const Fn&, n: const three::Net&, lane: const ThreeLanes&, id: u32, preloop: const bool[:],
-                 slots: const i32[:], lanes: const u32[:], held: const u32[:], canon: const bool[:]) {
-    if lane.width == 4 { threeSimd32EmitExpr(g, f, n, id, lane.counter, lane.counters, preloop, slots, lanes, held, lane.nan, canon); return; }
-    if lane.width == 8 { threeSimdF64EmitExpr(g, f, n, id, preloop, slots, lanes, held, lane.nan, canon); return; }
-    var chunks: u32[35] = [0; 35];
-    for at, k in lanes { chunks[k] = at; }
-    threeSimdEmitExpr(g, f, n, id, preloop, lane.interior[..], lane.delta[..], lane.none[..], lane.none[..], chunks, held, held);
-}
-// Write sixteen bytes per step for `for i in a..b: dst[i + k] := value`, where
-// the value is a total function of the counter, invariants and array elements.
-// Runs ahead of the scalar loop and advances its counter. That loop finishes
-// the tail, and keeps the whole range if an access could leave its array or a
-// source overlaps a destination. So traps and partial writes stay its own.
-//
-// With an owner in `append`, the loop is `for i in a..b: dst := push dst value`
-// instead. Nothing else has the memory behind the elements of `dst`, so that no
-// source can overlap it.
-fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
-                     carry_in_place: const bool[64]&, index: u32, end: u32,
-                     append: ThreeAppend = ThreeAppend {}) -> bool, Error {
-    let appends = append.owner != 0;
-    if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 || info.can_exit ||
-        mayFork(g, f) || wasm::memory64Enabled() || wasm::threeBits() { return false, Error.none; }
-    let m .= g.units[f.unit - 1];
-    let pattern = m.pattern(info.pattern);
-    if pattern.tag != core::PatternTag.bind { return false, Error.none; }
-    let carries = m.loopCarries(id);
-    if carries.len == 0 || carries.len > 64 { return false, Error.none; }
-    for at in 0..carries.len { if !carry_in_place[at] { return false, Error.none; } }
-    let body = m.node(info.body);
-    let nested = body.tag == core::Tag.suite || body.tag == core::Tag.block_;
-    let steps = if nested { m.children(info.body).len } else { 1 };
-    if steps == 0 || steps > 32 { return false, Error.none; }
-    let final = if nested { m.children(info.body)[steps - 1] } else { info.body };
-    var pushed: u32 = 0;
-    if appends {
-        let item, _, _ = appendStream(g, m, final, append.array.ty, append.owner, append.backedge, true);
-        pushed = item;
-        if pushed == 0 { return false, Error.none; }
-        // The array has another length on each step.
-        var same: u32[64] = [0; 64];
-        same[0] = append.owner;
-        var budget: i64 = 256;
-        for si in 0..(steps - 1) {
-            if usesAppendOwner(m, m.children(info.body)[si], same, 1, budget) { return false, Error.none; }
-        }
-        if usesAppendOwner(m, pushed, same, 1, budget) { return false, Error.none; }
-    } else if threeStoreUpdate(m, final) == 0 { return false, Error.none; }
-
-    var p = ThreePlan { env: f.env };
-    var n = three::Net {};
-    n.packed = true;
-    three::start(n);
-    p.yes = three::literal(n, wasmty::boolean, 1);
-    p.no = three::literal(n, wasmty::boolean, 0);
-    p.path = p.yes;
-    p.again = p.no;
-    p.loop_id = id;
-    p.direct_sources = true;
-    let counter = three::input(n, wasmty::u32_, index);
-    threeBind(p, pattern.a, counter);
-    // The destinations are the loop's own arrays, so their ports need no
-    // ownership check. An update rebinds its array: a later read misses.
-    for carry in carries {
-        let v, known = bindGet(g, f, carry.iteration);
-        let _, cell = withCellType(g, f, carry.iteration);
-        if !known || cell || tagOf(g, v.ty) != wasmty::Tag.array { continue; }
-        let direct = findDirectArrayBySlot(f, w(g, v, 0));
-        if direct >= 0 && isDirectNonAos(f.direct_arrays[direct]) { continue; }
-        threeBind(p, carry.iteration, three::addWord(n, three::Word { form: three::Form.input, ty: v.ty, a: v.start, b: v.len, c: id }));
-    }
-    var stores: ThreeStore[>..] = [];
-    for si in 0..steps {
-        let stmt = if nested { m.children(info.body)[si] } else { info.body };
-        let update = threeStoreUpdate(m, stmt);
-        if appends && si == steps - 1 {
-            let elem = g.types.node(append.array.ty).a;
-            let value = threeWalk(g, f, m, p, n, pushed, 0);
-            if p.reason.len != 0 || n.words[value].ty != elem { return threeUnstored(g, f, p, n, id, "store-value"); }
-            stores.push(ThreeStore { binding: append.owner, array: append.array, elem: elem, index: counter, value: value });
-        } else if update == 0 { let _ = threeWalk(g, f, m, p, n, stmt, 0); }
-        else if appends { return threeUnstored(g, f, p, n, id, "store-shape"); }
-        else {
-            let target = m.updateInfo(update);
-            let path = m.updateSelectors(update);
-            let binding = localRef(m, target.root);
-            if stores.len == 4 || path.len != 1 || path[0].kind != core::UpdateKind.index || binding == 0 { return threeUnstored(g, f, p, n, id, "store-shape"); }
-            for other in stores[..] { if other.binding == binding { return threeUnstored(g, f, p, n, id, "repeated-store"); } }
-            let array, known = bindGet(g, f, binding);
-            if !known { return threeUnstored(g, f, p, n, id, "store-target"); }
-            let port = threeLocal(g, f, m, p, n, id, binding);
-            if port == 0 || tagOf(g, array.ty) != wasmty::Tag.array { return threeUnstored(g, f, p, n, id, "store-target"); }
-            let elem = g.types.node(array.ty).a;
-            let at = threeWalk(g, f, m, p, n, path[0].index, 0);
-            if p.reason.len != 0 || n.words[at].ty != wasmty::u32_ { return threeUnstored(g, f, p, n, id, "store-index"); }
-            if target.self_binding != 0 && uses(g, f, target.self_binding) != 0 {
-                var stream = p.streams.len;
-                for existing, i in p.streams[..] { if existing.binding == port { stream = i; } }
-                if stream == p.streams.len {
-                    p.streams.push(ThreeStream { source: array, site: id, binding: port, length: three::input(n, wasmty::u32_, three::missing) });
-                }
-                let item = three::input(n, elem, three::missing);
-                p.reads.push(ThreeRead { stream: stream as u32, site: update, index: at, valid: p.yes, item: item, unit: m.unit });
-                threeBind(p, target.self_binding, item);
-            }
-            let value = threeWalk(g, f, m, p, n, target.value, 0);
-            if p.reason.len != 0 || n.words[value].ty != elem { return threeUnstored(g, f, p, n, id, "store-value"); }
-            stores.push(ThreeStore { binding: binding, array: array, elem: elem, index: at, value: value });
-        }
-        if p.reason.len != 0 || n.broken || p.path != p.yes { return threeUnstored(g, f, p, n, id, "control"); }
-    }
-    if n.clock != 0 || n.failure != 0 || p.exits.len != 0 || p.again != p.no || p.vstreams.len != 0 || p.reads.len > 16 { return threeUnstored(g, f, p, n, id, "control"); }
-    var outputs: u32[>..] = [];
-    for store in stores[..] { outputs.push(store.index); outputs.push(store.value); }
-    for read in p.reads[..] { outputs.push(read.index); }
-    if !three::seal(n, outputs[..]) { return threeUnstored(g, f, p, n, id, "budget-or-invalid"); }
-
-    let count = n.words.len;
-    var preloop: bool[>..] = [];
-    var slots: i32[>..] = [];
-    var lane_uses: u32[>..] = [];
-    var checked: u8[>..] = [];
-    var canon: bool[>..] = [];
-    var held: u32[>..] = [];
-    for _ in 0..count {
-        preloop.push(false); slots.push(-1); lane_uses.push(0);
-        checked.push(0); canon.push(false); held.push(three::missing);
-    }
-    for stream in p.streams[..] { preloop[stream.length] = true; }
-    for at in 1..count {
-        let word .= n.words[at];
-        match word.form {
-            literal => { preloop[at] = true; },
-            input => { if word.a != three::missing && at != counter { preloop[at] = true; } },
-            choose => { preloop[at] = preloop[word.a] && preloop[word.b] && preloop[word.c]; },
-            operation => {
-                // A trap has to fire on its own step, even if nothing uses the result.
-                if (word.op == core::Op.div || word.op == core::Op.rem) && !three::isFloat(n.words[word.a].ty) &&
-                    !threeConstDivision(n, at as u32) { return threeUnstored(g, f, p, n, id, "division"); }
-                preloop[at] = preloop[word.a] && (word.b == 0 || preloop[word.b]);
-            },
-            _ => { return threeUnstored(g, f, p, n, id, "operation"); },
-        }
-    }
-    // Every array access of one loop uses the same lane width.
-    let width = threeLaneWidth(stores[0].elem);
-    if width != 1 && width != 4 && width != 8 { return threeUnstored(g, f, p, n, id, "lane-width"); }
-    for read, ri in p.reads[..] {
-        let source = p.streams[read.stream].source;
-        if !threeUnitStride(n, read.index, counter, preloop[..]) { return threeUnstored(g, f, p, n, id, "source-index"); }
-        if tagOf(g, source.ty) == wasmty::Tag.view && viewMemKind(g, f, source) != 0 { return threeUnstored(g, f, p, n, id, "source-memory"); }
-        if threeLaneWidth(g.types.node(source.ty).a) != width { return threeUnstored(g, f, p, n, id, "source-width"); }
-        slots[read.item] = ri as i32;
-    }
-    var lane = ThreeLanes { width: width, counter: counter };
-    if width == 1 {
-        for at in 0..count {
-            lane.interior.push(2); lane.none.push(0);
-            lane.delta.push(if slots[at] >= 0 { slots[at] - 15 } else { 100 });
-        }
-        lane.interior[p.no] = 0;
-        lane.interior[p.yes] = 1;
-    }
-    for store in stores[..] {
-        if threeLaneWidth(store.elem) != width { return threeUnstored(g, f, p, n, id, "store-width"); }
-        if !threeUnitStride(n, store.index, counter, preloop[..]) { return threeUnstored(g, f, p, n, id, "store-index"); }
-        if !threeLaneCheck(n, lane, store.value, preloop[..], slots[..], lane_uses, checked) { return threeUnstored(g, f, p, n, id, "store-value"); }
-        threeMarkNeedsCanon(n, store.value, canon);
-    }
-
-    // Nothing was emitted so far. From here on the prefix is committed.
-    for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
-    // An earlier pass can have done a part of the range, or all of it.
-    let trips = emitLaneCount(g, f, index, end);
-    let per = 16 / width;
-    // Most loops that append are short.
-    var long: u32 = 0;
-    if appends {
-        lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u);
-        long = open(g, f, OP_if_);
-    }
-    var bases: u32[>..] = [];
-    for stream in p.streams[..] {
-        if tagOf(g, stream.source.ty) == wasmty::Tag.view {
-            let base = local32(g, f);
-            lget(g, baseOf(g, f, stream.source));
-            lget(g, w(g, stream.source, 2)); i32Const(g, width); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, base);
-            bases.push(base);
-            threeSetPort(n, stream.length, w(g, stream.source, 3));
-        } else {
-            let base, length = ensureCheckedArray(g, f, stream.source);
-            bases.push(base);
-            threeSetPort(n, stream.length, length);
-        }
-    }
-    if appends { i32Const(g, 1); } else { lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u); }
-    // Cursors over the destinations first, then over the sources.
-    var cursor: u32[>..] = [];
-    for at in 0..(stores.len + p.reads.len) {
-        if appends && at == 0 {
-            cursor.push(emitOffsetAddress(g, f, append.base, append.length, width));
-            continue;
-        }
-        let word = if at < stores.len { stores[at].index } else { p.reads[at - stores.len].index };
-        var base: u32 = 0;
-        var length: u32 = 0;
-        if at < stores.len {
-            let b, l = ensureCheckedArray(g, f, stores[at].array);
-            base = b; length = l;
-        } else {
-            let stream = p.reads[at - stores.len].stream;
-            base = bases[stream]; length = n.words[p.streams[stream].length].a;
-        }
-        let here = local32(g, f);
-        if word == counter {
-            lget(g, end); lget(g, length); op(g, OP_i32_le_u); op(g, OP_i32_and);
-            lget(g, base);
-            lget(g, index); i32Const(g, width); op(g, OP_i32_mul); op(g, OP_i32_add);
-        } else {
-            // An index wraps as a whole, so the last one cannot be less than the first.
-            let start = local32(g, f);
-            let stop = local32(g, f);
-            threeWord(g, f, n, word); ltee(g, start); lget(g, trips); op(g, OP_i32_add); ltee(g, stop);
-            lget(g, start); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-            lget(g, stop); lget(g, length); op(g, OP_i32_le_u); op(g, OP_i32_and);
-            lget(g, base); lget(g, start); i32Const(g, width); op(g, OP_i32_mul); op(g, OP_i32_add);
-        }
-        lset(g, here);
-        cursor.push(here);
-    }
-    var span: u32 = 0;
-    for si in 0..stores.len {
-        if appends { break; }
-        for at in (si + 1)..cursor.len {
-            if at >= stores.len {
-                // Reading the element about to be written is always in order.
-                let read = p.reads[at - stores.len];
-                if read.index == stores[si].index && p.streams[read.stream].source.start == stores[si].array.start { continue; }
-            }
-            if span == 0 {
-                span = local32(g, f);
-                lget(g, trips); i32Const(g, width); op(g, OP_i32_mul); lset(g, span);
-            }
-            // Both distances are at least the span, unless the ranges overlap.
-            lget(g, cursor[at]); lget(g, cursor[si]); op(g, OP_i32_sub); lget(g, span); op(g, OP_i32_ge_u);
-            lget(g, cursor[si]); lget(g, cursor[at]); op(g, OP_i32_sub); lget(g, span); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-            if at >= stores.len && stores.len == 1 {
-                lget(g, cursor[at]); lget(g, cursor[si]); op(g, OP_i32_eq); op(g, OP_i32_or);
-            }
-            op(g, OP_i32_and);
-        }
-    }
-    let entered = open(g, f, OP_if_);
-    var lanes: u32[>..] = [];
-    for _ in p.reads[..] { lanes.push(local(g, f, VT_v128)); }
-    if g.s.float_bits_observable && (width == 8 || lane.nan_used) {
-        lane.nan = local(g, f, VT_v128);
-        if width == 8 { v128ConstWords(g, 0, 0x7ff80000, 0, 0x7ff80000); } else { v128Const4(g, 0x7fc00000); }
-        lset(g, lane.nan);
-    }
-    if lane_uses[counter] != 0 {
-        lane.counters = local(g, f, VT_v128);
-        lget(g, index); simdOp(g, SIMD_i32x4_splat); v128ConstWords(g, 0, 1, 2, 3); simdOp(g, SIMD_i32x4_add);
-        lset(g, lane.counters);
-    }
-    for at in 1..count {
-        if checked[at] != 1 || !preloop[at] || lane_uses[at] == 0 { continue; }
-        threeLaneEmit(g, f, n, lane, at as u32, preloop[..], slots[..], lanes[..], held[..], canon[..]);
-        let splat = local(g, f, VT_v128);
-        lset(g, splat);
-        held[at] = splat;
-    }
-    var shared: u32[>..] = [];
-    var kept: u32[>..] = [];
-    for at in 1..count {
-        let word .= n.words[at];
-        if checked[at] == 1 && !preloop[at] && lane_uses[at] > 1 && slots[at] < 0 && at != counter &&
-            (word.form == three::Form.operation || word.form == three::Form.choose) {
-            shared.push(at as u32);
-            kept.push(local(g, f, VT_v128));
-        }
-    }
-    let align: u32 = if width == 8 { 3 } else if width == 4 { 2 } else { 0 };
-    let wide = p.reads.len <= 8 && shared.len <= 32 && count <= 160;
-    let last = local32(g, f);
-    for round in 0..2 {
-        // Sixty-four bytes per turn while they last, then sixteen.
-        let blocks: u32 = if round == 0 { 4 } else { 1 };
-        if round == 0 && !wide { continue; }
-        let size: u32 = if round == 0 { 0xffffffc0 } else if wide { 0x30 } else { 0xfffffff0 };
-        lget(g, trips); i32Const(g, width); op(g, OP_i32_mul); i32Const(g, size); op(g, OP_i32_and); ltee(g, last);
-        let some = open(g, f, OP_if_);
-        lget(g, last); lget(g, cursor[0]); op(g, OP_i32_add); lset(g, last);
-        let top = open(g, f, OP_loop);
-        for part in 0..blocks {
-            for read, ri in p.reads[..] {
-                if !n.words[read.item].live || lane_uses[read.item] == 0 { continue; }
-                lget(g, cursor[stores.len + ri]); simdMemOp(g, SIMD_v128_load, align, part * 16); lset(g, lanes[ri]);
-            }
-            for at in shared[..] { held[at] = three::missing; }
-            for at, k in shared[..] {
-                threeLaneEmit(g, f, n, lane, at, preloop[..], slots[..], lanes[..], held[..], canon[..]);
-                lset(g, kept[k]);
-                held[at] = kept[k];
-            }
-            for store, si in stores[..] {
-                lget(g, cursor[si]);
-                threeLaneEmit(g, f, n, lane, store.value, preloop[..], slots[..], lanes[..], held[..], canon[..]);
-                simdMemOp(g, SIMD_v128_store, align, part * 16);
-            }
-            if lane.counters != 0 { lget(g, lane.counters); v128Const4(g, 4); simdOp(g, SIMD_i32x4_add); lset(g, lane.counters); }
-        }
-        for at in 1..cursor.len { lget(g, cursor[at]); i32Const(g, blocks * 16); op(g, OP_i32_add); lset(g, cursor[at]); }
-        lget(g, cursor[0]); i32Const(g, blocks * 16); op(g, OP_i32_add); ltee(g, cursor[0]);
-        lget(g, last); op(g, OP_i32_ne);
-        br(g, f, OP_br_if, top);
-        close(g, f);
-        popCheckedArraysAt(f, some);
-        close(g, f);
-    }
-    if appends {
-        lget(g, append.entry);
-        lget(g, append.length); lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and); op(g, OP_i32_add); ltee(g, append.length);
-        storeI32(g, rt::entry_length);
-    }
-    lget(g, index); lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and); op(g, OP_i32_add); lset(g, index);
-    popCheckedArraysAt(f, entered);
-    close(g, f);
-    if appends { popCheckedArraysAt(f, long); close(g, f); }
-    p.vectorized = true;
-    threeReport(g, f, id, "store", if appends { "append" } else { "lanes" }, p, n);
-    return true, Error.none;
 }

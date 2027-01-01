@@ -44,6 +44,8 @@ root struct Net {
     cases: map::U64Map = map::U64Map {..},
     word_map: map::U64Map = map::U64Map {..},
     packed: bool = false,
+    // The words become lanes, which are better narrow than few.
+    lanes: bool = false,
     broken: bool = false,
     ready: u32 = 0,
     clock: u32 = 0,
@@ -301,6 +303,11 @@ fn field(n: const Net&, value: u32, index: i64) -> u32 {
         cursor = w.b;
     }
     return 0;
+}
+recursive fn constantArms(n: const Net&, id: u32, depth: u32 = 0) -> bool {
+    if isLiteral(n, id) { return true; }
+    let w .= n.words[id];
+    return w.form == Form.choose && depth < 8 && constantArms(n, w.b, depth + 1) && constantArms(n, w.c, depth + 1);
 }
 recursive fn mux(n: Net&, cond: u32, yes: u32, no: u32) -> u32 {
     let t = n.words[yes].ty;
@@ -732,6 +739,12 @@ recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
     match code {
         equal, not_equal, less, less_equal, greater, greater_equal => {
             if t != u || result != ty::boolean { return 0; }
+            if n.lanes && isLiteral(n, rhs) && n.words[lhs].form == Form.choose && constantArms(n, lhs) {
+                // Only the test is left, in the width it already has.
+                let yes = operation(n, code, result, n.words[lhs].b, rhs);
+                let no = operation(n, code, result, n.words[lhs].c, rhs);
+                return mux(n, n.words[lhs].a, yes, no);
+            }
         },
         numeric_convert => {
             if rhs != 0 || t == ty::boolean || result == ty::boolean { return 0; }
