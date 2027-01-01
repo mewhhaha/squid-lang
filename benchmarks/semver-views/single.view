@@ -1,0 +1,1 @@
+any_or_empty(all(test(c) for c in row) for row in left)
