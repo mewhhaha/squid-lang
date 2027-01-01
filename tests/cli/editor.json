@@ -1260,8 +1260,8 @@
     "lint": "d21bbc6f84123729030f5cd4f81f2e71d741f8632bf3b05540501a79c3904984"
   },
   "tests/lang/batch_d/lines_u32_case_pack_and_sep_tokens.sq": {
-    "fmt": "c69dcc90cc85d6b5c5351e05938c5e648e77364edceaf986018f76faa45d305c",
-    "lint": "1907f56210468f031355c6853c9ff4a46fa644de86e2ac0100802631b5b7ed28"
+    "fmt": "af99a09e24d9feea4e02d963d8ef8753be56a6a91a1881d8136eb148ae28c9ea",
+    "lint": "45b043c40381ee3b28f5e9133e278f7efc9353fe0664a6057d945a9c6d4590e9"
   },
   "tests/lang/batch_d/loaded_numbers.sq": {
     "fmt": "9b331fe75e5182bd09e161dfe1d9ed38ef27b7a1c99419966e8bcb268e56dead",
