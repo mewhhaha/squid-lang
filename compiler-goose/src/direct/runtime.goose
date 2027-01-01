@@ -93,6 +93,10 @@ let par_least_memory: u32 = 0x1000000;
 // +8=limit, +12=cap, +16=used_end). The last word can hold a result packet length.
 let stack_header_bytes: u32 = 32;
 let stack_chunk_std: u32 = 32768;
+// A host answer with this many bytes or more is written to a heap block, which then is the array of the program. The
+// length of a packet is in the word before its elements, so that every heap block from this size on has room in front.
+let answer_least_bytes: u32 = 65536;
+let answer_room: u32 = 16;
 
 // Defaults: 1048576 owners, 4 MiB persistent, 128 MiB stack, 128 MiB heap, 2 MiB transport.
 struct Budgets {
@@ -213,6 +217,11 @@ struct Runtime {
     response_packet: u32 = 0,
     response_bank_cap: u32 = 0,
     response_allocate: u32 = 0,
+    // Only with host calls that return arrays: 0 while the host may not answer, 1 while it may, or else the heap block
+    // of its answer, which has `answer_cap` bytes. `drop_answer` frees the block and ends the answer.
+    answer: u32 = 0,
+    answer_cap: u32 = 0,
+    drop_answer: u32 = 0,
     // The installed providers: a table with the address of the newest frame of
     // each effect, or 0. A frame has one entry for each operation of its effect:
     // {closure slot, closure environment, table of the scope that installed it}.
@@ -690,6 +699,69 @@ fn emitOverBudget(h: H&, used: u32, bytes: u32, budget: u32) {
     k(h, budget);
     op(h, wasm::OP_i32_gt_u);
     op(h, wasm::OP_i32_or);
+}
+// The large answer of a host call gets a heap block, from which `allocate` returns here. A second packet, and one for
+// which the heap has no room, goes to the transport bank.
+fn emitAnswerBlock(h: H&, r: const Runtime&, heap_budget: u32) {
+    let bytes = temp(h);
+    let class = temp(h);
+    let size = temp(h);
+    let packet = temp(h);
+    let old_end = temp(h);
+    gget(h, r.answer);
+    k(h, 1);
+    op(h, wasm::OP_i32_eq);
+    get(h, 0);
+    k(h, 4);
+    op(h, wasm::OP_i32_sub);
+    tee(h, bytes);
+    k(h, answer_least_bytes);
+    op(h, wasm::OP_i32_sub);
+    k(h, max_heap_block - answer_least_bytes);
+    op(h, wasm::OP_i32_le_u);
+    op(h, wasm::OP_i32_and);
+    open(h, wasm::OP_if_);
+    emitPow2Class(h, bytes, class, size);
+    emitOverBudget(h, r.heap_live_bytes, size, heap_budget);
+    emitOverBudget(h, r.heap_top, size, heap_budget);
+    op(h, wasm::OP_i32_or);
+    op(h, wasm::OP_i32_eqz);
+    open(h, wasm::OP_if_);
+    memorySize(h);
+    k(h, 16);
+    op(h, wasm::OP_i32_shl);
+    set(h, old_end);
+    get(h, bytes);
+    call(h, r.heap_alloc);
+    gset(h, r.answer_cap);
+    tee(h, packet);
+    gset(h, r.answer);
+    get(h, packet);
+    k(h, 4);
+    op(h, wasm::OP_i32_sub);
+    set(h, packet);
+    // New pages are zero. The rest of the packet is what lies before the old end of the memory.
+    get(h, old_end);
+    get(h, packet);
+    op(h, wasm::OP_i32_gt_u);
+    open(h, wasm::OP_if_);
+    get(h, packet);
+    k(h, 0);
+    get(h, 0);
+    get(h, old_end);
+    get(h, packet);
+    op(h, wasm::OP_i32_sub);
+    tee(h, bytes);
+    get(h, 0);
+    get(h, bytes);
+    op(h, wasm::OP_i32_lt_u);
+    op(h, wasm::OP_select);
+    memoryFill(h);
+    op(h, wasm::OP_end);
+    get(h, packet);
+    op(h, wasm::OP_return_);
+    op(h, wasm::OP_end);
+    op(h, wasm::OP_end);
 }
 // Takes the next temporary slot and leaves its table entry.
 fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
@@ -1271,8 +1343,11 @@ fn emit(module: wasm::Module&, budgets: Budgets) -> Runtime {
     return emitWithOptions(module, budgets, false, false);
 }
 // `dispatch` is the import that runs the workers of a parallel spark.
-fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_persistent_state: bool, dispatch: u32 = 0xffffffff) -> Runtime {
-    let layout = initWithFork(budgets, has_fork);
+fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_persistent_state: bool, dispatch: u32 = 0xffffffff, has_host_answers: bool = false) -> Runtime {
+    let has_answers = has_host_answers && !wasm::singleShotEnabled();
+    var layout = initWithFork(budgets, has_fork);
+    // The room in front of large heap blocks is not part of the heap budget.
+    if has_answers && !wasm::parallelStorage() { layout.total += budgets.heap / (answer_least_bytes / answer_room); }
     let i32t = wasm::VT_i32;
     var r = Runtime { layout: layout, has_fork: has_fork, has_persistent_state: has_persistent_state, parallel: wasm::parallelStorage(), .. };
     r.owner_top = wasm::addGlobal(module, i32t, true, first_slot);
@@ -1318,6 +1393,10 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         r.par_open = wasm::addGlobal(module, i32t, true, 0);
         r.par_host = wasm::addGlobal(module, i32t, true, 0);
         r.par_touched = wasm::addGlobal(module, i32t, true, 0);
+    }
+    if has_answers {
+        r.answer = wasm::addGlobal(module, i32t, true, 0);
+        r.answer_cap = wasm::addGlobal(module, i32t, true, 0);
     }
     r.alloc_raw = helper(module, 1, 1);
     r.open = helper(module, 3, 2);
@@ -1369,6 +1448,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         r.undo_record = helper(module, 2, 0);
         r.undo_rewind = helper(module, 1, 0);
     }
+    if has_answers { r.drop_answer = helper(module, 0, 0); }
     if r.parallel {
         r.par_begin = helper(module, 2, 1);
         r.par_close = helper(module, 1, 0);
@@ -2565,8 +2645,23 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         trapIf(h);
         emitOverBudget(h, r.heap_top, size, heap_budget);
         trapOomIf(h, layout.arena_oom_offset);
-        get(h, size);
-        call(h, r.alloc_raw);
+        if has_answers {
+            let room = temp(h);
+            get(h, size);
+            k(h, answer_least_bytes);
+            op(h, wasm::OP_i32_ge_u);
+            k(h, 4);
+            op(h, wasm::OP_i32_shl);
+            tee(h, room);
+            get(h, size);
+            op(h, wasm::OP_i32_add);
+            call(h, r.alloc_raw);
+            get(h, room);
+            op(h, wasm::OP_i32_add);
+        } else {
+            get(h, size);
+            call(h, r.alloc_raw);
+        }
         set(h, address);
         gget(h, r.heap_top);
         get(h, size);
@@ -3271,6 +3366,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_sub);
         op(h, wasm::OP_i32_gt_u);
         trapIf(h);
+        if has_answers { emitAnswerBlock(h, r, heap_budget); }
         get(h, 0);
         set(h, clear);
         get(h, used);
@@ -3392,6 +3488,23 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         finish(h, module, r.allocate);
     }
 
+    // drop_answer(): free what the host wrote but did not return, and expect no answer.
+    if has_answers {
+        var h = H { .. };
+        gget(h, r.answer);
+        k(h, 1);
+        op(h, wasm::OP_i32_gt_u);
+        open(h, wasm::OP_if_);
+        gget(h, r.answer);
+        gget(h, r.answer_cap);
+        call(h, r.heap_free);
+        op(h, wasm::OP_end);
+        k(h, 0);
+        gset(h, r.answer);
+        finish(h, module, r.drop_answer);
+        wasm::setName(module, r.drop_answer, "runtime.drop_answer");
+    }
+
     // reset(ignored) -> 0: clear the trap markers and rewind the active transport bank.
     // Host packets are gone at reset. Keep the reservation for subsequent sizes.
     {
@@ -3410,6 +3523,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             gset(h, r.par_active);
             call(h, r.par_end);
         }
+        // A host call may have failed.
+        if has_answers { call(h, r.drop_answer); }
         k(h, 0);
         finish(h, module, r.reset);
     }

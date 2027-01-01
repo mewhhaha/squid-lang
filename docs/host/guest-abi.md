@@ -162,6 +162,13 @@ packets and callback replies without resetting the arena between callbacks).
 The requested bytes start at zero. When allocation grows linear memory, the
 runtime clears the part of the request in existing pages and uses WebAssembly's
 zero initialization for the new pages. Moving a bank preserves its used prefix.
+During a host call that returns an array, the first request for an answer of
+64 KiB or more gets a block of the application heap instead, when the heap has
+room. If the host returns that packet, the block becomes the array of the
+program without a copy, and its room is free again when the program drops the
+array. Otherwise the block is freed when the call returns, or at the next reset
+after a failure. A request still has to fit what is left of the transport
+budget, but such an answer does not use it up.
 Reset takes an ignored i32 and retires all packets in the transport bank. The
 runtime can keep the bank reserved for the next allocation. For modules with
 `squid:kernels` or `squid:processes`, `numericPacketCapacity()` reports the exact
@@ -316,7 +323,8 @@ A callback can return a value immediately or resolve a Promise/thenable later.
 Suspension preserves the Wasm stack, locals, capability and guest allocations.
 The adapter does **not** reset the arena between host callbacks: it resets only
 before entering the program and after that invocation completes or fails.
-Callback packets are still copied on both crossings. Keeping a world in a
+A callback packet is copied on both crossings, except for a large answer, which
+the host writes straight into the array of the program. Keeping a world in a
 program local does not transfer it to the host unless the program includes it in
 a callback packet.
 
