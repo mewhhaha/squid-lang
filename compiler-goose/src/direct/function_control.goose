@@ -29278,8 +29278,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         {
             let u8pk_err = tryEmitU8CasePackU64Loop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if u8pk_err != Error.none { return neverVal(), u8pk_err; }
-            let u8c_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-            if u8c_err != Error.none { return neverVal(), u8c_err; }
             let u8bm_done, u8bm_complete, u8bm_err = tryEmitU8BitmaskPackLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
             if u8bm_err != Error.none { return neverVal(), u8bm_err; }
             u8_bitmask_done = u8bm_done;
@@ -29307,12 +29305,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
     if plain && !counted_done && body_no_resize && info.kind == core::LoopKind.array {
         let is_ptr_u8 = ptr_view_step == 1;
-        let u8c_arr_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, is_ptr_u8);
-        if u8c_arr_err != Error.none { return neverVal(), u8c_arr_err; }
         let u8x_arr_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
         if u8x_arr_err != Error.none { return neverVal(), u8x_arr_err; }
-        let u8s_arr_err = tryEmitU8ViewStreamLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), is_ptr_u8);
-        if u8s_arr_err != Error.none { return neverVal(), u8s_arr_err; }
     }
     // Loops over bytes that no narrower form above has taken.
     if !counted_done && !u8_bitmask_done && selective_resize && g.s.code.len == before_blocks &&

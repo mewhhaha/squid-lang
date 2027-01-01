@@ -260,9 +260,9 @@ class LoopMemories(unittest.TestCase):
                        text=True, check=True, timeout=60)
 
     def test_blocks_agree_with_single_steps(self):
-        # A loop that only counts runs in lanes without blocks.
+        # Lanes take a loop that only counts, remembers bytes or turns a flag over.
         found = self.decisions(program(BODIES))
-        self.assertEqual(found.count("last-and-count"), len(BODIES) - 1, found)
+        self.assertEqual(found.count("last-and-count"), len(BODIES) - 3, found)
         choose = random.Random(333)
         common = [10, 10, 13, 34, 34, 47, 47, 32, 32, 65, 97, 226, 128, 168, 169, 0, 255]
         texts = []
@@ -362,7 +362,7 @@ io sought (n: U32): U32 =>
         lines = "".join(f"    let a{k + 1} = a{k} + a{k}\n" for k in range(20))
         chain = "".join(f"    if ch == {60 + k}: s{k + 1} := s{k} + s{k} + i\n" for k in range(10))
         states = "".join(f"  let s{k} = {k}u32\n" for k in range(11))
-        for index, body in enumerate([
+        for body in ([
                 f"    let a0 = ch\n{lines}    if a20 == 10: total := self + 1\n",
                 f"    let a0 = i\n{lines}    if ch == 10: total := a20\n",
                 chain]):
@@ -372,7 +372,8 @@ io sought (n: U32): U32 =>
     let ch = text.at i
 {body}  return total + s10
 """)
-            if index > 0 or found:
+            # Lanes remember the last value without a block.
+            if found:
                 self.assertEqual(found, ["budget"])
             self.assertLess(self.module.stat().st_size, 20000)
 

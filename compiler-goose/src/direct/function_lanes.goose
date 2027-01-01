@@ -33,12 +33,15 @@ let LANE_load8_splat: u32 = 7;
 let LANE_load8_lane: u32 = 84;
 let LANE_store8_lane: u32 = 88;
 let LANE_extmul_low_u: u32 = 158;
+let LANE_swizzle: u32 = 14;
 let lane_words: i64 = 400;
 
 // A carry that the body reads. Its value before each step is a prefix sum,
 // with `run` holding what the steps before the next part have added up to.
 struct LaneTerm { test: u32, value: u32, negative: bool, count: u32 = 0 }
-struct LaneScan { word: u32, delta: u32, op: core::Op, width: u32, run: u32 = 0 }
+// Without an operation, the carry becomes `delta` on the steps of `test`, or on
+// every step if there is none. Then the last lane of `run` is its value.
+struct LaneScan { word: u32, delta: u32, op: core::Op, width: u32, run: u32 = 0, test: u32 = 0, local: u32 = 0, back: u32 = 0 }
 // A carry that becomes `carry * times + plus` on each step. Every part holds
 // its own values for every group of a turn, and a turn advances them all at
 // once. So a group need not wait for the product of the one before it.
@@ -46,6 +49,18 @@ struct LaneScan { word: u32, delta: u32, op: core::Op, width: u32, run: u32 = 0 
 // With `last`, it is the next value of the carry: the carry ends as the value
 // of the last step, which is in `held`.
 struct LaneChain { word: u32, local: u32, ty: Ty, times: u64, plus: u64, last: bool = false, held: u32 = 0, by: u32 = 0, more: u32 = 0, parts: u32[32] = [0; 32] }
+// A function of the byte `from`, which is `rest` for most bytes.
+//   blocks   the others are in `blocks` times sixteen bytes from `first` on
+//   keys     the others are `keys`, each in the place that `shift` hashes it to
+//   same     every other table has 255 for just these bytes, and `from` is one
+//   classes  the others have one value, `first`. The bit of a byte's upper
+//            four bits is set in the entry of its lower four bits.
+// A word with wide lanes extends the lanes of `byte`.
+enum LaneLookup { blocks, keys, classes, same }
+struct LaneTable {
+    from: u32, byte: u32, cost: u32, rest: u8 = 0, form: LaneLookup = LaneLookup.blocks,
+    first: u32 = 0, blocks: u32 = 1, shift: u32 = 0, ends: bool = false, at: u8[64] = [0; 64], keys: u8[16] = [0; 16]
+}
 // One array, or one column of it, at one index. Its fields share a cursor.
 struct LanePort {
     stream: u32, start: u32, index: u32, column: i32, stride: u32,
@@ -78,6 +93,9 @@ root struct Lanes {
     loads: u32[>..] = [],
     scan: i32[>..] = [],
     scans: LaneScan[>..] = [],
+    // The functions of one byte, as a table.
+    table: i32[>..] = [],
+    tables: LaneTable[>..] = [],
     chain: i32[>..] = [],
     chains: LaneChain[>..] = [],
     // All fields of a record are computed alike, so they are lanes as well.
@@ -85,6 +103,7 @@ root struct Lanes {
     // Whole vectors of records, by port.
     raws: u32[>..] = [],
     raw_stamp: u32[>..] = [],
+    values: LaneValue[>..] = [],
     nan32: u32 = three::missing,
     nan64: u32 = three::missing
 }
@@ -163,8 +182,25 @@ recursive fn laneCheck(L: Lanes&, n: const three::Net&, id: u32, depth: u32 = 0)
     }
     if !ok && L.line[id] { ok = true; }
     if !ok && L.chain[id] >= 0 { ok = true; }
+    if !ok && L.table[id] >= 0 {
+        let table .= L.tables[L.table[id]];
+        if boolean { L.masks[id] = 1; }
+        ok = laneCheck(L, n, if table.byte == id { table.from } else { table.byte }, depth + 1);
+        // Each block reads the byte, and each half extends the one below it.
+        if ok && table.byte != id { L.uses[table.byte] += 1; }
+        if ok && table.byte == id && (table.blocks > 1 || table.form != LaneLookup.blocks) { L.uses[table.from] += 1; }
+    }
     // Every sum the value depends on must come first, so that a cycle fails.
-    if !ok && L.scan[id] >= 0 { ok = laneCheck(L, n, L.scans[L.scan[id]].delta, depth + 1); }
+    if !ok && L.scan[id] >= 0 {
+        let scan .= L.scans[L.scan[id]];
+        ok = laneCheck(L, n, scan.delta, depth + 1) && (scan.test == 0 || laneCheck(L, n, scan.test, depth + 1));
+        if ok && boolean {
+            L.masks[id] = laneNarrowest(L, scan.delta, scan.test, 0);
+            scan.width = L.masks[id] as u32;
+            laneNeed(L, scan.delta, scan.width);
+        }
+        if ok && scan.test != 0 { laneNeed(L, scan.test, scan.width); }
+    }
     if !ok && w.form == three::Form.choose {
         ok = laneCheck(L, n, w.a, depth + 1) && (laneZero(n, w.b) || laneCheck(L, n, w.b, depth + 1)) &&
             (laneZero(n, w.c) || laneCheck(L, n, w.c, depth + 1));
@@ -250,6 +286,44 @@ fn laneConst(g: Generator&, width: u32, value: u64) {
     }
     v128ConstWords(g, lo, hi, lo, hi);
 }
+// The engines make a vector constant anew each time, which takes longer than
+// most operations. So the groups find their constants in locals, which are set
+// before the first loop.
+struct LaneValue { words: u32[4], local: u32 }
+fn laneHeld(g: Generator&, f: Fn&, L: Lanes&, words: u32[4]) {
+    let plain = words[0] == words[1] && words[0] == words[2] && words[0] == words[3] && (words[0] == 0 || words[0] == 0xffffffff);
+    if plain { v128Const4(g, words[0]); return; }
+    for value in L.values[..] {
+        if value.words[0] == words[0] && value.words[1] == words[1] && value.words[2] == words[2] && value.words[3] == words[3] { lget(g, value.local); return; }
+    }
+    L.values.push(LaneValue { words: words, local: local(g, f, VT_v128) });
+    lget(g, L.values[L.values.len - 1].local);
+}
+fn laneValue(g: Generator&, f: Fn&, L: Lanes&, width: u32, value: u64) {
+    var lo = (value & 0xffffffff) as u32;
+    var hi = (value >> 32) as u32;
+    if width < 8 {
+        if width == 1 { lo = (lo & 255) * 0x01010101; }
+        if width == 2 { lo = (lo & 65535) * 0x00010001; }
+        hi = lo;
+    }
+    laneHeld(g, f, L, [lo, hi, lo, hi]);
+}
+// Set the constants at `at`, before the code that uses them.
+fn laneValues(g: Generator&, L: const Lanes&, at: i64) {
+    let end = g.s.code.len;
+    for value in L.values[..] {
+        v128ConstWords(g, value.words[0], value.words[1], value.words[2], value.words[3]);
+        lset(g, value.local);
+    }
+    let size = g.s.code.len - end;
+    if size == 0 { return; }
+    var moved: u8[>..] = [];
+    moved.append(g.s.code[end..]);
+    var k = end - 1;
+    while k >= at { g.s.code[k + size] = g.s.code[k]; k -= 1; }
+    for b, i in moved[..] { g.s.code[at + i] = b; }
+}
 fn laneSplat(g: Generator&, t: Ty) {
     if t == wasmty::f32_ { simdOp(g, SIMD_f32x4_splat); }
     else if t == wasmty::f64_ { simdOp(g, SIMD_f64x2_splat); }
@@ -258,20 +332,20 @@ fn laneSplat(g: Generator&, t: Ty) {
         simdOp(g, if width == 1 { SIMD_i8x16_splat } else if width == 2 { SIMD_i16x8_splat } else if width == 4 { SIMD_i32x4_splat } else { SIMD_i64x2_splat });
     }
 }
-fn laneKeep(g: Generator&, f: const Fn&, L: Lanes&, at: i64) {
+fn laneKeep(g: Generator&, f: Fn&, L: Lanes&, at: i64) {
     if L.kept[at] == 0 { L.kept[at] = local(g, f, VT_v128); }
     L.stamp[at] = L.group;
     ltee(g, L.kept[at]);
 }
 // Leave part `part` of a word on the stack, in lanes of `width` bytes.
-recursive fn lanePart(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32) {
+recursive fn lanePart(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32) {
     let w .= n.words[id];
     let boolean = w.ty == wasmty::boolean;
     let native: u32 = if boolean { L.masks[id] as u32 } else { laneBytes(w.ty) };
     if L.held[id] != three::missing && (L.fixed[id] && (boolean || native == width) || L.line[id] && native == width) {
         lget(g, L.held[id]);
         if L.line[id] && part != 0 {
-            laneConst(g, width, L.slope[id] * ((part * (16 / width)) as u64));
+            laneValue(g, f, L, width, L.slope[id] * ((part * (16 / width)) as u64));
             simdOp(g, SIMD_i8x16_add + 32 * laneLog(width));
         }
         return;
@@ -280,6 +354,7 @@ recursive fn lanePart(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Ne
     if L.chain[id] >= 0 && native == width { lget(g, L.chains[L.chain[id]].parts[L.place * laneParts(L, width) + part]); return; }
     let at = (id as i64) * 64 + (laneLog(width) * 16 + part);
     if L.stamp[at] == L.group { lget(g, L.kept[at]); return; }
+    if L.table[id] >= 0 && !L.fixed[id] && native != 1 { lanePart(g, f, L, n, L.tables[L.table[id]].byte, width, part); return; }
     if L.scan[id] >= 0 && native == width {
         laneScanGroup(g, f, L, n, L.scans[L.scan[id]]);
         lget(g, L.kept[at]);
@@ -298,10 +373,11 @@ recursive fn lanePart(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Ne
     if L.uses[id] > 1 { laneKeep(g, f, L, at); }
 }
 fn laneScanOp(g: Generator&, scan: LaneScan) {
-    simdOp(g, if scan.op == core::Op.add { SIMD_i8x16_add + 32 * laneLog(scan.width) } else if scan.op == core::Op.bit_xor { SIMD_v128_xor } else { SIMD_v128_or });
+    simdOp(g, if scan.op == core::Op.add { SIMD_i8x16_add + 32 * laneLog(scan.width) } else if scan.op == core::Op.bit_xor || scan.op == core::Op.not_equal { SIMD_v128_xor } else { SIMD_v128_or });
 }
 // Compute the value of a carry before each step of a group.
-recursive fn laneScanGroup(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, scan: LaneScan) {
+recursive fn laneScanGroup(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, scan: LaneScan) {
+    if scan.op == core::Op.none { laneLast(g, f, L, n, scan); return; }
     let sum = local(g, f, VT_v128);
     for part in 0..laneParts(L, scan.width) {
         lanePart(g, f, L, n, scan.delta, scan.width, part);
@@ -315,27 +391,67 @@ recursive fn laneScanGroup(g: Generator&, f: const Fn&, L: Lanes&, n: const thre
         laneKeep(g, f, L, (scan.word as i64) * 64 + (laneLog(scan.width) * 16 + part));
         op(g, OP_drop);
         lget(g, scan.run);
-        lget(g, sum); lget(g, sum);
-        simdOp(g, SIMD_i8x16_shuffle);
-        for k in 0..16 { op(g, (16 - scan.width + (k as u32) % scan.width) as u8); }
+        laneSpread(g, sum, scan.width);
         laneScanOp(g, scan);
         lset(g, scan.run);
     }
+}
+// Compute what a carry was last set to before each step of a group.
+recursive fn laneLast(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, scan: LaneScan) {
+    let width = scan.width;
+    let value = local(g, f, VT_v128);
+    for part in 0..laneParts(L, width) {
+        lanePart(g, f, L, n, scan.delta, width, part);
+        lset(g, value);
+        if scan.test != 0 {
+            let set = local(g, f, VT_v128);
+            lanePart(g, f, L, n, scan.test, width, part);
+            ltee(g, set);
+            // Mostly every step sets it.
+            simdOp(g, SIMD_i8x16_all_true);
+            op(g, OP_i32_eqz);
+            let some = open(g, f, OP_if_);
+            var span = width;
+            while span < 16 {
+                // A lane without a value takes the one below it, if that has one.
+                lget(g, value); laneShiftUp(g, value, span); lget(g, set); simdOp(g, SIMD_v128_bitselect); lset(g, value);
+                lget(g, set); laneShiftUp(g, set, span); simdOp(g, SIMD_v128_or); lset(g, set);
+                span *= 2;
+            }
+            lget(g, value);
+            laneSpread(g, scan.run, width);
+            lget(g, set); simdOp(g, SIMD_v128_bitselect); lset(g, value);
+            popCheckedArraysAt(f, some);
+            close(g, f);
+        }
+        lget(g, scan.run); lget(g, value);
+        simdOp(g, SIMD_i8x16_shuffle);
+        for k in 0..16 { op(g, (16 - width + (k as u32)) as u8); }
+        laneKeep(g, f, L, (scan.word as i64) * 64 + (laneLog(width) * 16 + part));
+        op(g, OP_drop);
+        lget(g, value); lset(g, scan.run);
+    }
+}
+// The last lane of a vector in every lane.
+fn laneSpread(g: Generator&, vector: u32, width: u32) {
+    lget(g, vector); lget(g, vector);
+    simdOp(g, SIMD_i8x16_shuffle);
+    for k in 0..16 { op(g, (16 - width + (k as u32) % width) as u8); }
 }
 // Move every lane up by so many bytes, with zeros below.
 fn laneShiftUp(g: Generator&, vector: u32, bytes: u32) {
     v128Const4(g, 0);
     lget(g, vector);
     simdOp(g, SIMD_i8x16_shuffle);
-    for k in 0..16 { op(g, (if (k as u32) < bytes { k as u32 } else { 16 + (k as u32) - bytes }) as u8); }
+    for k in 0..16 { op(g, (16 - bytes + (k as u32)) as u8); }
 }
-fn laneKeepNew(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32) {
+fn laneKeepNew(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32) {
     let at = (id as i64) * 64 + (laneLog(width) * 16 + part);
     if L.held[id] == three::missing && L.stamp[at] != L.group { laneKeep(g, f, L, at); }
 }
 // Narrow a word with the unsigned saturating instructions. They keep a value
 // that fits, so clear the bits above the target first, unless none can be set.
-recursive fn laneShrink(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32, target: u32) {
+recursive fn laneShrink(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, width: u32, part: u32, target: u32) {
     let boolean = n.words[id].ty == wasmty::boolean;
     let native: u32 = if boolean { L.masks[id] as u32 } else { laneBytes(n.words[id].ty) };
     if width == native { lanePart(g, f, L, n, id, width, part); }
@@ -350,14 +466,14 @@ recursive fn laneShrink(g: Generator&, f: const Fn&, L: Lanes&, n: const three::
         return;
     }
     if target != 0 && target < 4 && width <= 4 {
-        laneConst(g, width, three::widthMask(target * 8));
+        laneValue(g, f, L, width, three::widthMask(target * 8));
         simdOp(g, SIMD_v128_and);
     }
 }
-fn laneCanon32(g: Generator&, f: const Fn&, L: const Lanes&, wanted: bool) {
+fn laneCanon32(g: Generator&, f: Fn&, L: const Lanes&, wanted: bool) {
     if wanted { canonicalizeF32x4(g, f, L.nan32); }
 }
-fn laneCanon64(g: Generator&, f: const Fn&, L: const Lanes&, wanted: bool) {
+fn laneCanon64(g: Generator&, f: Fn&, L: const Lanes&, wanted: bool) {
     if wanted { threeCanonicalizeF64x2(g, f, L.nan64); }
 }
 fn laneFloatOp(op: core::Op, wide: bool) -> u32 {
@@ -413,10 +529,62 @@ fn laneCompareOp(op: core::Op, t: Ty) -> u32 {
         _ => { return first + 8 + unsigned; },
     }
 }
-recursive fn laneWord(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
+// Sixteen bytes as a constant.
+fn laneBytesValue(g: Generator&, f: Fn&, L: Lanes&, from: const u8[:]) {
+    var words: u32[4] = [0; 4];
+    for k in 0..16 { words[k / 4] |= (from[k] as u32) << ((k % 4) * 8); }
+    laneHeld(g, f, L, words);
+}
+recursive fn laneLookup(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, table: LaneTable, part: u32) {
+    if table.form == LaneLookup.same {
+        lanePart(g, f, L, n, table.from, 1, part); v128Const4(g, 0xffffffff);
+        simdOp(g, laneCompareOp(core::Op.equal, wasmty::u8_));
+        return;
+    }
+    if table.form == LaneLookup.blocks {
+        for row in 0..table.blocks {
+            laneBytesValue(g, f, L, table.at[(row * 16)..(row * 16 + 16)]);
+            lanePart(g, f, L, n, table.from, 1, part);
+            let first = (table.first + row * 16) & 255;
+            if first != 0 { laneValue(g, f, L, 1, first); simdOp(g, SIMD_i8x16_sub); }
+            // A lane is zero if its index is not less than sixteen.
+            simdOp(g, LANE_swizzle);
+            if row != 0 { simdOp(g, SIMD_v128_or); }
+        }
+    } else if table.form == LaneLookup.keys {
+        let place = local(g, f, VT_v128);
+        lanePart(g, f, L, n, table.from, 1, part);
+        if table.shift != 0 {
+            lanePart(g, f, L, n, table.from, 1, part); i32Const(g, table.shift); simdOp(g, SIMD_i8x16_shr_u);
+            simdOp(g, SIMD_v128_xor);
+        }
+        laneValue(g, f, L, 1, 15); simdOp(g, SIMD_v128_and); lset(g, place);
+        laneBytesValue(g, f, L, table.at[..16]); lget(g, place); simdOp(g, LANE_swizzle);
+        laneBytesValue(g, f, L, table.keys[..]); lget(g, place); simdOp(g, LANE_swizzle);
+        lanePart(g, f, L, n, table.from, 1, part); simdOp(g, laneCompareOp(core::Op.equal, wasmty::u8_));
+        simdOp(g, SIMD_v128_and);
+    } else {
+        laneBytesValue(g, f, L, table.at[..16]);
+        lanePart(g, f, L, n, table.from, 1, part); laneValue(g, f, L, 1, 15); simdOp(g, SIMD_v128_and);
+        simdOp(g, LANE_swizzle);
+        laneBytesValue(g, f, L, table.keys[..]);
+        lanePart(g, f, L, n, table.from, 1, part); i32Const(g, 4); simdOp(g, SIMD_i8x16_shr_u);
+        simdOp(g, LANE_swizzle);
+        simdOp(g, SIMD_v128_and);
+        v128Const4(g, 0);
+        // A test for the other bytes needs no second constant.
+        let turned = table.first == 255 && table.rest == 255;
+        simdOp(g, laneCompareOp(if turned { core::Op.equal } else { core::Op.not_equal }, wasmty::u8_));
+        if turned { return; }
+        if table.first != 255 { laneValue(g, f, L, 1, table.first); simdOp(g, SIMD_v128_and); }
+    }
+    if table.rest != 0 { laneValue(g, f, L, 1, table.rest); simdOp(g, SIMD_v128_xor); }
+}
+recursive fn laneWord(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
     let w .= n.words[id];
     let boolean = w.ty == wasmty::boolean;
     let width: u32 = if boolean { L.masks[id] as u32 } else { laneBytes(w.ty) };
+    if !L.fixed[id] && L.table[id] >= 0 { laneLookup(g, f, L, n, L.tables[L.table[id]], part); return; }
     if L.fixed[id] {
         // Only reached while the words that stay the same are being held.
         if boolean { i32Const(g, 0); threeWord(g, f, n, id, 0, true); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_sub); simdOp(g, SIMD_i8x16_splat); }
@@ -473,7 +641,7 @@ recursive fn laneWord(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Ne
         let flip = size == 8 && !float && !three::isSigned(from) && w.op != core::Op.equal && w.op != core::Op.not_equal;
         for side in [w.a, w.b] {
             lanePart(g, f, L, n, side, size, part);
-            if flip { laneConst(g, 8, (1 as u64) << 63); simdOp(g, SIMD_v128_xor); }
+            if flip { laneValue(g, f, L, 8, (1 as u64) << 63); simdOp(g, SIMD_v128_xor); }
         }
         simdOp(g, laneCompareOp(w.op, from));
         return;
@@ -519,7 +687,7 @@ recursive fn laneWord(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Ne
                     lanePart(g, f, L, n, w.a, size, part);
                     lanePart(g, f, L, n, w.b, size, part);
                     simdOp(g, LANE_extmul_low_u + (half as u32));
-                    laneConst(g, 2, 255);
+                    laneValue(g, f, L, 2, 255);
                     simdOp(g, SIMD_v128_and);
                 }
                 simdOp(g, LANE_narrow_u);
@@ -552,13 +720,13 @@ recursive fn laneWord(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Ne
     }
 }
 // The two lanes of part `part` as the first ones of a vector.
-fn laneHalf(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
+fn laneHalf(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
     lanePart(g, f, L, n, id, 4, part / 2);
     if (part & 1) == 0 { return; }
     lanePart(g, f, L, n, id, 4, part / 2);
     emitI32x4Shuffle(g, 2, 3, 2, 3);
 }
-fn laneConvert(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
+fn laneConvert(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, id: u32, part: u32) {
     let w .= n.words[id];
     let from = n.words[w.a].ty;
     let to = w.ty;
@@ -607,6 +775,10 @@ struct LaneSum {
     // The step consists of these terms, if there are any.
     term: u32 = 0, terms: u32 = 0,
     scanned: bool = false,
+    // Without a step it stays as it is.
+    some: bool = false,
+    // A float that stays finite has no NaN to make canonical.
+    finite: bool = false,
     first: u32 = 0, accs: u32 = 0
 }
 // One scalar of a carry. `set` is a value that every step gives it again.
@@ -682,6 +854,12 @@ recursive fn laneDelta(n: three::Net&, id: u32, carry: u32, on: const bool[:], o
         if y == 0 { return 0; }
         return if w.b == carry { three::mux(n, w.a, y, x) } else { three::mux(n, w.a, x, y) };
     }
+    if w.form == three::Form.operation && w.op == core::Op.not_ {
+        if op != core::Op.none && op != core::Op.not_equal { return 0; }
+        op = core::Op.not_equal;
+        let inner = laneDelta(n, w.a, carry, on, op, depth + 1);
+        return if inner == 0 { 0 } else { three::operation(n, core::Op.not_, w.ty, inner) };
+    }
     if w.form != three::Form.operation || w.b == 0 || n.words[w.a].ty != w.ty { return 0; }
     if three::isFloat(w.ty) {
         // These are added one at a time, in order. Only the carry itself can come first.
@@ -694,6 +872,7 @@ recursive fn laneDelta(n: three::Net&, id: u32, carry: u32, on: const bool[:], o
     var want = w.op;
     match w.op {
         add, bit_xor, bit_or, bit_and, and_, or_ => {},
+        not_equal => { if w.ty != wasmty::boolean { return 0; } },
         sub => { if on[w.b] { return 0; } want = core::Op.add; },
         _ => { return 0; },
     }
@@ -702,6 +881,177 @@ recursive fn laneDelta(n: three::Net&, id: u32, carry: u32, on: const bool[:], o
     let inner = laneDelta(n, if on[w.a] { w.a } else { w.b }, carry, on, op, depth + 1);
     if inner == 0 { return 0; }
     return three::operation(n, w.op, w.ty, inner, if on[w.a] { w.b } else { w.a });
+}
+// Whether a word has the same value on every step.
+recursive fn laneSteady(n: const three::Net&, p: const ThreePlan&, id: u32, moving: const u32[:], depth: u32 = 0) -> bool {
+    let w .= n.words[id];
+    if id == 0 || w.form == three::Form.literal { return true; }
+    if w.form == three::Form.input {
+        for other in moving { if other == id { return false; } }
+        for stream in p.streams[..] { if stream.length == id { return true; } }
+        return w.a != three::missing;
+    }
+    return depth < 24 && (w.form == three::Form.operation || w.form == three::Form.choose) && laneSteady(n, p, w.a, moving, depth + 1) &&
+        laneSteady(n, p, w.b, moving, depth + 1) && laneSteady(n, p, w.c, moving, depth + 1);
+}
+// The steps on which a carry gets another value, and that value.
+recursive fn laneSet(n: three::Net&, id: u32, carry: u32, on: const bool[:], yes: u32, no: u32, depth: u32 = 0) -> u32, u32, bool {
+    if id == carry { return no, 0, true; }
+    if id >= on.len || !on[id] { return yes, id, true; }
+    let w = n.words[id];
+    if depth > 12 || w.form != three::Form.choose || on[w.a] { return 0, 0, false; }
+    let a, x, first = laneSet(n, w.b, carry, on, yes, no, depth + 1);
+    let b, y, second = laneSet(n, w.c, carry, on, yes, no, depth + 1);
+    if !first || !second { return 0, 0, false; }
+    return three::mux(n, w.a, a, b), if x == 0 { y } else if y == 0 { x } else { three::mux(n, w.a, x, y) }, true;
+}
+// Find the words that depend on nothing but one byte, and list their values if
+// a lookup costs less than the word.
+fn laneTables(n: three::Net&, bytes: const u32[:], stop: u32, tables: LaneTable[>..]&, words: u32[>..]&) {
+    if bytes.len == 0 || n.broken || n.words.len > lane_words { return; }
+    // Each wire has a value for every byte. No byte is 0, and more than one is `missing`.
+    var from: u32[>..] = [];
+    var truth: u64[>..] = [];
+    for v, at in n.cells[..] {
+        from.push(if at < 2 { 0 } else { three::missing });
+        for _ in 0..4 { truth.push(if at == 1 { ~(0 as u64) } else { 0 }); }
+    }
+    for id in bytes {
+        for k in 0..8 {
+            let at = n.words[id].bits[k] as i64;
+            from[at] = id;
+            for part in 0..4 {
+                var bits: u64 = 0;
+                for v in 0..64 { if (((part * 64 + v) >> k) & 1) != 0 { bits |= (1 as u64) << v; } }
+                truth[at * 4 + part] = bits;
+            }
+        }
+    }
+    for v, at in n.cells[..] {
+        if at < 2 || v.gate != three::Gate.case_ { continue; }
+        var only: u32 = 0;
+        for side in [v.a, v.b, v.c] {
+            let other = from[side];
+            if other != 0 { only = if only == 0 || only == other { other } else { three::missing }; }
+        }
+        from[at] = only;
+        if only == three::missing { continue; }
+        for part in 0..4 {
+            let test = truth[(v.a as i64) * 4 + part];
+            truth[at * 4 + part] = (test & truth[(v.b as i64) * 4 + part]) | (~test & truth[(v.c as i64) * 4 + part]);
+        }
+    }
+    let count = n.words.len;
+    // No value matters on a step that the lanes leave to the scalar loop.
+    let ends = if stop == 0 { 0 } else { n.words[stop].bits[0] };
+    let ending = if ends < 2 { 0 } else { from[ends] };
+    for id in 1..count {
+        let w = n.words[id];
+        if (w.form != three::Form.operation && w.form != three::Form.choose) || three::isFloat(w.ty) { continue; }
+        var only: u32 = 0;
+        for k in 0..three::width(w.ty) {
+            let other = from[w.bits[k]];
+            if other == 0 && (k < 8 || w.bits[k] == 0) { continue; }
+            only = if k < 8 && (only == 0 || only == other) { other } else { three::missing };
+            if only == three::missing { break; }
+        }
+        if only == 0 || only == three::missing { continue; }
+        let boolean = w.ty == wasmty::boolean;
+        var values: u8[256] = [0; 256];
+        for v in 0..256 {
+            for k in 0..min(8, three::width(w.ty)) {
+                if ((truth[(w.bits[k] as i64) * 4 + v / 64] >> (v % 64)) & 1) != 0 { values[v] |= if boolean { 255 } else { (1 << k) as u8 }; }
+            }
+        }
+        var marked = !boolean && only == ending;
+        if marked {
+            for v in 0..256 {
+                let leaves = ((truth[(ends as i64) * 4 + v / 64] >> (v % 64)) & 1) != 0;
+                if leaves { values[v] = 255; }
+                else if values[v] == 255 { marked = false; }
+            }
+        }
+        // The bytes at either end mostly have the value of all the others.
+        var found = LaneTable { from: only, byte: id as u32, cost: three::missing };
+        for rest in [values[255], values[0]] { laneTable(found, values, rest); }
+        if found.cost == three::missing { continue; }
+        var seen: u32[>..] = [only];
+        if laneCost(n, id as u32, seen) <= found.cost { continue; }
+        found.ends = marked;
+        words.push(id as u32);
+        if laneBytes(w.ty) != 1 { found.byte = three::input(n, wasmty::u8_, three::missing); }
+        tables.push(found);
+    }
+}
+// Keep the cheapest lookup of these values.
+fn laneTable(found: LaneTable&, values: const u8[256]&, rest: u8) {
+    var others: u8[>..] = [];
+    var single = true;
+    for v in 0..256 {
+        if values[v] == rest { continue; }
+        others.push(v as u8);
+        if values[v] != values[others[0]] { single = false; }
+    }
+    if others.len == 0 { return; }
+    let more: u32 = if rest == 0 { 0 } else { 1 };
+    let first = others[0] as u32;
+    let last = others[others.len - 1] as u32;
+    let blocks = (last - first) / 16 + 1;
+    if blocks <= 4 && 3 * blocks + more < found.cost {
+        found = LaneTable { from: found.from, byte: found.byte, cost: 3 * blocks + more, rest: rest, blocks: blocks, first: if last < 16 { 0 } else { first } };
+        for k in 0..(blocks * 16) {
+            let v = found.first + k;
+            found.at[k] = if v > 255 { 0 } else { values[v] ^ rest };
+        }
+    }
+    if others.len <= 16 {
+        for shift in 0..8 {
+            let cost: u32 = 6 + more + (if shift == 0 { 0 } else { 3 });
+            if cost >= found.cost { continue; }
+            var keyed = LaneTable { from: found.from, byte: found.byte, cost: cost, rest: rest, form: LaneLookup.keys, shift: shift as u32 };
+            var apart = true;
+            for v in others[..] {
+                let place = ((if shift == 0 { v } else { v ^ (v >> shift) }) & 15) as i64;
+                // An entry without a key is zero.
+                if keyed.at[place] != 0 { apart = false; }
+                keyed.at[place] = values[v] ^ rest;
+                keyed.keys[place] = v;
+            }
+            if apart { found = keyed; }
+        }
+    }
+    let value = values[others[0]] ^ rest;
+    let cost: u32 = 7 + (if value == 255 { 0 } else { 1 + more });
+    if single && cost < found.cost {
+        // Bytes with the same lower bits in use share a class.
+        var rows: u32[16] = [0; 16];
+        for v in others[..] { rows[v >> 4] |= (1 as u32) << (v & 15); }
+        var classed = LaneTable { from: found.from, byte: found.byte, cost: cost, rest: rest, form: LaneLookup.classes, first: value };
+        var classes: u32 = 0;
+        for upper in 0..16 {
+            if rows[upper] == 0 { continue; }
+            for earlier in 0..upper { if rows[earlier] == rows[upper] { classed.keys[upper] = classed.keys[earlier]; } }
+            if classed.keys[upper] != 0 { continue; }
+            if classes == 8 { return; }
+            classed.keys[upper] = ((1 as u32) << classes) as u8;
+            for lower in 0..16 { if ((rows[upper] >> lower) & 1) != 0 { classed.at[lower] |= classed.keys[upper]; } }
+            classes += 1;
+        }
+        found = classed;
+    }
+}
+// The number of operations on vectors, for each one of bytes.
+recursive fn laneCost(n: const three::Net&, id: u32, seen: u32[>..]&) -> u32 {
+    let w .= n.words[id];
+    if id == 0 || (w.form != three::Form.operation && w.form != three::Form.choose) { return 0; }
+    for other in seen[..] { if other == id { return 0; } }
+    if seen.len > 64 { return 64; }
+    seen.push(id);
+    var cost = laneBytes(if w.form == three::Form.operation { n.words[w.a].ty } else { w.ty });
+    if w.op == core::Op.mul && cost == 1 { cost = 7; }
+    cost += laneCost(n, w.a, seen);
+    cost += laneCost(n, w.b, seen);
+    return cost + laneCost(n, w.c, seen);
 }
 // Write a value as fixed amounts, each under its own condition.
 recursive fn laneTerms(n: three::Net&, id: u32, path: u32, negative: bool, moving: const u32[:], yes: u32, no: u32, terms: LaneTerm[>..]&, depth: u32 = 0) -> bool {
@@ -778,14 +1128,14 @@ recursive fn laneTestWidth(n: const three::Net&, id: u32, depth: u32 = 0) -> u32
     return if a < b { a } else { b };
 }
 // Leave the loop to the scalar code, and say why in the allocation report.
-fn laneDecline(g: const Generator&, f: const Fn&, p: const ThreePlan&, n: const three::Net&, id: u32, why: Chars) -> bool, bool, Error {
+fn laneDecline(g: const Generator&, f: Fn&, p: const ThreePlan&, n: const three::Net&, id: u32, why: Chars) -> bool, bool, Error {
     threeReport(g, f, id, "scalar", if p.reason.len != 0 { p.reason } else { why }, p, n);
     return false, false, Error.none;
 }
 fn laneIntOp(op: core::Op, wide: bool) -> u8 {
     match op {
         add => { return if wide { OP_i64_add } else { OP_i32_add }; },
-        bit_xor => { return if wide { OP_i64_xor } else { OP_i32_xor }; },
+        bit_xor, not_equal => { return if wide { OP_i64_xor } else { OP_i32_xor }; },
         bit_or, or_ => { return if wide { OP_i64_or } else { OP_i32_or }; },
         _ => { return if wide { OP_i64_and } else { OP_i32_and }; },
     }
@@ -794,7 +1144,7 @@ fn laneSumOp(g: Generator&, sum: LaneSum) {
     let bank = 32 * laneLog(sum.width);
     match sum.op {
         add => { simdOp(g, SIMD_i8x16_add + bank); },
-        bit_xor => { simdOp(g, SIMD_v128_xor); },
+        bit_xor, not_equal => { simdOp(g, SIMD_v128_xor); },
         bit_or, or_ => { simdOp(g, SIMD_v128_or); },
         bit_and, and_ => { simdOp(g, SIMD_v128_and); },
         min => { simdOp(g, THREE_SIMD_i8x16_min_s + bank + (if sum.unsigned { 1 } else { 0 })); },
@@ -803,7 +1153,7 @@ fn laneSumOp(g: Generator&, sum: LaneSum) {
     }
 }
 // Add one group of values to the accumulators of a carry.
-fn laneAccumulate(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, sum: LaneSum, accs: const u32[:], group: u32) {
+fn laneAccumulate(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, sum: LaneSum, accs: const u32[:], group: u32) {
     let w .= n.words[sum.delta];
     if three::isFloat(sum.ty) {
         let wide = sum.width == 8;
@@ -823,7 +1173,7 @@ fn laneAccumulate(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, 
     }
     let from: u32 = if w.ty == wasmty::boolean { sum.width } else { laneBytes(w.ty) };
     let parts = laneParts(L, from);
-    let counts = sum.op == core::Op.add && from == sum.width && w.form == three::Form.choose && three::isLitOne(n, w.b) && three::isLitZero(n, w.c);
+    let counts = sum.op == core::Op.add && from == sum.width && L.table[sum.delta] < 0 && w.form == three::Form.choose && three::isLitOne(n, w.b) && three::isLitZero(n, w.c);
     for part in 0..parts {
         let acc = accs[sum.first + (group * parts + part) % sum.accs];
         if counts {
@@ -865,13 +1215,17 @@ fn laneExtract(g: Generator&, width: u32) {
     simdLaneOp(g, if width == 8 { SIMD_i64x2_extract_lane } else if width == 4 { SIMD_i32x4_extract_lane } else if width == 2 { SIMD_i16x8_extract_lane_u } else { SIMD_i8x16_extract_lane_u }, 0);
 }
 // Combine all accumulators with the scalar carry.
-fn laneFinish(g: Generator&, f: const Fn&, sum: LaneSum, accs: const u32[:]) {
+fn laneFinish(g: Generator&, f: Fn&, sum: LaneSum, accs: const u32[:]) {
     let all = accs[sum.first];
     for k in 1..sum.accs { lget(g, all); lget(g, accs[sum.first + k]); laneSumOp(g, sum); lset(g, all); }
     if sum.ty == wasmty::boolean {
         lget(g, sum.local);
         lget(g, all);
-        simdOp(g, if sum.op == core::Op.or_ { SIMD_v128_any_true } else { SIMD_i8x16_all_true });
+        if sum.op == core::Op.not_equal {
+            // An odd number of steps turned it over.
+            simdOp(g, LANE_i8_bitmask + 32 * laneLog(sum.width));
+            op(g, OP_i32_popcnt); i32Const(g, 1); op(g, OP_i32_and);
+        } else { simdOp(g, if sum.op == core::Op.or_ { SIMD_v128_any_true } else { SIMD_i8x16_all_true }); }
         op(g, laneIntOp(sum.op, false));
         lset(g, sum.local);
         return;
@@ -902,7 +1256,7 @@ fn laneFinish(g: Generator&, f: const Fn&, sum: LaneSum, accs: const u32[:]) {
     lset(g, sum.local);
 }
 // carry += count * first + slope * count * (count - 1) / 2
-fn laneSeries(g: Generator&, f: const Fn&, n: const three::Net&, sum: LaneSum, slope: u64, count: u32) {
+fn laneSeries(g: Generator&, f: Fn&, n: const three::Net&, sum: LaneSum, slope: u64, count: u32) {
     let wide = three::isWide(sum.ty);
     lget(g, sum.local);
     if !wide { op(g, OP_i64_extend_i32_u); }
@@ -994,7 +1348,7 @@ fn laneChainSteps(chain: LaneChain, steps: u32) -> u64, u64 {
     return times, plus;
 }
 // A vector constant is slow to make, so the loop finds both in locals.
-fn laneStride(g: Generator&, f: const Fn&, chain: LaneChain&, steps: u32) {
+fn laneStride(g: Generator&, f: Fn&, chain: LaneChain&, steps: u32) {
     let width = laneBytes(chain.ty);
     let times, plus = laneChainSteps(chain, steps);
     if chain.by == 0 { chain.by = local(g, f, VT_v128); chain.more = local(g, f, VT_v128); }
@@ -1010,7 +1364,7 @@ fn laneAdvance(g: Generator&, chain: LaneChain, from: u32, to: u32) {
     simdOp(g, SIMD_i8x16_add + 32 * laneLog(width));
     lset(g, to);
 }
-fn lanePort(g: Generator&, f: const Fn&, p: const ThreePlan&, ports: LanePort[>..]&, stream: u32, index: u32, offset: u32, ty: Ty, site: u32) -> u32, u32, bool {
+fn lanePort(g: Generator&, f: Fn&, p: const ThreePlan&, ports: LanePort[>..]&, stream: u32, index: u32, offset: u32, ty: Ty, site: u32) -> u32, u32, bool {
     let from = p.streams[stream].source;
     var port = LanePort { stream: stream, start: from.start, index: index, column: -1, stride: 0 };
     var at = offset;
@@ -1092,7 +1446,7 @@ fn laneMix(g: Generator&, width: u32, picks: const u32[16]&) {
     simdOp(g, SIMD_i8x16_shuffle);
     for lane in 0..(16 / width) { for k in 0..width { op(g, (picks[lane] * width + k) as u8); } }
 }
-fn laneRaw(g: Generator&, f: const Fn&, L: Lanes&, port: LanePort, pi: u32, width: u32, base: u32, at: u32) {
+fn laneRaw(g: Generator&, f: Fn&, L: Lanes&, port: LanePort, pi: u32, width: u32, base: u32, at: u32) {
     let slot = (pi as i64) * 64 + at;
     if L.raw_stamp[slot] == L.group { lget(g, L.raws[slot]); return; }
     if L.raws[slot] == 0 { L.raws[slot] = local(g, f, VT_v128); }
@@ -1102,7 +1456,7 @@ fn laneRaw(g: Generator&, f: const Fn&, L: Lanes&, port: LanePort, pi: u32, widt
     ltee(g, L.raws[slot]);
 }
 // Load part `part` of a field, whose records start `base` bytes after the cursor.
-fn laneLoad(g: Generator&, f: const Fn&, L: Lanes&, port: LanePort, pi: u32, at: u32, width: u32, base: u32, part: u32) {
+fn laneLoad(g: Generator&, f: Fn&, L: Lanes&, port: LanePort, pi: u32, at: u32, width: u32, base: u32, part: u32) {
     let lanes = 16 / width;
     let count = if L.fields > 1 { 1 } else { laneWhole(port, at, width) };
     if count == 1 { lget(g, port.cursor); laneMem(g, SIMD_v128_load, width, base + part * 16, port.memory); return; }
@@ -1160,7 +1514,7 @@ fn laneLoad(g: Generator&, f: const Fn&, L: Lanes&, port: LanePort, pi: u32, at:
     }
 }
 // Store all values of a group to one port.
-fn laneStore(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, stores: const ThreeStore[:], port: LanePort, pi: u32, base: u32) {
+fn laneStore(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, stores: const ThreeStore[:], port: LanePort, pi: u32, base: u32) {
     var slots: u32[4] = [0; 4];
     var width: u32 = 0;
     var found: u32 = 0;
@@ -1239,9 +1593,9 @@ fn laneStore(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, store
         }
     }
 }
-fn laneStored(g: Generator&, f: const Fn&, L: Lanes&, n: const three::Net&, store: ThreeStore, width: u32, part: u32) {
+fn laneStored(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, store: ThreeStore, width: u32, part: u32) {
     lanePart(g, f, L, n, store.value, width, part);
-    if store.elem == wasmty::boolean { laneConst(g, 1, 1); simdOp(g, SIMD_v128_and); }
+    if store.elem == wasmty::boolean { laneValue(g, f, L, 1, 1); simdOp(g, SIMD_v128_and); }
 }
 // The lanes of the lower or the upper halves of two vectors, in turn.
 fn laneZip(g: Generator&, width: u32, a: u32, b: u32, upper: bool) {
@@ -1316,6 +1670,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     p.no = three::literal(n, wasmty::boolean, 0);
     p.path = p.yes;
     p.again = p.no;
+    p.left = p.no;
     p.loop_id = id;
     p.direct_sources = true;
     let counter = three::input(n, wasmty::u32_, index);
@@ -1379,6 +1734,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         let update = threeStoreUpdate(m, stmt);
         if appends && si == steps - 1 {
             let value = threeWalk(g, f, m, p, n, pushed, 0);
+            if p.again != p.no { return laneDecline(g, f, p, n, id, "control"); }
             if p.reason.len != 0 || !threeStoreLeaves(g, f, n, three::missing, counter, g.types.node(append.array.ty).a, value, 0, pushed, stores) {
                 return laneDecline(g, f, p, n, id, "store-value");
             }
@@ -1412,7 +1768,15 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
                 if item == 0 { return laneDecline(g, f, p, n, id, "store-value"); }
                 threeBind(p, target.self_binding, item);
             }
-            let value = threeWalk(g, f, m, p, n, target.value, 0);
+            var value = threeWalk(g, f, m, p, n, target.value, 0);
+            if p.again != p.no && value != 0 {
+                // A step that went on before this leaves the element as it is.
+                var first_leaf = true;
+                var leaves: u32 = 0;
+                let kept = threeFlatRecordRead(g, f, m, p, n, stream, update, at, p.yes, 0, elem, offset, first_leaf, leaves, 0);
+                if kept == 0 { return laneDecline(g, f, p, n, id, "store-value"); }
+                value = three::mux(n, p.path, value, kept);
+            }
             var made: ThreeStore[>..] = [];
             if p.reason.len != 0 || !threeStoreLeaves(g, f, n, stream, at, elem, value, offset, update, made) { return laneDecline(g, f, p, n, id, "store-value"); }
             // A later write of a field replaces an earlier one.
@@ -1428,17 +1792,21 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             // The rest of the step sees the array with its new values.
             if update != stmt { threeBind(p, m.node(stmt).a, port); }
         }
-        if p.reason.len != 0 || n.broken || (p.path != p.yes && !info.can_exit) { return laneDecline(g, f, p, n, id, "control"); }
+        if p.reason.len != 0 || n.broken { return laneDecline(g, f, p, n, id, "control"); }
     }
-    if n.clock != 0 || n.failure != 0 || p.vstreams.len != 0 || p.reads.len > 64 || stores.len > 32 || p.path == p.no { return laneDecline(g, f, p, n, id, "control"); }
-    let goes = threeOr(n, p, p.path, p.again);
-    let stop = if goes == p.yes { 0 } else { three::operation(n, core::Op.not_, wasmty::boolean, goes) };
-    if goes != p.yes && stop == 0 { return laneDecline(g, f, p, n, id, "control"); }
-    for exit in p.exits[..] { if exit.target == info.body { return laneDecline(g, f, p, n, id, "control"); } }
+    if n.clock != 0 || n.failure != 0 || p.vstreams.len != 0 || p.reads.len > 64 || stores.len > 32 || (p.path == p.no && p.again == p.no) { return laneDecline(g, f, p, n, id, "control"); }
+    var stop = p.left;
+    for exit in p.exits[..] {
+        if exit.target == info.body { return laneDecline(g, f, p, n, id, "control"); }
+        stop = threeOr(n, p, stop, exit.path);
+    }
+    if stop == p.no { stop = 0; }
+    else if stop == p.yes || n.broken { return laneDecline(g, f, p, n, id, "control"); }
 
     // Each scalar carry stays, advances, or combines with one value per step.
     var sums: LaneSum[>..] = [];
     var terms: LaneTerm[>..] = [];
+    var lasts: LaneScan[>..] = [];
     var backs: u32[>..] = [];
     for state, k in states[..] {
         if k != 0 && states[k - 1].at == state.at { continue; }
@@ -1462,7 +1830,11 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             continue;
         }
         let on = laneDepends(n, state.word);
-        if !on[next] { state.set = next; continue; }
+        if !on[next] {
+            if laneSteady(n, p, next, moving[..]) { state.set = next; }
+            else { lasts.push(LaneScan { word: state.word, delta: next, op: core::Op.none, width: laneBytes(state.ty), local: state.local }); }
+            continue;
+        }
         if laneBytes(state.ty) > 1 && !three::isFloat(state.ty) {
             let times, plus, chained = laneChainOf(n, next, state.word);
             let mask = three::widthMask(three::width(state.ty));
@@ -1471,15 +1843,29 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         }
         var code = core::Op.none;
         let delta = laneDelta(n, next, state.word, on[..], code);
-        if delta == 0 || n.broken { return laneDecline(g, f, p, n, id, "carry"); }
+        if delta == 0 || n.broken {
+            let test, value, known = laneSet(n, next, state.word, on[..], p.yes, p.no);
+            if !known || n.broken { return laneDecline(g, f, p, n, id, "carry"); }
+            lasts.push(LaneScan { word: state.word, delta: value, op: core::Op.none, width: laneBytes(state.ty), test: if test == p.yes { 0 } else { test }, local: state.local });
+            continue;
+        }
         let width = laneBytes(state.ty);
         if width == 8 && (code == core::Op.min || code == core::Op.max) { return laneDecline(g, f, p, n, id, "carry"); }
         var sum = LaneSum { local: state.local, ty: state.ty, op: code, delta: delta, word: state.word, whole: delta, width: width, unsigned: !three::isSigned(state.ty) };
+        sum.finite = state.ty == wasmty::f32_ && carries.len == 1 && isBoundedFiniteF32(carryRangeF32(g, f, m, info, carries[state.at]));
         // Add, combine or compare in the narrowest lanes that hold the value.
-        if state.ty != wasmty::boolean && code != core::Op.bit_and && code != core::Op.min &&
-            (code != core::Op.max || sum.unsigned) {
+        if state.ty != wasmty::boolean && code != core::Op.bit_and &&
+            ((code != core::Op.max && code != core::Op.min) || sum.unsigned) {
+            var found: LaneTerm[>..] = [];
+            var widest: u32 = 8;
+            if code == core::Op.add && !three::isFloat(state.ty) && laneTerms(n, delta, p.yes, false, moving[..], p.yes, p.no, found) {
+                widest = 0;
+                for term in found[..] { widest = max(widest, if term.test == p.yes { 8 } else { laneTestWidth(n, term.test) }); }
+            }
+            // Nothing takes fewer operations than to count the steps of one test on bytes.
+            let counts = found.len == 1 && widest == 1 && width > 1;
             for small in [wasmty::u8_, wasmty::u16_, wasmty::i8_, wasmty::i16_] {
-                if laneBytes(small) >= min(width, 4) || (three::isSigned(small) && code != core::Op.add) { continue; }
+                if counts || laneBytes(small) >= min(width, 4) || (three::isSigned(small) && code != core::Op.add) { continue; }
                 var leaves: u32 = 0;
                 let narrow = laneNarrowed(n, delta, small, leaves);
                 if narrow == 0 { continue; }
@@ -1488,21 +1874,15 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
                 sum.delta = narrow;
                 sum.unsigned = !three::isSigned(small);
                 if code != core::Op.add { sum.width = laneBytes(small); }
+                // The narrow lanes start from a value that the carry need not have.
+                sum.some = code == core::Op.min;
                 break;
             }
             // Count the steps that add the same amount, instead of adding in wide lanes.
-            if code == core::Op.add && sum.delta == delta && !three::isFloat(state.ty) {
-                var found: LaneTerm[>..] = [];
-                var widest: u32 = 8;
-                if laneTerms(n, delta, p.yes, false, moving[..], p.yes, p.no, found) {
-                    widest = 0;
-                    for term in found[..] { widest = max(widest, if term.test == p.yes { 8 } else { laneTestWidth(n, term.test) }); }
-                }
-                if found.len != 0 && found.len <= 4 && widest < width {
-                    sum.term = terms.len as u32;
-                    sum.terms = found.len as u32;
-                    for term in found[..] { terms.push(term); }
-                }
+            if sum.delta == delta && found.len != 0 && found.len <= 4 && widest < width {
+                sum.term = terms.len as u32;
+                sum.terms = found.len as u32;
+                for term in found[..] { terms.push(term); }
             }
         }
         sums.push(sum);
@@ -1511,22 +1891,30 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     for state in states[..] { if state.set != 0 { outputs.push(state.set); } }
     var advances = false;
     for state in states[..] { if state.slope != 0 || state.chain { advances = true; } }
-    if stores.len == 0 && sums.len == 0 && stop == 0 && !advances { return laneDecline(g, f, p, n, id, "no-result"); }
+    if stores.len == 0 && sums.len == 0 && lasts.len == 0 && stop == 0 && !advances { return laneDecline(g, f, p, n, id, "no-result"); }
     if stop != 0 { outputs.push(stop); }
     for store in stores[..] { outputs.push(store.index); outputs.push(store.value); }
     for sum in sums[..] { outputs.push(sum.delta); outputs.push(sum.whole); }
     for term in terms[..] { outputs.push(term.test); outputs.push(term.value); }
     for read in p.reads[..] { outputs.push(read.index); }
+    for last in lasts[..] { outputs.push(last.delta); if last.test != 0 { outputs.push(last.test); } }
+    var bytes: u32[>..] = [];
+    for read in p.reads[..] { if n.words[read.item].ty == wasmty::u8_ { bytes.push(read.item); } }
+    for state in states[..] { if state.moves && state.ty == wasmty::u8_ { bytes.push(state.word); } }
+    var tables: LaneTable[>..] = [];
+    var tabled: u32[>..] = [];
+    laneTables(n, bytes[..], stop, tables, tabled);
     if !three::seal(n, outputs[..]) || n.words.len > lane_words { return laneDecline(g, f, p, n, id, "budget-or-invalid"); }
 
     let count = n.words.len;
     var L = Lanes {};
     laneSlopes(L, n, counter, states[..]);
     for _ in 0..count {
-        L.slots.push(-1); L.scan.push(-1); L.chain.push(-1); L.uses.push(0); L.masks.push(0);
+        L.slots.push(-1); L.scan.push(-1); L.table.push(-1); L.chain.push(-1); L.uses.push(0); L.masks.push(0);
         L.checked.push(0); L.canon.push(false); L.held.push(three::missing); L.more.push(0);
     }
     for stream in p.streams[..] { L.fixed[stream.length] = true; }
+    for table, at in tables[..] { L.table[tabled[at]] = at as i32; L.table[table.byte] = at as i32; L.tables.push(table); }
     for read, ri in p.reads[..] {
         let from = p.streams[read.stream].source;
         if !laneUnit(L, n, read.index) { return laneDecline(g, f, p, n, id, "source-index"); }
@@ -1535,10 +1923,11 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         L.slots[read.item] = ri as i32;
     }
     for sum in sums[..] {
-        if stop != 0 || sum.ty == wasmty::boolean || (sum.op != core::Op.add && sum.op != core::Op.bit_xor && sum.op != core::Op.bit_or) { continue; }
+        if sum.op != core::Op.add && sum.op != core::Op.bit_xor && sum.op != core::Op.bit_or && sum.op != core::Op.or_ && sum.op != core::Op.not_equal { continue; }
         L.scan[sum.word] = L.scans.len as i32;
         L.scans.push(LaneScan { word: sum.word, delta: sum.whole, op: sum.op, width: laneBytes(sum.ty) });
     }
+    for last in lasts[..] { L.scan[last.word] = L.scans.len as i32; L.scans.push(last); }
     for state in states[..] {
         if !state.chain { continue; }
         L.chain[state.word] = L.chains.len as i32;
@@ -1559,7 +1948,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         if err != Error.none { return laneDecline(g, f, p, n, id, "store-value"); }
         whole = step;
     }
-    if stop == 0 && sums.len == 0 && L.chains.len == 0 {
+    if stop == 0 && sums.len == 0 && lasts.len == 0 && L.chains.len == 0 {
         var strides: u32[>..] = [];
         for stream in p.streams[..] {
             let from = stream.source;
@@ -1593,6 +1982,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         if !laneCheck(L, n, sum.delta) { return laneDecline(g, f, p, n, id, "carry-value"); }
         if sum.ty == wasmty::boolean { sum.width = max(1, L.masks[sum.delta] as u32); }
     }
+    for last in lasts[..] { threeMarkNeedsCanon(n, last.delta, L.canon); if !laneCheck(L, n, last.word) { return laneDecline(g, f, p, n, id, "carry-value"); } }
     for &sum in sums[..] { if L.checked[sum.word] == 1 { sum.scanned = true; sum.closed = false; } }
     for state in states[..] {
         if state.set != 0 && !L.fixed[state.set] { return laneDecline(g, f, p, n, id, "carry"); }
@@ -1602,6 +1992,17 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             if !chain.last && chain.local == 0 { chain.last = true; chain.local = state.local; continue; }
         }
         if !laneCheck(L, n, state.word) { return laneDecline(g, f, p, n, id, "carry"); }
+    }
+    // One lookup can tell the value and whether the step ends the loop.
+    if stop != 0 && L.table[stop] >= 0 {
+        for table in tables[..] {
+            if !table.ends || L.checked[table.byte] != 1 { continue; }
+            let test .= L.tables[L.table[stop]];
+            test.form = LaneLookup.same;
+            test.from = table.byte;
+            L.uses[table.byte] += 1;
+            break;
+        }
     }
     // Where the arrays are read and written.
     var ports: LanePort[>..] = [];
@@ -1659,6 +2060,24 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         }
     }
     if cost * L.fields > 256 { return laneDecline(g, f, p, n, id, "budget"); }
+    // Words that are written once are written out in full, shared parts too.
+    var full: u64[>..] = [];
+    var once: u64 = 0;
+    for w, at in n.words[..] {
+        var size: u64 = 1;
+        if w.local == three::missing && w.form != three::Form.input && w.form != three::Form.literal {
+            size += full[w.a];
+            if w.form != three::Form.past { size += full[w.b] + full[w.c]; }
+        }
+        full.push(min(size, 1 << 20));
+        if (at as u32) < count && L.checked[at] == 1 && L.uses[at] != 0 && (L.fixed[at] || L.line[at]) { once += size; }
+    }
+    for state in states[..] { once += full[state.set]; }
+    for term in terms[..] { once += full[term.value]; }
+    for port in ports[..] { once += full[port.index]; }
+    for sum in sums[..] { if sum.closed { once += full[sum.whole]; } }
+    for chain in L.chains[..] { if L.checked[chain.word] == 1 { once += full[chain.word]; } }
+    if once > 2048 { return laneDecline(g, f, p, n, id, "budget"); }
     // Without lanes there are only closed forms, which take any count.
     let lanes = least <= 8;
     L.steps = if lanes { 16 / least } else { 1 };
@@ -1899,7 +2318,12 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
     for &scan in L.scans[..] {
         if L.checked[scan.word] != 1 { continue; }
         scan.run = local(g, f, VT_v128);
-        lget(g, n.words[scan.word].a); laneSplat(g, n.words[scan.word].ty); lset(g, scan.run);
+        let boolean = n.words[scan.word].ty == wasmty::boolean;
+        if boolean { i32Const(g, 0); }
+        lget(g, n.words[scan.word].a);
+        if boolean { op(g, OP_i32_sub); }
+        laneSplat(g, if boolean { wasmty::u8_ } else { n.words[scan.word].ty }); lset(g, scan.run);
+        if stop != 0 { scan.back = local(g, f, VT_v128); }
     }
     for &sum in sums[..] {
         if sum.terms != 0 && !sum.scanned && !sum.closed {
@@ -1925,6 +2349,7 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
         }
     }
     let left = local32(g, f);
+    let before = g.s.code.len;
     for round in 0..2 {
         if round == 1 && blocks == 1 { break; }
         let turn = if round == 0 { blocks } else { 1 };
@@ -1958,6 +2383,7 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
                     lset(g, L.loads[ri * 16 + part]);
                 }
             }
+            for scan in L.scans[..] { if scan.back != 0 { lget(g, scan.run); lset(g, scan.back); } }
             if stop != 0 {
                 // A test that is the same on every step has no width of its own.
                 let width: u32 = if L.masks[stop] == 0 { 16 / per } else { L.masks[stop] as u32 };
@@ -1966,7 +2392,16 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
                     if part != 0 { simdOp(g, SIMD_v128_or); }
                 }
                 simdOp(g, SIMD_v128_any_true);
-                br(g, f, OP_br_if, out);
+                var backs = false;
+                for scan in L.scans[..] { if scan.back != 0 { backs = true; } }
+                if backs {
+                    // The test can have moved the carries past the group.
+                    let some_exit = open(g, f, OP_if_);
+                    for scan in L.scans[..] { if scan.back != 0 { lget(g, scan.back); lset(g, scan.run); } }
+                    br(g, f, OP_br, out);
+                    popCheckedArraysAt(f, some_exit);
+                    close(g, f);
+                } else { br(g, f, OP_br_if, out); }
             }
             for port, pi in ports { if port.written { laneStore(g, f, L, n, stores, port, pi as u32, group * per * port.stride); } }
             for sum in sums[..] {
@@ -1988,6 +2423,10 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
                 // Nothing may have read it in this group.
                 let scan = L.scans[L.scan[sum.word]];
                 if L.stamp[(sum.word as i64) * 64 + laneLog(scan.width) * 16] != L.group { laneScanGroup(g, f, L, n, scan); }
+            }
+            for scan in L.scans[..] {
+                if scan.op != core::Op.none || L.stamp[(scan.word as i64) * 64 + laneLog(scan.width) * 16] == L.group { continue; }
+                laneScanGroup(g, f, L, n, scan);
             }
             for at in 1..count {
                 if L.held[at] == three::missing || !L.line[at] { continue; }
@@ -2018,6 +2457,7 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
         popCheckedArraysAt(f, some);
         close(g, f);
     }
+    laneValues(g, L, before);
     lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and);
     if stop != 0 { lget(g, left); op(g, OP_i32_sub); }
     lset(g, done);
@@ -2029,6 +2469,15 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
         laneExtract(g, width);
         normalizeNarrow(g, tagOf(g, chain.ty));
         lset(g, chain.local);
+    }
+    for scan in L.scans[..] {
+        if scan.op != core::Op.none || scan.local == 0 { continue; }
+        laneSpread(g, scan.run, scan.width);
+        if three::isFloat(n.words[scan.word].ty) { simdLaneOp(g, if scan.width == 8 { SIMD_f64x2_extract_lane } else { SIMD_f32x4_extract_lane }, 0); }
+        else { laneExtract(g, if n.words[scan.word].ty == wasmty::boolean { 1 } else { scan.width }); }
+        if n.words[scan.word].ty == wasmty::boolean { i32Const(g, 1); op(g, OP_i32_and); }
+        else { normalizeNarrow(g, tagOf(g, n.words[scan.word].ty)); }
+        lset(g, scan.local);
     }
     for sum in sums[..] {
         if sum.closed { continue; }
@@ -2047,15 +2496,23 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
             continue;
         }
         if three::isFloat(sum.ty) {
+            if sum.finite { continue; }
             lget(g, sum.local);
             if sum.width == 8 { canonicalizeF64Stack(g, f); } else { canonicalizeF32Stack(g, f); }
             lset(g, sum.local);
             continue;
         }
-        if !sum.scanned { laneFinish(g, f, sum, accs[..]); continue; }
+        if !sum.scanned {
+            var some: u32 = 0;
+            if sum.some && stop != 0 { lget(g, done); some = open(g, f, OP_if_); }
+            laneFinish(g, f, sum, accs[..]);
+            if some != 0 { popCheckedArraysAt(f, some); close(g, f); }
+            continue;
+        }
         lget(g, L.scans[L.scan[sum.word]].run);
         laneExtract(g, laneBytes(sum.ty));
-        normalizeNarrow(g, tagOf(g, sum.ty));
+        if sum.ty == wasmty::boolean { i32Const(g, 1); op(g, OP_i32_and); }
+        else { normalizeNarrow(g, tagOf(g, sum.ty)); }
         lset(g, sum.local);
     }
 }

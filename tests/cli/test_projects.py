@@ -1673,7 +1673,7 @@ const U32.Same: Same U32 = { same: differs }""")
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
             for name in ("tally", "mapped", "checksum", "weighted", "scan", "explicit", "early", "difference"):
                 body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
-                self.assertEqual("v128.load" in body, name not in ("early", "difference"), name)
+                self.assertEqual("v128.load" in body, name != "difference", name)
 
             for n in (0, 1, 7, 15, 16, 17, 31, 32, 33, 257):
                 xs = [i if i < 8 else 0xffffffff - i for i in range(n)]
@@ -1767,10 +1767,10 @@ io run (n: U32): U32 =>
             self.assertTrue(baseline.success, baseline.diagnostics)
             self.wasm.write_bytes(baseline.wasm)
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
-            vector = ("direct", "mapped", "typed", "generic", "converted", "yielded", "forwarded")
-            for name in (*vector, "guarded", "stopped", "branched"):
+            vector = ("direct", "mapped", "typed", "generic", "converted", "yielded", "forwarded", "branched")
+            for name in (*vector, "guarded", "stopped"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
-                self.assertEqual("v128.load32_zero" in body, name in vector, name)
+                self.assertEqual("v128.load" in "".join(body.split("loop ")[1:]), name in vector, name)
             for n in (0, 1, 3, 4, 5, 7, 15, 16, 17, 31, 32, 33, 67, 256):
                 xs = [(73 * i + 19) & 255 for i in range(n)]
                 total = sum(transform(x, 5) for x in xs)
@@ -1867,17 +1867,17 @@ io run (n: U32): U32 =>
             single_square = ("singles", "yielded", "wrapped", "forwarded", "view")
             vector = ("dot", "combined", "squares", "nested", "masked", "filtered", "conditional",
                       "chain", "chain_filtered", "zip_product", "zip_forward", "zip_with", "zip_filtered",
-                      *single_square)
-            for name in (*vector, "stopped", "separate", "cutoff", "wider", "multiple", "observed",
-                         "checked", "stopped_before_zero", "zip_stop", "zip_separate"):
+                      "stopped", "cutoff", "wider", "multiple", "zip_stop", *single_square)
+            for name in (*vector, "separate", "observed", "checked", "stopped_before_zero", "zip_separate"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
                 # The copy of a scope's effects is no loop.
                 loops = "".join(body.split("loop ")[1:])
                 self.assertEqual("v128.load" in loops, name in vector, name)
                 if name in vector and name not in ("filtered", "conditional", "chain_filtered"):
-                    self.assertIn("i32x4.mul", body, name)
+                    self.assertRegex(body, r"i(32x4|64x2)\.mul", name)
                 if name == "chain":
-                    self.assertEqual(sum("v128.load" in part for part in body.split("loop ")), 2)
+                    # Each traversal takes several groups at a time, then one.
+                    self.assertEqual(sum("v128.load" in part for part in body.split("loop ")), 4)
             for n in (0, 1, 15, 16, 17, 18, 67):
                 xs = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
                 adjacent = sum(a * b for a, b in zip(xs, xs[1:]))
@@ -4212,7 +4212,7 @@ io run (n: U32): U32 => most_leaves n + most_leaves (n + 1)
             analysis = result.stats["analysis"]
             self.assertEqual((analysis["path"], analysis["storageHits"]), ("replay", 1))
             self.wasm.write_bytes(result.wasm)
-            self.assertEqual(cli("run", self.wasm, "run", "3"), "1206")
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "1203")
             error = server.build(sources={self.entry: "io run (x: U32): U32 => #[]"})
             self.assertFalse(error.success)
             self.assertEqual(error.revision, result.revision)

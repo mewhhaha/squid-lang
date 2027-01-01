@@ -121,6 +121,12 @@ root struct ThreePlan {
     regs: u32[>..<] = [],
     pending: ThreeBackedge[>..<] = [],
     again: u32 = 0,
+    // The steps on which a loop in lanes ends early.
+    left: u32 = 0,
+    // The steps on which the loop inside of a step has ended, if it has one.
+    broke: u32 = 0,
+    // What the loops around it have to get back, and its own values.
+    kept: u32[>..<] = [],
     next: u32[>..<] = [],
     visited: u32 = 0,
     failed: u32 = 0,
@@ -423,6 +429,15 @@ fn threeOr(n: three::Net&, p: const ThreePlan&, a: u32, b: u32) -> u32 {
     if a == p.no { return b; }
     if b == p.no || a == b { return a; }
     return three::mux(n, a, p.yes, b);
+}
+// A function in lanes starts on a path of its own, which keeps the values of
+// its exits simple. It can have left the loop on some steps of the caller.
+fn threeReturned(n: three::Net&, p: ThreePlan&, path: u32, left: u32) {
+    p.path = path;
+    if !n.lanes { return; }
+    let gone = if p.left == p.no { p.no } else { threeAnd(n, p, path, p.left) };
+    p.left = threeOr(n, p, left, gone);
+    if gone != p.no { p.path = three::mux(n, gone, p.no, path); }
 }
 // Hoist a length only when the source has to be opened unconditionally.
 // All other observations of that same immutable input share this port.
@@ -985,6 +1000,8 @@ recursive fn threeBreak(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         else { p.breaks[at] = three::mux(n, p.path, word, p.breaks[at]); }
     }
     if more { p.again = threeOr(n, p, p.path, p.again); }
+    else if p.broke != 0 { p.broke = threeOr(n, p, p.path, p.broke); }
+    else if n.lanes { p.left = threeOr(n, p, p.path, p.left); }
     p.path = p.no;
     return 0;
 }
@@ -999,8 +1016,79 @@ fn threeCloseLoop(p: ThreePlan&, n: three::Net&, last: bool) {
     }
     p.pending.resize(0);
 }
+// A short counted loop inside of a step becomes a part of it. Each turn starts
+// from the values of the one before, and only steps that are still in the loop
+// take it.
+recursive fn threeUnroll(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
+    let info = m.loopInfo(id);
+    if info.kind != core::LoopKind.range || info.pattern == 0 { return threeReject(p, id, "nested-loop"); }
+    let first = threeWalk(g, f, m, p, n, info.first, depth + 1);
+    let end = threeWalk(g, f, m, p, n, info.end, depth + 1);
+    if p.reason.len != 0 { return 0; }
+    if !three::isLiteral(n, first) || !three::isLiteral(n, end) || n.words[first].ty != wasmty::u32_ { return threeReject(p, id, "nested-loop"); }
+    let low = n.words[first].a;
+    let high = n.words[end].a;
+    let pattern = m.pattern(info.pattern);
+    if (high > low && high - low > 16) || (pattern.tag != core::PatternTag.bind && pattern.tag != core::PatternTag.wildcard) {
+        return threeReject(p, id, "nested-loop");
+    }
+    let carries = m.loopCarries(id);
+    let kept = p.kept.len;
+    let around = p.breaks.len;
+    p.kept.append(p.breaks[..]);
+    p.kept.append(p.next[..]);
+    let values = p.kept.len;
+    for carry in carries {
+        let value = threeLocal(g, f, m, p, n, id, carry.incoming);
+        if value == 0 { return 0; }
+        p.kept.push(value);
+    }
+    let entry = p.path;
+    let left = p.left;
+    let broke = p.broke;
+    let again = p.again;
+    let exits = p.exits.len;
+    let outer = p.loop_id;
+    p.loop_id = id;
+    p.broke = p.no;
+    p.breaks.resize(0);
+    p.breaks.append(p.kept[values..]);
+    for k in low..high {
+        if p.path == p.no { break; }
+        if pattern.tag == core::PatternTag.bind { threeBind(p, pattern.a, three::literal(n, wasmty::u32_, k)); }
+        for carry, at in carries { threeBind(p, carry.iteration, p.kept[values + at]); }
+        p.again = p.no;
+        p.next.resize(0);
+        p.next.append(p.kept[values..]);
+        let _ = threeWalk(g, f, m, p, n, info.body, depth + 1);
+        if p.reason.len != 0 || n.broken { return 0; }
+        for carry, at in carries {
+            var back = p.kept[values + at];
+            if p.path != p.no { back = threeLocal(g, f, m, p, n, id, carry.backedge); }
+            if back == 0 { return threeReject(p, id, "backedge"); }
+            p.kept[values + at] = if p.again == p.no { back } else { three::mux(n, p.again, p.next[at], back) };
+        }
+        p.path = if p.broke == p.no && p.left == left && p.exits.len == exits { entry } else { threeOr(n, p, p.path, p.again) };
+    }
+    for carry, at in carries {
+        threeBind(p, carry.outgoing, if p.broke == p.no { p.kept[values + at] } else { three::mux(n, p.broke, p.breaks[at], p.kept[values + at]) });
+    }
+    if p.broke != p.no {
+        p.path = if p.left == left && p.exits.len == exits { entry } else { threeOr(n, p, p.path, p.broke) };
+    }
+    p.loop_id = outer;
+    p.again = again;
+    p.broke = broke;
+    p.breaks.resize(0);
+    p.breaks.append(p.kept[kept..(kept + around)]);
+    p.next.resize(0);
+    p.next.append(p.kept[(kept + around)..values]);
+    p.kept.resize(kept);
+    return 0;
+}
 recursive fn threeLoop(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
     let info = m.loopInfo(id);
+    if n.lanes { return threeUnroll(g, f, m, p, n, id, depth); }
     if p.loop_id != 0 { return threeReject(p, id, "nested-loop"); }
     if info.kind == core::LoopKind.update_ {
         return threeReject(p, id, "collection-loop");
@@ -1323,6 +1411,8 @@ recursive fn threeApply(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         let start = p.bindings.len;
         let exits = p.exits.len;
         let path = p.path;
+        let left = p.left;
+        if n.lanes { p.path = p.yes; p.left = p.no; }
         p.calls.push(BindingRef { 0, 0 });
         p.bindings.push(ThreeBinding { 0, 0 });
         p.base = start + 1;
@@ -1337,7 +1427,7 @@ recursive fn threeApply(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         p.calls.pop();
         p.env = env;
         p.base = base;
-        p.path = path;
+        threeReturned(n, p, path, left);
         if p.reason.len != 0 { p.failed = id; return 0; }
         if p.exits.len != exits { return threeReject(p, id, "callee-exit"); }
         if value == 0 { return threeReject(p, id, "callee-value"); }
@@ -1449,6 +1539,8 @@ recursive fn threeCallNamed(g: Generator&, f: Fn&, p: ThreePlan&, n: three::Net&
     let start = p.bindings.len;
     let exits = p.exits.len;
     let path = p.path;
+    let left = p.left;
+    if n.lanes { p.path = p.yes; p.left = p.no; }
     p.calls.push(target);
     p.bindings.push(ThreeBinding { 0, 0 });
     p.base = start + 1;
@@ -1465,7 +1557,7 @@ recursive fn threeCallNamed(g: Generator&, f: Fn&, p: ThreePlan&, n: three::Net&
     p.calls.pop();
     p.env = env;
     p.base = base;
-    p.path = path;
+    threeReturned(n, p, path, left);
     if p.reason.len != 0 { p.failed = id; return 0; }
     if p.exits.len != exits || value == 0 || n.words[value].ty != t { return threeReject(p, id, "callee-result"); }
     g.recordInlined(target.unit, target.binding);
@@ -1674,6 +1766,8 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
     let before = p.path;
     var unchanged = true;
     var remaining = before;
+    // Only a step that gets here needs the result, so the path is no part of it.
+    var missed = p.yes;
     var resumed = p.no;
     var result: u32 = 0;
     var complete = false;
@@ -1712,8 +1806,10 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
             matches = threeAnd(n, p, matches, test);
         } else if matches == p.yes { complete = true; }
         let chosen = threeAnd(n, p, remaining, matches);
+        let selects = threeAnd(n, p, missed, matches);
         if arm_idx == 0 { arm0_matches = matches; }
         remaining = three::mux(n, matches, p.no, remaining);
+        missed = three::mux(n, matches, p.no, missed);
         // An arm that cannot run binds nothing and has no result.
         if n.words[chosen].bits[0] == 0 { unchanged = false; continue; }
         p.path = chosen;
@@ -1721,7 +1817,7 @@ recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, 
         if p.reason.len != 0 || n.broken { return 0; }
         if arm_value != 0 {
             if result == 0 { result = arm_value; }
-            else { result = three::mux(n, chosen, arm_value, result); }
+            else { result = three::mux(n, selects, arm_value, result); }
         }
         if p.path != chosen { unchanged = false; }
         resumed = threeOr(n, p, resumed, p.path);
@@ -1817,7 +1913,7 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             }
             let value = threeLocal(g, f, m, p, n, id, local);
             let expected_ref = threeConcrete(g, m, p.env, m.typeOf(id));
-            if n.words[value].ty != expected_ref &&
+            if n.words[value].ty != expected_ref && n.words[value].ty != g.types.carrier(expected_ref) &&
                 !(p.sink.port != 0 && value == p.sink.port && threeUnwrapArraySink(g, expected_ref) == p.sink.ty) &&
                 !(p.direct_sources && (tagOf(g, n.words[value].ty) == wasmty::Tag.array || threeFindFunction(p, value) >= 0)) {
                 return threeReject(p, id, "local-type");
@@ -1831,8 +1927,9 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
             if v.tag == core::Tag.associated || v.c != 0 {
                 // A generic callee names the operand type through its own frame.
                 let operand, lowered = lowerInEnv(g, m, m.typeOf(v.a), p.env);
-                if !lowered || !three::isScalar(operand) { return threeReject(p, id, "dispatch"); }
-                from = operand;
+                // A test before this can have narrowed the operand's type.
+                from = if lowered { g.types.carrier(operand) } else { wasmty::never };
+                if !three::isScalar(from) { return threeReject(p, id, "dispatch"); }
                 let found_op, found, known = resolveSparkScalarOp(g, m, v.op, if v.tag == core::Tag.associated { v.c } else { 0 }, true, from);
                 if !known || (found_op == core::Op.none && found.unit == 0) { return threeReject(p, id, "dispatch"); }
                 machine = found_op;
@@ -1923,6 +2020,13 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         },
         loop_ => { return threeLoop(g, f, m, p, n, id, depth); },
         break_ => { return threeBreak(g, f, m, p, n, id, depth); },
+        panic => {
+            // Lanes stop before a step that panics. The scalar loop takes it.
+            if !n.lanes { return threeReject(p, id, "panic"); }
+            p.left = threeOr(n, p, p.path, p.left);
+            p.path = p.no;
+            return 0;
+        },
         _ => { return threeReject(p, id, emit::nodeTagName(v.tag)); },
     }
 }

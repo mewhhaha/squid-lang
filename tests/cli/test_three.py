@@ -354,6 +354,116 @@ io {name} (n: U32): U32 =>
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
 
+    def test_bytes_match_the_single_steps(self):
+        """Loops over bytes: lookups, steps that go on early, remembered values, panics and inner loops."""
+        helpers = """func rank (c: U8): U8 => case c of
+  'r' => 0u8
+  'o' => 1u8
+  'y' => 2u8
+  'g' => 3u8
+  _ => 255u8
+
+func bracket (c: U8): U32 => case c of
+  '(' => 1
+  ')' => 2
+  '[' => 3
+  ']' => 4
+  '{' => 5
+  '}' => 600
+  _ => 0
+
+func close (c: U8): U8 => case c of
+  '(' => 1u8
+  ')' => 2u8
+  '[' => 3u8
+  ']' => 4u8
+  '{' => 5u8
+  '}' => 6u8
+  _ => 9u8
+
+func known (c: U8): U32 => case c of
+  '~' => @panic "no such byte"
+  'o' => 12
+  'r' => 300
+  _ => 7
+
+func word (c: U8): Bool => (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+
+func rounds (c: U8): U32 =>
+  let x = c.to_u32
+  for i in 1..6:
+    if x == 111: break
+    if x & 1 == 0: continue
+    x := (self ^ (self >> 3)) * 77 + i
+  return x
+
+"""
+        cases = {
+            "blocks": "t := self + (rank c).to_u32",
+            "keys": "t := self + (close c).to_u32",
+            "wide": "t := self + bracket c",
+            "classes": "if word c: t := self + 1",
+            "inner": "t := self ^ rounds c",
+            "lag": "let r = rank c\n    if r <= last: t := self + 1\n    last := r",
+            "latest": "if c <= 40u8:\n      continue\n    let r = rank c\n    if r <= last: t := self + 1\n    last := r",
+            "older": "if c == 111 and old == 114: t := self + 1\n    old := last\n    last := c",
+            "toggle": "if c == 40: on := not self\n    else if c == 111 and not on: t := self + 1",
+            "smallest": "low := min self (known c)",
+            "panic": "t := self + known c",
+            "leaves": "if c == 125 and last == 114: break\n    last := c\n    t := self + 1",
+            "kept": "if c <= 44u8:\n      continue\n    out[i] := rank c",
+        }
+        parts = [helpers, """func text (n: U32) -> (pure: Bool): #[U8] =>
+  let out: #[U8] = #[]
+  let key = b"royg(){}[] ,x_9Q"
+  for i in 0..n:
+    let q = (i + n) * 2654435769u32
+    out := self.push (if pure then key[(q >> 20) & 3] else key[(q >> 20) & 15])
+  return out
+"""]
+        head = """  let s = text n (n & 1 == 1)
+  let out = text n false
+  let (t, low) = (0u32, 1000u32)
+  let (last, old) = (7u8, 3u8)
+  let on = false
+"""
+        tail = """  let h = (t * 31 ^ low) * 31 ^ last.to_u32 * 257 ^ old.to_u32 ^ (if on then 65536 else 0)
+  let at = 0u32
+  for ever:
+    if at >= n: break
+    h := (self ^ out[at].to_u32) * 16777619
+    at := self + 1
+  return h
+"""
+        for name, body in cases.items():
+            step = body.replace("continue", "i := self + 1\n      continue")
+            parts.append(f"func {name}_lanes (n: U32): U32 =>\n{head}  for i in 0u32 .. s.length:\n    let c = s[i]\n    {body}\n{tail}")
+            parts.append(f"func {name}_steps (n: U32): U32 =>\n{head}  let i = 0u32\n  for ever:\n    if i >= s.length: break\n"
+                         f"    let c = s[i]\n    {step}\n    i := self + 1\n{tail}")
+            parts.append(f"io {name} (n: U32): U32 => {name}_lanes n ^ {name}_steps n\n")
+        # The one byte that panics is the last of a whole group.
+        parts.append("""io trap (n: U32): U32 =>
+  let s = text n true
+  s[n - 1] := 126u8
+  let low = 1000u32
+  for c in s:
+    low := min self (known c)
+  return low
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "bytes.sq"
+            source.write_text("\n".join(parts))
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            lanes = re.findall(r"three: (?:lanes|region) .* simd=1 .*reason=(?:reduce|search|store|ok)", report)
+            self.assertGreaterEqual(len(lanes), len(cases) + 1, report)
+            for name in cases:
+                for n in (0, 1, 15, 16, 17, 31, 48, 64, 65, 131, 300):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", output, name, str(n)), "0")
+            for n in (1, 16, 64):
+                cli("run", output, "trap", str(n), status=3)
+
     def test_records_match_the_single_steps(self):
         """Loops over arrays of records: whole records, single fields and chained carries."""
         shapes = {
@@ -2398,8 +2508,8 @@ io run_stmts (raw: #[U8]): U32 =>
                 self.assertIn("v128.xor", loop_body(wat, "bytes_xor_zip"))
                 self.assertIn("v128.store", loop_body(wat, "bytes_xor_zip"))
                 self.assertGreaterEqual(loop_body(wat, "bytes_diff_latch").count("v128.load"), 2)
-                self.assertIn("i8x16.bitmask", loop_body(wat, "unquoted_commas"))
-                self.assertIn("i64.popcnt", loop_body(wat, "unquoted_commas"))
+                self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_commas"))
+                self.assertIn("v128.xor", loop_body(wat, "unquoted_commas"))
                 self.assertIn("i8x16.shuffle", loop_body(wat, "find_unquoted_semi"))
                 self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_comma_pos"))
                 self.assertIn("v128.load", loop_body(wat, "count_token_ops"))

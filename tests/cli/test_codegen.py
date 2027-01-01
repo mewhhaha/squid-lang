@@ -1874,13 +1874,10 @@ io window_{n} (xs: {kind}): U32 =>
         module, wat = self.build(fixture, "--no-cache")
         for name in ("total", "mapped", "scanned", "shifted", "fold_view", "separate", "limited"):
             body = named_body(wat, name)
-            if name == "limited":
-                self.assertNotIn("v128.load", body)
-            else:
-                self.assertIn(load, body)
-                if name in ("total", "shifted", "fold_view", "separate"):
-                    self.assertIn(load + "offset=48", body)
-                self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
+            self.assertIn(load, body)
+            if name in ("total", "shifted", "fold_view", "separate"):
+                self.assertIn(load + "offset=48", body)
+            self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
         # Sentinels on both sides distinguish the selected extent from
         # its backing array. Exercise every scalar tail and prefix scan.
         for n in [*range(26), 31, 32, 33, 35, 36, 37, 63, 64, 65, 257]:
