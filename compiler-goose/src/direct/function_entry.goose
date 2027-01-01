@@ -1391,6 +1391,22 @@ recursive fn isNoScopeAllocExtendArg(
     return true;
 }
 
+// The body of a function that `bodyNoScopeAlloc` reaches. An `Fn` takes up tens
+// of kilobytes, and that function calls itself for each expression, so the
+// `Fn` of a callee must not be in its frame.
+recursive fn calleeNoScopeAlloc(
+    g: Generator&,
+    target: BindingRef,
+    root: u32,
+    visited: BindingRef[16]&,
+    visited_len: i64&,
+    left: i64&,
+) -> bool {
+    var f = unitFn(target.unit);
+    f.may_fork = !isBodyForkFree(g, target.unit, target.binding);
+    return bodyNoScopeAlloc(g, f, g.units[target.unit - 1], root, visited, visited_len, left, root);
+}
+
 recursive fn bodyNoScopeAlloc(
     g: Generator&,
     f: const Fn&,
@@ -1565,9 +1581,7 @@ recursive fn bodyNoScopeAlloc(
                                 tm.bodyParameters(tbody).len == 1 {
                                 visited[visited_len] = target;
                                 visited_len += 1;
-                                var nf_env = unitFn(target.unit);
-                                nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
-                                if bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root) {
+                                if calleeNoScopeAlloc(g, target, tbody.root, visited, visited_len, left) {
                                     return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
                                 }
                             }
@@ -1693,9 +1707,7 @@ recursive fn bodyNoScopeAlloc(
                                     tm.bodyParameters(tbody).len == 2 {
                                     visited[visited_len] = target;
                                     visited_len += 1;
-                                    var nf_env = unitFn(target.unit);
-                                    nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
-                                    return bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root);
+                                    return calleeNoScopeAlloc(g, target, tbody.root, visited, visited_len, left);
                                 }
                             }
                         }
@@ -1778,9 +1790,7 @@ recursive fn bodyNoScopeAlloc(
             }
             visited[visited_len] = target;
             visited_len += 1;
-            var nf_env = unitFn(target.unit);
-            nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
-            return bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root);
+            return calleeNoScopeAlloc(g, target, tbody.root, visited, visited_len, left);
         },
         _ => { return false; },
     }
