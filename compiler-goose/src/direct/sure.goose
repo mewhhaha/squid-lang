@@ -20,15 +20,24 @@ let entry_offset: u32 = rt::flat_owner_base + rt::entry_generation;
 struct Value { number: u32, at: i64 }
 // A slot and a generation that belong together. One that the function was given stays when arrays are given back.
 struct Fact { slot: u32, generation: u32, is_given: bool, is_over: bool = false }
+struct ExitMark { fact: i64, next: i64 }
 struct Frame {
     at: i64,
     // Where the stack, the facts and the log of the locals were at its beginning.
     height: i64,
     facts: i64,
     log: i64,
+    over_log: i64,
     // The facts that hold at each jump to its end.
     held: i64,
-    is_left: bool = false
+    is_left: bool = false,
+    exit_head: i64 = -1,
+    // Saved `then` arm state for `if/else` merge at `OP_end`.
+    then_dead: bool = false,
+    then_over_start: i64 = 0,
+    then_over_end: i64 = 0,
+    then_new_start: i64 = 0,
+    then_new_end: i64 = 0
 }
 struct Write { local: u32, before: u32 }
 // What to write after a step, besides the step itself.
@@ -54,6 +63,10 @@ root struct Checker {
     log: Write[>..<] = [],
     stack: Value[>..<] = [],
     facts: Fact[>..<] = [],
+    over_log: i64[>..<] = [],
+    exit_marks: ExitMark[>..<] = [],
+    saved_over: i64[>..<] = [],
+    saved_facts: Fact[>..<] = [],
     frames: Frame[>..<] = [],
     number: u32 = 0,
     // For each step.
@@ -81,10 +94,31 @@ fn isShown(c: const Checker&, slot: u32, generation: u32) -> bool {
 fn show(c: Checker&, slot: u32, generation: u32, is_given: bool = false) {
     if !isShown(c, slot, generation) { c.facts.push(Fact { slot, generation, is_given, .. }); }
 }
+fn markOver(c: Checker&, idx: i64) {
+    if !c.facts[idx].is_over {
+        c.facts[idx].is_over = true;
+        c.over_log.push(idx);
+    }
+}
 // After arrays were given back, only what the function was given is there for sure.
-fn forgetOwn(c: Checker&) { for &fact in c.facts { if !fact.is_given { fact.is_over = true; } } }
+fn forgetOwn(c: Checker&) { for i in 0..c.facts.len { if !c.facts[i].is_given { markOver(c, i); } } }
 // After persistent, cross-frame or host-reentrant invalidation, no handle stays valid for sure.
-fn forgetAll(c: Checker&) { for &fact in c.facts { fact.is_over = true; } }
+fn forgetAll(c: Checker&) { for i in 0..c.facts.len { markOver(c, i); } }
+fn undoOver(c: Checker&, mark: i64) {
+    while c.over_log.len > mark {
+        let idx = c.over_log[c.over_log.len - 1];
+        c.over_log.pop();
+        if idx < c.facts.len { c.facts[idx].is_over = false; }
+    }
+}
+fn applyExitMarks(c: Checker&, head: i64) {
+    var node = head;
+    while node >= 0 {
+        let em = c.exit_marks[node];
+        if em.fact < c.facts.len { markOver(c, em.fact); }
+        node = em.next;
+    }
+}
 fn cutFacts(c: Checker&, count: i64) {
     if c.facts.len > count { c.facts.resize(count); }
     for &frame in c.frames { if frame.is_left && frame.held > count { frame.held = count; } }
@@ -142,8 +176,26 @@ fn comparisonAt(p: const unused::Pass&, c: const Checker&, at: i64) -> Compariso
 }
 
 // Notes a jump to the end of a construct: what holds there holds here.
-fn jumpTo(c: Checker&, target: i64) {
-    for &frame in c.frames { if frame.at == target { frame.is_left = true; if frame.held > c.facts.len { frame.held = c.facts.len; } } }
+fn jumpTo(p: const unused::Pass&, c: Checker&, target: i64) {
+    for &frame in c.frames {
+        if frame.at == target {
+            frame.is_left = true;
+            if frame.held > c.facts.len { frame.held = c.facts.len; }
+            if p.steps[frame.at].opcode != wasm::OP_loop {
+                let lim = if frame.held < c.facts.len { frame.held } else { c.facts.len };
+                for k in frame.over_log..c.over_log.len {
+                    let idx = c.over_log[k];
+                    if idx < lim && c.facts[idx].is_over {
+                        if frame.exit_head < 0 || c.exit_marks[frame.exit_head].fact != idx {
+                            let node = c.exit_marks.len;
+                            c.exit_marks.push(ExitMark { fact: idx, next: frame.exit_head });
+                            frame.exit_head = node;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn addLocal(p: const unused::Pass&, c: Checker&, kind: u8) -> u32 {
@@ -222,7 +274,7 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
     c.is_removed.clear(); c.is_removed.resize(count, false);
     c.is_known.clear(); c.is_known.resize(count, false);
     c.notes.clear(); c.notes.resize(count, Note {});
-    c.locals.clear(); c.log.clear(); c.stack.clear(); c.facts.clear(); c.frames.clear(); c.spills.clear(); c.added.clear();
+    c.locals.clear(); c.log.clear(); c.stack.clear(); c.facts.clear(); c.over_log.clear(); c.exit_marks.clear(); c.saved_over.clear(); c.saved_facts.clear(); c.frames.clear(); c.spills.clear(); c.added.clear();
     c.number = 0;
     for step, at in p.steps { if step.opcode == wasm::OP_end && step.begin >= 0 { c.ends[step.begin] = at; } }
     for _ in p.kinds { c.locals.push(fresh(c)); }
@@ -268,14 +320,38 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
                     }
                 }
             }
-            c.frames.push(Frame { at: at, height: c.stack.len, facts: c.facts.len, log: c.log.len, held: 0x7fffffff, .. });
+            c.frames.push(Frame { at: at, height: c.stack.len, facts: c.facts.len, log: c.log.len, over_log: c.over_log.len, held: 0x7fffffff, .. });
             continue;
         }
         if opcode == wasm::OP_else_ {
-            let frame = c.frames[c.frames.len - 1];
-            goBack(c, frame.log);
-            cutFacts(c, frame.facts);
-            c.stack.resize(frame.height);
+            let fi = c.frames.len - 1;
+            let frame_facts = c.frames[fi].facts;
+            let frame_over = c.frames[fi].over_log;
+            let frame_log = c.frames[fi].log;
+            let frame_height = c.frames[fi].height;
+            let frame_left = c.frames[fi].is_left;
+            let before = p.steps[at - 1].opcode;
+            let then_dead = before == wasm::OP_br || before == wasm::OP_return_ || before == wasm::OP_unreachable_ || before == wasm::OP_br_table;
+            c.frames[fi].then_dead = then_dead;
+            c.frames[fi].then_over_start = c.saved_over.len;
+            if !then_dead {
+                for k in frame_over..c.over_log.len {
+                    let idx = c.over_log[k];
+                    if idx < frame_facts && c.facts[idx].is_over { c.saved_over.push(idx); }
+                }
+            }
+            c.frames[fi].then_over_end = c.saved_over.len;
+            c.frames[fi].then_new_start = c.saved_facts.len;
+            if !then_dead && !frame_left {
+                for k in frame_facts..c.facts.len {
+                    if !c.facts[k].is_over { c.saved_facts.push(c.facts[k]); }
+                }
+            }
+            c.frames[fi].then_new_end = c.saved_facts.len;
+            goBack(c, frame_log);
+            cutFacts(c, frame_facts);
+            undoOver(c, frame_over);
+            c.stack.resize(frame_height);
             continue;
         }
         if opcode == wasm::OP_end {
@@ -285,17 +361,61 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
             let before = p.steps[at - 1].opcode;
             let begin = p.steps[frame.at];
             let is_dead = before == wasm::OP_br || before == wasm::OP_return_ || before == wasm::OP_unreachable_ || before == wasm::OP_br_table;
-            if begin.opcode == wasm::OP_if_ && !begin.has_else && !frame.is_left && is_dead { goBack(c, frame.log); }
-            else if begin.opcode != wasm::OP_loop { forgetWritten(p, c, frame.at, at); }
-            if begin.opcode == wasm::OP_if_ { cutFacts(c, frame.facts); }
-            else if begin.opcode == wasm::OP_block && frame.held < c.facts.len { cutFacts(c, frame.held); }
+            if begin.opcode == wasm::OP_if_ && !begin.has_else && !frame.is_left && is_dead {
+                goBack(c, frame.log);
+                cutFacts(c, frame.facts);
+                undoOver(c, frame.over_log);
+            } else if begin.opcode == wasm::OP_if_ && begin.has_else {
+                let else_dead = is_dead;
+                if frame.then_dead && !else_dead && !frame.is_left {
+                    // Only `else` reaches `OP_end`: keep `else`'s locals and facts intact.
+                } else {
+                    forgetWritten(p, c, frame.at, at);
+                    if frame.then_dead && else_dead {
+                        cutFacts(c, frame.facts);
+                        if frame.is_left { applyExitMarks(c, frame.exit_head); }
+                    } else if !frame.then_dead && else_dead && !frame.is_left {
+                        cutFacts(c, frame.facts);
+                        undoOver(c, frame.over_log);
+                        for k in frame.then_over_start..frame.then_over_end { markOver(c, c.saved_over[k]); }
+                        for k in frame.then_new_start..frame.then_new_end {
+                            let f = c.saved_facts[k];
+                            show(c, f.slot, f.generation, f.is_given);
+                        }
+                    } else {
+                        var both: Fact[>..<] = [];
+                        if !frame.then_dead && !else_dead && !frame.is_left {
+                            for k in frame.then_new_start..frame.then_new_end {
+                                let tf = c.saved_facts[k];
+                                if isShown(c, tf.slot, tf.generation) { both.push(tf); }
+                            }
+                        }
+                        cutFacts(c, frame.facts);
+                        if else_dead && frame.is_left { undoOver(c, frame.over_log); }
+                        for k in frame.then_over_start..frame.then_over_end { markOver(c, c.saved_over[k]); }
+                        applyExitMarks(c, frame.exit_head);
+                        for bf in both { show(c, bf.slot, bf.generation, bf.is_given); }
+                    }
+                }
+                c.saved_over.resize(frame.then_over_start);
+                c.saved_facts.resize(frame.then_new_start);
+            } else {
+                if begin.opcode != wasm::OP_loop { forgetWritten(p, c, frame.at, at); }
+                if begin.opcode == wasm::OP_if_ {
+                    cutFacts(c, frame.facts);
+                    applyExitMarks(c, frame.exit_head);
+                } else if begin.opcode == wasm::OP_block {
+                    if frame.held < c.facts.len { cutFacts(c, frame.held); }
+                    applyExitMarks(c, frame.exit_head);
+                }
+            }
             c.stack.resize(frame.height);
             for _ in 0..step.pushes { c.stack.push(Value { fresh(c), if step.pushes == 1 { at } else { none } }); }
             if at == compared_end { show(c, compared.slot, compared.generation); }
             continue;
         }
-        if opcode == wasm::OP_br || opcode == wasm::OP_br_if { jumpTo(c, step.target); }
-        if opcode == wasm::OP_br_table { for i in 0..unused::tableLength(p, step) { jumpTo(c, p.targets[step.operand as i64 + i]); } }
+        if opcode == wasm::OP_br || opcode == wasm::OP_br_if { jumpTo(p, c, step.target); }
+        if opcode == wasm::OP_br_table { for i in 0..unused::tableLength(p, step) { jumpTo(p, c, p.targets[step.operand as i64 + i]); } }
         if opcode == wasm::OP_local_get {
             c.made[at] = c.locals[step.operand];
             c.stack.push(Value { c.made[at], at });
