@@ -689,8 +689,10 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
             if copies != 1 { return ""; }
             msg.append("Wasm emits an allocation and a full copy before the reduction.");
         } else {
-            if copies != 0 || before.loops == after.loops { return ""; }
-            msg.append("Wasm emits an allocation and extra loops before the reduction.");
+            if copies != 0 { return ""; }
+            // The reduction of the array can have a closed form, without a loop.
+            msg.append(if before.loops == after.loops { "Wasm emits an allocation before the reduction." }
+                       else { "Wasm emits an allocation and extra loops before the reduction." });
         }
         msg.append(str(" Try removing `",original,"` if changing allocation traps is acceptable"));
         return "PIPELINE_MATERIALIZATION";

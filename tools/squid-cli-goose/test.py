@@ -2017,7 +2017,7 @@ io scalar (v: U32): U32 =>
                 self.assertEqual([(d["code"], d["line"]) for d in helper], original)
                 self.assertTrue(all(d["message"].startswith("In ") for d in helper))
                 found += original
-        self.assertEqual(len(found), 49)
+        self.assertEqual(len(found), 50)
         self.assertEqual({code for code, _ in found}, self.codes - {"LITERAL_LOOP_ARRAY"})
 
     def test_helpers_need_a_real_reachable_consumer(self):

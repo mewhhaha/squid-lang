@@ -604,7 +604,7 @@ Run it outside the typing loop.
 | `CONCAT_LENGTH` | `(xs.concat xs).length` emits an allocation and two copies. Adding lengths can change overflow and allocation traps. |
 | `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
 | `DUPLICATE_ARRAY_SCAN` | Two identical standard reductions in a scalar expression emit twice as many loop and in-loop load sites as a single binding. |
-| `PIPELINE_MATERIALIZATION` | A reduction reads an intermediate `iter.collect_array`. Removing it saves an allocation and either a full copy or loop sites. |
+| `PIPELINE_MATERIALIZATION` | A reduction reads an intermediate `iter.collect_array`. Removing it saves an allocation and mostly a full copy or loop sites as well. |
 | `FILTER_SIZE` | An array of matches exists only for `.length` or `.is_empty`. Compare `array.count` or `not (array.any ...)`. The latter short-circuits. |
 | `TRANSFORM_LENGTH` | `array.map` or `@array.generate` builds an array just to query its length. Compare the original input length or count. |
 | `SLICE_LENGTH` | A fixed slice or packet tail is allocated and copied to read its length. Only use the count directly if the bounds checks can be dropped. |
