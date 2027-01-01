@@ -1587,6 +1587,19 @@ fn isControlOp(op: u8) -> bool {
         op == wasm::OP_return_ || op == wasm::OP_unreachable_;
 }
 
+struct ScalarVLoadDef {
+    loc: i64 = 0,
+    def_step: i64 = no_step,
+    load_step: i64 = no_step,
+    ptr_step: i64 = no_step,
+    ptr: u32 = 0,
+    off: u32 = 0,
+    uses: i32 = 0,
+    max_use: i64 = no_step,
+    reuse_ptr: bool = false,
+    ptr_clobbered: bool = false
+}
+
 // Replace straight-line `v128.load` sequences whose only consumers are
 // `i32x4.extract_lane` with direct `i32.load` instructions. Preserves vector
 // loads used by `v128.store`, shuffles, float lanes, or vector arithmetic.
@@ -1604,7 +1617,7 @@ fn scalarizeVectorLoads(p: Pass&) -> bool {
     for i in 0..p.steps.len {
         if p.removed[i] || p.dropped[i] || p.drop_after[i] { continue; }
         let off, is_vload = vectorLoadOffset(p, i);
-        if !is_vload { continue; }
+        if !is_vload || off > 0xffff_ffec { continue; }
         let nxt = nextKept(p, i);
         if nxt < p.steps.len && !p.dropped[nxt] {
             let lane, is_ext = extractI32Lane(p, nxt);
@@ -1616,21 +1629,14 @@ fn scalarizeVectorLoads(p: Pass&) -> bool {
         }
     }
     if !has_v128 { return changed; }
-    // 2. Single-def `...; v128.load; local.set $v` consumed only by
-    //    `local.get $v; i32x4.extract_lane k` before any control transfer,
-    //    call, or memory-modifying operation.
+    // 2. Single- and multi-def `...; v128.load; local.set $v` locals where every
+    //    `local.get $v` is immediately followed by `i32x4.extract_lane k` and
+    //    reached in straight-line code from a `v128.load; local.set $v` without
+    //    any intervening control transfer (other than `block` entry), call, or
+    //    side-effecting instruction.
+    var loc_ok: bool[>..<] = []; loc_ok.resize(nloc, true);
     var def_count: i32[>..<] = []; def_count.resize(nloc, 0);
-    var def_valid: bool[>..<] = []; def_valid.resize(nloc, false);
-    var def_step: i64[>..<] = []; def_step.resize(nloc, no_step);
-    var def_load: i64[>..<] = []; def_load.resize(nloc, no_step);
-    var def_ptr_step: i64[>..<] = []; def_ptr_step.resize(nloc, no_step);
-    var def_ptr: u32[>..<] = []; def_ptr.resize(nloc, 0);
-    var def_off: u32[>..<] = []; def_off.resize(nloc, 0);
     var use_count: i32[>..<] = []; use_count.resize(nloc, 0);
-    var use_valid: bool[>..<] = []; use_valid.resize(nloc, true);
-    var min_use: i64[>..<] = []; min_use.resize(nloc, p.steps.len);
-    var max_use: i64[>..<] = []; max_use.resize(nloc, no_step);
-
     for i in 0..p.steps.len {
         if p.removed[i] { continue; }
         let step = p.steps[i];
@@ -1639,89 +1645,129 @@ fn scalarizeVectorLoads(p: Pass&) -> bool {
         let loc = step.operand as i64;
         if loc < p.params || loc >= nloc || p.kinds[loc] != wasm::VT_v128 { continue; }
         if op == wasm::OP_local_tee {
-            def_count[loc] += 1;
-            def_valid[loc] = false;
-            use_valid[loc] = false;
+            loc_ok[loc] = false;
         } else if op == wasm::OP_local_set {
             def_count[loc] += 1;
-            if def_count[loc] == 1 && !p.dropped[i] && !p.drop_after[i] {
-                let s_load = prevKept(p, i);
-                if s_load >= 0 && !p.dropped[s_load] && !p.drop_after[s_load] {
-                    let off, is_vload = vectorLoadOffset(p, s_load);
-                    if is_vload {
-                        def_valid[loc] = true;
-                        def_step[loc] = i;
-                        def_load[loc] = s_load;
-                        def_off[loc] = off;
-                        let s_ptr = prevKept(p, s_load);
-                        if s_ptr >= 0 && !p.dropped[s_ptr] && !p.drop_after[s_ptr] &&
-                            p.steps[s_ptr].opcode == wasm::OP_local_get && (p.steps[s_ptr].operand as i64) != loc {
-                            def_ptr_step[loc] = s_ptr;
-                            def_ptr[loc] = p.steps[s_ptr].operand;
-                        }
-                    }
-                }
-            } else {
-                def_valid[loc] = false;
-            }
+            if p.dropped[i] || p.drop_after[i] { loc_ok[loc] = false; continue; }
+            let s_load = prevKept(p, i);
+            if s_load < 0 || p.dropped[s_load] || p.drop_after[s_load] { loc_ok[loc] = false; continue; }
+            let off, is_vload = vectorLoadOffset(p, s_load);
+            if !is_vload || off > 0xffff_ffec { loc_ok[loc] = false; }
         } else {
             use_count[loc] += 1;
-            if i < min_use[loc] { min_use[loc] = i; }
-            if !p.dropped[i] && !p.drop_after[i] {
-                let nxt = nextKept(p, i);
-                if nxt < p.steps.len && !p.dropped[nxt] {
-                    let _, is_ext = extractI32Lane(p, nxt);
-                    if is_ext {
-                        if nxt > max_use[loc] { max_use[loc] = nxt; }
-                    } else {
-                        use_valid[loc] = false;
-                    }
-                } else {
-                    use_valid[loc] = false;
+            if p.dropped[i] || p.drop_after[i] { loc_ok[loc] = false; continue; }
+            let nxt = nextKept(p, i);
+            if nxt >= p.steps.len || p.dropped[nxt] { loc_ok[loc] = false; continue; }
+            let _, is_ext = extractI32Lane(p, nxt);
+            if !is_ext { loc_ok[loc] = false; }
+        }
+    }
+    var any_candidate = false;
+    for loc in p.params..nloc {
+        if p.kinds[loc] != wasm::VT_v128 || !loc_ok[loc] || def_count[loc] < 1 || use_count[loc] < 1 {
+            loc_ok[loc] = false;
+        } else {
+            any_candidate = true;
+        }
+    }
+    if !any_candidate { return changed; }
+
+    var defs: ScalarVLoadDef[>..] = [];
+    var active_def: i64[>..<] = []; active_def.resize(nloc, -1);
+    var active_locs: i64[>..] = [];
+    for i in 0..p.steps.len {
+        if p.removed[i] { continue; }
+        let st = p.steps[i];
+        let op = st.opcode;
+        if (isControlOp(op) && op != wasm::OP_block) || st.acts || op == wasm::OP_call {
+            for aloc in active_locs { active_def[aloc] = -1; }
+            active_locs.clear();
+            continue;
+        }
+        if op == wasm::OP_local_set || op == wasm::OP_local_tee {
+            for aloc in active_locs {
+                let d_idx = active_def[aloc];
+                if d_idx >= 0 && defs[d_idx].reuse_ptr && defs[d_idx].ptr == st.operand {
+                    defs[d_idx].ptr_clobbered = true;
                 }
-            } else {
-                use_valid[loc] = false;
+            }
+            if op == wasm::OP_local_set {
+                let loc = st.operand as i64;
+                if loc >= p.params && loc < nloc && loc_ok[loc] {
+                    let s_load = prevKept(p, i);
+                    let off, _ = vectorLoadOffset(p, s_load);
+                    var ptr_step: i64 = no_step;
+                    var ptr: u32 = 0;
+                    var reuse_ptr = false;
+                    let s_ptr = prevKept(p, s_load);
+                    if s_ptr >= 0 && !p.dropped[s_ptr] && !p.drop_after[s_ptr] &&
+                        p.steps[s_ptr].opcode == wasm::OP_local_get && (p.steps[s_ptr].operand as i64) != loc {
+                        ptr_step = s_ptr;
+                        ptr = p.steps[s_ptr].operand;
+                        reuse_ptr = !p.removed[s_ptr];
+                    }
+                    let d_idx = defs.len;
+                    defs.push(ScalarVLoadDef {
+                        loc: loc,
+                        def_step: i,
+                        load_step: s_load,
+                        ptr_step: ptr_step,
+                        ptr: ptr,
+                        off: off,
+                        uses: 0,
+                        max_use: no_step,
+                        reuse_ptr: reuse_ptr,
+                        ptr_clobbered: false
+                    });
+                    if active_def[loc] < 0 { active_locs.push(loc); }
+                    active_def[loc] = d_idx;
+                }
+            }
+        } else if op == wasm::OP_local_get {
+            let loc = st.operand as i64;
+            if loc >= p.params && loc < nloc && loc_ok[loc] {
+                let d_idx = active_def[loc];
+                if d_idx < 0 {
+                    loc_ok[loc] = false;
+                } else {
+                    defs[d_idx].uses += 1;
+                    let nxt = nextKept(p, i);
+                    defs[d_idx].max_use = nxt;
+                    if defs[d_idx].ptr_clobbered { defs[d_idx].reuse_ptr = false; }
+                    if defs[d_idx].uses > 4 { loc_ok[loc] = false; }
+                }
             }
         }
     }
 
-    for loc in p.params..nloc {
-        if p.kinds[loc] != wasm::VT_v128 { continue; }
-        if def_count[loc] != 1 || !def_valid[loc] || !use_valid[loc] { continue; }
-        if use_count[loc] < 1 || use_count[loc] > 4 { continue; }
-        let dstep = def_step[loc];
-        if min_use[loc] <= dstep || max_use[loc] <= dstep { continue; }
-        var reuse_ptr = def_ptr_step[loc] != no_step && !p.removed[def_ptr_step[loc]];
-        let ptr = def_ptr[loc];
-        var safe = true;
-        for k in dstep + 1..max_use[loc] {
-            if p.removed[k] { continue; }
-            let st = p.steps[k];
-            let op = st.opcode;
-            if (isControlOp(op) && op != wasm::OP_block) || st.acts || op == wasm::OP_call { safe = false; break; }
-            if reuse_ptr && (op == wasm::OP_local_set || op == wasm::OP_local_tee) && st.operand == ptr { reuse_ptr = false; }
+    for d in defs {
+        if d.uses < 1 || d.uses > 4 || d.max_use <= d.def_step {
+            loc_ok[d.loc] = false;
         }
-        if !safe { continue; }
-        let base_off = def_off[loc];
+    }
+    for d in defs {
+        if !loc_ok[d.loc] { continue; }
+        let base_off = d.off;
+        let reuse_ptr = d.reuse_ptr && d.ptr_step != no_step && !p.removed[d.ptr_step];
         if reuse_ptr {
-            p.removed[def_ptr_step[loc]] = true;
-            p.removed[def_load[loc]] = true;
-            p.removed[dstep] = true;
-            for k in dstep + 1..max_use[loc] {
+            p.removed[d.ptr_step] = true;
+            p.removed[d.load_step] = true;
+            p.removed[d.def_step] = true;
+            for k in d.def_step + 1..d.max_use {
                 if p.removed[k] { continue; }
-                if p.steps[k].opcode == wasm::OP_local_get && (p.steps[k].operand as i64) == loc {
+                if p.steps[k].opcode == wasm::OP_local_get && (p.steps[k].operand as i64) == d.loc {
                     let nxt = nextKept(p, k);
                     let lane, _ = extractI32Lane(p, nxt);
-                    p.steps[k].operand = ptr;
+                    p.steps[k].operand = d.ptr;
                     p.scalar_load[nxt] = base_off + lane * 4;
                 }
             }
         } else {
-            p.kinds[loc] = wasm::VT_i32;
-            p.removed[def_load[loc]] = true;
-            for k in dstep + 1..max_use[loc] {
+            p.kinds[d.loc] = wasm::VT_i32;
+            p.removed[d.load_step] = true;
+            for k in d.def_step + 1..d.max_use {
                 if p.removed[k] { continue; }
-                if p.steps[k].opcode == wasm::OP_local_get && (p.steps[k].operand as i64) == loc {
+                if p.steps[k].opcode == wasm::OP_local_get && (p.steps[k].operand as i64) == d.loc {
                     let nxt = nextKept(p, k);
                     let lane, _ = extractI32Lane(p, nxt);
                     p.scalar_load[nxt] = base_off + lane * 4;
