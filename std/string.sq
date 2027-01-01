@@ -34,13 +34,6 @@ pub func equal (left: String) -> (right: String): Bool => String.eq left right
 pub func slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
   String.slice_bytes value start end
 
-// Branchless 16-bit population count for a v128 bitmask.
-func popcount16 (m: U32): U32 =>
-  let x = m - ((m >> 1) & 0x5555)
-  x := (x & 0x3333) + ((x >> 2) & 0x3333)
-  x := (x + (x >> 4)) & 0x0f0f
-  return (x + (x >> 8)) & 31
-
 // Count Unicode scalar values by counting non-continuation UTF-8 bytes.
 pub func char_count (value: String): U32 =>
   let raw = value.as_bytes
@@ -55,7 +48,7 @@ pub func char_count (value: String): U32 =>
     let chunk = simd.load_u8x16 i raw
     let is_cont = simd.u8_eq (simd.u64_and chunk cont_mask) cont_tag
     let mask = simd.u8_bitmask is_cont
-    count := self + (16 - popcount16 mask)
+    count := self + (16 - mask.count_ones)
     i := self + 16
   for k in i..raw.length:
     if (raw[k] & 0xc0u8) != 0x80u8:
@@ -340,11 +333,18 @@ pub func from_runes (values: &[Rune]): String =>
     out := push_rune rune self
   return finish out
 
-pub func to_runes (value: String): #[Rune] =>
-  let out: #[Rune] = Array.with_capacity (char_count value)
+func to_runes_utf8 (value: String) -> (count: U32): #[Rune] =>
+  let out: #[Rune] = Array.with_capacity count
   for rune in chars value:
     out := self.push rune
   return out
+
+pub func to_runes (value: String): #[Rune] =>
+  let raw = value.as_bytes
+  let count = char_count value
+  if count == raw.length:
+    return #[Rune.from (raw[i].to_u32 & 0x7f) | i <- 0..raw.length]
+  return to_runes_utf8 value count
 
 pub func parse_u32 (value: String): Maybe U32 =>
   bytes.parse_u32_view value.as_bytes

@@ -14486,7 +14486,7 @@ fn resolvePush(g: Generator&, m: const Module&, ty: Ty, id: u32, owners: const u
             if proj.tag != core::Tag.project { return 0, false, none; }
             receiver = proj.a;
             field = m.projection(proj.b).field;
-        } else if !fast_range || n.tag != core::Tag.associated || n.op != core::Op.none || n.b == 0 {
+        } else if n.tag != core::Tag.associated || n.op != core::Op.none || n.b == 0 {
             return 0, false, none;
         }
         let binding = localRef(m, receiver);
@@ -14588,9 +14588,510 @@ fn conditionalAppendCall(g: Generator&, m: const Module&, call_id: u32, owner: u
     return true;
 }
 
+// True when `id` only uses any binding in `same` via strictly read-only,
+// non-resizing, non-aliasing, non-escaping reads (no views, no `own` params,
+// no updates, no storage resizes, no memory-holding results carrying `owner`).
+recursive fn appendOwnerReadOnlyNode(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    same: const u32[64]&,
+    count: i64,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    var ubud = budget;
+    if !usesAppendOwner(m, id, same, count, ubud) { return true; }
+    let n = m.node(id);
+    match n.tag {
+        constant => { return true; },
+        reference => { return !inBindingSet(same, count, localRef(m, id)); },
+        suite, block_, product, record, array => {
+            for c in m.children(id) {
+                if !appendOwnerReadOnlyNode(g, f, m, c, same, count, budget) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if n.c >= 2 { return false; }
+            return appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+        },
+        construct => { return appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget); },
+        return_ => { return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget); },
+        scalar, logical, associated => {
+            if n.tag == core::Tag.associated && n.op == core::Op.none {
+                if inBindingSet(same, count, localRef(m, n.a)) {
+                    let rty, rok = lowerInEnv(g, m, m.typeOf(id), f.env);
+                    if !rok { return false; }
+                    let holds, herr = g.holdsMemory(rty);
+                    if herr != Error.none || holds { return false; }
+                    let recv_ty, rtok = lowerInEnv(g, m, m.typeOf(n.a), f.env);
+                    if !rtok { return false; }
+                    let identity, known = g.receiverIdentity(recv_ty);
+                    if !known { return false; }
+                    let method, found = g.dispatchTarget(m, identity, n.c, types::Operator.none);
+                    if !found || !g.hasUnit(method.unit) { return false; }
+                    let tm .= g.units[method.unit - 1];
+                    let own_mask = tm.binding(method.binding).capability_parameters.own;
+                    if (own_mask & 1) != 0 { return false; }
+                    g.recordInlined(method.unit, method.binding);
+                    return appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+                }
+                return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget) &&
+                    appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+            }
+            return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget) &&
+                appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+        },
+        pattern_bind => {
+            return appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget) &&
+                appendOwnerReadOnlyNode(g, f, m, n.c, same, count, budget);
+        },
+        if_stmt, if_value => {
+            for merge in m.branchMerges(id) {
+                if inBindingSet(same, count, merge.then_binding) || inBindingSet(same, count, merge.else_binding) {
+                    return false;
+                }
+            }
+            return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget) &&
+                appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget) &&
+                appendOwnerReadOnlyNode(g, f, m, n.c, same, count, budget);
+        },
+        match_ => {
+            for merge in m.branchMerges(id) {
+                if inBindingSet(same, count, merge.then_binding) || inBindingSet(same, count, merge.else_binding) {
+                    return false;
+                }
+            }
+            for inp in m.matchInputs(id) {
+                if !appendOwnerReadOnlyNode(g, f, m, inp, same, count, budget) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !appendOwnerReadOnlyNode(g, f, m, arm.guard_, same, count, budget) ||
+                    !appendOwnerReadOnlyNode(g, f, m, arm.body, same, count, budget) { return false; }
+            }
+            return true;
+        },
+        update => {
+            let u = m.updateInfo(id);
+            if inBindingSet(same, count, localRef(m, u.root)) { return false; }
+            if !appendOwnerReadOnlyNode(g, f, m, u.root, same, count, budget) ||
+                !appendOwnerReadOnlyNode(g, f, m, u.value, same, count, budget) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index && !appendOwnerReadOnlyNode(g, f, m, sel.index, same, count, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        array_op => {
+            let op = m.arrayOperation(id);
+            let ch = m.children(id);
+            let read_op = op == collections::Op.length || op == collections::Op.get || isDirectArraySimdLoadOp(op);
+            for c, ci in ch {
+                if ci == 0 && read_op && inBindingSet(same, count, localRef(m, c)) { continue; }
+                if !appendOwnerReadOnlyNode(g, f, m, c, same, count, budget) { return false; }
+            }
+            return true;
+        },
+        storage => {
+            let sop, sok = ops::opFromCode(n.c);
+            if sok != err::Error.none { return false; }
+            let ch = m.children(id);
+            let read_op = sop == ops::Op.length || sop == ops::Op.read;
+            for c, ci in ch {
+                if ci == 0 && read_op && inBindingSet(same, count, localRef(m, c)) { continue; }
+                if !appendOwnerReadOnlyNode(g, f, m, c, same, count, budget) { return false; }
+            }
+            return true;
+        },
+        project => {
+            if inBindingSet(same, count, localRef(m, n.a)) {
+                let rty, rok = lowerInEnv(g, m, m.typeOf(id), f.env);
+                if !rok { return false; }
+                let holds, herr = g.holdsMemory(rty);
+                return herr == Error.none && !holds;
+            }
+            return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget);
+        },
+        apply => {
+            if m.node(n.a).tag == core::Tag.project && inBindingSet(same, count, localRef(m, m.node(n.a).a)) {
+                let rty, rok = lowerInEnv(g, m, m.typeOf(id), f.env);
+                if !rok { return false; }
+                let holds, herr = g.holdsMemory(rty);
+                if herr != Error.none || holds { return false; }
+                let recv_ty, rtok = lowerInEnv(g, m, m.typeOf(m.node(n.a).a), f.env);
+                if !rtok { return false; }
+                let identity, known = g.receiverIdentity(recv_ty);
+                if !known { return false; }
+                let method, found = g.dispatchTarget(m, identity, m.projection(m.node(n.a).b).field, types::Operator.none);
+                if !found || !g.hasUnit(method.unit) { return false; }
+                let tm .= g.units[method.unit - 1];
+                let own_mask = tm.binding(method.binding).capability_parameters.own;
+                if (own_mask & 1) != 0 { return false; }
+                g.recordInlined(method.unit, method.binding);
+                return appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+            }
+            return appendOwnerReadOnlyNode(g, f, m, n.a, same, count, budget) &&
+                appendOwnerReadOnlyNode(g, f, m, n.b, same, count, budget);
+        },
+        call => {
+            let ci = m.call(id);
+            var uses_owner = false;
+            for arg in ci.arguments {
+                if inBindingSet(same, count, localRef(m, arg)) { uses_owner = true; break; }
+            }
+            if !uses_owner {
+                for arg in ci.arguments {
+                    if !appendOwnerReadOnlyNode(g, f, m, arg, same, count, budget) { return false; }
+                }
+                return true;
+            }
+            let target = g.resolve(m, ci.target);
+            if !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.runtime { return false; }
+            let own_mask = tm.binding(target.binding).capability_parameters.own;
+            let rty, rok = lowerInEnv(g, m, m.typeOf(id), f.env);
+            if !rok { return false; }
+            let holds, herr = g.holdsMemory(rty);
+            if herr != Error.none || holds { return false; }
+            for arg, ai in ci.arguments {
+                if inBindingSet(same, count, localRef(m, arg)) {
+                    if ai >= 32 || ((own_mask >> (ai as u32)) & 1) != 0 { return false; }
+                    continue;
+                }
+                if !appendOwnerReadOnlyNode(g, f, m, arg, same, count, budget) { return false; }
+            }
+            g.recordInlined(target.unit, target.binding);
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn appendOwnerReadOnly(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    same: const u32[64]&,
+    count: i64,
+    budget: i64&,
+) -> bool {
+    var ubud = budget;
+    if !usesAppendOwner(m, id, same, count, ubud) { return true; }
+    return appendOwnerReadOnlyNode(g, f, m, id, same, count, budget);
+}
+
+// Conservative check that a multi-statement single-push loop body cannot exit
+// early, trap, or perform effects before its unconditional push runs.
+recursive fn bodyNonTrappingPreReserve(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    budget: i64&,
+    depth: i64,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 || depth > 4 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference => { return true; },
+        suite, block_, product, record, array => {
+            for c in m.children(id) {
+                if !bodyNonTrappingPreReserve(g, f, m, c, budget, depth) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if n.c >= 2 { return false; }
+            return bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth);
+        },
+        pattern_bind => {
+            return bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, n.c, budget, depth);
+        },
+        construct => {
+            if depth == 0 {
+                let cty, cok = lowerInEnv(g, m, m.typeOf(id), f.env);
+                if !cok || g.types.isDomain(cty) || invariantOwner(g, cty).unit != 0 { return false; }
+            }
+            return bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth);
+        },
+        return_ => {
+            if depth == 0 { return false; }
+            return bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth);
+        },
+        logical => {
+            return bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth);
+        },
+        scalar, associated => {
+            if n.tag == core::Tag.associated && n.op == core::Op.none {
+                if !bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth) ||
+                    !bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth) { return false; }
+                let recv_env = if depth == 0 { f.env } else { Env {} };
+                let recv_ty, rtok = lowerInEnv(g, m, m.typeOf(n.a), recv_env);
+                if !rtok { return false; }
+                let identity, known = g.receiverIdentity(recv_ty);
+                if !known { return false; }
+                let method, found = g.dispatchTarget(m, identity, n.c, types::Operator.none);
+                if !found || !g.hasUnit(method.unit) { return false; }
+                let res = followAliasTarget(g, method);
+                if !g.hasUnit(res.unit) { return false; }
+                let tm .= g.units[res.unit - 1];
+                let alias, has_alias = primitiveAlias(tm, res.binding);
+                if has_alias {
+                    let prim = tm.primitive(alias);
+                    if prim.kind == core::PrimitiveKind.scalar && prim.op != core::Op.div && prim.op != core::Op.rem {
+                        if res != method { let _ = recordAliasChain(g, method); }
+                        g.recordInlined(res.unit, res.binding);
+                        return true;
+                    }
+                    return false;
+                }
+                let body .= tm.body(res.binding);
+                if !body || !body.is_function || body.runtime { return false; }
+                if depth == 0 && n.b != 0 && forwardsStorageOp(tm, body, ops::Op.push, 2) {
+                    g.recordInlined(res.unit, res.binding);
+                    return true;
+                }
+                if n.b != 0 {
+                    let gok, _, gres, _, lres = matchCheckedGetTarget(g, method, 0);
+                    if gok {
+                        g.recordInlined(gres.unit, gres.binding);
+                        if lres.unit != 0 { g.recordInlined(lres.unit, lres.binding); }
+                        return true;
+                    }
+                    let gok1, _, gres1, _, lres1 = matchCheckedGetTarget(g, method, 1);
+                    if gok1 {
+                        g.recordInlined(gres1.unit, gres1.binding);
+                        if lres1.unit != 0 { g.recordInlined(lres1.unit, lres1.binding); }
+                        return true;
+                    }
+                }
+                if depth >= 4 { return false; }
+                g.recordInlined(res.unit, res.binding);
+                return bodyNonTrappingPreReserve(g, f, tm, body.root, budget, depth + 1);
+            }
+            if n.op == core::Op.div || n.op == core::Op.rem {
+                let ot = m.types.node(m.typeOf(id)).tag;
+                if ot != types::Tag.floating32 && ot != types::Tag.floating64 { return false; }
+            }
+            return bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth);
+        },
+        if_stmt, if_value => {
+            return bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, n.b, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, n.c, budget, depth);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !bodyNonTrappingPreReserve(g, f, m, inp, budget, depth) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !bodyNonTrappingPreReserve(g, f, m, arm.guard_, budget, depth) ||
+                    !bodyNonTrappingPreReserve(g, f, m, arm.body, budget, depth) { return false; }
+            }
+            return true;
+        },
+        update => {
+            let u = m.updateInfo(id);
+            if m.updateSelectors(id).len != 0 || m.updatePath(id).len != 0 { return false; }
+            return bodyNonTrappingPreReserve(g, f, m, u.root, budget, depth) &&
+                bodyNonTrappingPreReserve(g, f, m, u.value, budget, depth);
+        },
+        project => {
+            let pn = m.projection(n.b);
+            if pn.field == 0 { return false; }
+            return bodyNonTrappingPreReserve(g, f, m, n.a, budget, depth);
+        },
+        array_op => {
+            let op = m.arrayOperation(id);
+            let ch = m.children(id);
+            if op == collections::Op.length {
+                return ch.len == 1 && bodyNonTrappingPreReserve(g, f, m, ch[0], budget, depth);
+            }
+            if op == collections::Op.get && depth == 0 && isProvenAccess(f, id) {
+                return ch.len == 2 &&
+                    bodyNonTrappingPreReserve(g, f, m, ch[0], budget, depth) &&
+                    bodyNonTrappingPreReserve(g, f, m, ch[1], budget, depth);
+            }
+            return false;
+        },
+        storage => {
+            let sop, sok = ops::opFromCode(n.c);
+            if sok != err::Error.none { return false; }
+            let ch = m.children(id);
+            if sop == ops::Op.push && depth == 0 && ch.len == 2 {
+                return bodyNonTrappingPreReserve(g, f, m, ch[0], budget, depth) &&
+                    bodyNonTrappingPreReserve(g, f, m, ch[1], budget, depth);
+            }
+            if sop == ops::Op.length && ch.len == 1 {
+                return bodyNonTrappingPreReserve(g, f, m, ch[0], budget, depth);
+            }
+            return false;
+        },
+        apply => {
+            var head = n.a;
+            var args: u32[8] = [0; 8];
+            var argc: i64 = 1;
+            args[0] = n.b;
+            while m.node(head).tag == core::Tag.apply && argc < 8 {
+                args[argc] = m.node(head).b;
+                argc += 1;
+                head = m.node(head).a;
+            }
+            if m.node(head).tag == core::Tag.apply { return false; }
+            for ai in 0..argc {
+                if !bodyNonTrappingPreReserve(g, f, m, args[ai], budget, depth) { return false; }
+            }
+            let hn = m.node(head);
+            var target = BindingRef { 0, 0 };
+            if hn.tag == core::Tag.reference {
+                target = g.resolve(m, m.reference(head));
+            } else if hn.tag == core::Tag.call {
+                let ci = m.call(head);
+                for arg in ci.arguments {
+                    if !bodyNonTrappingPreReserve(g, f, m, arg, budget, depth) { return false; }
+                }
+                target = g.resolve(m, ci.target);
+            } else if hn.tag == core::Tag.project {
+                if !bodyNonTrappingPreReserve(g, f, m, hn.a, budget, depth) { return false; }
+                let recv_env = if depth == 0 { f.env } else { Env {} };
+                let cty, cok = lowerInEnv(g, m, m.typeOf(hn.a), recv_env);
+                if !cok { return false; }
+                let identity, known = g.receiverIdentity(cty);
+                if !known { return false; }
+                let method, found = g.dispatchTarget(m, identity, m.projection(hn.b).field, types::Operator.none);
+                if !found { return false; }
+                target = method;
+            } else {
+                return false;
+            }
+            if !g.hasUnit(target.unit) { return false; }
+            let res = followAliasTarget(g, target);
+            if !g.hasUnit(res.unit) { return false; }
+            let tm .= g.units[res.unit - 1];
+            let alias, has_alias = primitiveAlias(tm, res.binding);
+            if has_alias {
+                let prim = tm.primitive(alias);
+                if prim.kind == core::PrimitiveKind.scalar && prim.op != core::Op.div && prim.op != core::Op.rem {
+                    if res != target { let _ = recordAliasChain(g, target); }
+                    g.recordInlined(res.unit, res.binding);
+                    return true;
+                }
+                return false;
+            }
+            let body .= tm.body(res.binding);
+            if !body || !body.is_function || body.runtime { return false; }
+            if depth == 0 && tm.node(body.root).tag == core::Tag.contract_method {
+                let ot = m.types.node(m.typeOf(id)).tag;
+                if (ot == types::Tag.floating32 || ot == types::Tag.floating64) &&
+                    n.tag == core::Tag.call && scalarContract(g, f, m, id, res, body) {
+                    if res != target { let _ = recordAliasChain(g, target); }
+                    g.recordInlined(res.unit, res.binding);
+                    return true;
+                }
+            }
+            if depth == 0 && forwardsStorageOp(tm, body, ops::Op.push, 2) {
+                g.recordInlined(res.unit, res.binding);
+                return true;
+            }
+            let uok, _, ures = matchUnwrapOrTarget(g, target);
+            if uok {
+                g.recordInlined(ures.unit, ures.binding);
+                return true;
+            }
+            let gok, _, gres, _, lres = matchCheckedGetTarget(g, target, 0);
+            if gok {
+                g.recordInlined(gres.unit, gres.binding);
+                if lres.unit != 0 { g.recordInlined(lres.unit, lres.binding); }
+                return true;
+            }
+            let gok1, _, gres1, _, lres1 = matchCheckedGetTarget(g, target, 1);
+            if gok1 {
+                g.recordInlined(gres1.unit, gres1.binding);
+                if lres1.unit != 0 { g.recordInlined(lres1.unit, lres1.binding); }
+                return true;
+            }
+            if depth >= 4 { return false; }
+            g.recordInlined(res.unit, res.binding);
+            return bodyNonTrappingPreReserve(g, f, tm, body.root, budget, depth + 1);
+        },
+        call => {
+            let ci = m.call(id);
+            for arg in ci.arguments {
+                if !bodyNonTrappingPreReserve(g, f, m, arg, budget, depth) { return false; }
+            }
+            let target = g.resolve(m, ci.target);
+            if !g.hasUnit(target.unit) { return false; }
+            let res = followAliasTarget(g, target);
+            if !g.hasUnit(res.unit) { return false; }
+            let tm .= g.units[res.unit - 1];
+            let alias, has_alias = primitiveAlias(tm, res.binding);
+            if has_alias {
+                let prim = tm.primitive(alias);
+                if prim.kind == core::PrimitiveKind.scalar && prim.op != core::Op.div && prim.op != core::Op.rem {
+                    if res != target { let _ = recordAliasChain(g, target); }
+                    g.recordInlined(res.unit, res.binding);
+                    return true;
+                }
+                return false;
+            }
+            let body .= tm.body(res.binding);
+            if !body || !body.is_function || body.runtime { return false; }
+            if depth == 0 && tm.node(body.root).tag == core::Tag.contract_method {
+                let ot = m.types.node(m.typeOf(id)).tag;
+                if (ot == types::Tag.floating32 || ot == types::Tag.floating64) &&
+                    n.tag == core::Tag.call && scalarContract(g, f, m, id, res, body) {
+                    if res != target { let _ = recordAliasChain(g, target); }
+                    g.recordInlined(res.unit, res.binding);
+                    return true;
+                }
+            }
+            if depth == 0 && forwardsStorageOp(tm, body, ops::Op.push, 2) {
+                g.recordInlined(res.unit, res.binding);
+                return true;
+            }
+            if ci.arguments.len == 2 {
+                let uok, _, ures = matchUnwrapOrTarget(g, target);
+                if uok {
+                    g.recordInlined(ures.unit, ures.binding);
+                    return true;
+                }
+                let gok, _, gres, _, lres = matchCheckedGetTarget(g, target, 0);
+                if gok {
+                    g.recordInlined(gres.unit, gres.binding);
+                    if lres.unit != 0 { g.recordInlined(lres.unit, lres.binding); }
+                    return true;
+                }
+                let gok1, _, gres1, _, lres1 = matchCheckedGetTarget(g, target, 1);
+                if gok1 {
+                    g.recordInlined(gres1.unit, gres1.binding);
+                    if lres1.unit != 0 { g.recordInlined(lres1.unit, lres1.binding); }
+                    return true;
+                }
+            }
+            if depth >= 4 { return false; }
+            g.recordInlined(res.unit, res.binding);
+            return bodyNonTrappingPreReserve(g, f, tm, body.root, budget, depth + 1);
+        },
+        _ => { return false; },
+    }
+}
+
 // The result must flow straight back to the same owner. Other expressions
-// cannot read, rebind or pass that owner. Unknown syntax falls back.
-fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32, filtered: bool&) -> bool {
+// may only perform strictly read-only non-resizing reads of that owner.
+fn singleAppendBody(g: Generator&, f: const Fn&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32, filtered: bool&) -> bool {
     let body = m.node(id);
     if body.tag != core::Tag.block_ && body.tag != core::Tag.suite { return false; }
     var same: u32[64] = [0; 64];
@@ -14624,12 +15125,29 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
         let n = m.node(stmt);
         let bind = n.tag == core::Tag.bind && n.c < 2;
         let expr_id = if bind { n.b } else { stmt };
-        let push_ok, value = matchPushOnSet(g, m, ty, expr_id, same, count);
+        var push_ok = false;
+        var value: u32 = 0;
+        if m.node(expr_id).tag == core::Tag.update {
+            let u = m.updateInfo(expr_id);
+            if m.updateSelectors(expr_id).len == 0 && m.updatePath(expr_id).len == 0 &&
+                inBindingSet(same, count, localRef(m, u.root)) {
+                var psame: u32[64] = [0; 64];
+                var pcount: i64 = 0;
+                for pi in 0..count { addBindingSet(psame, pcount, same[pi]); }
+                if u.self_binding != 0 { addBindingSet(psame, pcount, u.self_binding); }
+                push_ok, value = matchPushOnSet(g, m, ty, u.value, psame, pcount);
+                if push_ok && u.self_binding != 0 && !appendOwnerReadOnly(g, f, m, value, psame, pcount, budget) {
+                    return false;
+                }
+            }
+        } else {
+            push_ok, value = matchPushOnSet(g, m, ty, expr_id, same, count);
+        }
         if push_ok {
-            if found || usesAppendOwner(m, value, same, count, budget) { return false; }
+            if found || !appendOwnerReadOnly(g, f, m, value, same, count, budget) { return false; }
             if bind { addBindingSet(same, count, n.a); }
             found = true;
-        } else if usesAppendOwner(m, stmt, same, count, budget) { return false; }
+        } else if !appendOwnerReadOnly(g, f, m, stmt, same, count, budget) { return false; }
     }
     return found && inBindingSet(same, count, backedge);
 }
@@ -15195,7 +15713,7 @@ recursive fn tryEmitSingleAppendLoop(
         let step, serr = stride(g, f, elem_ty, id);
         if serr != Error.none || step == 0 || step > 65536 { continue; }
         filtered = false;
-        if !singleAppendBody(g, m, info.body, iv.ty, carry.iteration, carry.backedge, filtered) { continue; }
+        if !singleAppendBody(g, f, m, info.body, iv.ty, carry.iteration, carry.backedge, filtered) { continue; }
         let sl = w(g, iv, 0);
         let gen = w(g, iv, 1);
         let checked = findCheckedGrow(f, sl, gen);
@@ -15257,9 +15775,19 @@ recursive fn tryEmitSingleAppendLoop(
         wasm::emitAllocReport(line[..]);
     }
     let pushed = if columns.mode != PACKED_SOA && !filtered { onlyPush(g, m, info.body, target_val.ty, carries[target_ci].iteration, carries[target_ci].backedge) } else { 0 };
-    // A body that is a push and nothing else runs to the end of the range, so
-    // the array can get its last size at once instead of growing step by step.
-    if pushed != 0 && findWorkerM(g, f, w(g, target_val, 0), w(g, target_val, 1)) < 0 && !mayFork(g, f) {
+    var multi_pre_reserve = false;
+    if pushed == 0 && columns.mode != PACKED_SOA && !filtered && !info.can_exit &&
+        findWorkerM(g, f, w(g, target_val, 0), w(g, target_val, 1)) < 0 && !mayFork(g, f) {
+        var cbud: i64 = 512;
+        var tbud: i64 = 512;
+        if !bodyHasContinueForLoop(m, info.body, id, cbud) &&
+            bodyNonTrappingPreReserve(g, f, m, info.body, tbud, 0) {
+            multi_pre_reserve = true;
+        }
+    }
+    // An unconditional single-push loop runs to the end of the range, so
+    // the array can get its final capacity at once instead of growing step by step.
+    if (pushed != 0 || multi_pre_reserve) && findWorkerM(g, f, w(g, target_val, 0), w(g, target_val, 1)) < 0 && !mayFork(g, f) {
         let need = local(g, f, VT_i64);
         lget(g, orig_len); op(g, wasm::OP_i64_extend_i32_u);
         lget(g, trip); op(g, wasm::OP_i64_extend_i32_u);
@@ -15271,14 +15799,66 @@ recursive fn tryEmitSingleAppendLoop(
         lget(g, need); i64Const(g, max_reserved_bytes); op(g, wasm::OP_i64_le_u);
         op(g, OP_i32_and);
         let grow_if = open(g, f, OP_if_);
-        lget(g, w(g, target_val, 0)); lget(g, entry);
-        lget(g, need); op(g, OP_i32_wrap_i64);
-        lget(g, orig_len); i32Const(g, target_step);
-        lget(g, entry); loadI32(g, rt::entry_capacity);
-        callf(g, g.runtime_().push_grow);
-        lget(g, entry); loadI32(g, rt::entry_capacity);
-        i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
-        lset(g, capacity);
+        let fresh_local = !wasm::singleShotEnabled() && !wasm::memory64Enabled() &&
+            !g.runtime_().has_fork &&
+            ((f.fresh_loop == squid_direct_emit::key64(f.unit, id) && target_ci == 0) ||
+             f.fresh_loop == (squid_direct_emit::key64(f.unit, id) | ((1 as u64) << 63)));
+        if fresh_local {
+            let rt = g.runtime_();
+            let need32 = local32(g, f);
+            let cap_word = local32(g, f);
+            let new_base = local32(g, f);
+            let aligned = local32(g, f);
+            lget(g, need); op(g, OP_i32_wrap_i64); ltee(g, need32);
+            i32Const(g, 4096); op(g, OP_i32_le_u);
+            lget(g, entry); loadI32(g, rt::entry_capacity); ltee(g, cap_word);
+            i32Const(g, rt::flag_mask); op(g, OP_i32_and);
+            i32Const(g, rt::state_stack); op(g, OP_i32_eq);
+            op(g, OP_i32_and);
+            lget(g, need32);
+            gget(g, rt.stack_limit);
+            gget(g, rt.stack_pointer);
+            ltee(g, new_base);
+            op(g, OP_i32_sub);
+            op(g, OP_i32_le_u);
+            op(g, OP_i32_and);
+            let on_stack = open(g, f, OP_if_);
+            lget(g, orig_len);
+            let has_old = open(g, f, OP_if_);
+            lget(g, new_base);
+            lget(g, entry); loadI32(g, rt::entry_base);
+            let copy_bytes = emitScaledBytes(g, f, orig_len, target_step);
+            lget(g, copy_bytes);
+            memoryCopyOp(g);
+            close(g, f);
+            lget(g, entry); lget(g, new_base); storeI32(g, rt::entry_base);
+            lget(g, entry); lget(g, need32); i32Const(g, rt::state_stack); op(g, OP_i32_or); storeI32(g, rt::entry_capacity);
+            lget(g, need32); i32Const(g, 15); op(g, OP_i32_add); i32Const(g, 0xfffffff0); op(g, OP_i32_and);
+            ltee(g, aligned);
+            lget(g, new_base); op(g, OP_i32_add); gset(g, rt.stack_pointer);
+            gget(g, rt.stack_live_bytes); lget(g, aligned); op(g, OP_i32_add); gset(g, rt.stack_live_bytes);
+            lget(g, need32); lset(g, capacity);
+            popCheckedArraysAt(f, on_stack);
+            op(g, OP_else_);
+            lget(g, w(g, target_val, 0)); lget(g, entry);
+            lget(g, need32);
+            lget(g, orig_len); i32Const(g, target_step);
+            lget(g, cap_word);
+            callf(g, rt.push_grow);
+            lget(g, entry); loadI32(g, rt::entry_capacity);
+            i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+            lset(g, capacity);
+            close(g, f);
+        } else {
+            lget(g, w(g, target_val, 0)); lget(g, entry);
+            lget(g, need); op(g, OP_i32_wrap_i64);
+            lget(g, orig_len); i32Const(g, target_step);
+            lget(g, entry); loadI32(g, rt::entry_capacity);
+            callf(g, g.runtime_().push_grow);
+            lget(g, entry); loadI32(g, rt::entry_capacity);
+            i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+            lset(g, capacity);
+        }
         popCheckedArraysAt(f, grow_if);
         close(g, f);
     }
@@ -27189,7 +27769,7 @@ recursive fn unboxedFieldPathWordOffset(
     return 0, wasmty::never, false;
 }
 
-recursive fn markUnboxedArrayLeafWords(g: Generator&, ty: Ty, base_word: u32, mask: u64&, depth: i64 = 0) -> bool {
+recursive fn markUnboxedArrayLeafWords(g: Generator&, ty: Ty, base_word: u32, mask: u64&, depth: i64 = 0, include_views: bool = false) -> bool {
     if ty <= wasmty::never { return true; }
     if depth > 8 || base_word >= 64 { return false; }
     let holds, herr = g.holdsMemory(ty);
@@ -27202,20 +27782,24 @@ recursive fn markUnboxedArrayLeafWords(g: Generator&, ty: Ty, base_word: u32, ma
         if !g.types.arrayFrozen(ty) { mask |= (1 as u64) << base_word; }
         return true;
     }
-    if tag == wasmty::Tag.view || tag == wasmty::Tag.function { return true; }
+    if tag == wasmty::Tag.view {
+        if include_views { mask |= (1 as u64) << base_word; }
+        return true;
+    }
+    if tag == wasmty::Tag.function { return true; }
     if tag == wasmty::Tag.nominal {
         let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
         if pk_err != Error.none { return false; }
         if is_pk { return true; }
         let cases, cerr = g.types.variants(ty);
         if cerr != Error.none || cases.len != 1 { return false; }
-        return markUnboxedArrayLeafWords(g, g.types.variant_payloads[cases.payloads], base_word, mask, depth + 1);
+        return markUnboxedArrayLeafWords(g, g.types.variant_payloads[cases.payloads], base_word, mask, depth + 1, include_views);
     } else if tag == wasmty::Tag.record {
         let count = g.types.node(ty).b as i64;
         var woff = base_word;
         for i in 0..count {
             let fty = g.types.recordField(ty, i).ty;
-            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1) { return false; }
+            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1, include_views) { return false; }
             let lay, lerr = g.types.layout(fty);
             if lerr != Error.none { return false; }
             woff += lay.len as u32;
@@ -27225,7 +27809,7 @@ recursive fn markUnboxedArrayLeafWords(g: Generator&, ty: Ty, base_word: u32, ma
         let items = g.types.tupleItems(ty);
         var woff = base_word;
         for fty in items {
-            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1) { return false; }
+            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1, include_views) { return false; }
             let lay, lerr = g.types.layout(fty);
             if lerr != Error.none { return false; }
             woff += lay.len as u32;
@@ -27270,7 +27854,7 @@ recursive fn scanUnboxedCarryHandleInvariance(
             if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget) {
                 return false;
             }
-            if ok { let _ = markUnboxedArrayLeafWords(g, fty, woff, used_mask, 0); }
+            if ok { let _ = markUnboxedArrayLeafWords(g, fty, woff, used_mask, 0, true); }
             return true;
         },
         update => {
@@ -27343,7 +27927,7 @@ recursive fn scanUnboxedCarryHandleInvariance(
             } else { return false; }
             if field_steps == 0 || total_woff >= 64 { return false; }
             if !isMutableOwnerTag(tagOf(g, cur_ty)) || g.types.arrayFrozen(cur_ty) {
-                if !markUnboxedArrayLeafWords(g, cur_ty, total_woff, clobbered_mask, 0) { return false; }
+                if !markUnboxedArrayLeafWords(g, cur_ty, total_woff, clobbered_mask, 0, true) { return false; }
                 return true;
             }
             let single_field = field_steps == total_steps && !has_index;
@@ -29396,7 +29980,18 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             for woff in 0..((iv.len as i64) - 1) {
                 if ((inv_mask >> (woff as u32)) & 1) == 0 { continue; }
                 let leaf_ty = flatLeafArrayTy(g, iv.ty, woff as u32);
-                if leaf_ty <= wasmty::never || !isMutableOwnerTag(tagOf(g, leaf_ty)) || g.types.arrayFrozen(leaf_ty) { continue; }
+                if leaf_ty <= wasmty::never || !isMutableOwnerTag(tagOf(g, leaf_ty)) || g.types.arrayFrozen(leaf_ty) {
+                    if (woff as i64) + 3 < (iv.len as i64) && f.checked_views_len < max_checked_views {
+                        let vty = flatLeafViewTy(g, iv.ty, woff as u32);
+                        if vty > wasmty::never && tagOf(g, vty) == wasmty::Tag.view {
+                            let view_val = Val { vty, iv.start + (woff as u32), 4 };
+                            if body_no_resize || (selective_resize && !viewOwnerResized(g, f, m, id, carries, iteration, view_val, resized_bindings, resized_len)) {
+                                hoistViewCheck(g, f, view_val, id);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let s0 = w(g, iv, woff);
                 let s1 = w(g, iv, woff + 1);
                 if findDirectArrayBySlot(f, s0) >= 0 || findWorkerR(g, f, s0, s1) >= 0 || findCheckedGrow(f, s0, s1) >= 0 { continue; }
@@ -31697,8 +32292,23 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
     let pn = m.node(pat_bind_id);
     if bn.tag == core::Tag.bind && bn.c == 0 && pn.tag == core::Tag.loop_ {
         let carries = m.loopCarries(pat_bind_id);
-        if m.node(bn.b).tag == core::Tag.array && m.children(bn.b).len == 0 && carries.len == 1 && carries[0].incoming == bn.a {
-            f.fresh_loop = squid_direct_emit::key64(f.unit, pat_bind_id);
+        if m.node(bn.b).tag == core::Tag.array {
+            if m.children(bn.b).len == 0 && carries.len == 1 && carries[0].incoming == bn.a {
+                f.fresh_loop = squid_direct_emit::key64(f.unit, pat_bind_id);
+            } else {
+                var arr_carries: i64 = 0;
+                var matched_inc = false;
+                for c in carries {
+                    let cty, cok = lowerInEnv(g, m, m.binding(c.incoming).ty, f.env);
+                    if cok && tagOf(g, cty) == wasmty::Tag.array {
+                        arr_carries += 1;
+                        if c.incoming == bn.a { matched_inc = true; }
+                    }
+                }
+                if arr_carries == 1 && matched_inc {
+                    f.fresh_loop = squid_direct_emit::key64(f.unit, pat_bind_id) | ((1 as u64) << 63);
+                }
+            }
         }
         return tryEmptySparkLoop(g, f, m, bn, pat_bind_id);
     }

@@ -125,20 +125,18 @@ pub func rune_is_whitespace (r: Rune): Bool =>
     or value == 0x2028 or value == 0x2029 or value == 0x202F
     or value == 0x205F or value == 0x3000
 
+@[inline]
 pub func rune_to_ascii_uppercase (r: Rune): Rune =>
   let c = r.to_u32
   if c >= 97 and c <= 122:
-    return case Rune.try_from (c - 32) of
-      $Just up => up
-      $Nothing => r
+    return Rune.from ((c - 32) & 0x7f)
   return r
 
+@[inline]
 pub func rune_to_ascii_lowercase (r: Rune): Rune =>
   let c = r.to_u32
   if c >= 65 and c <= 90:
-    return case Rune.try_from (c + 32) of
-      $Just low => low
-      $Nothing => r
+    return Rune.from ((c + 32) & 0x7f)
   return r
 
 pub func rune_to_digit (radix: U32) -> (r: Rune): Maybe U32 =>
