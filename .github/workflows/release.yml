@@ -272,19 +272,27 @@ jobs:
 
           ### What's new since 0.25.0
 
-          Squid 0.26.0 adds ordered collection spreads, more flexible effect bindings and representation proofs, and faster compilation and execution. Guest ABI 8 and session protocol 2 are unchanged.
+          Squid 0.26.0 fixes loops that gave wrong results, adds ordered collection spreads, more flexible effect bindings and representation proofs, and compiles and runs faster. Guest ABI 8 and session protocol 2 are unchanged.
 
           **Update your code**
 
           - Bindings captured by a `let` initializer are read-only, including inside its blocks and loops. Mutating a captured field or element now reports `let_capture`; create a local `@copy` first (#238).
           - Custom `PatternSource` implementations now provide `match_start`, `match_next` and `match_capture` instead of `match_1`, `match_2`, `match_3` and `match_end`. Pattern syntax is unchanged (#305).
           - Use `squid guide --full` for the complete language guide; `squid guide` now prints the short tour. Use `squid idioms` for runnable examples (#236).
+          - `out.extend (collect xs)` now reports `ambiguous_associated`, because `extend` takes more than one kind of source. Write `out.extend (Array.collect xs)` (#339).
+
+          **Fixes**
+
+          - A loop over whole numbers that swaps or rotates its variables, as in `let t = a`, `a := b`, `b := t`, gave wrong results from eight steps on, or from four with three variables. 0.25.0 has this fault, so build affected programs again (#349).
+          - The new toolchain refuses code inside the compiler that could read past the end of an array, and the new `wtime` fixes two cases of wrong native code (#352).
 
           **New**
 
           - Collection literals accept ordered spreads, such as `#[tag, ...header, ...payload]`. They evaluate inputs once in order and create an independent collection (#319).
           - `use` can mark effectful conditions and case subjects; deferred `use <~` accepts patterns (#270, #306).
           - Nominal records can prove finite or bounded F32 fields with `@[invariant(...)]`. Checks at construction, update and decoding preserve the specified floating-point semantics (#281).
+          - `Array.extend`, `MinArray.extend`, `Packed.extend` and `Seq.extend` take arrays, views, packed arrays, sequences and frozen collections (#339).
+          - `--trust-owners` for `squid build` and `squid test` leaves out the check that an array still exists before its first use. The ownership rules already guarantee that, so the check only catches mistakes of the compiler. With the flag, such a mistake can read or write the wrong array. Builds without it keep the check (#356).
           - The standard library adds property/state exploration tests, epoch and revision caches, and helpers for bounded indices. `Maybe (Index n)` uses a four-byte representation (#278–280).
 
           **Compiler and runtime**
@@ -292,6 +300,11 @@ jobs:
           - The compiler reuses checked modules, bounds proofs and verified F32 edits in live sessions. An edit that leaves other imports unchanged need not recheck their modules (#297, #315, #318).
           - Non-escaping plain-data record arrays can use aligned structure-of-arrays storage. Eligible single-use U32 maps and filtered counts fuse into one loop without intermediate arrays (#322, #325).
           - Temporary arrays and scratch memory are reclaimed in more loops, forks and compiler traversals; exact-fill rows can use smaller allocations (#294, #296, #309, #311, #313, #316).
+          - Loops over arrays and bytes that map, filter, count or search run in vectors or blocks, without new syntax. That includes two-array comparisons, exact F32 and F64 arithmetic, and byte loops inside `fork` (#336, #341, #348).
+          - A host answer of 64 KiB or more goes straight into the array of the program. It is no longer copied, and does not use up the transport budget (#355).
+          - Rows made in `@par_spark` are consumed inside the workers, or written straight into the storage of the caller, when that gives the same result (#334, #335).
+          - Parameters that no function reads are left out, and constant arrays of enums, newtypes and small tuples no longer take heap space (#347, #357).
+          - A first build in a project server starts from the checked standard library (#331).
           - Additional SIMD, direct-call, result-elision, bounds and Wasm call-summary optimizations reduce work in eligible programs. Deferred batches preserve operand and adapter order when parallel dispatch is unavailable (#234, #317, #321, #324, #326).
           - Tooling now discovers more tests, protects formatting and lint fixes, reuses unchanged Linux CLI objects, and shortens failing test feedback (#243, #274–277, #301).
 
@@ -300,6 +313,9 @@ jobs:
           - Drive's tested warm F32 edit/undo median fell from 1,457 to 44 ms with identical Wasm (#297).
           - A 34-module fixture rechecked one module rather than all 34 after an unrelated function signature edit (#318).
           - A checked wtime x64 map-to-sum fixture reported a 3.66x median paired speedup and 9 to 1 Wasm pages (#325).
+          - Finding the lines of 1 MiB of text fell from 2.19 to 0.18 ms, and a map, filter and sum over 262,144 numbers from 0.71 to 0.08 ms (#336).
+          - A benchmark that builds rows in parallel was 2.1x as fast with four threads (#335).
+          - Squid-TS, a large program, runs 8-10% fewer instructions with `--trust-owners` (#356), and 1.6% fewer without unread parameters. Compiling it takes 6.5% more instructions for the latter (#357).
           - Custom pattern providers are simpler, with a trade-off: short successful matches in the reported Node workload were 17–27% slower, while four-capture late misses were 31% faster (#305).
 
           ### Inside the archive
