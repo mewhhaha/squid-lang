@@ -8483,11 +8483,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             }
                         }
                         if arms_ok {
-                            lazy_arr_node = arr_n;
-                            lazy_idx_node = idx_n;
-                            lazy_input_id = inputs[0];
-                            lazy_input_ty = in_ty;
-                            use_lazy_variant = true;
+                            let _, is_rd = tryResolveRodata(g, f, arr_n);
+                            if !is_rd {
+                                lazy_arr_node = arr_n;
+                                lazy_idx_node = idx_n;
+                                lazy_input_id = inputs[0];
+                                lazy_input_ty = in_ty;
+                                use_lazy_variant = true;
+                            }
                         }
                     }
                 } else if ierr != Error.none {
@@ -11032,6 +11035,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     }
     let rt = g.runtime_();
     let vbase = constLocal(g, f, 0);
+    let entry = local32(g, f);
     lget(g, vslot);
     i32Const(g, 0);
     op(g, OP_i32_ne);
@@ -11039,23 +11043,35 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     i32Const(g, rt.layout.owner_capacity);
     op(g, OP_i32_lt_u);
     op(g, OP_i32_and);
+    if rt.layout.flat_owners != 0 {
+        lget(g, vgen);
+        i32Const(g, 0);
+        op(g, OP_i32_ne);
+        op(g, OP_i32_and);
+    }
     let slot_ok = open(g, f, OP_if_);
-    let block_ptr = local32(g, f);
-    lget(g, vslot);
-    i32Const(g, rt::owner_directory_shift);
-    op(g, OP_i32_shr_u);
-    i32Const(g, rt::ownerDirectoryMask());
-    op(g, OP_i32_and);
-    loadI32(g, rt.layout.owner_table);
-    ltee(g, block_ptr);
-    let block_ok = open(g, f, OP_if_);
-    let entry = local32(g, f);
-    lget(g, block_ptr);
-    lget(g, vslot);
-    i32Const(g, rt::owner_block_mask);
-    op(g, OP_i32_and);
-    op(g, OP_i32_add);
-    ltee(g, entry);
+    if rt.layout.flat_owners != 0 {
+        lget(g, vslot);
+        i32Const(g, rt.layout.flat_owners);
+        op(g, OP_i32_add);
+        ltee(g, entry);
+    } else {
+        let block_ptr = local32(g, f);
+        lget(g, vslot);
+        i32Const(g, rt::owner_directory_shift);
+        op(g, OP_i32_shr_u);
+        i32Const(g, rt::ownerDirectoryMask());
+        op(g, OP_i32_and);
+        loadI32(g, rt.layout.owner_table);
+        ltee(g, block_ptr);
+        let block_ok = open(g, f, OP_if_);
+        lget(g, block_ptr);
+        lget(g, vslot);
+        i32Const(g, rt::owner_block_mask);
+        op(g, OP_i32_and);
+        op(g, OP_i32_add);
+        ltee(g, entry);
+    }
     loadI32(g, rt::entry_generation);
     lget(g, vgen);
     op(g, OP_i32_eq);
@@ -11091,7 +11107,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     lset(g, vbase);
     close(g, f);
     close(g, f);
-    close(g, f);
+    if rt.layout.flat_owners == 0 { close(g, f); }
     close(g, f);
     return vbase;
 }
@@ -18395,14 +18411,16 @@ fn tryEmitPureScalarUnroll4x(
             let _, serr = stmt(g, f, stmts[si]);
             if serr != Error.none { return serr; }
         }
-        var next_locs: u32[4] = [0; 4];
+        // A backedge can refer to any iteration local. Read all of them
+        // before writing any, as a loop can swap its values.
         for ci in 0..carry_count {
             let bv, bok = bindGet(g, f, carry_back[ci]);
             assert(bok && bv.len == 1);
-            next_locs[ci] = w(g, bv, 0);
+            lget(g, w(g, bv, 0));
         }
-        for ci in 0..carry_count {
-            lget(g, next_locs[ci]);
+        var ci = carry_count;
+        while ci > 0 {
+            ci -= 1;
             lset(g, w(g, g.s.vals[iteration.start + ci], 0));
             bindPut(g, f, carry_iter[ci], g.s.vals[iteration.start + ci]);
         }
