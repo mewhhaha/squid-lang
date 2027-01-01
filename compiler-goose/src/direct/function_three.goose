@@ -1830,7 +1830,17 @@ recursive fn threeWord(g: Generator&, f: const Fn&, n: const three::Net&, id: u3
             if v.ty == wasmty::f32_ { f32Const(g, v.a); }
             else if v.ty == wasmty::f64_ { f64Const(g, v.a, v.b); }
             else if three::isWide(v.ty) { i64Const(g, (((v.b as u64) << 32) | v.a) as! i64); }
-            else { i32Const(g, v.a); normalizeNarrow(g, tagOf(g, v.ty)); }
+            else {
+                var val = v.a;
+                match tagOf(g, v.ty) {
+                    u8_ => { val = val & 255; },
+                    i8_ => { val = ((val as i8) as i32) as u32; },
+                    u16_ => { val = val & 65535; },
+                    i16_ => { val = ((val as i16) as i32) as u32; },
+                    _ => {},
+                }
+                i32Const(g, val);
+            }
         },
         input => {
             lget(g, v.a);
@@ -2540,10 +2550,43 @@ recursive fn threeSimd32CheckExpr(n: const three::Net&, id: u32, idx_reg: u32,
     return ok;
 }
 
+// Mark float SIMD nodes whose canonical quiet-NaN bits can be observed at an
+// escaping sink. Stops at NaN-propagating arithmetic ops (which canonicalize
+// their own result) and propagates through bit-preserving `choose`/`neg`/`abs`/
+// identity `numeric_convert`.
+recursive fn threeMarkNeedsCanon(n: const three::Net&, id: u32, needs_canon: bool[>..]&) {
+    if id == 0 || needs_canon[id] { return; }
+    let w .= n.words[id];
+    if w.ty != wasmty::f32_ && w.ty != wasmty::f64_ { return; }
+    needs_canon[id] = true;
+    if w.form == three::Form.choose {
+        threeMarkNeedsCanon(n, w.b, needs_canon);
+        threeMarkNeedsCanon(n, w.c, needs_canon);
+    } else if w.form == three::Form.operation &&
+        (w.op == core::Op.neg || w.op == core::Op.abs || w.op == core::Op.numeric_convert) {
+        threeMarkNeedsCanon(n, w.a, needs_canon);
+    }
+}
+
+fn threeCanonicalizeF64x2(g: Generator&, f: const Fn&, nan_vlocal: u32) {
+    if !g.s.float_bits_observable { return; }
+    let tmp = local(g, f, VT_v128);
+    ltee(g, tmp);
+    if nan_vlocal != 0xffffffff {
+        lget(g, nan_vlocal);
+    } else {
+        v128ConstWords(g, 0, 0x7ff80000, 0, 0x7ff80000);
+    }
+    lget(g, tmp);
+    lget(g, tmp);
+    simdOp(g, SIMD_f64x2_eq);
+    simdOp(g, SIMD_v128_bitselect);
+}
+
 recursive fn threeSimd32EmitExpr(g: Generator&, f: const Fn&, n: const three::Net&, id: u32,
                                  idx_reg: u32, idx_vec: u32, preloop: const bool[:],
                                  read_slot: const i32[:], stream_vecs: const u32[:],
-                                 vlocals: const u32[:], nan_vloc: u32) {
+                                 vlocals: const u32[:], nan_vloc: u32, needs_canon: const bool[:]) {
     if vlocals[id] != three::missing { lget(g, vlocals[id]); return; }
     if id == idx_reg { lget(g, idx_vec); return; }
     if read_slot[id] >= 0 { lget(g, stream_vecs[read_slot[id]]); return; }
@@ -2566,9 +2609,9 @@ recursive fn threeSimd32EmitExpr(g: Generator&, f: const Fn&, n: const three::Ne
     }
     match w.form {
         choose => {
-            threeSimd32EmitExpr(g, f, n, w.b, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc);
-            threeSimd32EmitExpr(g, f, n, w.c, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc);
-            threeSimd32EmitExpr(g, f, n, w.a, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc);
+            threeSimd32EmitExpr(g, f, n, w.b, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
+            threeSimd32EmitExpr(g, f, n, w.c, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
+            threeSimd32EmitExpr(g, f, n, w.a, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
             simdOp(g, SIMD_v128_bitselect);
         },
         operation => {
@@ -2576,29 +2619,30 @@ recursive fn threeSimd32EmitExpr(g: Generator&, f: const Fn&, n: const three::Ne
             let is_flt = from_ty == wasmty::f32_;
             let signed = from_ty == wasmty::i32_;
             let is_shift = !is_flt && (w.op == core::Op.shift_left || w.op == core::Op.shift_right || w.op == core::Op.shift_right_signed);
-            threeSimd32EmitExpr(g, f, n, w.a, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc);
+            threeSimd32EmitExpr(g, f, n, w.a, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
             if w.b != 0 {
                 if is_shift {
                     threeWord(g, f, n, w.b, 0, false);
                     if three::isWide(n.words[w.b].ty) { op(g, OP_i32_wrap_i64); }
                 } else {
-                    threeSimd32EmitExpr(g, f, n, w.b, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc);
+                    threeSimd32EmitExpr(g, f, n, w.b, idx_reg, idx_vec, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
                 }
             }
             if is_flt {
+                let canon = needs_canon[id];
                 match w.op {
-                    add => { simdOp(g, SIMD_f32x4_add); canonicalizeF32x4(g, f, nan_vloc); },
-                    sub => { simdOp(g, SIMD_f32x4_sub); canonicalizeF32x4(g, f, nan_vloc); },
-                    mul => { simdOp(g, SIMD_f32x4_mul); canonicalizeF32x4(g, f, nan_vloc); },
-                    div => { simdOp(g, SIMD_f32x4_div); canonicalizeF32x4(g, f, nan_vloc); },
-                    min => { simdOp(g, THREE_SIMD_f32x4_min); canonicalizeF32x4(g, f, nan_vloc); },
-                    max => { simdOp(g, THREE_SIMD_f32x4_max); canonicalizeF32x4(g, f, nan_vloc); },
+                    add => { simdOp(g, SIMD_f32x4_add); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    sub => { simdOp(g, SIMD_f32x4_sub); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    mul => { simdOp(g, SIMD_f32x4_mul); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    div => { simdOp(g, SIMD_f32x4_div); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    min => { simdOp(g, THREE_SIMD_f32x4_min); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    max => { simdOp(g, THREE_SIMD_f32x4_max); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
                     neg => { simdOp(g, SIMD_f32x4_neg); },
                     abs => { simdOp(g, SIMD_f32x4_abs); },
-                    sqrt => { simdOp(g, SIMD_f32x4_sqrt); canonicalizeF32x4(g, f, nan_vloc); },
-                    floor => { simdOp(g, SIMD_f32x4_floor); canonicalizeF32x4(g, f, nan_vloc); },
-                    ceil => { simdOp(g, SIMD_f32x4_ceil); canonicalizeF32x4(g, f, nan_vloc); },
-                    trunc => { simdOp(g, SIMD_f32x4_trunc); canonicalizeF32x4(g, f, nan_vloc); },
+                    sqrt => { simdOp(g, SIMD_f32x4_sqrt); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    floor => { simdOp(g, SIMD_f32x4_floor); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    ceil => { simdOp(g, SIMD_f32x4_ceil); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
+                    trunc => { simdOp(g, SIMD_f32x4_trunc); if canon { canonicalizeF32x4(g, f, nan_vloc); } },
                     equal => { simdOp(g, SIMD_f32x4_eq); },
                     not_equal => { simdOp(g, SIMD_f32x4_ne); },
                     less => { simdOp(g, SIMD_f32x4_lt); },
@@ -3178,8 +3222,24 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     let has_iter = open(g, f, OP_if_);
 
     // Hoist canonical F32 NaN constant and preloop splats.
-    var nan_vloc: u32 = 0xffffffff;
+    var needs_canon: bool[>..] = [];
+    for _ in 0..count { needs_canon.push(false); }
+    if has_sink && sink_elem == wasmty::f32_ {
+        threeMarkNeedsCanon(n, p.sink.payload, needs_canon);
+    }
+    var emit_f32_nan = false;
     if needs_f32_nan && g.s.float_bits_observable {
+        for id in 1..count {
+            if checked[id] == 1 && needs_canon[id] && n.words[id].form == three::Form.operation &&
+                n.words[id].ty == wasmty::f32_ &&
+                (isCanonicalF32Op(n.words[id].op) || n.words[id].op == core::Op.min || n.words[id].op == core::Op.max) {
+                emit_f32_nan = true;
+                break;
+            }
+        }
+    }
+    var nan_vloc: u32 = 0xffffffff;
+    if emit_f32_nan {
         nan_vloc = local(g, f, VT_v128);
         v128Const4(g, 0x7fc00000);
         lset(g, nan_vloc);
@@ -3260,11 +3320,54 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     let sh_odd: u8[16] = [4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31];
     let mask_loc = if has_sink && !sink_uncond { local32(g, f) } else { three::missing };
     let pv_loc = if has_sink && !sink_uncond { local(g, f, VT_v128) } else { three::missing };
-
-    let simd_done = open(g, f, OP_block);
-    let simd_again = open(g, f, OP_loop);
-    lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_gt_u);
-    br(g, f, OP_br_if, simd_done);
+    let fast_uncond = has_sink && sink_uncond;
+    let out_ptr = if fast_uncond { local32(g, f) } else { three::missing };
+    let chunk_start = if fast_uncond { local32(g, f) } else { three::missing };
+    let chunk_limit = if fast_uncond && !pre_reserved { local32(g, f) } else { simd_limit };
+    var chunk_again: u32 = 0;
+    var simd_done: u32 = 0;
+    var simd_again: u32 = 0;
+    if fast_uncond {
+        if !pre_reserved {
+            chunk_again = open(g, f, OP_loop);
+            threeEmitSinkEnsure(g, f, 4, 4);
+            let rem_slots = local32(g, f);
+            lget(g, f.append_limit);
+            lget(g, f.append_length);
+            op(g, OP_i32_sub);
+            lset(g, rem_slots);
+            let rem_trip = local32(g, f);
+            lget(g, end_loc);
+            lget(g, idx_loc);
+            op(g, OP_i32_sub);
+            lset(g, rem_trip);
+            lget(g, rem_trip);
+            lget(g, rem_slots);
+            lget(g, rem_trip);
+            lget(g, rem_slots);
+            op(g, OP_i32_lt_u);
+            op(g, OP_select);
+            i32Const(g, 4);
+            op(g, OP_i32_sub);
+            lget(g, idx_loc);
+            op(g, OP_i32_add);
+            lset(g, chunk_limit);
+        }
+        lget(g, f.append_base);
+        lget(g, f.append_length);
+        i32Const(g, 2);
+        op(g, OP_i32_shl);
+        op(g, OP_i32_add);
+        lset(g, out_ptr);
+        lget(g, idx_loc);
+        lset(g, chunk_start);
+        simd_again = open(g, f, OP_loop);
+    } else {
+        simd_done = open(g, f, OP_block);
+        simd_again = open(g, f, OP_loop);
+        lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_gt_u);
+        br(g, f, OP_br_if, simd_done);
+    }
 
     // Load 4 lanes per demanded (stream, offset) slot:
     //   stride == 4: 1x v128.load
@@ -3343,27 +3446,22 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             id as u32 != idx_reg && read_slot[id] < 0 {
             let saved = vlocals[id];
             vlocals[id] = three::missing;
-            threeSimd32EmitExpr(g, f, n, id as u32, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+            threeSimd32EmitExpr(g, f, n, id as u32, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             lset(g, saved);
             vlocals[id] = saved;
         }
     }
     if has_sink {
         if sink_uncond {
-            if !pre_reserved { threeEmitSinkEnsure(g, f, 4, 4); }
-            lget(g, f.append_base);
-            lget(g, f.append_length);
-            i32Const(g, 2);
-            op(g, OP_i32_shl);
-            op(g, OP_i32_add);
-            threeSimd32EmitExpr(g, f, n, p.sink.payload, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+            lget(g, out_ptr);
+            threeSimd32EmitExpr(g, f, n, p.sink.payload, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             simdMemOp(g, SIMD_v128_store, 2, 0);
-            lget(g, f.append_length);
-            i32Const(g, 4);
+            lget(g, out_ptr);
+            i32Const(g, 16);
             op(g, OP_i32_add);
-            lset(g, f.append_length);
+            lset(g, out_ptr);
         } else {
-            threeSimd32EmitExpr(g, f, n, sink_pred, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+            threeSimd32EmitExpr(g, f, n, sink_pred, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             simdOp(g, SIMD_i32x4_bitmask);
             ltee(g, mask_loc);
             let has_hit = open(g, f, OP_if_);
@@ -3372,7 +3470,7 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             op(g, OP_i32_popcnt);
             lset(g, need_cnt);
             threeEmitSinkEnsureCount(g, f, need_cnt, 4);
-            threeSimd32EmitExpr(g, f, n, p.sink.payload, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+            threeSimd32EmitExpr(g, f, n, p.sink.payload, idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             lset(g, pv_loc);
             lget(g, mask_loc);
             i32Const(g, 15);
@@ -3422,7 +3520,7 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             let k = acc_kind[id];
             if k == 0 { continue; }
             lget(g, acc_vecs[id]);
-            threeSimd32EmitExpr(g, f, n, acc_expr[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+            threeSimd32EmitExpr(g, f, n, acc_expr[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             if k == 1 {
                 simdOp(g, SIMD_i32x4_sub);
             } else if k == 2 {
@@ -3441,11 +3539,11 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             } else if k == 8 {
                 simdOp(g, SIMD_v128_andnot);
             } else if k == 9 || k == 10 {
-                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
                 simdOp(g, if k == 9 { SIMD_v128_and } else { SIMD_v128_andnot });
                 simdOp(g, SIMD_i32x4_add);
             } else {
-                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc);
+                threeSimd32EmitExpr(g, f, n, acc_pred[id], idx_reg, idx_vec, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
                 simdOp(g, if k == 11 { SIMD_v128_and } else { SIMD_v128_andnot });
                 simdOp(g, SIMD_v128_xor);
             }
@@ -3461,10 +3559,28 @@ fn threeTrySimd32(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         op(g, OP_i32_add);
         lset(g, stream_ptrs[si]);
     }
-    lget(g, idx_loc); i32Const(g, 4); op(g, OP_i32_add); lset(g, idx_loc);
-    br(g, f, OP_br, simd_again);
-    close(g, f);
-    close(g, f);
+    if fast_uncond {
+        lget(g, idx_loc); i32Const(g, 4); op(g, OP_i32_add); ltee(g, idx_loc);
+        lget(g, chunk_limit); op(g, OP_i32_le_u);
+        br(g, f, OP_br_if, simd_again);
+        close(g, f);
+        lget(g, f.append_length);
+        lget(g, idx_loc);
+        lget(g, chunk_start);
+        op(g, OP_i32_sub);
+        op(g, OP_i32_add);
+        lset(g, f.append_length);
+        if !pre_reserved {
+            lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_le_u);
+            br(g, f, OP_br_if, chunk_again);
+            close(g, f);
+        }
+    } else {
+        lget(g, idx_loc); i32Const(g, 4); op(g, OP_i32_add); lset(g, idx_loc);
+        br(g, f, OP_br, simd_again);
+        close(g, f);
+        close(g, f);
+    }
 
     if has_sink {
         lget(g, f.append_entry);
@@ -3567,7 +3683,8 @@ recursive fn threeSimdF64CheckExpr(n: const three::Net&, id: u32,
 
 recursive fn threeSimdF64EmitExpr(g: Generator&, f: const Fn&, n: const three::Net&, id: u32,
                                   preloop: const bool[:], read_slot: const i32[:],
-                                  stream_vecs: const u32[:], vlocals: const u32[:]) {
+                                  stream_vecs: const u32[:], vlocals: const u32[:],
+                                  nan_vloc: u32, needs_canon: const bool[:]) {
     if vlocals[id] != three::missing { lget(g, vlocals[id]); return; }
     if read_slot[id] >= 0 { lget(g, stream_vecs[read_slot[id]]); return; }
     let w .= n.words[id];
@@ -3586,29 +3703,30 @@ recursive fn threeSimdF64EmitExpr(g: Generator&, f: const Fn&, n: const three::N
     }
     match w.form {
         choose => {
-            threeSimdF64EmitExpr(g, f, n, w.b, preloop, read_slot, stream_vecs, vlocals);
-            threeSimdF64EmitExpr(g, f, n, w.c, preloop, read_slot, stream_vecs, vlocals);
-            threeSimdF64EmitExpr(g, f, n, w.a, preloop, read_slot, stream_vecs, vlocals);
+            threeSimdF64EmitExpr(g, f, n, w.b, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
+            threeSimdF64EmitExpr(g, f, n, w.c, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
+            threeSimdF64EmitExpr(g, f, n, w.a, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
             simdOp(g, SIMD_v128_bitselect);
         },
         operation => {
-            threeSimdF64EmitExpr(g, f, n, w.a, preloop, read_slot, stream_vecs, vlocals);
+            threeSimdF64EmitExpr(g, f, n, w.a, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
             if w.b != 0 {
-                threeSimdF64EmitExpr(g, f, n, w.b, preloop, read_slot, stream_vecs, vlocals);
+                threeSimdF64EmitExpr(g, f, n, w.b, preloop, read_slot, stream_vecs, vlocals, nan_vloc, needs_canon);
             }
+            let canon = needs_canon[id];
             match w.op {
-                add => { simdOp(g, SIMD_f64x2_add); canonicalizeF64x2(g, f); },
-                sub => { simdOp(g, SIMD_f64x2_sub); canonicalizeF64x2(g, f); },
-                mul => { simdOp(g, SIMD_f64x2_mul); canonicalizeF64x2(g, f); },
-                div => { simdOp(g, SIMD_f64x2_div); canonicalizeF64x2(g, f); },
-                min => { simdOp(g, THREE_SIMD_f64x2_min); canonicalizeF64x2(g, f); },
-                max => { simdOp(g, THREE_SIMD_f64x2_max); canonicalizeF64x2(g, f); },
+                add => { simdOp(g, SIMD_f64x2_add); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                sub => { simdOp(g, SIMD_f64x2_sub); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                mul => { simdOp(g, SIMD_f64x2_mul); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                div => { simdOp(g, SIMD_f64x2_div); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                min => { simdOp(g, THREE_SIMD_f64x2_min); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                max => { simdOp(g, THREE_SIMD_f64x2_max); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
                 neg => { simdOp(g, SIMD_f64x2_neg); },
                 abs => { simdOp(g, SIMD_f64x2_abs); },
-                sqrt => { simdOp(g, SIMD_f64x2_sqrt); canonicalizeF64x2(g, f); },
-                floor => { simdOp(g, SIMD_f64x2_floor); canonicalizeF64x2(g, f); },
-                ceil => { simdOp(g, SIMD_f64x2_ceil); canonicalizeF64x2(g, f); },
-                trunc => { simdOp(g, SIMD_f64x2_trunc); canonicalizeF64x2(g, f); },
+                sqrt => { simdOp(g, SIMD_f64x2_sqrt); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                floor => { simdOp(g, SIMD_f64x2_floor); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                ceil => { simdOp(g, SIMD_f64x2_ceil); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
+                trunc => { simdOp(g, SIMD_f64x2_trunc); if canon { threeCanonicalizeF64x2(g, f, nan_vloc); } },
                 equal => { simdOp(g, SIMD_f64x2_eq); },
                 not_equal => { simdOp(g, SIMD_f64x2_ne); },
                 less => { simdOp(g, SIMD_f64x2_lt); },
@@ -3807,6 +3925,30 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     op(g, OP_i32_le_u);
     let has_iter = open(g, f, OP_if_);
 
+    var needs_canon: bool[>..] = [];
+    for _ in 0..count { needs_canon.push(false); }
+    if has_sink {
+        threeMarkNeedsCanon(n, p.sink.payload, needs_canon);
+    }
+    var emit_f64_nan = false;
+    if g.s.float_bits_observable {
+        for id in 1..count {
+            if checked[id] == 1 && needs_canon[id] && n.words[id].form == three::Form.operation &&
+                n.words[id].ty == wasmty::f64_ {
+                match n.words[id].op {
+                    add, sub, mul, div, min, max, sqrt, floor, ceil, trunc => { emit_f64_nan = true; break; },
+                    _ => {},
+                }
+            }
+        }
+    }
+    var nan_vloc: u32 = 0xffffffff;
+    if emit_f64_nan {
+        nan_vloc = local(g, f, VT_v128);
+        v128ConstWords(g, 0, 0x7ff80000, 0, 0x7ff80000);
+        lset(g, nan_vloc);
+    }
+
     var vlocals: u32[>..] = [];
     for _ in 0..count { vlocals.push(three::missing); }
     for id in 1..count {
@@ -3868,11 +4010,54 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
     }
     let mask_loc = if has_sink && !sink_uncond { local32(g, f) } else { three::missing };
     let pv_loc = if has_sink && !sink_uncond { local(g, f, VT_v128) } else { three::missing };
-
-    let simd_done = open(g, f, OP_block);
-    let simd_again = open(g, f, OP_loop);
-    lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_gt_u);
-    br(g, f, OP_br_if, simd_done);
+    let fast_uncond = has_sink && sink_uncond;
+    let out_ptr = if fast_uncond { local32(g, f) } else { three::missing };
+    let chunk_start = if fast_uncond { local32(g, f) } else { three::missing };
+    let chunk_limit = if fast_uncond && !pre_reserved { local32(g, f) } else { simd_limit };
+    var chunk_again: u32 = 0;
+    var simd_done: u32 = 0;
+    var simd_again: u32 = 0;
+    if fast_uncond {
+        if !pre_reserved {
+            chunk_again = open(g, f, OP_loop);
+            threeEmitSinkEnsure(g, f, 2, 8);
+            let rem_slots = local32(g, f);
+            lget(g, f.append_limit);
+            lget(g, f.append_length);
+            op(g, OP_i32_sub);
+            lset(g, rem_slots);
+            let rem_trip = local32(g, f);
+            lget(g, end_loc);
+            lget(g, idx_loc);
+            op(g, OP_i32_sub);
+            lset(g, rem_trip);
+            lget(g, rem_trip);
+            lget(g, rem_slots);
+            lget(g, rem_trip);
+            lget(g, rem_slots);
+            op(g, OP_i32_lt_u);
+            op(g, OP_select);
+            i32Const(g, 2);
+            op(g, OP_i32_sub);
+            lget(g, idx_loc);
+            op(g, OP_i32_add);
+            lset(g, chunk_limit);
+        }
+        lget(g, f.append_base);
+        lget(g, f.append_length);
+        i32Const(g, 3);
+        op(g, OP_i32_shl);
+        op(g, OP_i32_add);
+        lset(g, out_ptr);
+        lget(g, idx_loc);
+        lset(g, chunk_start);
+        simd_again = open(g, f, OP_loop);
+    } else {
+        simd_done = open(g, f, OP_block);
+        simd_again = open(g, f, OP_loop);
+        lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_gt_u);
+        br(g, f, OP_br_if, simd_done);
+    }
 
     for sid, si in stream_ids[..] {
         let st = p.streams[sid];
@@ -3897,27 +4082,22 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         if checked[id] == 1 && vlocals[id] != three::missing && !preloop[id] && read_slot[id] < 0 {
             let saved = vlocals[id];
             vlocals[id] = three::missing;
-            threeSimdF64EmitExpr(g, f, n, id as u32, preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+            threeSimdF64EmitExpr(g, f, n, id as u32, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             lset(g, saved);
             vlocals[id] = saved;
         }
     }
     if has_sink {
         if sink_uncond {
-            if !pre_reserved { threeEmitSinkEnsure(g, f, 2, 8); }
-            lget(g, f.append_base);
-            lget(g, f.append_length);
-            i32Const(g, 3);
-            op(g, OP_i32_shl);
-            op(g, OP_i32_add);
-            threeSimdF64EmitExpr(g, f, n, p.sink.payload, preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+            lget(g, out_ptr);
+            threeSimdF64EmitExpr(g, f, n, p.sink.payload, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             simdMemOp(g, SIMD_v128_store, 3, 0);
-            lget(g, f.append_length);
-            i32Const(g, 2);
+            lget(g, out_ptr);
+            i32Const(g, 16);
             op(g, OP_i32_add);
-            lset(g, f.append_length);
+            lset(g, out_ptr);
         } else {
-            threeSimdF64EmitExpr(g, f, n, sink_pred, preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+            threeSimdF64EmitExpr(g, f, n, sink_pred, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             simdOp(g, SIMD_i64x2_bitmask);
             ltee(g, mask_loc);
             let has_hit = open(g, f, OP_if_);
@@ -3926,7 +4106,7 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             op(g, OP_i32_popcnt);
             lset(g, need_cnt);
             threeEmitSinkEnsureCount(g, f, need_cnt, 8);
-            threeSimdF64EmitExpr(g, f, n, p.sink.payload, preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+            threeSimdF64EmitExpr(g, f, n, p.sink.payload, preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
             lset(g, pv_loc);
             lget(g, mask_loc);
             i32Const(g, 3);
@@ -3975,7 +4155,7 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
             if k == 0 { continue; }
             if k == 1 || k == 2 {
                 lget(g, n.words[id].local);
-                threeSimdF64EmitExpr(g, f, n, acc_expr[id], preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+                threeSimdF64EmitExpr(g, f, n, acc_expr[id], preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
                 if k == 2 { simdOp(g, SIMD_v128_not); }
                 simdOp(g, SIMD_i64x2_bitmask);
                 op(g, OP_i32_popcnt);
@@ -3983,7 +4163,7 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
                 lset(g, n.words[id].local);
             } else {
                 lget(g, acc_vecs[id]);
-                threeSimdF64EmitExpr(g, f, n, acc_expr[id], preloop, read_slot[..], stream_vecs[..], vlocals[..]);
+                threeSimdF64EmitExpr(g, f, n, acc_expr[id], preloop, read_slot[..], stream_vecs[..], vlocals[..], nan_vloc, needs_canon[..]);
                 if k == 6 { simdOp(g, SIMD_v128_or); }
                 else if k == 7 { simdOp(g, SIMD_v128_and); }
                 else { simdOp(g, SIMD_v128_andnot); }
@@ -3997,10 +4177,28 @@ fn threeTrySimdF64(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         op(g, OP_i32_add);
         lset(g, stream_ptrs[si]);
     }
-    lget(g, idx_loc); i32Const(g, 2); op(g, OP_i32_add); lset(g, idx_loc);
-    br(g, f, OP_br, simd_again);
-    close(g, f);
-    close(g, f);
+    if fast_uncond {
+        lget(g, idx_loc); i32Const(g, 2); op(g, OP_i32_add); ltee(g, idx_loc);
+        lget(g, chunk_limit); op(g, OP_i32_le_u);
+        br(g, f, OP_br_if, simd_again);
+        close(g, f);
+        lget(g, f.append_length);
+        lget(g, idx_loc);
+        lget(g, chunk_start);
+        op(g, OP_i32_sub);
+        op(g, OP_i32_add);
+        lset(g, f.append_length);
+        if !pre_reserved {
+            lget(g, idx_loc); lget(g, simd_limit); op(g, OP_i32_le_u);
+            br(g, f, OP_br_if, chunk_again);
+            close(g, f);
+        }
+    } else {
+        lget(g, idx_loc); i32Const(g, 2); op(g, OP_i32_add); lset(g, idx_loc);
+        br(g, f, OP_br, simd_again);
+        close(g, f);
+        close(g, f);
+    }
 
     if has_sink {
         lget(g, f.append_entry);
@@ -5261,6 +5459,12 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
 
     // Must actually have at least one SIMD-observed output (counter, latch, toggle, sink, or early-exit).
     if counter_count == 0 && latch_count == 0 && toggle_reg == 0 && p.sink.port == 0 && stop_pred == 0 { return false, Error.none; }
+    // Defer 1-stream pure byte-toggle counting loops to main's 64-byte i64 prefix-XOR engine
+    // when not in strict `--squid-three-only` mode (keep multi-stream, sink, early-exit, and history loops).
+    if !wasm::threeOnly() && toggle_reg != 0 && p.sink.port == 0 && stop_pred == 0 &&
+        !extra_used[1] && !extra_used[2] && !extra_used[3] && hist_count == 0 && max_behind == 0 && max_ahead == 0 {
+        return false, Error.none;
+    }
 
     // 5. Prove all read.invalid traps are FALSE in the interior window [max_behind .. end - max_ahead).
     var interior: u8[>..] = [];
@@ -5439,7 +5643,8 @@ fn threeTrySimd(g: Generator&, f: Fn&, n: three::Net&, p: ThreePlan&,
         op(g, OP_select);
         lset(g, len_loc);
     }
-    let pro_ticks: i32 = if !zero_start && stop_pred != 0 && max_behind < 2 { 2 } else { max_behind };
+    let stop_is_sw = stop_pred != 0 && threeFindSwizzle(sw_word, sw_inv, sw_count, stop_pred, stop_inverted) >= 0;
+    let pro_ticks: i32 = if !zero_start && stop_pred != 0 && max_behind < 2 && !stop_is_sw { 2 } else { max_behind };
     let min_len = (pro_ticks + max_ahead + 16) as u32;
     let all_done = open(g, f, OP_block);
     var body_locals: u32[>..] = [];

@@ -2065,12 +2065,28 @@ io run_stmts (raw: #[U8]): U32 =>
                 self.assertIn("v128.xor", loop_body(wat, "bytes_xor_zip"))
                 self.assertIn("v128.store", loop_body(wat, "bytes_xor_zip"))
                 self.assertGreaterEqual(loop_body(wat, "bytes_diff_latch").count("v128.load"), 2)
-                self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_commas"))
-                self.assertIn("v128.xor", loop_body(wat, "unquoted_commas"))
+                self.assertIn("i8x16.bitmask", loop_body(wat, "unquoted_commas"))
+                self.assertIn("i64.popcnt", loop_body(wat, "unquoted_commas"))
                 self.assertIn("i8x16.shuffle", loop_body(wat, "find_unquoted_semi"))
                 self.assertIn("i8x16.shuffle", loop_body(wat, "unquoted_comma_pos"))
                 self.assertIn("v128.load", loop_body(wat, "count_token_ops"))
                 self.assertIn("i32x4.eq", loop_body(wat, "count_sum_tags"))
+                strict_ks = w / "strict_ks.sq"
+                strict_ks.write_text("""
+io unquoted_commas (s: #[U8]): U32 =>
+  let in_q = false
+  let count = 0u32
+  for i in 0u32..s.length:
+    let b = s[i]
+    if b == 34u8: in_q := not self
+    else if (not in_q) and b == 44u8: count := self + 1
+  return count
+""")
+                strict_wasm = w / "strict_ks.wasm"
+                build(strict_ks, strict_wasm, STRICT)
+                strict_wat = subprocess.check_output(["wasm2wat", str(strict_wasm)], text=True)
+                self.assertIn("i8x16.shuffle", loop_body(strict_wat, "unquoted_commas"))
+                self.assertIn("v128.xor", loop_body(strict_wat, "unquoted_commas"))
             subprocess.run(["node", "--input-type=module", "-e", r"""
 import assert from "node:assert/strict";
 const { loadGuest } = await import(process.argv[1]);
@@ -2893,3 +2909,134 @@ const u20m = new Uint8Array(20000000).fill(7);
 assert.throws(() => loadGuest(process.argv[2]).invoke("run_c", u20m), WebAssembly.RuntimeError);
 assert.throws(() => loadGuest(process.argv[3]).invoke("run_c", u20m), WebAssembly.RuntimeError);
 """, RUN.with_name("instance.mjs").as_uri(), str(st_c), str(th_c)], check=True, timeout=60)
+
+    def test_float_simd_canon_and_chunked_sink(self):
+        src = """
+data Vec2F = $Vec2F { x: F32, y: F32 }
+
+@[noinline]
+func f64_chain (xs: &[F64]): #[F64] =>
+  let out: #[F64] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (xs[i] * 1.5f64 + 0.25f64)
+  return out
+
+@[noinline]
+func f64_neg_mul (xs: &[F64]): #[F64] =>
+  let out: #[F64] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (0.0f64 - (xs[i] * 1.5f64))
+  return out
+
+@[noinline]
+func f64_neg_unary (xs: &[F64]): #[F64] =>
+  let out: #[F64] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (-(xs[i] * 1.5f64))
+  return out
+
+@[noinline]
+func f32_dist (a: &[Vec2F]) -> (b: &[Vec2F]): #[F32] =>
+  let out: #[F32] = #[]
+  let n = if a.length < b.length then a.length else b.length
+  for i in 0u32..n:
+    let dx = a[i].x - b[i].x
+    let dy = a[i].y - b[i].y
+    out := self.push (F32.sqrt (dx * dx + dy * dy))
+  return out
+
+@[noinline]
+func f32_neg_unary (xs: &[F32]): #[F32] =>
+  let out: #[F32] = #[]
+  for i in 0u32..xs.length:
+    out := self.push (-(xs[i] * 1.5f32))
+  return out
+
+io run_f64_chain (bits: #[U64]): #[U64] =>
+  let xs: #[F64] = #[]
+  for i in 0u32..bits.length:
+    xs := self.push (F64.from_bits bits[i])
+  let ys = f64_chain xs[..]
+  let out: #[U64] = #[]
+  for i in 0u32..ys.length:
+    out := self.push (F64.to_bits ys[i])
+  return out
+
+io run_f64_neg (bits: #[U64]): #[U64] =>
+  let xs: #[F64] = #[]
+  for i in 0u32..bits.length:
+    xs := self.push (F64.from_bits bits[i])
+  let ys = f64_neg_unary xs[..]
+  let out: #[U64] = #[]
+  for i in 0u32..ys.length:
+    out := self.push (F64.to_bits ys[i])
+  return out
+
+io run_f32_neg (bits: #[U32]): #[U32] =>
+  let xs: #[F32] = #[]
+  for i in 0u32..bits.length:
+    xs := self.push (F32.from_bits bits[i])
+  let ys = f32_neg_unary xs[..]
+  let out: #[U32] = #[]
+  for i in 0u32..ys.length:
+    out := self.push (F32.to_bits ys[i])
+  return out
+
+io run_f32_dist (bits: #[U32]): #[U32] =>
+  let half = bits.length / 4u32
+  let a: #[Vec2F] = #[]
+  let b: #[Vec2F] = #[]
+  for i in 0u32..half:
+    let k = i * 4u32
+    a := self.push ($Vec2F { x: F32.from_bits bits[k], y: F32.from_bits bits[k + 1u32] })
+    b := self.push ($Vec2F { x: F32.from_bits bits[k + 2u32], y: F32.from_bits bits[k + 3u32] })
+  let ys = f32_dist a[..] b[..]
+  let out: #[U32] = #[]
+  for i in 0u32..ys.length:
+    out := self.push (F32.to_bits ys[i])
+  return out
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            w = Path(tmp)
+            sf = w / "fcanon.sq"
+            sf.write_text(src)
+            st, th, th4 = w / "st.wasm", w / "th.wasm", w / "th4.wasm"
+            build(sf, st, "--frontend-workers", "1")
+            build(sf, th, MIXED, "--frontend-workers", "1")
+            build(sf, th4, MIXED, "--frontend-workers", "4")
+            self.assertEqual(th.read_bytes(), th4.read_bytes())
+            if shutil.which("wasm2wat"):
+                wat = subprocess.check_output(["wasm2wat", str(th)], text=True)
+                f64_body = loop_body(wat, "f64_chain")
+                self.assertIn("f64x2.mul", f64_body)
+                self.assertIn("f64x2.add", f64_body)
+                self.assertEqual(f64_body.count("f64x2.eq"), 1)
+                f32_body = loop_body(wat, "f32_dist")
+                self.assertIn("f32x4.sqrt", f32_body)
+                self.assertEqual(f32_body.count("f32x4.eq"), 1)
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const { loadGuest } = await import(process.argv[1]);
+const st = loadGuest(process.argv[2]);
+const th = loadGuest(process.argv[3]);
+const f64Bits = new BigUint64Array([
+  0x0000000000000000n, 0x8000000000000000n,
+  0x3ff0000000000000n, 0xbff0000000000000n,
+  0x7ff0000000000000n, 0xfff0000000000000n,
+  0x7ff8123456789abcn, 0xfff8000000000001n,
+  0x7ff0000000000001n, 0x4029000000000000n,
+  0xc059000000000000n,
+]);
+for (const fn of ["run_f64_chain", "run_f64_neg"]) {
+  assert.deepEqual([...th.invoke(fn, f64Bits, BigUint64Array)], [...st.invoke(fn, f64Bits, BigUint64Array)], fn);
+}
+const f32Bits = new Uint32Array([
+  0x00000000, 0x80000000, 0x3f800000, 0xbf800000,
+  0x7f800000, 0xff800000, 0x7fc12345, 0xffc00001,
+  0x7f800001, 0x40400000, 0x40800000, 0xc0a00000,
+  0x3f800000, 0x40000000, 0x40800000, 0x40c00000,
+  0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000,
+]);
+assert.deepEqual([...th.invoke("run_f32_neg", f32Bits, Uint32Array)], [...st.invoke("run_f32_neg", f32Bits, Uint32Array)], "f32_neg");
+assert.deepEqual([...th.invoke("run_f32_dist", f32Bits, Uint32Array)], [...st.invoke("run_f32_dist", f32Bits, Uint32Array)], "f32_dist");
+""", RUN.with_name("instance.mjs").as_uri(), str(st), str(th)], check=True, timeout=60)
