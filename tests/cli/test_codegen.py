@@ -2290,8 +2290,8 @@ io run (v: U32): U32 =>
         calls = list(called_workers(wat, run))
         self.assertEqual(len(calls), 5, run)
         self.assertRegex(run, r"call \$(?:part\.)?worker\.destruct_mut")
-        # Four original owner words, the scalar, then both checked entries.
-        self.assertIn("(param i32 i32 i32 i32 i32 i32 i32)", calls[-1])
+        # The scalar, then both checked entries. Nobody reads the four original owner words.
+        self.assertIn("(param i32 i32 i32)", calls[-1])
         for worker in calls:
             self.assertEqual(generation_checks(worker), 0, worker)
         self.assertNotIn("i32.const 16777216", calls[-1])
@@ -2453,10 +2453,11 @@ io retained (n: U32): #[U32] =>
             self.assertEqual(cli("run", module, name, "#[7]"), "#[7, 7]")
         # A local read needs only the entry. Exporting the owner also
         # keeps its slot and generation in the worker's result.
+        # It takes only the two words that it reads.
         for name, results, expected in (("cached", "i32", "7"), ("retained", "i32 i32 i32", "#[7, 5]")):
             caller = named_body(wat, name)
             worker, = called_workers(wat, caller)
-            self.assertIn("(param " + " ".join(["i32"] * 8) + f") (result {results})", worker)
+            self.assertIn(f"(param i32 i32) (result {results})", worker)
             self.assertEqual(generation_checks(worker), 0, worker)
             self.assertEqual(generation_checks(caller), 0, caller)
             self.assertEqual(cli("run", module, name, "4"), expected)
@@ -2559,7 +2560,7 @@ io cached (n: U32): U32 => return score ($Packet { xs: #[n], seed: 4 })
         wrapper = named_body(wat, "score")
         self.assertEqual(generation_checks(wrapper), 1, wrapper)
         worker, = called_workers(wat, wrapper)
-        self.assertIn("(param i32 i32 i32 i32)", worker)
+        self.assertIn("(param i32 i32)", worker)
         self.assertEqual(generation_checks(worker), 0, worker)
         for seed, name in enumerate(("left", "middle", "right"), 1):
             body = named_body(wat, name)
@@ -2656,7 +2657,7 @@ io run (n: U32): U32 =>
   return update ($Mixed { saved, live: #[0u32] })
 """)
         worker, = called_workers(wat, named_body(wat, "run"))
-        self.assertIn("(param i32 i32 i32 i32 i32 i32)", worker)
+        self.assertIn("(param i32 i32)", worker)
         self.assertEqual(generation_checks(worker), 0, worker)
         # Requiring write access on the frozen sibling would trap here.
         self.assertEqual(cli("run", module, "run", "7"), "16")
@@ -2692,10 +2693,9 @@ io run (n: U32): U32 =>
   return 100 * a.length + 10 * b.length + b[2]
 """)
         worker, = called_workers(wat, named_body(wat, "run"))
-        # The first owner is passed by entry. The second keeps its two
-        # original words and receives its own checked entry at the end.
-        # Both come back, which the caller knows.
-        self.assertRegex(worker, r"\(param" + " i32" * 18 + r"\)\n")
+        # Both owners are passed by their entries alone, and with them the
+        # only argument that is read. Both come back, which the caller knows.
+        self.assertRegex(worker, r"\(param" + " i32" * 3 + r"\)\n")
         self.assertEqual(generation_checks(worker), 0, worker)
         self.assertEqual(cli("run", module, "run", "5"), "235")
 
@@ -3198,7 +3198,7 @@ io forwarded (n: U32): U32 => return forwarded_twice #[7u32] n
         self.assertEqual(generation_checks(forward), 2, forward)
         self.assertEqual(forward.count("i32.gt_u"), 2, forward)
         loop_pair, = called_workers(wat, named_body(wat, "folded"))
-        self.assertIn("(param " + " ".join(["i32"] * 9) + ")", loop_pair)
+        self.assertIn("(param " + " ".join(["i32"] * 4) + ")", loop_pair)
         self.assertEqual(generation_checks(loop_pair), 0, loop_pair)
         self.assertNotIn("i32.gt_u", loop_pair)
         twice = named_body(wat, "forwarded_twice")
