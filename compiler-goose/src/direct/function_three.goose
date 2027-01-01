@@ -3,6 +3,9 @@
 // The mixed mode tries a whole function first, then total subexpressions in
 // functions needing the ordinary effect, ownership or storage protocol.
 namespace squid_direct_function;
+namespace ops = squid_check_storage_ops;
+namespace collections = squid_backend_collection_ops;
+namespace err = squid_error;
 namespace ast = squid_parse_ast;
 namespace three = squid_three;
 namespace core = squid_check_core;
@@ -112,6 +115,16 @@ root struct ThreePlan {
 fn threeReject(p: ThreePlan&, id: u32, why: Chars) -> u32 {
     if p.reason.len == 0 { p.failed = id; p.reason = why; }
     return 0;
+}
+// Name the exact operation in a decline, since one tag covers many operations.
+fn threeStorageName(m: const Module&, id: u32) -> Chars {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op {
+        match m.arrayOperation(id) { const for <N, V> in variants<collections::Op> { V => { return N; }, } }
+    }
+    let op, err_ = ops::opFromCode(n.c);
+    if err_ != err::Error.none { return "storage"; }
+    match op { const for <N, V> in variants<ops::Op> { V => { return N; }, } }
 }
 fn threeType(m: const Module&, id: u32) -> Ty {
     if id == 0 { return wasmty::unit; }
@@ -1652,7 +1665,7 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
                     let length, _ = threeStream(g, f, m, p, n, m.children(id)[0], depth);
                     return length;
                 }
-                return threeReject(p, id, "storage");
+                return threeReject(p, id, threeStorageName(m, id));
             }
             return threeCall(g, f, m, p, n, id, depth);
         },
