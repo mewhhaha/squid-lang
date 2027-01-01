@@ -2,7 +2,7 @@
 // 1. tryEmitLinesParseU32SimdLoop (`for line in lines input:` + `parse_u32_view line`)
 // 2. Generalized 64-bit bitmask + i64.popcnt constant-result `case` lookup (span <= 64, U64/U32/I32/U8)
 // 3. tryEmitU8CasePackU64Loop (`for i in 0..len: word := self | (lut(buf[i]) << (i << 3).to_u64)`)
-// 4. Upgraded tryEmitU8PopcntAndLoop (2x 32B unroll + 16B + 8B + 4B + 0..3B tail)
+// 4. The population count loop (2x 32B unroll + 16B + 8B + 4B + 0..3B tail)
 // 5. std/bytes `u64_sep_tokens`, fast `parse_u32_view`, and `U32.ones` / `U64.ones`
 
 import { lines, parse_u32_view, u64_sep_tokens } from "std/bytes"
@@ -148,7 +148,7 @@ func pack_line_ref (line: &[U8]) -> (init: U64): U64 =>
     word := self | (color_mask_u64_ref line[i] << sh)
   return word
 
-// --- 4. Upgraded tryEmitU8PopcntAndLoop helpers ---
+// --- 4. Population count helpers ---
 
 func popcnt3_u64 (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]) -> (mask: U8) -> (off_a: U32) -> (off_b: U32) -> (off_c: U32) -> (n: U32): U64 =>
   let total = 0u64

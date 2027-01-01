@@ -954,7 +954,7 @@ class Performance(unittest.TestCase):
     fixture = Path(__file__).with_name("performance.sq")
     codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
              "REPEATED_ARRAY_SCAN", "VIEW_MATERIALIZATION", "ARRAY_FILL_SIZE", "CONCAT_LENGTH",
-             "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION", "ITER_COUNT_LENGTH",
+             "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION",
              "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "FILTER_SIZE", "TRANSFORM_LENGTH",
              "PIPELINE_MATERIALIZATION", "SLICE_LENGTH", "GENERATED_RANGE", "GENERATED_SUM",
              "ARRAY_REDUCTION", "FILTER_ENDPOINT", "REVERSE_QUERY", "ITER_INDEX", "ITER_SKIP_COUNT",
@@ -999,15 +999,12 @@ class Performance(unittest.TestCase):
                               for d in result], [
                 (7, 12, "VIEW_MATERIALIZATION", b"xs.to_array"),
                 (17, 38, "VIEW_MATERIALIZATION", b"View.to_array xs"),
-                (19, 36, "ITER_COUNT_LENGTH", b"xs |> iter.count"),
                 (20, 34, "VIEW_MATERIALIZATION", b"(&xs[..]).to_array"),
                 (21, 61, "BORROWED_ARRAY_COPY", b"xs.clone"),
                 (23, 36, "IDENTITY_ARRAY_BUILD", b"iter.collect_array xs"),
-                (24, 37, "ITER_COUNT_LENGTH", b"iter.count xs"),
                 (26, 39, "CONCAT_LENGTH", b"(xs.concat xs).length"),
                 (31, 12, "IDENTITY_ARRAY_BUILD", b"#[item | item <- xs]"),
                 (43, 12, "RANGE_MATERIALIZATION", b"#[x | x <- 0..n]"),
-                (53, 33, "ITER_COUNT_LENGTH", b"iter.count (0..n)"),
                 (54, 31, "ARRAY_FILL_SIZE", b"(Array.create n 7u32).length"),
                 (56, 33, "ARRAY_FILL_SIZE", b"(Array.create n 0u8).is_empty"),
                 (62, 12, "LOOP_CONCAT_APPEND", b"self.concat #[x]"),
@@ -1074,7 +1071,6 @@ class Performance(unittest.TestCase):
                 (52, 37, "ITER_INDEX", "ar.last xs"),
                 (56, 36, "ITER_INDEX", "xs.get 4095"),
                 (62, 41, "ITER_SKIP_COUNT", "(xs.slice_clamped 3 xs.length).length"),
-                (68, 40, "ITER_COUNT_LENGTH", "xs.length"),
                 (72, 38, "TRANSFORM_LENGTH", "xs.length"),
                 (83, 35, "GENERATED_SUM", "(0..n) |> it.map (func i => i + 1) |> it.sum"),
                 (92, 28, "ZIP_MATERIALIZATION", "|> it.collect_array"),
@@ -1084,7 +1080,6 @@ class Performance(unittest.TestCase):
             self.assertEqual([(h["line"], h["col"], h["code"], h["message"].split("`")[1])
                               for h in hints], expected)
             self.assertTrue(all(h["severity"] == "hint" for h in hints))
-            self.assertIn("SIMD", hints[1]["message"])
             self.assertEqual(self.findings(path, "--simplify"), hints)
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual(json.loads(cli("lint", "--json", "--no-performance", path)), [])
@@ -1522,7 +1517,7 @@ io longer (n: U32): #[U32] => @array.generate ((n + 1) * 2) identity
                    "  return seq.count xs + (Array.create xs.length 0u32).length\n")
             path.write_text(src)
             self.assertEqual([d["code"] for d in self.findings(path)],
-                             ["ITER_COUNT_LENGTH", "ARRAY_FILL_SIZE"])
+                             ["ARRAY_FILL_SIZE"])
             args = ["[]", "[1]", "[7,11,13]"]
             outputs = [cli("run", path, "check", arg) for arg in args]
             path.write_text(src.replace("seq.count xs", "xs.length")
@@ -1564,7 +1559,7 @@ io fixed (): U32 => (@array.fill 1024 0u32).length
             results = self.findings(path)
             self.assertEqual([d["code"] for d in results], [
                 "VIEW_MATERIALIZATION", "IDENTITY_ARRAY_BUILD", "BORROWED_ARRAY_COPY",
-                "FULL_SLICE_READ", "DUPLICATE_ARRAY_SCAN", "ITER_COUNT_LENGTH",
+                "FULL_SLICE_READ", "DUPLICATE_ARRAY_SCAN",
                 "REPEATED_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "CONCAT_LENGTH", "ARRAY_FILL_SIZE",
             ])
             self.assertIn("(&xs[1..])", results[0]["message"])
@@ -2022,7 +2017,7 @@ io scalar (v: U32): U32 =>
                 self.assertEqual([(d["code"], d["line"]) for d in helper], original)
                 self.assertTrue(all(d["message"].startswith("In ") for d in helper))
                 found += original
-        self.assertEqual(len(found), 54)
+        self.assertEqual(len(found), 49)
         self.assertEqual({code for code, _ in found}, self.codes - {"LITERAL_LOOP_ARRAY"})
 
     def test_helpers_need_a_real_reachable_consumer(self):

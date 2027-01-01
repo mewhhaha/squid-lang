@@ -53,6 +53,8 @@ struct ThreeRead {
     unit: u32 = 0,
     offset: u32 = 0
 }
+// A value that the step stored before. The step reads it back from here.
+struct ThreeWritten { stream: u32, index: u32, offset: u32, ty: Ty, value: u32 }
 // A collected stream has a private output protocol. Only its initial
 // literal and the driver can touch storage. Each tick observes at most
 // one event and one payload. The port itself is never a scalar wire.
@@ -128,6 +130,7 @@ root struct ThreePlan {
     vectorized: bool = false,
     functions: ThreeFunction[>..<] = [],
     captured: ThreeBinding[>..<] = [],
+    written: ThreeWritten[>..<] = [],
     reason: Chars = ""
 }
 
@@ -320,7 +323,7 @@ recursive fn threePort(g: Generator&, f: const Fn&, n: three::Net&, v: Val, t: T
 fn threePlainDirect(g: const Generator&, f: const Fn&, v: Val) -> bool {
     if tagOf(g, v.ty) != wasmty::Tag.array { return false; }
     let at = findDirectArrayBySlot(f, w(g, v, 0));
-    return at >= 0 && !isDirectNonAos(f.direct_arrays[at]);
+    return at >= 0 && !f.direct_arrays[at].scalar_packed;
 }
 fn threeBind(p: ThreePlan&, binding: u32, word: u32) {
     if binding != 0 { p.bindings.push(ThreeBinding { binding, word }); }
@@ -480,6 +483,21 @@ fn threeSumTagBytes(g: Generator&, t: Ty) -> u32 {
     }
     return 4;
 }
+// The value at `offset` of an element. Zero if an earlier store of the same
+// step could have changed it in a way that is not known.
+fn threeItem(p: ThreePlan&, n: three::Net&, read: ThreeRead, t: Ty) -> u32 {
+    for old in p.written[..] {
+        if old.stream != read.stream { continue; }
+        if old.index != read.index { return threeReject(p, read.site, "written-index"); }
+        if old.offset != read.offset { continue; }
+        return if old.ty == t { old.value } else { threeReject(p, read.site, "written-type") };
+    }
+    let item = three::input(n, t, three::missing);
+    var made = read;
+    made.item = item;
+    p.reads.push(made);
+    return item;
+}
 // Materialize a flat unboxed record/tuple/nominal element as per-field ThreeReads
 // with demanded-field elision: unread leaves stay dead and emit zero loads.
 recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, p: ThreePlan&, n: three::Net&,
@@ -489,11 +507,9 @@ recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, 
     if three::isScalar(t) {
         if leaf_count >= 16 { return 0; }
         leaf_count += 1;
-        let item = three::input(n, t, three::missing);
         let inv = if first_leaf { invalid } else { 0 };
         first_leaf = false;
-        p.reads.push(ThreeRead { stream, site, index, valid, item, inv, m.unit, byte_off });
-        return item;
+        return threeItem(p, n, ThreeRead { stream, site, index, valid, 0, inv, m.unit, byte_off }, t);
     }
     let count, payload = threeShape(g, t);
     if count == 0 {
@@ -503,10 +519,10 @@ recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, 
         if tb != 0 && leaf_count < 16 {
             leaf_count += 1;
             let raw_ty = if tb == 1 { wasmty::u8_ } else if tb == 2 { wasmty::u16_ } else { wasmty::u32_ };
-            let raw_item = three::input(n, raw_ty, three::missing);
             let inv = if first_leaf { invalid } else { 0 };
             first_leaf = false;
-            p.reads.push(ThreeRead { stream: stream, site: site, index: index, valid: valid, item: raw_item, invalid: inv, unit: m.unit, offset: byte_off });
+            let raw_item = threeItem(p, n, ThreeRead { stream, site, index, valid, 0, inv, m.unit, byte_off }, raw_ty);
+            if raw_item == 0 { return 0; }
             let tag_word = if tb == 4 { raw_item } else { three::operation(n, core::Op.numeric_convert, wasmty::u32_, raw_item) };
             if tag_word == 0 { return 0; }
             let sentinel = three::addWord(n, three::Word { form: three::Form.input, ty: wasmty::never });
@@ -527,10 +543,10 @@ recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, 
         if leaf_count >= 16 { return 0; }
         leaf_count += 1;
         let raw_ty = if nb == 1 { wasmty::u8_ } else if nb == 2 { wasmty::u16_ } else { wasmty::u32_ };
-        let raw_item = three::input(n, raw_ty, three::missing);
         let inv = if first_leaf { invalid } else { 0 };
         first_leaf = false;
-        p.reads.push(ThreeRead { stream: stream, site: site, index: index, valid: valid, item: raw_item, invalid: inv, unit: m.unit, offset: byte_off });
+        let raw_item = threeItem(p, n, ThreeRead { stream, site, index, valid, 0, inv, m.unit, byte_off }, raw_ty);
+        if raw_item == 0 { return 0; }
         let tag_word = if nb == 4 { raw_item } else { three::operation(n, core::Op.numeric_convert, wasmty::u32_, raw_item) };
         if tag_word == 0 { return 0; }
         var one: u32[1] = [tag_word];
@@ -573,9 +589,7 @@ recursive fn threeRead(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     let valid = threeAnd(n, p, enabled, bounded);
     let invalid = three::mux(n, bounded, p.no, enabled);
     if scalar_ok {
-        let item = three::input(n, element, three::missing);
-        p.reads.push(ThreeRead { stream, site, index, valid, item, invalid, m.unit, 0 });
-        return item;
+        return threeItem(p, n, ThreeRead { stream, site, index, valid, 0, invalid, m.unit, 0 }, element);
     }
     var first_leaf = true;
     var leaf_count: u32 = 0;
@@ -10644,8 +10658,53 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     return Error.none;
 }
 
-// An in-place write `dst[index] := value` of a counted loop.
-struct ThreeStore { binding: u32, array: Val, elem: Ty, index: u32, value: u32 }
+// An in-place write of a scalar at `offset` of the element `index`, in a
+// counted loop. A stored record is one such write for each of its fields.
+struct ThreeStore { stream: u32, index: u32, offset: u32, elem: Ty, value: u32, port: u32 = 0, at: u32 = 0 }
+// Split a stored value into its scalars, as `threeFlatRecordRead` reads them.
+recursive fn threeStoreLeaves(g: Generator&, f: const Fn&, n: three::Net&, stream: u32, index: u32, t: Ty, value: u32, offset: u32, site: u32, out: ThreeStore[>..]&, depth: u32 = 0) -> bool {
+    if value == 0 || depth > 6 || out.len >= 16 { return false; }
+    if three::isScalar(t) {
+        out.push(ThreeStore { stream: stream, index: index, offset: offset, elem: t, value: value });
+        return n.words[value].ty == t;
+    }
+    if n.words[value].form != three::Form.pair { return false; }
+    let count, payload = threeShape(g, t);
+    if count == 0 || count > 16 { return false; }
+    if payload == wasmty::unit {
+        let bytes, err = flatBytes(g, f, t, site);
+        if err != Error.none || (bytes != 1 && bytes != 2 && bytes != 4) { return false; }
+        let tag = three::field(n, value, 0);
+        let raw: Ty = if bytes == 1 { wasmty::u8_ } else if bytes == 2 { wasmty::u16_ } else { wasmty::u32_ };
+        let small = if bytes == 4 || tag == 0 { tag } else { three::operation(n, core::Op.numeric_convert, raw, tag) };
+        return threeStoreLeaves(g, f, n, stream, index, raw, small, offset, site, out, depth + 1);
+    }
+    if payload != wasmty::never { return threeStoreLeaves(g, f, n, stream, index, payload, three::field(n, value, 0), offset, site, out, depth + 1); }
+    let is_tuple = g.types.node(t).tag == wasmty::Tag.tuple;
+    for i in 0..(count as i64) {
+        let at, err = if is_tuple { g.types.tupleItemByteOffset(t, i) } else { g.types.recordFieldByteOffset(t, i) };
+        if err != Error.none || !threeStoreLeaves(g, f, n, stream, index, threeMember(g, t, payload, i), three::field(n, value, i), offset + at, site, out, depth + 1) { return false; }
+    }
+    return true;
+}
+// The type and place of the field that an update of an element replaces.
+fn threeStorePlace(g: Generator&, m: const Module&, elem: Ty, path: const core::UpdateStep[:]) -> Ty, u32, bool {
+    var t = elem;
+    var offset: u32 = 0;
+    for step in path {
+        let name, known = updateStepFieldId(g, m, step);
+        var count, payload = threeShape(g, t);
+        if known && count == 1 && payload > wasmty::never && invariantOwner(g, t).unit == 0 { t = payload; count, payload = threeShape(g, t); }
+        if !known || count == 0 || invariantOwner(g, t).unit != 0 { return wasmty::never, 0, false; }
+        let pos = g.types.findField(t, name);
+        if pos < 0 { return wasmty::never, 0, false; }
+        let at, err = g.types.recordFieldByteOffset(t, pos);
+        if err != Error.none { return wasmty::never, 0, false; }
+        offset += at;
+        t = g.types.recordField(t, pos).ty;
+    }
+    return t, offset, true;
+}
 // The array to which a loop appends one element on every step. It has room for
 // all of them, so that its elements stay at `base` while `length` grows.
 struct ThreeAppend { array: Val = Val {}, owner: u32 = 0, backedge: u32 = 0, entry: u32 = 0, base: u32 = 0, length: u32 = 0 }

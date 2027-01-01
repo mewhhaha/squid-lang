@@ -24296,10 +24296,6 @@ recursive fn emitLoopCore(
     if has_source && tagOf(g, source.ty) == wasmty::Tag.seq {
         return emitSeqLoopCore(g, f, id, info, iteration, outgoing, slots, index, source_base, source);
     }
-    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !mayFork(g, f) {
-        let fir_err = tryEmitForInArrayReduction(g, f, id, info, iteration, slots, index, end_loc, source);
-        if fir_err != Error.none { return fir_err; }
-    }
     let carries = m.loopCarries(id);
     var range = range_in;
     if has_index && ptr_view_step == 0 { range.end_local = end_loc; }
@@ -29279,15 +29275,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if udot_err != Error.none { return neverVal(), udot_err; }
         let v3_err = tryEmitVec3MaybeLoop4x(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if v3_err != Error.none { return neverVal(), v3_err; }
-        let aos_err = tryEmitAosF32RecordLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
-        if aos_err != Error.none { return neverVal(), aos_err; }
-        let soa_err = tryEmitSoaRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-        if soa_err != Error.none { return neverVal(), soa_err; }
         {
-            let ainit_err = tryEmitAffineInitLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-            if ainit_err != Error.none { return neverVal(), ainit_err; }
-            let u8p_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-            if u8p_err != Error.none { return neverVal(), u8p_err; }
             let u8pk_err = tryEmitU8CasePackU64Loop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if u8pk_err != Error.none { return neverVal(), u8pk_err; }
             let u8c_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
@@ -29319,8 +29307,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
     if plain && !counted_done && body_no_resize && info.kind == core::LoopKind.array {
         let is_ptr_u8 = ptr_view_step == 1;
-        let u8p_arr_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
-        if u8p_arr_err != Error.none { return neverVal(), u8p_arr_err; }
         let u8c_arr_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, is_ptr_u8);
         if u8c_arr_err != Error.none { return neverVal(), u8c_arr_err; }
         let u8x_arr_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0), source, zipped_views, is_ptr_u8);

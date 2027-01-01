@@ -597,7 +597,6 @@ fn alternative(p: Probe) -> u8[>..] {
         if p.empty { return str("(",p.argument," == 0)"); }
         return str(p.argument);
     }
-    if p.kind == Pattern.Count && p.owner.storage.len > 0 { return str(input,".length"); }
     if p.kind == Pattern.ConcatSize { return str("(",input,".length + ",input,".length)"); }
     if p.kind == Pattern.Concat { return str("self.push ",p.argument); }
     if p.kind == Pattern.Range { return str("0..",input); }
@@ -725,14 +724,6 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
                        " Check effects, traps and empty inputs before moving it"));
         return "REPEATED_ARRAY_SCAN";
     }
-    if p.kind == Pattern.Count {
-        if before.loops != after.loops+1 || allocations != 0 || copies != 0 || fills != 0 ||
-           loop_allocations != 0 || loop_copies != 0 || loop_fills != 0 { return ""; }
-        let source = if p.owner.storage.len == 0 { "range" } else { "input" };
-        msg.append(str("Wasm emits a loop to count this ",source,". Reading `",replacement,
-                       "` removes it. Check trap order before changing evaluation"));
-        return "ITER_COUNT_LENGTH";
-    }
     let where = if loop_allocations == 1 { " inside a loop" } else { "" };
     if p.kind == Pattern.Fill {
         let mem_fill = fills == 1 && loop_allocations == loop_fills &&
@@ -831,7 +822,7 @@ fn check_probes(compiler: LintCompiler&, batch: LintBatch&) -> bool {
             if before.loads == 0 { continue; }
         } else if p.kind == Pattern.Scan {
             if before.nested_loads == 0 { continue; }
-        } else if p.kind == Pattern.Count || p.kind == Pattern.Indexed || p.kind == Pattern.SkipCount {
+        } else if p.kind == Pattern.Indexed || p.kind == Pattern.SkipCount {
             if before.loops == 0 { continue; }
         } else if before.allocations == 0 { continue; }
         site.target = before.index;

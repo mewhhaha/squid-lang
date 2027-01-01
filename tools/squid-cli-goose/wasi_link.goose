@@ -47,12 +47,38 @@ struct BodyCost {
     loop_simd: bool = false, helper_calls: i64 = 0, result: u8 = 0, calls: CallSite[>..] = [],
 }
 
+// The compiler runs a loop in vectors before a scalar loop that does the rest.
+// Count them once, as the loop in the source: a loop with vectors and no inner
+// loop belongs to the next scalar loop beside it, if there is one.
+struct OpenLoop { depth: i64, vectors: bool = false, inner: bool = false, loads: i64 = 0, waiting: bool = false, waiting_loads: i64 = 0 }
+fn add_loop(cost: BodyCost&, loads: i64, nested: bool) {
+    cost.loops++;
+    cost.loads += loads;
+    if nested { cost.nested_loops++; cost.nested_loads += loads; }
+}
+fn close_loop(cost: BodyCost&, loops: OpenLoop[>..]&) {
+    let last = loops[loops.len-1];
+    loops.resize(loops.len-1);
+    let at = loops.len-1;
+    // The first entry stands for the body of the function.
+    if last.waiting { add_loop(cost,last.waiting_loads,true); }
+    if last.vectors && !last.inner {
+        loops[at].waiting = true;
+        loops[at].waiting_loads = last.loads;
+    } else {
+        loops[at].waiting = false;
+        add_loop(cost,last.loads,at > 0);
+    }
+    loops[at].inner = true;
+}
+
 // Record index operands at instruction boundaries. The same records drive
 // reachability and rewriting, so an immediate can never be mistaken for a call.
 fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: BodyCost? = null) -> bool {
     var r = Cursor {data,..};
     var depth = 0;
-    var loops: i64[>..] = [];
+    var loops: OpenLoop[>..] = [];
+    loops.push(OpenLoop {-1,..});
     let groups = count(r);
     for i in groups { let _ = leb(r); let _ = byte(r); }
     while r.ok && r.pos < data.len {
@@ -60,23 +86,16 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: Body
         if cost {
             if op >= 2 && op <= 4 {
                 depth++;
-                if op == 3 {
-                    cost.loops++;
-                    if loops.len > 0 { cost.nested_loops++; }
-                    loops.push(depth);
-                }
+                if op == 3 { loops.push(OpenLoop {depth,..}); }
             } else if op == 11 {
-                if loops.len > 0 && loops[loops.len-1] == depth { loops.resize(loops.len-1); }
+                if loops.len > 1 && loops[loops.len-1].depth == depth { close_loop(cost,loops); }
                 depth--;
-            } else if op >= 0x28 && op <= 0x35 && loops.len > 0 {
-                cost.loads++;
-                if loops.len > 1 { cost.nested_loads++; }
-            }
+            } else if op >= 0x28 && op <= 0x35 { loops[loops.len-1].loads++; }
         }
         if op == 0x10 || op == 0x12 || op == 0xd2 {
             reference(r,fixes,RefKind.Function);
             if cost && op == 0x10 {
-                cost.calls.push(CallSite {fixes[fixes.len-1].index,loops.len > 0});
+                cost.calls.push(CallSite {fixes[fixes.len-1].index,loops.len > 1});
             }
         }
         else if op == 0x23 || op == 0x24 { reference(r,fixes,RefKind.Global); }
@@ -111,22 +130,20 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: Body
             if sub > 17 { return false; }
             if cost && sub == 10 {
                 cost.copies++;
-                if loops.len > 0 { cost.loop_copies++; }
+                if loops.len > 1 { cost.loop_copies++; }
             }
             if cost && sub == 11 {
                 cost.fills++;
-                if loops.len > 0 { cost.loop_fills++; }
+                if loops.len > 1 { cost.loop_fills++; }
             }
             if sub >= 12 { fixes.push(Fix {RefKind.Table,0,r.pos,r.pos}); }
             if sub >= 8 { let _ = leb(r); }
             if sub == 8 || sub == 10 || sub == 12 || sub == 14 { let _ = leb(r); }
         } else if op == 0xfd {
             let sub = leb(r);
-            if cost && loops.len > 0 { cost.loop_simd = true; }
-            if cost && loops.len > 0 && (sub <= 10 || sub == 92 || sub == 93) {
-                cost.loads++;
-                if loops.len > 1 { cost.nested_loads++; }
-            }
+            if cost && loops.len > 1 { cost.loop_simd = true; }
+            loops[loops.len-1].vectors = true;
+            if sub <= 10 || sub == 92 || sub == 93 { loops[loops.len-1].loads++; }
             if sub <= 11 || sub == 92 || sub == 93 { memarg(r); }
             else if sub == 12 || sub == 13 { let _ = take(r,16); }
             else if sub >= 21 && sub <= 34 { let _ = byte(r); }
@@ -135,6 +152,7 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: Body
                      (op >= 0x19 && op <= 0x1b) || (op >= 0x45 && op <= 0xc4) ||
                      op == 0xd1 || op == 0xd3 || op == 0xd4) { return false; }
     }
+    if cost && loops[0].waiting { add_loop(cost,loops[0].waiting_loads,false); }
     return done(r);
 }
 

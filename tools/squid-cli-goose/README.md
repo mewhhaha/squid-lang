@@ -603,7 +603,6 @@ Run it outside the typing loop.
 | `ARRAY_FILL_SIZE` | `(Array.create n 7u32).length` emits an allocation and a fill. Compare using the count directly. For `.is_empty`, compare `n == 0`. |
 | `CONCAT_LENGTH` | `(xs.concat xs).length` emits an allocation and two copies. Adding lengths can change overflow and allocation traps. |
 | `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
-| `ITER_COUNT_LENGTH` | `iter.count` emits a loop for a concrete array, view or `0..n`. A closed integer map also preserves the count. Compare the length or range bound. |
 | `DUPLICATE_ARRAY_SCAN` | Two identical standard reductions in a scalar expression emit twice as many loop and in-loop load sites as a single binding. |
 | `PIPELINE_MATERIALIZATION` | A reduction reads an intermediate `iter.collect_array`. Removing it saves an allocation and either a full copy or loop sites. |
 | `FILTER_SIZE` | An array of matches exists only for `.length` or `.is_empty`. Compare `array.count` or `not (array.any ...)`. The latter short-circuits. |
@@ -806,10 +805,7 @@ diagnostics available.
   comparison must remove the allocation and still read the input.
 - The fill check requires one allocation and one `memory.fill` to
   disappear. It keeps the count expression intact and accepts only a
-  literal fill value. For `iter.count`, one loop must disappear with
-  unchanged allocation, copy and fill counts. A closed integer map can
-  be dropped when only its count is needed. A filtered stream changes
-  the count and must keep its predicate.
+  literal fill value.
 - Index and skip-count checks require an actual loop with loads and no
   calls in the original body. The replacement must have no loops or calls.
   A mapped range sometimes retains a scalar loop where the generated

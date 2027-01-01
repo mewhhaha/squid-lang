@@ -354,6 +354,78 @@ io {name} (n: U32): U32 =>
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
 
+    def test_records_match_the_single_steps(self):
+        """Loops over arrays of records: whole records, single fields and chained carries."""
+        shapes = {
+            "pair": {"x": "U32", "y": "U32"}, "three": {"x": "F32", "y": "F32", "z": "F32"},
+            "four": {"x": "F32", "y": "F32", "z": "F32", "w": "F32"}, "wide": {"x": "F64", "y": "F64"},
+            "small": {"x": "U8", "y": "U8", "z": "U8", "w": "U8"},
+            # Too wide for whole vectors, and of several widths.
+            "mixed": {"x": "U32", "y": "U64", "z": "U8", "w": "U32", "v": "F32"},
+        }
+        bodies = {
+            # Every field is the same function of its own field.
+            "alike": ("three four wide", "a[i] := {all:a[i].@ + b[i].@ * a[i].@}"),
+            "turned": ("three four", "a[i] := { ..a[i], x: a[i].y * 0.5, y: b[i].z - a[i].x }"),
+            "fields": ("pair small mixed", """a[i].x := self + b[i].x
+    a[i].w_ := a[i].x ^ b[i].w_
+    a[i].x := a[i].x + 1"""),
+            "shifted": ("pair four", "a[i].y := b[i + 1].y + a[i].x"),
+            "chosen": ("pair small", "a[i] := if b[i].x > a[i].y then b[i] else a[i]"),
+            "sums": ("pair mixed", """t := self + a[i].x.to_u32 * 3 + b[i].y.to_u32
+    h := self ^ b[i].x.to_u32"""),
+            # Two steps of a generator in each step of the loop.
+            "chain": ("pair", """s := self * 1664525 + 1013904223
+    a[i].x := s >> 3
+    s := self * 1664525 + 1013904223
+    a[i].y := s
+    t := self + (s >> 16)"""),
+        }
+        value = {"U32": "(k * 2654435769u32) >> 7", "U64": "k.to_u64 * 81985529216486895u64", "U8": "U32.to_u8 (k * 37 & 255)",
+                 "F32": "(if k % 11 == 5 then 1.0 / 0.0 else (U32.to_f32 (k * 77 % 1000)) * 0.37 - 100.0)",
+                 "F64": "(U32.to_f64 (k * 77 % 1000)) * 0.37f64 - 100.0f64"}
+        bits = {"U32": "@", "U64": "(@ >> 32u64).to_u32 ^ (@ & 4294967295u64).to_u32", "U8": "@.to_u32", "F32": "@.to_bits",
+                "F64": "(@.to_bits >> 32u64).to_u32 ^ (@.to_bits & 4294967295u64).to_u32"}
+        parts = []
+        names = []
+        for name, (wanted, body) in bodies.items():
+            for shape in wanted.split():
+                fields = shapes[shape]
+                text = re.sub(r"\{all:(.*)\}", lambda m: "{ " + ", ".join(f"{f}: " + m[1].replace("@", f) for f in fields) + " }", body)
+                text = text.replace("w_", "w" if "w" in fields else "y")
+                if "{ ..a[i]" in text:
+                    rest = ", ".join(f"{f}: a[i].{f}" for f in fields if f not in "xy")
+                    text = text.replace(" ..a[i],", "").replace(" }", f", {rest} }}")
+                if "chosen" == name:
+                    text = "a[i] := { " + ", ".join(f"{f}: if b[i].x > a[i].y then b[i].{f} else a[i].{f}" for f in fields) + " }"
+                record = "{ " + ", ".join(f"{f}: {t}" for f, t in fields.items()) + " }"
+                item = lambda salt: "{ " + ", ".join(f"{f}: " + value[t].replace("k", f"(k * {n + 3} + {salt})") for n, (f, t) in enumerate(fields.items())) + " }"
+                for columns in (False, True):
+                    case = f"{name}_{shape}_{'columns' if columns else 'rows'}"
+                    names.append(case)
+                    fill = lambda v, salt: (f"  let {v} = @array.generate (n + 1) (func k => {item(salt)})\n" if columns else
+                                            f"  let {v}: #[{record}] = #[]\n  for k in 0 .. n + 1:\n    {v} := self.push {item(salt)}\n")
+                    for kind, loop in (("lanes", f"  for i in 0u32 .. n:\n    {text}\n"),
+                                       ("steps", f"  let i = 0u32\n  for ever:\n    if i >= n: break\n    {text}\n    i := self + 1\n")):
+                        parts.append(f"func {case}_{kind} (n: U32): U32 =>\n" + fill("a", 1) + fill("b", 9) +
+                                     "  let s = 77u32\n  let t = 0u32\n  let h = 0u32\n" + loop +
+                                     "  let out = s ^ t * 31 ^ h * 131\n  let at = 0u32\n  for ever:\n    if at > n: break\n" +
+                                     "".join(f"    out := (self ^ ({bits[t].replace('@', f'a[at].{f}')})) * 16777619\n" for f, t in fields.items()) +
+                                     "    at := self + 1\n  return out\n")
+                    parts.append(f"io {case} (n: U32): U32 => {case}_lanes n ^ {case}_steps n\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "records.sq"
+            source.write_text("\n".join(parts))
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            kinds = re.findall(r"three: lanes .* simd=1 .*reason=(store|reduce)", report)
+            self.assertGreaterEqual(len(kinds), len(names), report)
+            self.assertNotRegex(report, r"three: scalar .* reason=(?!nested-loop|gather)")
+            for name in names:
+                for n in (0, 1, 3, 4, 7, 16, 17, 31, 66, 131):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", output, name, str(n)), "0")
+
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):
             self.assertEqual(cli("run", FIXTURE, "swap", "8", *flags), "1973")

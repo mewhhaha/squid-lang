@@ -7,7 +7,7 @@ import parse.token;
 namespace tok = squid_parse_token;
 
 enum Pattern {
-    Copy, Slice, Window, View, Identity, Range, Fill, Count, Concat, ConcatSize, Scan, Duplicate,
+    Copy, Slice, Window, View, Identity, Range, Fill, Concat, ConcatSize, Scan, Duplicate,
     Pipeline, FilterSize, TransformSize, SliceSize, GeneratedRange,
     Indexed, SkipCount, ReverseQuery, ArrayReduction, FilterEndpoint, GeneratedSum, ZipBuffer, LiteralRange, LiteralPair
 }
@@ -383,31 +383,6 @@ fn copy_candidate(s: Text, all: const Word[:], owner: Subject, w: const Word[:],
     probes.push(p);
 }
 
-// Counting a concrete packet is different from evaluating an iterator.
-// Check the import and direct argument. A field projection or adapter can
-// change the sequence or introduce effects even if its length is known.
-fn count_candidate(all: const Word[:], owner: Subject, w: const Word[:], i: i64, probes: Probe[>..]&) {
-    if at(w,i-1) == "." || at(w,i+1) != "." || at(w,i+2) != "count" ||
-       !imported(all,w[i].text,"\"std/iter\"") { return; }
-    for t,j in w {
-        if t.text == w[i].text && at(w,j+1) != "." { return; }
-    }
-    let range = owner.storage.len == 0;
-    var first = i;
-    var end = i+3;
-    if at(w,i-1) == "|>" {
-        first = if range { i-6 } else { i-2 };
-        if !one_of(at(w,first-1),"return => = (") { return; }
-    } else { end += if range { 5 } else { 1 }; }
-    let arg = if first == i { i+3 } else { first };
-    if range {
-        if owner.element != "U32" || at(w,arg) != "(" || at(w,arg+1) != "0" ||
-           at(w,arg+2) != ".." || at(w,arg+3) != owner.input || at(w,arg+4) != ")" { return; }
-    } else if at(w,arg) != owner.input { return; }
-    if !ends_argument(w,end) { return; }
-    probes.push(site(owner,Pattern.Count,w,first,end));
-}
-
 // The length of two copies of the same input needs no element reads.
 // Require both bulk copies to disappear, even for an out-of-line concat.
 fn concat_size(owner: Subject, w: const Word[:], i: i64, probes: Probe[>..]&) {
@@ -554,15 +529,10 @@ fn query(s: Text, all: const Word[:], owner: Subject, body: const Word[:], probe
         if (op == "count" && stage != "map") || call.len != 11 || !one_of(stage,"map filter") ||
            one_of(owner.element,"F32 F64") || !scalar_lambda(call,3,stage == "filter") ||
            !imported(all,p.alias,"\"std/iter\"") { return false; }
-        if ns == p.alias {
-            if op != "count" { return false; }
-            p.kind = Pattern.Count;
-        } else {
-            if !imported(all,ns,"\"std/array\"") { return false; }
-            p.kind = if op == "count" { Pattern.TransformSize } else { Pattern.ArrayReduction };
-            p.operation = stage;
-            p.argument = s[call[3].start..call[10].end];
-        }
+        if ns == p.alias || !imported(all,ns,"\"std/array\"") { return false; }
+        p.kind = if op == "count" { Pattern.TransformSize } else { Pattern.ArrayReduction };
+        p.operation = stage;
+        p.argument = s[call[3].start..call[10].end];
     }
     probes.push(p);
     return true;
@@ -883,7 +853,6 @@ fn candidate(s: Text, all: const Word[:], decl: const Word[:], probes: Probe[>..
             fill_candidate(s,owner,w,i,probes);
             concat_size(owner,w,i,probes);
         }
-        if t.tag == tok::identifier { count_candidate(all,owner,w,i,probes); }
         if owner.storage.len == 0 {
             if owner.element == "U32" && t.text == "#" && at(w,i+1) == "[" &&
                at(w,i+3) == "|" && w[i+2].tag == tok::identifier && at(w,i+4) == w[i+2].text &&
