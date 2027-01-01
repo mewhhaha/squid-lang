@@ -575,6 +575,240 @@ recursive fn isPureNonTrappingFallback(g: Generator&, f: const Fn&, m: const Mod
     }
 }
 
+// Match `@array.length param`, `@storage.length param`, or a 1-arg wrapper forwarding to one.
+fn matchLengthForwarder(g: Generator&, m: const Module&, node: u32, param_b: u32) -> bool, bool, BindingRef, BindingRef {
+    let none = BindingRef { 0, 0 };
+    let n = m.node(node);
+    if n.tag == core::Tag.array_op && m.arrayOperation(node) == collections::Op.length {
+        let ch = m.children(node);
+        if ch.len == 1 && localRef(m, ch[0]) == param_b { return true, false, none, none; }
+        return false, false, none, none;
+    }
+    if n.tag == core::Tag.storage {
+        let sop, sok = ops::opFromCode(n.c);
+        let ch = m.children(node);
+        if sok == squid_error::Error.none && sop == ops::Op.length && ch.len == 1 && localRef(m, ch[0]) == param_b {
+            return true, true, none, none;
+        }
+        return false, false, none, none;
+    }
+    var orig = none;
+    if n.tag == core::Tag.call {
+        let ci = m.call(node);
+        if ci.arguments.len != 1 || localRef(m, ci.arguments[0]) != param_b { return false, false, none, none; }
+        orig = g.resolve(m, ci.target);
+    } else if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.reference && localRef(m, n.b) == param_b {
+        orig = g.resolve(m, m.reference(n.a));
+    } else if n.tag == core::Tag.associated && n.op == core::Op.none && n.b == 0 && localRef(m, n.a) == param_b {
+        let sp = m.fieldSpelling(n.c);
+        if !sp.present || sp.value != "length" { return false, false, none, none; }
+        var rtid = m.typeOf(n.a);
+        if rtid != 0 && m.types.node(rtid).tag == types::Tag.usage { rtid = m.types.node(rtid).a; }
+        if rtid != 0 && m.types.node(rtid).tag == types::Tag.array { return true, false, none, none; }
+        return false, false, none, none;
+    } else {
+        return false, false, none, none;
+    }
+    if !g.hasUnit(orig.unit) { return false, false, none, none; }
+    let res = followAliasTarget(g, orig);
+    if !g.hasUnit(res.unit) { return false, false, none, none; }
+    let tm .= g.units[res.unit - 1];
+    let body .= tm.body(res.binding);
+    if !body || !body.is_function || body.runtime ||
+        ast::isNoInlineHint(tm.binding(res.binding).capability_parameters.inline_hint) {
+        return false, false, none, none;
+    }
+    let params = tm.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 { return false, false, none, none; }
+    let root = scratchReturned(tm, unwrapSingleBody(tm, body.root));
+    if root == 0 { return false, false, none, none; }
+    let rn = tm.node(root);
+    if rn.tag == core::Tag.array_op && tm.arrayOperation(root) == collections::Op.length {
+        let ch = tm.children(root);
+        if ch.len == 1 && localRef(tm, ch[0]) == params[0].binding { return true, false, orig, res; }
+    } else if rn.tag == core::Tag.storage {
+        let sop, sok = ops::opFromCode(rn.c);
+        let ch = tm.children(root);
+        if sok == squid_error::Error.none && sop == ops::Op.length && ch.len == 1 && localRef(tm, ch[0]) == params[0].binding {
+            return true, true, orig, res;
+        }
+    }
+    return false, false, none, none;
+}
+
+// Match `Array.get` / `View.get`: `if p1 < len(p0): return $Ok (read p0 p1); return $None`.
+fn matchCheckedGetTarget(g: Generator&, target: BindingRef, ok_tag: u32) -> bool, bool, BindingRef, BindingRef, BindingRef {
+    let none = BindingRef { 0, 0 };
+    if !g.hasUnit(target.unit) { return false, false, none, none, none; }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return false, false, none, none, none; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime ||
+        ast::isNoInlineHint(tm.binding(resolved.binding).capability_parameters.inline_hint) {
+        return false, false, none, none, none;
+    }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 {
+        return false, false, none, none, none;
+    }
+    let p0 = params[0].binding;
+    let p1 = params[1].binding;
+    let root = forwardingRoot(tm, body.root);
+    if root == 0 { return false, false, none, none, none; }
+    let rn = tm.node(root);
+    var cond_id: u32 = 0;
+    var then_val: u32 = 0;
+    var else_val: u32 = 0;
+    if rn.tag == core::Tag.if_value {
+        cond_id = rn.a;
+        then_val = unwrapSingleBody(tm, rn.b);
+        else_val = unwrapSingleBody(tm, rn.c);
+    } else if rn.tag == core::Tag.suite || rn.tag == core::Tag.block_ {
+        let stmts = tm.children(root);
+        if stmts.len != 2 { return false, false, none, none, none; }
+        let s0 = tm.node(stmts[0]);
+        if s0.tag != core::Tag.if_stmt || s0.c != 0 { return false, false, none, none, none; }
+        cond_id = s0.a;
+        let tb = unwrapSingleBody(tm, s0.b);
+        if tb == 0 { return false, false, none, none, none; }
+        let tbn = tm.node(tb);
+        if tbn.tag == core::Tag.return_ {
+            then_val = unwrapSingleBody(tm, tbn.a);
+        } else if (tbn.tag == core::Tag.suite || tbn.tag == core::Tag.block_) && tm.children(tb).len == 2 {
+            let tc = tm.children(tb);
+            let b0 = tm.node(tc[0]);
+            let r1 = tm.node(tc[1]);
+            if b0.tag == core::Tag.bind && b0.c < 2 && r1.tag == core::Tag.return_ {
+                let rv = unwrapSingleBody(tm, r1.a);
+                if rv != 0 && tm.node(rv).tag == core::Tag.construct && tm.node(rv).b != 0 &&
+                    localRef(tm, tm.node(rv).b) == b0.a && tm.constructor(tm.node(rv).a).tag == ok_tag {
+                    // Temporarily store the bound read node in `then_val` via `tc[0]`; handled below.
+                    then_val = tc[0];
+                }
+            }
+        }
+        if then_val == 0 { return false, false, none, none, none; }
+        let s1 = tm.node(stmts[1]);
+        else_val = if s1.tag == core::Tag.return_ { unwrapSingleBody(tm, s1.a) } else { unwrapSingleBody(tm, stmts[1]) };
+    } else {
+        return false, false, none, none, none;
+    }
+    if cond_id == 0 || then_val == 0 || else_val == 0 { return false, false, none, none, none; }
+    let cn = tm.node(cond_id);
+    if cn.tag != core::Tag.scalar && !(cn.tag == core::Tag.associated && cn.op != core::Op.none) {
+        return false, false, none, none, none;
+    }
+    var len_ok = false;
+    var is_view = false;
+    var len_orig = none;
+    var len_res = none;
+    if cn.op == core::Op.less && localRef(tm, cn.a) == p1 {
+        len_ok, is_view, len_orig, len_res = matchLengthForwarder(g, tm, cn.b, p0);
+    } else if cn.op == core::Op.greater && localRef(tm, cn.b) == p1 {
+        len_ok, is_view, len_orig, len_res = matchLengthForwarder(g, tm, cn.a, p0);
+    }
+    if !len_ok { return false, false, none, none, none; }
+    let tn = tm.node(then_val);
+    var read_id: u32 = 0;
+    if tn.tag == core::Tag.bind {
+        read_id = unwrapSingleBody(tm, tn.b);
+    } else {
+        if tn.tag != core::Tag.construct || tn.b == 0 || tm.constructor(tn.a).tag != ok_tag {
+            return false, false, none, none, none;
+        }
+        read_id = unwrapSingleBody(tm, tn.b);
+    }
+    if read_id == 0 { return false, false, none, none, none; }
+    let read_n = tm.node(read_id);
+    if !is_view {
+        if read_n.tag != core::Tag.array_op || tm.arrayOperation(read_id) != collections::Op.get {
+            return false, false, none, none, none;
+        }
+        let ch = tm.children(read_id);
+        if ch.len != 2 || localRef(tm, ch[0]) != p0 || localRef(tm, ch[1]) != p1 {
+            return false, false, none, none, none;
+        }
+    } else {
+        if read_n.tag != core::Tag.storage { return false, false, none, none, none; }
+        let sop, sok = ops::opFromCode(read_n.c);
+        let ch = tm.children(read_id);
+        if sok != squid_error::Error.none || sop != ops::Op.read || ch.len != 2 ||
+            localRef(tm, ch[0]) != p0 || localRef(tm, ch[1]) != p1 {
+            return false, false, none, none, none;
+        }
+    }
+    let en = tm.node(else_val);
+    if en.tag != core::Tag.construct || en.b != 0 || tm.constructor(en.a).tag == ok_tag {
+        return false, false, none, none, none;
+    }
+    return true, is_view, resolved, len_orig, len_res;
+}
+
+// Match an `Array.get` / `View.get` call expression (direct call, method syntax, or curried apply).
+fn matchCheckedGetCall(g: Generator&, f: const Fn&, m: const Module&, cand_id: u32, ok_tag: u32) -> bool, bool, u32, u32, BindingRef, BindingRef, BindingRef, BindingRef {
+    let none = BindingRef { 0, 0 };
+    if cand_id == 0 { return false, false, 0, 0, none, none, none, none; }
+    let n = m.node(cand_id);
+    var get_orig = none;
+    var container_id: u32 = 0;
+    var index_id: u32 = 0;
+    if n.tag == core::Tag.call {
+        let ci = m.call(cand_id);
+        if ci.arguments.len != 2 { return false, false, 0, 0, none, none, none, none; }
+        get_orig = g.resolve(m, ci.target);
+        container_id = ci.arguments[0];
+        index_id = ci.arguments[1];
+    } else if n.tag == core::Tag.apply {
+        let inner = m.node(n.a);
+        if inner.tag == core::Tag.project {
+            container_id = inner.a;
+            index_id = n.b;
+            let cty, cok = lowerInEnv(g, m, m.typeOf(container_id), f.env);
+            if !cok || (tagOf(g, cty) != wasmty::Tag.array && tagOf(g, cty) != wasmty::Tag.view) {
+                return false, false, 0, 0, none, none, none, none;
+            }
+            let identity, known = g.receiverIdentity(cty);
+            if !known { return false, false, 0, 0, none, none, none, none; }
+            let method, found = g.dispatchTarget(m, identity, m.projection(inner.b).field, types::Operator.none);
+            if !found { return false, false, 0, 0, none, none, none, none; }
+            get_orig = method;
+        } else if inner.tag == core::Tag.call {
+            let ci = m.call(n.a);
+            if ci.arguments.len != 1 { return false, false, 0, 0, none, none, none, none; }
+            get_orig = g.resolve(m, ci.target);
+            container_id = ci.arguments[0];
+            index_id = n.b;
+        } else if inner.tag == core::Tag.apply && m.node(inner.a).tag == core::Tag.reference {
+            get_orig = g.resolve(m, m.reference(inner.a));
+            container_id = inner.b;
+            index_id = n.b;
+        } else {
+            return false, false, 0, 0, none, none, none, none;
+        }
+    } else if n.tag == core::Tag.associated && n.op == core::Op.none && n.b != 0 {
+        container_id = n.a;
+        index_id = n.b;
+        let cty, cok = lowerInEnv(g, m, m.typeOf(container_id), f.env);
+        if !cok || (tagOf(g, cty) != wasmty::Tag.array && tagOf(g, cty) != wasmty::Tag.view) {
+            return false, false, 0, 0, none, none, none, none;
+        }
+        let identity, known = g.receiverIdentity(cty);
+        if !known { return false, false, 0, 0, none, none, none, none; }
+        let method, found = g.dispatchTarget(m, identity, n.c, types::Operator.none);
+        if !found { return false, false, 0, 0, none, none, none, none; }
+        get_orig = method;
+    } else {
+        return false, false, 0, 0, none, none, none, none;
+    }
+    if get_orig.unit == 0 || isColdBindingTarget(g, get_orig) {
+        return false, false, 0, 0, none, none, none, none;
+    }
+    let ok, is_view, get_res, len_orig, len_res = matchCheckedGetTarget(g, get_orig, ok_tag);
+    if !ok { return false, false, 0, 0, none, none, none, none; }
+    return true, is_view, container_id, index_id, get_orig, get_res, len_orig, len_res;
+}
+
 // Evaluate `candidate` BEFORE `fallback` and skip `fallback` on `$Just`/`$Ok`,
 // eliminating dead `#[]` / literal allocations and `runtime.release` inside hot loops.
 recursive fn tryLazyUnwrapOr(g: Generator&, f: Fn&, target: BindingRef, fallback_id: u32, cand_id: u32, id: u32, elide_nan: bool) -> Val, bool, Error {
@@ -593,6 +827,102 @@ recursive fn tryLazyUnwrapOr(g: Generator&, f: Fn&, target: BindingRef, fallback
     let res_ty, res_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
     let out_ty = if res_ok && res_ty != wasmty::never { res_ty } else { payload_ty };
     if out_ty != payload_ty { return neverVal(), false, Error.none; }
+    // Fuse `Array.get` / `View.get` + `Maybe.unwrap_or` into a single bounds check
+    // (or zero branches when `idx < len` is already proven), skipping `Maybe` materialization.
+    let get_ok, is_view, container_id, index_id, get_orig, get_res, len_orig, len_res =
+        matchCheckedGetCall(g, f, m, cand_id, ok_tag);
+    if get_ok {
+        let cty, cok = lowerInEnv(g, m, m.typeOf(container_id), f.env);
+        let ity, iok = lowerInEnv(g, m, m.typeOf(index_id), f.env);
+        var fuse_ready = cok && iok && tagOf(g, ity) == wasmty::Tag.u32_ &&
+            tagOf(g, cty) == (if is_view { wasmty::Tag.view } else { wasmty::Tag.array });
+        if fuse_ready {
+            let ety, eerr = elementOf(g, f, cty, id);
+            if eerr != Error.none { g.dropFailure(); fuse_ready = false; }
+            else if ety != out_ty { fuse_ready = false; }
+        }
+        if fuse_ready && !is_view {
+            let _, is_rd = tryResolveRodata(g, f, container_id);
+            if is_rd { fuse_ready = false; }
+        }
+        if fuse_ready {
+            var da_idx: i64 = if !is_view { findDirectArray(f, localRef(m, container_id)) } else { -1 };
+            var container_val = neverVal();
+            if da_idx < 0 {
+                let cv, cerr2 = expr(g, f, container_id);
+                if cerr2 != Error.none { return cv, true, cerr2; }
+                if cv.ty == wasmty::never { return neverVal(), true, Error.none; }
+                container_val = cv;
+                if !is_view { da_idx = findDirectArrayBySlot(f, w(g, container_val, 0)); }
+            }
+            let idx_val, ierr = expr(g, f, index_id);
+            if ierr != Error.none { return idx_val, true, ierr; }
+            if idx_val.ty == wasmty::never { return neverVal(), true, Error.none; }
+            let idx_loc, ilerr = scalarLocal(g, f, idx_val, id);
+            if ilerr != Error.none { return neverVal(), true, ilerr; }
+            var len_loc: u32 = 0;
+            if is_view {
+                // Preserves lazy view semantics: no generation check when `idx >= vlen`.
+                len_loc = w(g, container_val, 3);
+            } else if da_idx >= 0 {
+                len_loc = directArrayLength(g, f, f.direct_arrays[da_idx]);
+            } else {
+                let _, arr_len = ensureCheckedArray(g, f, container_val);
+                len_loc = arr_len;
+            }
+            var always_in_bounds = findCheckedBound(f, idx_loc, len_loc) >= 0;
+            if !always_in_bounds && f.checked_range.end_local != 0xffffffff && idx_loc == f.checked_range.index {
+                if len_loc == f.checked_range.end_local || provesUnsignedLe(f, f.checked_range.end_local, len_loc) {
+                    always_in_bounds = true;
+                }
+            }
+            if resolved != target { let _ = recordAliasChain(g, target); }
+            g.recordInlined(resolved.unit, resolved.binding);
+            if get_res != get_orig { let _ = recordAliasChain(g, get_orig); }
+            g.recordInlined(get_res.unit, get_res.binding);
+            if len_res.unit != 0 {
+                if len_res != len_orig { let _ = recordAliasChain(g, len_orig); }
+                g.recordInlined(len_res.unit, len_res.binding);
+            }
+            if always_in_bounds {
+                if da_idx >= 0 {
+                    let dv, derr = emitDirectArrayRead(g, f, f.direct_arrays[da_idx], idx_loc, id, true);
+                    return dv, true, derr;
+                }
+                let rv, rerr2 = readElement(g, f, container_val, idx_loc, id, m.typeOf(container_id), true, !is_view);
+                return rv, true, rerr2;
+            }
+            let result, rerr = fresh(g, f, out_ty, id);
+            if rerr != Error.none { return result, true, rerr; }
+            lget(g, idx_loc);
+            lget(g, len_loc);
+            op(g, OP_i32_lt_u);
+            let ok_if = open(g, f, OP_if_);
+            recordCheckedBound(f, idx_loc, len_loc);
+            var elem_val = neverVal();
+            var eerr2 = Error.none;
+            if da_idx >= 0 {
+                elem_val, eerr2 = emitDirectArrayRead(g, f, f.direct_arrays[da_idx], idx_loc, id, true);
+            } else {
+                // Pass `proven_index = !is_view`: arrays skip redundant bounds; views skip
+                // `idx >= vlen` via `checked_bounds` while still preserving `ensureViewExtent`.
+                elem_val, eerr2 = readElement(g, f, container_val, idx_loc, id, m.typeOf(container_id), true, !is_view);
+            }
+            if eerr2 != Error.none { return neverVal(), true, eerr2; }
+            let c1 = copy(g, f, elem_val, result, id);
+            if c1 != Error.none { return neverVal(), true, c1; }
+            popCheckedArraysAt(f, ok_if);
+            op(g, OP_else_);
+            if elide_nan { f.elide_f32_nan_node = fallback_id; }
+            let fb_val, fberr = expr(g, f, fallback_id);
+            f.elide_f32_nan_node = 0;
+            if fberr != Error.none { return neverVal(), true, fberr; }
+            let c2 = copy(g, f, fb_val, result, id);
+            if c2 != Error.none { return neverVal(), true, c2; }
+            close(g, f);
+            return result, true, Error.none;
+        }
+    }
     let cand_val, eval_err = expr(g, f, cand_id);
     if eval_err != Error.none { return cand_val, true, eval_err; }
     if cand_val.ty == wasmty::never { return neverVal(), true, Error.none; }
@@ -6856,6 +7186,46 @@ recursive fn markAggregatePassThrough(g: Generator&, ty: Ty, base_off: u32, para
         }
     }
 }
+recursive fn flatLeafViewTy(g: Generator&, ty: Ty, target_word: u32, base_word: u32 = 0, depth: i64 = 0) -> Ty {
+    if depth > 8 { return 0; }
+    let shape = g.types.node(ty);
+    if shape.tag == wasmty::Tag.view {
+        return if base_word == target_word { ty } else { 0 };
+    }
+    let boxed, berr = g.types.boxed(ty);
+    if berr != Error.none || boxed { return 0; }
+    if shape.tag == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none || cases.len != 1 { return 0; }
+        return flatLeafViewTy(g, g.types.variant_payloads[cases.payloads], target_word, base_word, depth + 1);
+    } else if shape.tag == wasmty::Tag.record {
+        var off = base_word;
+        for i in 0..(shape.b as i64) {
+            let fty = g.types.recordField(ty, i).ty;
+            let lay, lerr = g.types.layout(fty);
+            if lerr != Error.none { return 0; }
+            let wlen = lay.len as u32;
+            if target_word >= off && target_word < off + wlen {
+                return flatLeafViewTy(g, fty, target_word, off, depth + 1);
+            }
+            off += wlen;
+        }
+    } else if shape.tag == wasmty::Tag.tuple {
+        var off = base_word;
+        for i in 0..(shape.b as i64) {
+            let ety = g.types.words[shape.a + i];
+            let lay, lerr = g.types.layout(ety);
+            if lerr != Error.none { return 0; }
+            let wlen = lay.len as u32;
+            if target_word >= off && target_word < off + wlen {
+                return flatLeafViewTy(g, ety, target_word, off, depth + 1);
+            }
+            off += wlen;
+        }
+    }
+    return 0;
+}
+
 recursive fn flatLeafArrayTy(g: Generator&, ty: Ty, target_word: u32, base_word: u32 = 0, depth: i64 = 0) -> Ty {
     if depth > 8 { return 0; }
     let shape = g.types.node(ty);

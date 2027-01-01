@@ -401,9 +401,6 @@ fn tupleItem(g: Generator&, f: const Fn&, tuple: Val, index: i64, id: u32) -> Va
     if error != Error.none { return neverVal(), error; }
     return Val { item_ty, tuple.start + start, width }, Error.none;
 }
-fn byteElement(tag: wasmty::Tag) -> bool {
-    return tag == wasmty::Tag.boolean || tag == wasmty::Tag.u8_ || tag == wasmty::Tag.i8_;
-}
 // Bytes per element of a container holding `element`.
 fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
     let bytes, error = flatBytes(g, f, element, id);
@@ -1055,6 +1052,14 @@ fn memoryFillOp(g: Generator&) {
     op(g, 0);
 }
 fn emitOffsetAddress(g: Generator&, f: const Fn&, base: u32, index: u32, step: u32) -> u32 {
+    let idx_c, idx_k = constU32(f, index);
+    if idx_k && idx_c.value == 0 {
+        useConstU32(idx_c);
+        let address = local32(g, f);
+        lget(g, base);
+        lset(g, address);
+        return address;
+    }
     let address = local32(g, f);
     lget(g, base);
     lget(g, index);
@@ -1203,6 +1208,15 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         return f.direct_arrays[da_idx].base, f.direct_arrays[da_idx].len_local;
     }
     let generation = w(g, container, 1);
+    if f.append_slot != 0xffffffff && f.append_limit == 0xffffffff &&
+        tagOf(g, container.ty) == wasmty::Tag.array &&
+        slot == f.append_slot && generation == f.append_generation {
+        let len_snap = local32(g, f);
+        lget(g, f.append_length);
+        lset(g, len_snap);
+        let _ = recordStorageLengthLimit(g, f, container, len_snap);
+        return f.append_base, len_snap;
+    }
     let view = findWorkerV(g, f, slot, generation);
     if view >= 0 { return g.s.worker_facts[view].base, g.s.worker_facts[view].length; }
     let wr = findWorkerR(g, f, slot, generation);
@@ -3684,6 +3698,58 @@ fn fillFreshArray(g: Generator&, f: Fn&, entry: u32, length: u32, step: u32) {
     let need = emitScaledBytes(g, f, length, step);
     let size = local32(g, f);
     let base = local32(g, f);
+    if !wasm::singleShotEnabled() && !wasm::memory64Enabled() && !g.runtime_().has_fork {
+        let rt = g.runtime_();
+        let aligned = local32(g, f);
+        lget(g, need);
+        i32Const(g, 4096);
+        op(g, OP_i32_le_u);
+        lget(g, need);
+        gget(g, rt.stack_limit);
+        gget(g, rt.stack_pointer);
+        ltee(g, base);
+        op(g, OP_i32_sub);
+        op(g, OP_i32_le_u);
+        op(g, OP_i32_and);
+        let on_stack = open(g, f, OP_if_);
+        lget(g, entry);
+        lget(g, base);
+        storeI32(g, rt::entry_base);
+        lget(g, entry);
+        lget(g, need);
+        i32Const(g, rt::state_stack);
+        op(g, OP_i32_or);
+        storeI32(g, rt::entry_capacity);
+        lget(g, need);
+        i32Const(g, 15);
+        op(g, OP_i32_add);
+        i32Const(g, 0xfffffff0);
+        op(g, OP_i32_and);
+        ltee(g, aligned);
+        lget(g, base);
+        op(g, OP_i32_add);
+        gset(g, rt.stack_pointer);
+        gget(g, rt.stack_live_bytes);
+        lget(g, aligned);
+        op(g, OP_i32_add);
+        gset(g, rt.stack_live_bytes);
+        popCheckedArraysAt(f, on_stack);
+        op(g, OP_else_);
+        lget(g, need);
+        callf(g, rt.heap_alloc);
+        lset(g, size);
+        lset(g, base);
+        lget(g, entry);
+        lget(g, base);
+        storeI32(g, rt::entry_base);
+        lget(g, entry);
+        lget(g, size);
+        i32Const(g, rt::state_heap);
+        op(g, OP_i32_or);
+        storeI32(g, rt::entry_capacity);
+        close(g, f);
+        return;
+    }
     lget(g, need);
     callf(g, g.runtime_().heap_alloc);
     lset(g, size);

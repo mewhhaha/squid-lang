@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -88,6 +89,21 @@ assert.equal(invoke("guarded", 1), 11);
 assert.equal(invoke("partial_loop", 4), 16);
 assert.throws(() => invoke("quotient", 7), WebAssembly.RuntimeError);
 """, RUN.with_name("instance.mjs").as_uri(), output], check=True, timeout=30)
+
+    def test_report_names_why_a_loop_was_declined(self):
+        """A loop left to the direct passes says where it is and what stopped the graph."""
+        source = """io squares (n: U32): #[U32] =>
+  let out = @array.fill n 0
+  for i in 0 .. out.length:
+    out[i] := i * i
+  return out
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "declined.sq"
+            path.write_text(source)
+            report = build(path, path.with_suffix(".wasm")).stderr
+        declined = re.findall(r"three: declined unit=\d+ offset=(\d+) .* reason=(\S+)", report)
+        self.assertIn((str(source.index("for i")), "loop-result"), declined, report)
 
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):

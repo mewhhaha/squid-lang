@@ -4655,8 +4655,8 @@ io run_bowls (n: U32): U32 =>
   return total
 """)
         for name in ("mutate_comprehension", "mutate_to_array"):
-            body = loop_body(wat, name)
-            self.assertNotIn("i32.const -2147483648", body, body)
+            # The reserve before the loop sets this bit; only a test of it is a guard.
+            self.assertNotRegex(loop_body(wat, name), r"i32\.const -2147483648\s+i32\.and")
         self.assertEqual(cli("run", module, "run_comp", "3"), "#[8, 10, 12]")
         self.assertEqual(cli("run", module, "run_bowls", "3"), "9")
 
