@@ -36,6 +36,11 @@ let mem_max_nums: i64 = 384;
 let mem_max_atoms: i64 = 16;
 let mem_max_work: u32 = 24000;
 let mem_max_visits: u32 = 512;
+// Numbers share their parts, but reading one back writes each part out. A
+// number has at most this many parts, and all that a block reads back this
+// many.
+let mem_max_parts: u32 = 64;
+let mem_max_read: u32 = 400;
 // Steps on which a number is needed run one at a time. Per 1000 bytes of
 // ordinary text, more of them than this are not worth a block.
 let mem_max_dense: u32 = 90;
@@ -50,6 +55,7 @@ struct MemNum {
     c: u32 = 0,
     op: core::Op = core::Op.none,
     k: u64 = 0,
+    parts: u32 = 1,
 }
 struct MemSet { w: u64[4] = [0; 4] }
 // Leaf: a set of byte values. Otherwise a choice on the value of an atom.
@@ -278,7 +284,15 @@ fn memNum(p: MemPlan&, num: MemNum) -> u32 {
             old.c == num.c && old.op == num.op && old.k == num.k { return i as u32; }
     }
     if p.nums.len >= mem_max_nums { return memReject(p, 0, "budget"); }
-    p.nums.push(num);
+    var made = num;
+    match num.kind {
+        binary => { made.parts = 1 + p.nums[num.a].parts + p.nums[num.b].parts; },
+        mux => { made.parts = 1 + p.nums[num.b].parts + p.nums[num.c].parts; },
+        widen => { made.parts = 1 + p.nums[num.a].parts; },
+        _ => {},
+    }
+    if made.parts > mem_max_parts { return memReject(p, 0, "budget"); }
+    p.nums.push(made);
     return (p.nums.len - 1) as u32;
 }
 fn memTruth(p: MemPlan&, mask: u32) -> u32 { return memNum(p, MemNum { kind: MemKind.mask, ty: wasmty::boolean, a: mask }); }
@@ -401,6 +415,7 @@ recursive fn memCompare(p: MemPlan&, op: core::Op, x: u32, y: u32) -> u32 {
         if left && right && (near == far || near == 0 || far == 0) { later = if near == 0 { far } else { near }; }
     }
     if later != 0 || (memPure(p, x) && memPure(p, y)) {
+        p.work += a.parts + b.parts;
         var set = MemSet {};
         for byte in 0..256 {
             let left = memValue(p, x, byte as u64);
@@ -927,6 +942,8 @@ recursive fn memWalk(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, id: u
         logical, if_value, if_stmt => { return memBranch(g, f, m, p, id, depth); },
         block_, suite => { return memBlock(g, f, m, p, id, depth); },
         bind => {
+            // The state of a handler also lives in memory, for its next call.
+            if v.c >= 2 { return memReject(p, id, "handler-state"); }
             let value = memWalk(g, f, m, p, v.b, depth + 1);
             if value == 0 { return memReject(p, id, "binding"); }
             memBind(p, v.a, value);
@@ -1145,6 +1162,27 @@ recursive fn memMarkMuxes(p: MemPlan&, id: u32) {
         _ => {},
     }
 }
+// How much code reading a number back takes. A carried number is read back
+// from what it was last set to, which can name further ones.
+recursive fn memReadCost(p: const MemPlan&, id: u32, left: u32) -> u32 {
+    if left == 0 { return 0; }
+    let n = p.nums[id];
+    let rest = left - 1;
+    match n.kind {
+        binary => { let more = memReadCost(p, n.a, rest); return memReadCost(p, n.b, more); },
+        mux => { let more = memReadCost(p, n.b, rest); return memReadCost(p, n.c, more); },
+        widen => { return memReadCost(p, n.a, rest); },
+        carry => { return memCarryCost(p, n.a, rest); },
+        _ => { return rest; },
+    }
+}
+recursive fn memCarryCost(p: const MemPlan&, carry: u32, left: u32) -> u32 {
+    let count = p.counts[carry];
+    if left == 0 || count.held || p.nums[count.next].kind == MemKind.mask { return left; }
+    let own = 1 + count.adds_len as u32;
+    if left <= own { return 0; }
+    return if count.reset == mem_no { left - own } else { memReadCost(p, count.payload, left - own) };
+}
 fn memSettle(p: MemPlan&) {
     // An atom's next value can name further atoms: `older == 13` follows
     // `prev == 13`, which follows the byte.
@@ -1263,6 +1301,16 @@ fn memSettle(p: MemPlan&) {
         else { wanted |= memCountNeeds(p, i as u32); }
     }
     for i in 0..p.atoms.len { if ((wanted >> (i as u64)) & 1) != 0 { memVisit(p, i as u32); } }
+    if p.reason.len != 0 { return; }
+    var left = mem_max_read;
+    for i in 0..p.counts.len { left = memCarryCost(p, i as u32, left); }
+    for push in p.pushes[..] { left = memReadCost(p, push.item, left); }
+    for atom in p.atoms[..] {
+        if atom.phase != MemPhase.test || p.cursor { continue; }
+        left = memReadCost(p, atom.a, left);
+        left = memReadCost(p, atom.b, left);
+    }
+    if left == 0 { memReject(p, 0, "budget"); }
 }
 
 // Emission. Masks have bit i set for step i of the block.
