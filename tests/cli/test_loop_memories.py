@@ -182,6 +182,31 @@ io {name}{"_slow" if slow else ""} (text: #[U8]): #[U32] =>
     return text
 
 
+def forked(text):
+    """The same loops in a helper, called in a fork that is undone and then outside it."""
+    start = "  let out: #[U32] = #[]\n"
+    parts = text.split("\nio ")
+    for at, part in enumerate(parts[1:], 1):
+        name, body = part.split(" ", 1)
+        body = body[body.index(start) + len(start):]
+        parts[at] = f"""{name} (text: #[U8]): #[U32] =>
+  let doc = @copy text
+  let out: #[U32] = #[7]
+  let all: #[U32] = fork out, doc:
+    doc := self.push 10
+    out := {name}_steps self doc
+    return @copy out
+  out := {name}_steps self doc
+  for value in out:
+    all := self.push value
+  return all
+
+@[noinline]
+func {name}_steps (out: own #[U32]) -> (text: #[U8]): #[U32] =>
+{body}"""
+    return "\nio ".join(parts)
+
+
 RUN = """
 import assert from "node:assert/strict";
 import { loadGuest } from INSTANCE;
@@ -245,6 +270,10 @@ class LoopMemories(unittest.TestCase):
             texts.append([choose.choice(common) if choose.randrange(rare) == 0 else 120 for _ in range(length)])
         self.agree(BODIES, texts)
 
+        found = self.decisions(forked(program(BODIES)))
+        self.assertEqual(found.count("last-and-count"), len(BODIES), found)
+        self.agree(BODIES, texts[:60])
+
     def test_cursor_blocks_agree_with_single_steps(self):
         found = self.decisions(cursors(CURSORS), "cursor-memories")
         self.assertGreaterEqual(found.count("last-and-count"), len(CURSORS), found)
@@ -256,6 +285,9 @@ class LoopMemories(unittest.TestCase):
             rare = choose.choice([1, 6, 30, 90])
             texts.append([choose.choice(common if choose.randrange(rare) == 0 else plain) for _ in range(length)])
         self.agree(CURSORS, texts)
+        found = self.decisions(forked(cursors(CURSORS)), "cursor-memories")
+        self.assertGreaterEqual(found.count("last-and-count"), len(CURSORS), found)
+        self.agree(CURSORS, texts[:60])
 
     def test_other_cursors_keep_their_steps(self):
         found = self.decisions(cursors(STAY), "cursor-memories")
