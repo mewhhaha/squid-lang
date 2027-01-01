@@ -18411,14 +18411,16 @@ fn tryEmitPureScalarUnroll4x(
             let _, serr = stmt(g, f, stmts[si]);
             if serr != Error.none { return serr; }
         }
-        var next_locs: u32[4] = [0; 4];
+        // A backedge can refer to any iteration local. Read all of them
+        // before writing any, as a loop can swap its values.
         for ci in 0..carry_count {
             let bv, bok = bindGet(g, f, carry_back[ci]);
             assert(bok && bv.len == 1);
-            next_locs[ci] = w(g, bv, 0);
+            lget(g, w(g, bv, 0));
         }
-        for ci in 0..carry_count {
-            lget(g, next_locs[ci]);
+        var ci = carry_count;
+        while ci > 0 {
+            ci -= 1;
             lset(g, w(g, g.s.vals[iteration.start + ci], 0));
             bindPut(g, f, carry_iter[ci], g.s.vals[iteration.start + ci]);
         }

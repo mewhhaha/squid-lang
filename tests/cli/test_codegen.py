@@ -6639,3 +6639,46 @@ io run_partial (n: U32): U32 =>
             # Reserve overflow must still trap cleanly.
             ov = subprocess.run([CLI, "run", str(mod), "run_overflow", "400000000"], capture_output=True, text=True)
             self.assertNotEqual(ov.returncode, 0)
+
+    def test_unrolled_loops_carry_all_values_at_once(self):
+        src = self.work / "carried_swaps.sq"
+        src.write_text("""
+io swap (n: U32): U32 =>
+  let a = 19u32
+  let b = 73u32
+  for i in 0u32..n:
+    let t = a
+    a := b
+    b := t
+  return a * 100 + b
+
+io rotate (n: U32): U32 =>
+  let a = 1u32
+  let b = 2u32
+  let c = 3u32
+  for i in 0u32..n:
+    let t = a
+    a := b
+    b := c
+    c := t
+  return a * 100 + b * 10 + c
+
+io swap_and_step (n: U32): U32 =>
+  let a = 5u32
+  let b = 11u32
+  for i in 2u32..n + 2u32:
+    let t = a
+    a := b
+    b := t * 3 + 1
+  return a * 31 + b
+""")
+        mod, _ = self.build(str(src.with_suffix("")), "--no-cache")
+        for n in (0, 1, 3, 4, 7, 8, 9, 15, 16, 19, 33):
+            a, b = (19, 73) if n % 2 == 0 else (73, 19)
+            self.assertEqual(cli("run", mod, "swap", str(n)), str(a * 100 + b), n)
+            turned = [1, 2, 3][n % 3:] + [1, 2, 3][:n % 3]
+            self.assertEqual(cli("run", mod, "rotate", str(n)), "".join(map(str, turned)), n)
+            a, b = 5, 11
+            for _ in range(n):
+                a, b = b, (a * 3 + 1) % (1 << 32)
+            self.assertEqual(cli("run", mod, "swap_and_step", str(n)), str((a * 31 + b) % (1 << 32)), n)
