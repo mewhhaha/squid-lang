@@ -3301,6 +3301,129 @@ fn matchArrayGetOrAt(g: Generator&, m: const Module&, inner: u32, env: Env = Env
     return false, 0, 0;
 }
 
+fn matchRodataLengthExpr(g: Generator&, tm: const Module&, node_id: u32, param0: u32, arr_ty: Ty) -> bool {
+    if node_id == 0 { return false; }
+    if lengthReceiver(tm, node_id) == param0 { return true; }
+    let n = tm.node(node_id);
+    if n.tag == core::Tag.call {
+        let ci = tm.call(node_id);
+        if ci.arguments.len != 1 || localRef(tm, ci.arguments[0]) != param0 { return false; }
+        let tgt = followAliasTarget(g, g.resolve(tm, ci.target));
+        if !g.hasUnit(tgt.unit) { return false; }
+        let lm .= g.units[tgt.unit - 1];
+        let lbody .= lm.body(tgt.binding);
+        if !lbody || !lbody.is_function || lbody.runtime ||
+            ast::isNoInlineHint(lm.binding(tgt.binding).capability_parameters.inline_hint) { return false; }
+        let lp = lm.bodyParameters(lbody);
+        if lp.len != 1 || lengthReceiver(lm, scratchReturned(lm, lbody.root)) != lp[0].binding { return false; }
+        g.recordInlined(tgt.unit, tgt.binding);
+        return true;
+    }
+    if n.tag == core::Tag.project && localRef(tm, n.a) == param0 {
+        let field = tm.projection(n.b).field;
+        if readsLength(g, tm, n.a, field, Env {}) { return true; }
+        if arr_ty != 0 {
+            let tgt, exists, _ = g.dispatchTargetForReceiver(tm, tm.typeOf(n.a), arr_ty, field, types::Operator.none);
+            if exists && g.hasUnit(tgt.unit) {
+                let lm .= g.units[tgt.unit - 1];
+                let lbody .= lm.body(tgt.binding);
+                if lbody && lbody.is_function && !lbody.runtime &&
+                    !ast::isNoInlineHint(lm.binding(tgt.binding).capability_parameters.inline_hint) {
+                    let lp = lm.bodyParameters(lbody);
+                    if lp.len == 1 && lengthReceiver(lm, scratchReturned(lm, lbody.root)) == lp[0].binding {
+                        g.recordInlined(tgt.unit, tgt.binding);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Matches checked `Array.get`-style bodies:
+//   if index < Array.length values: return $Just (@array.get values index)
+//   return $Nothing
+// (or the equivalent `if ... then $Just ... else $Nothing` expression).
+fn matchCheckedArrayGet(g: Generator&, tm: const Module&, body: const core::Body&, p0: u32, p1: u32, arr_ty: Ty) -> bool, u32, u32 {
+    if body.runtime || ast::isNoInlineHint(tm.binding(body.binding).capability_parameters.inline_hint) {
+        return false, 0, 0;
+    }
+    let root = forwardingRoot(tm, body.root);
+    if root == 0 { return false, 0, 0; }
+    var cond_id: u32 = 0;
+    var then_id: u32 = 0;
+    var else_id: u32 = 0;
+    let rn = tm.node(root);
+    if rn.tag == core::Tag.suite || rn.tag == core::Tag.block_ {
+        let stmts = tm.children(root);
+        if stmts.len != 2 { return false, 0, 0; }
+        let s0 = tm.node(stmts[0]);
+        if s0.tag != core::Tag.if_stmt || s0.c != 0 || tm.branchMerges(stmts[0]).len != 0 {
+            return false, 0, 0;
+        }
+        let tb = unwrapSingleBody(tm, s0.b);
+        if tb == 0 || tm.node(tb).tag != core::Tag.return_ ||
+            (tm.node(tb).b != body.root && tm.node(tb).b != root) {
+            return false, 0, 0;
+        }
+        cond_id = s0.a;
+        then_id = scratchReturned(tm, tb);
+        else_id = scratchReturned(tm, unwrapSingleBody(tm, stmts[1]));
+    } else if rn.tag == core::Tag.if_stmt && rn.c != 0 && tm.branchMerges(root).len == 0 {
+        let tb = unwrapSingleBody(tm, rn.b);
+        let eb = unwrapSingleBody(tm, rn.c);
+        if tb == 0 || tm.node(tb).tag != core::Tag.return_ ||
+            (tm.node(tb).b != body.root && tm.node(tb).b != root) ||
+            eb == 0 || tm.node(eb).tag != core::Tag.return_ ||
+            (tm.node(eb).b != body.root && tm.node(eb).b != root) {
+            return false, 0, 0;
+        }
+        cond_id = rn.a;
+        then_id = scratchReturned(tm, tb);
+        else_id = scratchReturned(tm, eb);
+    } else if rn.tag == core::Tag.if_value {
+        cond_id = rn.a;
+        then_id = scratchReturned(tm, unwrapSingleBody(tm, rn.b));
+        else_id = scratchReturned(tm, unwrapSingleBody(tm, rn.c));
+    } else {
+        return false, 0, 0;
+    }
+    if cond_id == 0 || then_id == 0 || else_id == 0 { return false, 0, 0; }
+    let cn = tm.node(cond_id);
+    if cn.tag != core::Tag.scalar { return false, 0, 0; }
+    var idx_cond: u32 = 0;
+    var len_cond: u32 = 0;
+    if cn.op == core::Op.less {
+        idx_cond = cn.a;
+        len_cond = cn.b;
+    } else if cn.op == core::Op.greater {
+        len_cond = cn.a;
+        idx_cond = cn.b;
+    } else {
+        return false, 0, 0;
+    }
+    if !matchRodataIndexParam(g, tm, idx_cond, p1) { return false, 0, 0; }
+    let idx_ty = tm.types.node(tm.typeOf(idx_cond)).tag;
+    if idx_ty != types::Tag.unsigned8 && idx_ty != types::Tag.unsigned16 && idx_ty != types::Tag.unsigned32 {
+        return false, 0, 0;
+    }
+    if !matchRodataLengthExpr(g, tm, len_cond, p0, arr_ty) { return false, 0, 0; }
+    let tn = tm.node(then_id);
+    let en = tm.node(else_id);
+    if tn.tag != core::Tag.construct || tn.b == 0 || en.tag != core::Tag.construct || en.b != 0 {
+        return false, 0, 0;
+    }
+    let reads, arr_n, idx_n = matchArrayGetOrAt(g, tm, tn.b);
+    if !reads || localRef(tm, arr_n) != p0 || !matchRodataIndexParam(g, tm, idx_n, p1) {
+        return false, 0, 0;
+    }
+    let just_tag = tm.constructor(tn.a).tag;
+    let nothing_tag = tm.constructor(en.a).tag;
+    if just_tag == nothing_tag { return false, 0, 0; }
+    return true, just_tag, nothing_tag;
+}
+
 // A forwarding check can read an immutable literal without constructing
 // an array handle. Match the body so user-defined wrappers qualify too.
 fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32, second: u32, id: u32) -> Val, bool, Error {
@@ -3342,6 +3465,43 @@ fn tryRodataReadForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32,
                         g.recordInlined(resolved.unit, resolved.binding);
                         let value, error = emitRodataRead(g, f, rd, second, id);
                         return value, true, error;
+                    }
+                }
+            }
+        }
+        return neverVal(), false, Error.none;
+    }
+    let arr_ty, arr_ok = lowerInEnv(g, m, m.typeOf(first), f.env);
+    let checked_get, just_tag, nothing_tag = matchCheckedArrayGet(
+        g, tm, body, params[0].binding, params[1].binding, if arr_ok { arr_ty } else { 0 },
+    );
+    if checked_get {
+        let rd, found = tryResolveRodata(g, f, first);
+        if found {
+            let result_ty, rerr = g.types.lower(m, m.typeOf(id), f.env);
+            if rerr != Error.none {
+                g.dropFailure();
+            } else if tagOf(g, result_ty) == wasmty::Tag.nominal &&
+                !hasConstructorInvariants(g, m, m.typeOf(id), just_tag) &&
+                !hasConstructorInvariants(g, m, m.typeOf(id), nothing_tag) {
+                let cases, cerr = g.types.variants(result_ty);
+                if cerr == Error.none {
+                    var just_pos: i64 = -1;
+                    var nothing_pos: i64 = -1;
+                    for ci in 0..(cases.len as i64) {
+                        let t = g.types.variant_tags[cases.tags + ci];
+                        if t == just_tag { just_pos = ci; }
+                        else if t == nothing_tag { nothing_pos = ci; }
+                    }
+                    if just_pos >= 0 && nothing_pos >= 0 &&
+                        g.types.variant_payloads[cases.payloads + just_pos] == rd.elem_ty {
+                        let nlen, nlerr = layoutLen(g, f, g.types.variant_payloads[cases.payloads + nothing_pos], id);
+                        if nlerr == Error.none && nlen == 0 {
+                            g.recordInlined(resolved.unit, resolved.binding);
+                            let value, error = emitRodataCheckedGet(g, f, rd, second, result_ty, just_tag, nothing_tag, id);
+                            return value, true, error;
+                        }
+                        if nlerr != Error.none { g.dropFailure(); }
                     }
                 }
             }
