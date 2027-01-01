@@ -315,6 +315,13 @@ struct RodataFieldEntry {
     field_name: u32 = 0,
     entry_idx: u32 = 0,
 }
+struct StaticStringEntry {
+    slot: u32 = 0,
+    addr: u32 = 0,
+    data_start: u32 = 0,
+    byte_len: u32 = 0,
+    next: u32 = 0,
+}
 // Sparse summaries use Core paths, so open records and different concrete
 // layouts of the same function share a single immutable description.
 struct FieldEffect {
@@ -753,6 +760,9 @@ root struct State {
     rodata_map: U64Map = U64Map {},
     rodata_entries: RodataEntry[>..] = [],
     rodata_fields: RodataFieldEntry[>..] = [],
+    // Interned immutable String literals backed by .rodata + pre-opened state_static persistent slots.
+    static_string_map: U64Map = U64Map {},
+    static_strings: StaticStringEntry[>..] = [],
     rodata_started: bool = false,
     rodata_base: u32 = 0,
     // Single-shot static .bss scratch and unified static bump cursor (.bss + .rodata).
@@ -4275,6 +4285,7 @@ struct SharedSnapshot {
     effect_ids_count: u32 = 0,
     host_imports_count: u32 = 0,
     pool_order_len: i64 = 0,
+    static_strings_len: i64 = 0,
     persist_rec_count: u32 = 0,
     deep_copy_count: u32 = 0,
     failures_len: i64 = 0,
@@ -4304,6 +4315,7 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         effect_ids_count: g.s.effect_ids.count,
         host_imports_count: g.s.host_imports.count,
         pool_order_len: g.s.pool_order.len,
+        static_strings_len: g.s.static_strings.len,
         persist_rec_count: g.s.persist_rec_helpers.count,
         deep_copy_count: g.s.deep_copy_helpers.count,
         failures_len: g.s.failures.len,
@@ -4333,6 +4345,7 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.effect_ids_count == b.effect_ids_count &&
         a.host_imports_count == b.host_imports_count &&
         a.pool_order_len == b.pool_order_len &&
+        a.static_strings_len == b.static_strings_len &&
         a.persist_rec_count == b.persist_rec_count &&
         a.deep_copy_count == b.deep_copy_count &&
         a.failures_len == b.failures_len &&
@@ -4392,6 +4405,7 @@ struct EmitPool {
     synced_rodata_entries: i64 = 0,
     synced_rodata_map: i64 = 0,
     synced_rodata_fields: i64 = 0,
+    synced_static_strings: i64 = 0,
     synced_spec_targets: i64 = 0,
     synced_worker_specs: i64 = 0,
     has_rt: bool = false,
@@ -4638,6 +4652,20 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
         packU32(out, rf.entry_idx);
     }
     pool.synced_rodata_fields = g.s.rodata_fields.len;
+    // 8s. New interned static strings.
+    let ss_count = g.s.static_strings.len - pool.synced_static_strings;
+    packU32(out, ss_count as u32);
+    for ssi in pool.synced_static_strings..g.s.static_strings.len {
+        let sse = g.s.static_strings[ssi];
+        packU32(out, sse.slot);
+        packU32(out, sse.addr);
+        packU32(out, sse.byte_len);
+        if sse.byte_len > 0 {
+            let ds = sse.data_start as i64;
+            out.append(g.module.data[ds..ds + (sse.byte_len as i64)]);
+        }
+    }
+    pool.synced_static_strings = g.s.static_strings.len;
     // 8a. One entry for each specialization taken from a function's budget.
     packU32(out, (par_parent_spec_targets.len - pool.synced_spec_targets) as u32);
     for target in par_parent_spec_targets[pool.synced_spec_targets..] { packU64(out, target); }
@@ -5117,6 +5145,32 @@ fn applySyncDelta(
         pos += 16;
         g.s.rodata_fields.push(RodataFieldEntry { unit: rf_u, binding: rf_b, field_name: rf_f, entry_idx: rf_e });
     }
+    // 8s. New interned static strings.
+    if pos + 4 > sync.len { return false; }
+    let ss_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    for _ in 0..ss_count {
+        if pos + 12 > sync.len { return false; }
+        let s_slot = squid_bytes::get_u32(sync, pos);
+        let s_addr = squid_bytes::get_u32(sync, pos + 4);
+        let s_len = squid_bytes::get_u32(sync, pos + 8);
+        pos += 12;
+        if pos + (s_len as i64) > sync.len { return false; }
+        var s_dstart: u32 = 0;
+        var h: u64 = 14695981039346656037;
+        if s_len > 0 {
+            s_dstart = g.module.data.len as u32;
+            let raw = sync[pos..pos + (s_len as i64)];
+            g.module.data.append(raw);
+            for b in raw { h = (h ^ (b as u64)) * 1099511628211; }
+            pos += s_len as i64;
+        }
+        let prev, found = g.s.static_string_map.get(h);
+        let next_idx = if found { prev } else { 0 };
+        let new_idx = (g.s.static_strings.len + 1) as u32;
+        g.s.static_strings.push(StaticStringEntry { slot: s_slot, addr: s_addr, data_start: s_dstart, byte_len: s_len, next: next_idx });
+        g.s.static_string_map.put(h, new_idx);
+    }
     // 8a. One entry for each specialization taken from a function's budget.
     if pos + 4 > sync.len { return false; }
     let target_count = squid_bytes::get_u32(sync, pos) as i64;
@@ -5408,6 +5462,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.synced_rodata_entries = g.s.rodata_entries.len;
     pool.synced_rodata_map = par_parent_rodata_keys.len;
     pool.synced_rodata_fields = g.s.rodata_fields.len;
+    pool.synced_static_strings = g.s.static_strings.len;
     pool.synced_spec_targets = par_parent_spec_targets.len;
     pool.synced_worker_specs = g.s.worker_specs.len;
     pool.has_rt = g.s.has_rt;

@@ -401,7 +401,7 @@ class Codegen(unittest.TestCase):
     def test_no_frame(self):
         # Views are no new memory, so that a loop with nothing else gives nothing back.
         module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")
-        for name in ("worker.one", "part.worker.text", "named.two", "worker.three"):
+        for name in ("worker.one", "worker.text", "named.two", "worker.three"):
             body, = re.findall(rf"^  \(func \${re.escape(name)}(?:#\d+)? .*?(?=^  \()", wat, re.M | re.S)
             self.assertNotIn("call $runtime.release", body)
         for argument, result in [("0", "0"), ("3", "25"), ("9", "25")]:

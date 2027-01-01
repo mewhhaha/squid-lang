@@ -3621,14 +3621,150 @@ fn fillFreshArray(g: Generator&, f: Fn&, entry: u32, length: u32, step: u32) {
     storeI32(g, rt::entry_capacity);
 }
 
+fn isStringAsBytesTarget(g: Generator&, target: BindingRef) -> bool {
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return false; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime || body.scheme.variables.len != 0 ||
+        squid_parse_ast::isNoInlineHint(tm.binding(resolved.binding).capability_parameters.inline_hint) { return false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 { return false; }
+    let pty, pok = lowerInEnv(g, tm, params[0].ty, Env {});
+    if !pok || !isPreludeStringDirect(g, pty) { return false; }
+    let body_id = unwrapSingleBody(tm, scratchReturned(tm, unwrapSingleBody(tm, body.root)));
+    if body_id == 0 { return false; }
+    let root = tm.node(body_id);
+    if root.tag != core::Tag.suite && root.tag != core::Tag.block_ { return false; }
+    let ch = tm.children(body_id);
+    if ch.len != 2 { return false; }
+    let bind = tm.node(unwrapSingleBody(tm, ch[0]));
+    if bind.tag != core::Tag.pattern_bind || bind.c != 0 { return false; }
+    let bpat = tm.pattern(bind.a);
+    if bpat.tag != core::PatternTag.constructor || bpat.b == 0 || localRef(tm, bind.b) != params[0].binding { return false; }
+    let inner_pat = tm.pattern(bpat.b);
+    if inner_pat.tag != core::PatternTag.bind || inner_pat.a == 0 { return false; }
+    let inner_b = inner_pat.a;
+    let view_id = scratchReturned(tm, unwrapSingleBody(tm, ch[1]));
+    if view_id == 0 { return false; }
+    let vn = tm.node(view_id);
+    if vn.tag != core::Tag.storage { return false; }
+    let vop, vok = ops::opFromCode(vn.c);
+    if vok != squid_error::Error.none { return false; }
+    let vch = tm.children(view_id);
+    if vop == ops::Op.full_view && vch.len == 1 && localRef(tm, vch[0]) == inner_b { return true; }
+    if vop == ops::Op.view && vch.len == 3 && localRef(tm, vch[0]) == inner_b &&
+        isConstIntVal(tm, vch[1], 0) {
+        if lengthReceiver(tm, vch[2]) == inner_b { return true; }
+        let ln = tm.node(vch[2]);
+        if ln.tag == core::Tag.project && localRef(tm, ln.a) == inner_b {
+            let lsp = tm.fieldSpelling(tm.projection(ln.b).field);
+            if lsp.present && lsp.value == "length" { return true; }
+        }
+    }
+    return false;
+}
+
+// Unwrap view / `String.as_bytes` wrappers around a fixed array/string literal or `.rodata` constant.
+// When `record` is false, performs read-only inspection (no inline/alias recording).
+fn unwrapFixedExtendSource(g: Generator&, f: const Fn&, m: const Module&, source: u32, record: bool = true) -> u32, bool {
+    var cur = source;
+    var is_str_bytes = false;
+    for _ in 0..4 {
+        let n = m.node(cur);
+        if n.tag == core::Tag.storage {
+            let sop, sok = ops::opFromCode(n.c);
+            if sok == squid_error::Error.none {
+                let sch = m.children(cur);
+                if sop == ops::Op.full_view && sch.len == 1 {
+                    cur = sch[0];
+                    continue;
+                }
+                if sop == ops::Op.view && sch.len == 3 && isConstIntVal(m, sch[1], 0) {
+                    let lr = lengthReceiver(m, sch[2]);
+                    if lr != 0 && lr == localRef(m, sch[0]) {
+                        cur = sch[0];
+                        continue;
+                    }
+                }
+            }
+        } else if n.tag == core::Tag.call {
+            let ci = m.call(cur);
+            if ci.arguments.len == 1 {
+                let target = g.resolve(m, ci.target);
+                let resolved = followAliasTarget(g, target);
+                if g.hasUnit(resolved.unit) {
+                    let tm .= g.units[resolved.unit - 1];
+                    let body .= tm.body(resolved.binding);
+                    if body && forwardsStorageOp(tm, body, ops::Op.full_view, 1) {
+                        if record {
+                            if resolved != target { let _ = recordAliasChain(g, target); }
+                            g.recordInlined(resolved.unit, resolved.binding);
+                        }
+                        cur = ci.arguments[0];
+                        continue;
+                    }
+                    if isStringAsBytesTarget(g, target) {
+                        if record {
+                            if resolved != target { let _ = recordAliasChain(g, target); }
+                            g.recordInlined(resolved.unit, resolved.binding);
+                        }
+                        cur = ci.arguments[0];
+                        is_str_bytes = true;
+                        continue;
+                    }
+                }
+            }
+        } else if n.tag == core::Tag.project {
+            let sty, ok_s = lowerInEnv(g, m, m.typeOf(n.a), f.env);
+            if ok_s {
+                let identity, has_id = g.receiverIdentity(sty);
+                if has_id {
+                    let target, found = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+                    if found {
+                        let resolved = followAliasTarget(g, target);
+                        if g.hasUnit(resolved.unit) {
+                            let tm .= g.units[resolved.unit - 1];
+                            let body .= tm.body(resolved.binding);
+                            if body && forwardsStorageOp(tm, body, ops::Op.full_view, 1) {
+                                if record {
+                                    if resolved != target { let _ = recordAliasChain(g, target); }
+                                    g.recordInlined(resolved.unit, resolved.binding);
+                                }
+                                cur = n.a;
+                                continue;
+                            }
+                            if isStringAsBytesTarget(g, target) {
+                                if record {
+                                    if resolved != target { let _ = recordAliasChain(g, target); }
+                                    g.recordInlined(resolved.unit, resolved.binding);
+                                }
+                                cur = n.a;
+                                is_str_bytes = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        break;
+    }
+    return cur, is_str_bytes;
+}
+
 // A plain array can consume a literal's scalar values without ever giving
 // the source a handle. Decide before emitting either argument. In particular
 // a rejected wrapper must still evaluate both arguments exactly once.
 recursive fn tryFixedExtend(g: Generator&, f: Fn&, receiver: u32, source: u32, id: u32, prepared: Val) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
-    let literal = m.node(source).tag == core::Tag.array;
-    if literal && (mayFork(g, f) || m.children(source).len == 0) { return neverVal(), false, Error.none; }
-    let rd, constant = tryResolveRodata(g, f, source);
+    let src_inner, is_str_bytes = unwrapFixedExtendSource(g, f, m, source, false);
+    let literal = m.node(src_inner).tag == core::Tag.array;
+    let empty_lit = literal && m.children(src_inner).len == 0;
+    if literal && !empty_lit && mayFork(g, f) { return neverVal(), false, Error.none; }
+    var rd = emit::RodataEntry {};
+    var constant = false;
+    if !is_str_bytes { rd, constant = tryResolveRodata(g, f, src_inner); }
     if !literal && !constant { return neverVal(), false, Error.none; }
     let ty, ok = lowerInEnv(g, m, m.typeOf(receiver), f.env);
     if !ok || tagOf(g, ty) != wasmty::Tag.array || g.types.arrayFrozen(ty) { return neverVal(), false, Error.none; }
@@ -3637,9 +3773,15 @@ recursive fn tryFixedExtend(g: Generator&, f: Fn&, receiver: u32, source: u32, i
         // Only primitive scalars. A nested owner requires a deep copy,
         // and a packed or sequence literal has its own representation.
         if element <= wasmty::unit || element >= wasmty::never { return neverVal(), false, Error.none; }
-        let src_ty, known = lowerInEnv(g, m, m.typeOf(source), f.env);
-        if !known || src_ty != ty { return neverVal(), false, Error.none; }
+        let src_ty, known = lowerInEnv(g, m, m.typeOf(src_inner), f.env);
+        if !known { return neverVal(), false, Error.none; }
+        if is_str_bytes {
+            if element != wasmty::u8_ || !isPreludeStringDirect(g, src_ty) { return neverVal(), false, Error.none; }
+        } else if src_ty != ty {
+            return neverVal(), false, Error.none;
+        }
     } else if element != rd.elem_ty { return neverVal(), false, Error.none; }
+    let _, _ = unwrapFixedExtendSource(g, f, m, source, true);
     let direct = localRef(m, receiver) != 0;
     var dst = prepared;
     if dst.ty == wasmty::never {
@@ -3647,11 +3789,12 @@ recursive fn tryFixedExtend(g: Generator&, f: Fn&, receiver: u32, source: u32, i
         if derr != Error.none { return value, true, derr; }
         dst = value;
     }
+    if empty_lit { return dst, true, Error.none; }
     var items = Vals {};
     if literal {
         // Run every expression before growing the destination. They can
         // read its old length or contents, trap, or exit the enclosing body.
-        let values, err = literalValues(g, f, source);
+        let values, err = literalValues(g, f, src_inner);
         if err != Error.none { return neverVal(), true, err; }
         items = values;
     }
@@ -4707,6 +4850,116 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
     return Val { ty: outer_ty, start: packed.start, len: packed.len }, true, Error.none;
 }
 
+fn internStaticString(g: Generator&, f: Fn&, m: const Module&, id: u32, ty: Ty) -> Val, bool, Error {
+    if !isPreludeStringDirect(g, ty) { return neverVal(), false, Error.none; }
+    if f.response_allocation == id && id != 0 && f.inline_depth == 0 { return neverVal(), false, Error.none; }
+    let children = m.children(id);
+    if children.len > 4096 { return neverVal(), false, Error.none; }
+    var raw: u8[>..] = [];
+    var h: u64 = 14695981039346656037;
+    for child in children {
+        let cn = m.node(child);
+        if cn.tag != core::Tag.constant { return neverVal(), false, Error.none; }
+        let b = (cn.a & 0xff) as! u8;
+        raw.push(b);
+        h = (h ^ (b as u64)) * 1099511628211;
+    }
+    let blen = raw.len as u32;
+    let head, found_head = g.s.static_string_map.get(h);
+    var cur = if found_head { head } else { 0 };
+    var entry = emit::StaticStringEntry {};
+    var matched = false;
+    while cur != 0 {
+        let e = g.s.static_strings[(cur - 1) as i64];
+        if e.byte_len == blen {
+            if blen == 0 {
+                entry = e;
+                matched = true;
+                break;
+            }
+            let ds = e.data_start as i64;
+            if ds + (blen as i64) <= g.module.data.len &&
+                g.module.data[ds..ds + (blen as i64)] == raw[..] {
+                entry = e;
+                matched = true;
+                break;
+            }
+        }
+        cur = e.next;
+    }
+    if !matched {
+        if g.s.parallel_readonly {
+            emit::abortParallel(g, 10);
+            return neverVal(), true, Error.unsupported;
+        }
+        let rt_layout = g.runtime_().layout;
+        let persistent_slots = (rt_layout.owner_capacity - rt_layout.persistent_split) / rt::entry_bytes;
+        let max_static: i64 = if (persistent_slots / 4) < 16384 { (persistent_slots / 4) as i64 } else { 16384 };
+        let desc_reserve = ((g.s.static_strings.len as u32) + 1) * 8 + 16;
+        if g.s.static_strings.len >= max_static || !rodataFits(g, blen + desc_reserve, 1) {
+            return neverVal(), false, Error.none;
+        }
+        var addr: u32 = 16;
+        var data_start: u32 = 0;
+        if blen > 0 {
+            let rd = beginRodata(g, wasmty::u8_, 1, blen);
+            g.module.data.append(raw[..]);
+            addr = rd.addr;
+            data_start = rd.data_start;
+        }
+        let slot = rt_layout.persistent_split + (g.s.static_strings.len as u32) * rt::entry_bytes;
+        let prev_idx = if found_head { head } else { 0 };
+        entry = emit::StaticStringEntry {
+            slot: slot,
+            addr: addr,
+            data_start: data_start,
+            byte_len: blen,
+            next: prev_idx,
+        };
+        let new_idx = (g.s.static_strings.len + 1) as u32;
+        g.s.static_strings.push(entry);
+        g.s.static_string_map.put(h, new_idx);
+    }
+    reloc::unpatchableOperand(m.unit, id);
+    for child in children { reloc::unpatchableOperand(m.unit, child); }
+    let slot_loc = constLocal(g, f, entry.slot);
+    recordConstU32(f, slot_loc, entry.slot);
+    let gen_loc = constLocal(g, f, 1);
+    recordConstU32(f, gen_loc, 1);
+    let base_loc = constLocal(g, f, entry.addr);
+    recordConstU32(f, base_loc, entry.addr);
+    let len_loc = constLocal(g, f, entry.byte_len);
+    recordConstU32(f, len_loc, entry.byte_len);
+    recordCheckedArray(f, slot_loc, gen_loc, base_loc, len_loc);
+    return valOf2(g, ty, slot_loc, gen_loc), true, Error.none;
+}
+
+fn findStaticStringForVal(g: const Generator&, f: const Fn&, src: Val) -> emit::StaticStringEntry, bool {
+    if !g.s.has_rt || g.s.static_strings.len == 0 || src.len < 2 { return emit::StaticStringEntry {}, false; }
+    let cs, ks = constU32(f, w(g, src, 0), true);
+    let cg, kg = constU32(f, w(g, src, 1), true);
+    if !ks || !kg || cg.value != 1 { return emit::StaticStringEntry {}, false; }
+    let split = g.s.rt.layout.persistent_split;
+    if cs.value < split || ((cs.value - split) % rt::entry_bytes) != 0 { return emit::StaticStringEntry {}, false; }
+    let idx = ((cs.value - split) / rt::entry_bytes) as i64;
+    if idx < 0 || idx >= g.s.static_strings.len { return emit::StaticStringEntry {}, false; }
+    let entry = g.s.static_strings[idx];
+    if entry.slot != cs.value { return emit::StaticStringEntry {}, false; }
+    if tagOf(g, src.ty) == wasmty::Tag.view {
+        if src.len < 4 { return emit::StaticStringEntry {}, false; }
+        let c0, k0 = constU32(f, w(g, src, 2), true);
+        let c1, k1 = constU32(f, w(g, src, 3), true);
+        if !k0 || !k1 || c0.value != 0 || c1.value != entry.byte_len { return emit::StaticStringEntry {}, false; }
+        useConstU32(c0);
+        useConstU32(c1);
+    } else if tagOf(g, src.ty) != wasmty::Tag.array {
+        return emit::StaticStringEntry {}, false;
+    }
+    useConstU32(cs);
+    useConstU32(cg);
+    return entry, true;
+}
+
 recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     // An empty literal whose element type no use can fix holds no element:
@@ -4719,6 +4972,8 @@ recursive fn arrayLiteral(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return neverVal(), error; }
         ty = defaulted;
     }
+    let interned, did_intern, ierr = internStaticString(g, f, m, id, ty);
+    if did_intern { return interned, ierr; }
     let values, verr = literalValues(g, f, id);
     if verr != Error.none { return neverVal(), verr; }
     return arrayFromValues(g, f, ty, values, id);
@@ -4773,9 +5028,66 @@ recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u3
 }
 
 fn storeLiteralValues(g: Generator&, f: Fn&, base: u32, step: u32, values: Vals, id: u32) -> Error {
-    for index in 0..(values.len as i64) {
+    var index: i64 = 0;
+    let total = values.len as i64;
+    while index < total {
+        if step == 1 && index + 1 < total {
+            var run: i64 = 0;
+            var packed: u8[8] = [0; 8];
+            var facts: ConstU32[8] = [ConstU32 {}; 8];
+            while run < 8 && index + run < total {
+                let ev = g.s.vals[values.start + index + run];
+                if ev.len != 1 { break; }
+                let cf, ok = constU32(f, w(g, ev, 0), true);
+                if !ok { break; }
+                packed[run] = (cf.value & 0xff) as! u8;
+                facts[run] = cf;
+                run += 1;
+            }
+            if run == 8 {
+                for k in 0..8 { useConstU32(facts[k]); }
+                let v64: u64 =
+                    (packed[0] as u64) |
+                    ((packed[1] as u64) << 8) |
+                    ((packed[2] as u64) << 16) |
+                    ((packed[3] as u64) << 24) |
+                    ((packed[4] as u64) << 32) |
+                    ((packed[5] as u64) << 40) |
+                    ((packed[6] as u64) << 48) |
+                    ((packed[7] as u64) << 56);
+                lget(g, base);
+                i64Const(g, v64 as! i64);
+                memOp(g, OP_i64_store, 0, index as u32);
+                index += 8;
+                continue;
+            }
+            if run >= 4 {
+                for k in 0..4 { useConstU32(facts[k]); }
+                let v32: u32 =
+                    (packed[0] as u32) |
+                    ((packed[1] as u32) << 8) |
+                    ((packed[2] as u32) << 16) |
+                    ((packed[3] as u32) << 24);
+                lget(g, base);
+                i32Const(g, v32);
+                memOp(g, OP_i32_store, 0, index as u32);
+                index += 4;
+                continue;
+            }
+            if run >= 2 {
+                useConstU32(facts[0]);
+                useConstU32(facts[1]);
+                let v16: u32 = (packed[0] as u32) | ((packed[1] as u32) << 8);
+                lget(g, base);
+                i32Const(g, v16);
+                memOp(g, OP_i32_store16, 0, index as u32);
+                index += 2;
+                continue;
+            }
+        }
         let written = writeElement(g, f, base, (index as u32) * step, g.s.vals[values.start + index], id);
         if written != Error.none { return written; }
+        index += 1;
     }
     return Error.none;
 }
@@ -6030,7 +6342,14 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         invalidateCheckedArrayState(f, true);
     }
     if !holdsContainer(g, element, 0) {
-        if !nonempty {
+        var ss_entry = emit::StaticStringEntry {};
+        var is_ss = false;
+        if step == 1 { ss_entry, is_ss = findStaticStringForVal(g, f, src); }
+        if is_ss && ss_entry.byte_len == 0 {
+            return dst, Error.none;
+        }
+        let known_nonempty = nonempty || (is_ss && ss_entry.byte_len > 0);
+        if !known_nonempty {
             let _ = open(g, f, OP_block);
             lget(g, src_len);
             op(g, OP_i32_eqz);
@@ -6051,51 +6370,62 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
                 recordBeforeWriteBytes(g, f, w(g, dst, 0), dst_ptr, copy_bytes);
             }
         }
-        // A prelude wrapper resets the local loop depth when inlined.
-        // Its caller may still be extending the array on every iteration.
-        var in_loop = nonempty || (f.loop_depth > 0 && !mayFork(g, f));
-        if !in_loop && !mayFork(g, f) {
-            for i in f.physical_labels_base..g.s.labels.len {
-                if g.s.labels[i].kind == emit::LabelKind.loop_ { in_loop = true; break; }
-            }
-        }
-        // Direct views always refer to guest memory. baseOf resolves their
-        // backing pointer directly and lengthOf already supplied the slice length.
-        let source_da = findDirectArrayBySlot(f, w(g, src, 0));
-        let svm = if source_da >= 0 { 0 } else { viewMemKind(g, f, src) };
-        if svm == 1 {
-            let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
-            emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
-        } else if svm == 2 {
-            lget(g, w(g, src, 0));
-            i32Const(g, host_ro_view_slot);
-            op(g, OP_i32_eq);
-            let branch = open(g, f, OP_if_);
-            let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
-            emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
-            popCheckedArraysAt(f, branch);
-            op(g, OP_else_);
-            let g_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
-            emitAppendCopy(g, f, dst_ptr, g_ptr, 0, src_len, copy_bytes, step, in_loop);
-            close(g, f);
+        if is_ss {
+            storeRodata(g, dst_ptr, emit::RodataEntry {
+                addr: ss_entry.addr,
+                data_start: ss_entry.data_start,
+                count: ss_entry.byte_len,
+                byte_len: ss_entry.byte_len,
+                elem_ty: wasmty::u8_,
+                step: 1,
+            });
         } else {
-            var src_ptr: u32 = 0;
-            if tagOf(g, src.ty) == wasmty::Tag.view {
-                let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
-                if cv >= 0 {
-                    src_ptr = f.checked_views[cv].base;
-                } else {
-                    src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+            // A prelude wrapper resets the local loop depth when inlined.
+            // Its caller may still be extending the array on every iteration.
+            var in_loop = nonempty || (f.loop_depth > 0 && !mayFork(g, f));
+            if !in_loop && !mayFork(g, f) {
+                for i in f.physical_labels_base..g.s.labels.len {
+                    if g.s.labels[i].kind == emit::LabelKind.loop_ { in_loop = true; break; }
                 }
-            } else {
-                src_ptr = baseOf(g, f, src);
             }
-            emitAppendCopy(g, f, dst_ptr, src_ptr, 0, src_len, copy_bytes, step, in_loop);
+            // Direct views always refer to guest memory. baseOf resolves their
+            // backing pointer directly and lengthOf already supplied the slice length.
+            let source_da = findDirectArrayBySlot(f, w(g, src, 0));
+            let svm = if source_da >= 0 { 0 } else { viewMemKind(g, f, src) };
+            if svm == 1 {
+                let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+                emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
+            } else if svm == 2 {
+                lget(g, w(g, src, 0));
+                i32Const(g, host_ro_view_slot);
+                op(g, OP_i32_eq);
+                let branch = open(g, f, OP_if_);
+                let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+                emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
+                popCheckedArraysAt(f, branch);
+                op(g, OP_else_);
+                let g_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+                emitAppendCopy(g, f, dst_ptr, g_ptr, 0, src_len, copy_bytes, step, in_loop);
+                close(g, f);
+            } else {
+                var src_ptr: u32 = 0;
+                if tagOf(g, src.ty) == wasmty::Tag.view {
+                    let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
+                    if cv >= 0 {
+                        src_ptr = f.checked_views[cv].base;
+                    } else {
+                        src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+                    }
+                } else {
+                    src_ptr = baseOf(g, f, src);
+                }
+                emitAppendCopy(g, f, dst_ptr, src_ptr, 0, src_len, copy_bytes, step, in_loop);
+            }
         }
         lget(g, dst_entry);
         lget(g, next_len);
         storeI32(g, rt::entry_length);
-        if !nonempty { close(g, f); }
+        if !known_nonempty { close(g, f); }
     } else {
         let idx = constLocal(g, f, 0);
         let exit = open(g, f, OP_block);
@@ -6452,6 +6782,10 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
         let cgen = w(g, container, 1);
         let rslot = w(g, result, 0);
         let rgen = w(g, result, 1);
+        let cs_slot, ks_slot = constU32(f, cslot, true);
+        if ks_slot { useConstU32(cs_slot); recordConstU32(f, rslot, cs_slot.value); }
+        let cs_gen, ks_gen = constU32(f, cgen, true);
+        if ks_gen { useConstU32(cs_gen); recordConstU32(f, rgen, cs_gen.value); }
         let ca = findCheckedArray(f, cslot, cgen);
         if ca >= 0 { recordCheckedArray(f, rslot, rgen, f.checked_arrays[ca].base, f.checked_arrays[ca].length); }
         let cg = findCheckedGrow(f, cslot, cgen);

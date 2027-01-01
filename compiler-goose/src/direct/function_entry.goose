@@ -1290,6 +1290,40 @@ fn isSmallScalarPackedFillExpr(m: const Module&, id: u32) -> bool {
     }
     return false;
 }
+recursive fn isNoScopeAllocExtendArg(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    dty: Ty,
+    elem: Ty,
+    arg: u32,
+    visited: BindingRef[16]&,
+    visited_len: i64&,
+    left: i64&,
+    body_root: u32,
+) -> bool {
+    let saved_left = left;
+    let saved_vlen = visited_len;
+    if bodyNoScopeAlloc(g, f, m, arg, visited, visited_len, left, body_root) { return true; }
+    left = saved_left;
+    visited_len = saved_vlen;
+    let inner, is_str_bytes = unwrapFixedExtendSource(g, f, m, arg, false);
+    if m.node(inner).tag != core::Tag.array { return false; }
+    let ch = m.children(inner);
+    if ch.len != 0 && mayFork(g, f) { return false; }
+    let src_ty, known = lowerInEnv(g, m, m.typeOf(inner), f.env);
+    if !known { return false; }
+    if is_str_bytes {
+        if elem != wasmty::u8_ || !isPreludeStringDirect(g, src_ty) { return false; }
+    } else if src_ty != dty {
+        return false;
+    }
+    for c in ch {
+        if !bodyNoScopeAlloc(g, f, m, c, visited, visited_len, left, body_root) { return false; }
+    }
+    return true;
+}
+
 recursive fn bodyNoScopeAlloc(
     g: Generator&,
     f: const Fn&,
@@ -1396,11 +1430,20 @@ recursive fn bodyNoScopeAlloc(
         update => {
             let change = m.updateInfo(id);
             let sels = m.updateSelectors(id);
-            if sels.len == 0 || sels[0].kind != core::UpdateKind.index { return false; }
-            if !coreTypeUnboxed(g, f.env, m, m.typeOf(change.value)) { return false; }
+            if sels.len == 0 { return false; }
+            if sels[0].kind == core::UpdateKind.index {
+                if !coreTypeUnboxed(g, f.env, m, m.typeOf(change.value)) { return false; }
+            } else if sels[0].kind == core::UpdateKind.field {
+                if !coreTypeUnboxed(g, f.env, m, m.typeOf(change.root)) ||
+                    !coreTypeUnboxed(g, f.env, m, m.typeOf(change.value)) { return false; }
+            } else {
+                return false;
+            }
             if !bodyNoScopeAlloc(g, f, m, change.root, visited, visited_len, left, body_root) ||
                 !bodyNoScopeAlloc(g, f, m, change.value, visited, visited_len, left, body_root) { return false; }
             for sel in sels {
+                if (sel.source_type != 0 && !coreTypeUnboxed(g, f.env, m, sel.source_type)) ||
+                    (sel.result_type != 0 && !coreTypeUnboxed(g, f.env, m, sel.result_type)) { return false; }
                 if sel.kind == core::UpdateKind.index && !bodyNoScopeAlloc(g, f, m, sel.index, visited, visited_len, left, body_root) { return false; }
             }
             return true;
@@ -1434,7 +1477,7 @@ recursive fn bodyNoScopeAlloc(
                 }
                 return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
             }
-            if types::isNumeric(recv_tag) || recv_tag == types::Tag.boolean {
+            if types::isNumeric(recv_tag) || recv_tag == types::Tag.boolean || recv_tag == types::Tag.nominal {
                 let ident = types::receiverIdentity(recv_node);
                 if ident.present {
                     let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
@@ -1449,11 +1492,14 @@ recursive fn bodyNoScopeAlloc(
                         if visited_len < 16 {
                             let tm .= g.units[target.unit - 1];
                             let tbody .= tm.body(target.binding);
-                            if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
+                            if tbody && tbody.is_function && !tbody.runtime && !tbody.exported &&
+                                tbody.root != 0 && tbody.scheme.variables.len == 0 &&
+                                tbody.scheme.obligations.len == 0 &&
                                 tm.bodyParameters(tbody).len == 1 {
                                 visited[visited_len] = target;
                                 visited_len += 1;
                                 var nf_env = unitFn(target.unit);
+                                nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
                                 if bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root) {
                                     return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
                                 }
@@ -1503,7 +1549,7 @@ recursive fn bodyNoScopeAlloc(
             let op_k, ok = ops::opFromCode(n.c);
             if ok != err::Error.none { return false; }
             match op_k {
-                length, view, truncate, reserve => {
+                length, view, full_view, truncate, reserve => {
                     for child in m.children(id) {
                         if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
                     }
@@ -1522,6 +1568,16 @@ recursive fn bodyNoScopeAlloc(
                     return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
                         bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
                 },
+                extend => {
+                    let ch = m.children(id);
+                    if ch.len != 2 { return false; }
+                    let dty, dok = lowerInEnv(g, m, m.typeOf(ch[0]), f.env);
+                    if !dok || tagOf(g, dty) != wasmty::Tag.array || g.types.arrayFrozen(dty) { return false; }
+                    let elem = g.types.node(dty).a;
+                    if elem <= wasmty::unit || elem >= wasmty::never { return false; }
+                    return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
+                        isNoScopeAllocExtendArg(g, f, m, dty, elem, ch[1], visited, visited_len, left, body_root);
+                },
                 _ => { return false; },
             }
         },
@@ -1529,35 +1585,117 @@ recursive fn bodyNoScopeAlloc(
             if m.node(n.a).tag == core::Tag.project {
                 let pn = m.node(n.a);
                 let sp = m.fieldSpelling(m.projection(pn.b).field);
-                if sp.present && m.types.node(m.typeOf(pn.a)).tag == types::Tag.array {
+                let rnode = m.types.node(m.typeOf(pn.a));
+                if sp.present && rnode.tag == types::Tag.array {
                     if sp.value == "push" {
                         return coreTypeUnboxed(g, f.env, m, m.typeOf(n.b)) &&
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
+                    }
+                    if sp.value == "extend" || sp.value == "extend_view" {
+                        let dty, dok = lowerInEnv(g, m, m.typeOf(pn.a), f.env);
+                        if dok && tagOf(g, dty) == wasmty::Tag.array && !g.types.arrayFrozen(dty) {
+                            let elem = g.types.node(dty).a;
+                            if elem > wasmty::unit && elem < wasmty::never {
+                                return bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
+                                    isNoScopeAllocExtendArg(g, f, m, dty, elem, n.b, visited, visited_len, left, body_root);
+                            }
+                        }
                     }
                     if readsElementMethod(g, m, n.a, f.env) {
                         return coreTypeUnboxed(g, f.env, m, m.typeOf(id)) &&
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
                     }
+                } else if rnode.tag == types::Tag.nominal {
+                    let ident = types::receiverIdentity(rnode);
+                    if ident.present {
+                        let target, has_target = g.dispatchTarget(m, ident.value, m.projection(pn.b).field, types::Operator.none);
+                        if has_target && g.hasUnit(target.unit) {
+                            if !bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) ||
+                                !bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root) { return false; }
+                            for vi in 0..visited_len {
+                                if visited[vi] == target { return true; }
+                            }
+                            if visited_len < 16 {
+                                let tm .= g.units[target.unit - 1];
+                                let tbody .= tm.body(target.binding);
+                                if tbody && tbody.is_function && !tbody.runtime && !tbody.exported &&
+                                    tbody.root != 0 && tbody.scheme.variables.len == 0 &&
+                                    tbody.scheme.obligations.len == 0 &&
+                                    tm.bodyParameters(tbody).len == 2 {
+                                    visited[visited_len] = target;
+                                    visited_len += 1;
+                                    var nf_env = unitFn(target.unit);
+                                    nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
+                                    return bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if m.node(n.a).tag == core::Tag.call {
+                let uci = m.call(n.a);
+                if uci.arguments.len == 1 {
+                    let utgt = g.resolve(m, uci.target);
+                    let umatched, _, _ = matchUnwrapOrTarget(g, utgt);
+                    if umatched && coreTypeUnboxed(g, f.env, m, m.typeOf(id)) {
+                        return bodyNoScopeAlloc(g, f, m, uci.arguments[0], visited, visited_len, left, body_root) &&
+                            bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
+                    }
+                }
+            }
+            if m.node(n.a).tag == core::Tag.apply && m.node(m.node(n.a).a).tag == core::Tag.reference {
+                let utgt = g.resolve(m, m.reference(m.node(n.a).a));
+                let umatched, _, _ = matchUnwrapOrTarget(g, utgt);
+                if umatched && coreTypeUnboxed(g, f.env, m, m.typeOf(id)) {
+                    return bodyNoScopeAlloc(g, f, m, m.node(n.a).b, visited, visited_len, left, body_root) &&
+                        bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
                 }
             }
             return false;
         },
         call => {
             let info = m.call(id);
+            let target = g.resolve(m, info.target);
+            if info.arguments.len == 2 {
+                let resolved_ext = followAliasTarget(g, target);
+                if g.hasUnit(resolved_ext.unit) {
+                    let etm .= g.units[resolved_ext.unit - 1];
+                    let ebody .= etm.body(resolved_ext.binding);
+                    if ebody && forwardsStorageOp(etm, ebody, ops::Op.extend, 2) {
+                        let dty, dok = lowerInEnv(g, m, m.typeOf(info.arguments[0]), f.env);
+                        if dok && tagOf(g, dty) == wasmty::Tag.array && !g.types.arrayFrozen(dty) {
+                            let elem = g.types.node(dty).a;
+                            if elem > wasmty::unit && elem < wasmty::never {
+                                return bodyNoScopeAlloc(g, f, m, info.arguments[0], visited, visited_len, left, body_root) &&
+                                    isNoScopeAllocExtendArg(g, f, m, dty, elem, info.arguments[1], visited, visited_len, left, body_root);
+                            }
+                        }
+                    }
+                    if ebody && forwardsStorageOp(etm, ebody, ops::Op.reserve, 2) {
+                        return bodyNoScopeAlloc(g, f, m, info.arguments[0], visited, visited_len, left, body_root) &&
+                            bodyNoScopeAlloc(g, f, m, info.arguments[1], visited, visited_len, left, body_root);
+                    }
+                }
+                let umatched, _, _ = matchUnwrapOrTarget(g, target);
+                if umatched && coreTypeUnboxed(g, f.env, m, m.typeOf(id)) {
+                    return bodyNoScopeAlloc(g, f, m, info.arguments[0], visited, visited_len, left, body_root) &&
+                        bodyNoScopeAlloc(g, f, m, info.arguments[1], visited, visited_len, left, body_root);
+                }
+            }
             for arg in info.arguments {
                 if !bodyNoScopeAlloc(g, f, m, arg, visited, visited_len, left, body_root) { return false; }
             }
             if scratchScalarCallee(g, m, info) { return true; }
-            let target = g.resolve(m, info.target);
             for vi in 0..visited_len {
                 if visited[vi] == target { return true; }
             }
             if visited_len >= 16 || !g.hasUnit(target.unit) { return false; }
             let tm .= g.units[target.unit - 1];
             let tbody .= tm.body(target.binding);
-            if !tbody || !tbody.is_function || tbody.exported { return false; }
+            if !tbody || !tbody.is_function || tbody.runtime || tbody.exported || tbody.root == 0 { return false; }
             if tm.bodyParameters(tbody).len != info.arguments.len { return false; }
             if tbody.scheme.variables.len != 0 {
                 let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
@@ -1574,6 +1712,7 @@ recursive fn bodyNoScopeAlloc(
             visited[visited_len] = target;
             visited_len += 1;
             var nf_env = unitFn(target.unit);
+            nf_env.may_fork = !isBodyForkFree(g, target.unit, target.binding);
             return bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root);
         },
         _ => { return false; },
@@ -3020,6 +3159,7 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
         if !sb_body { nsa = false; break; }
         var nf_chk = unitFn(key.unit);
         nf_chk.env = inst.env;
+        nf_chk.may_fork = !isBodyForkFree(g, key.unit, spec.scc_bindings[si]);
         var nbud: i64 = 1024;
         if !bodyNoScopeAlloc(g, nf_chk, m, sb_body.root, visited, visited_len, nbud, sb_body.root) {
             nsa = false;
@@ -7829,6 +7969,45 @@ fn emitConstantExport(g: Generator&, m: const Module&, body: const core::Body&, 
 
 // Initializes every array constant the program reads, in declaration order,
 // so their initializers run at instantiation rather than at a first read.
+fn staticStringInits(g: Generator&, m: const Module&) -> u32 {
+    let count = g.s.static_strings.len as u32;
+    let desc = beginRodata(g, wasmty::u32_, 4, count * 2);
+    for entry in g.s.static_strings[..] {
+        appendRodataScalar(g, 4, entry.addr, 0);
+        appendRodataScalar(g, 4, entry.byte_len, 0);
+    }
+    let function = g.module.addFunction(g.module.signature([], []));
+    var f = newFn(g, m.unit, 0);
+    let rt = g.runtime_();
+    let ptr = constLocal(g, f, desc.addr);
+    let end_ptr = constLocal(g, f, desc.addr + count * 8);
+    let len_loc = local32(g, f);
+    let loop_lbl = open(g, f, OP_loop);
+    lget(g, ptr);
+    loadI32(g, 0);
+    lget(g, ptr);
+    loadI32(g, 4);
+    ltee(g, len_loc);
+    lget(g, len_loc);
+    i32Const(g, rt::state_static);
+    op(g, OP_i32_or);
+    callf(g, rt.open_persistent);
+    op(g, OP_drop);
+    op(g, OP_drop);
+    lget(g, ptr);
+    i32Const(g, 8);
+    op(g, OP_i32_add);
+    ltee(g, ptr);
+    lget(g, end_ptr);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, loop_lbl);
+    close(g, f);
+    op(g, OP_end);
+    finish(g, function, f);
+    g.module.functions[function - g.module.imports.len].prepares = true;
+    return function;
+}
+
 fn poolInits(g: Generator&, m: const Module&, pools: const u32[:]) -> u32, Error {
     let function = g.module.addFunction(g.module.signature([], []));
     var f = newFn(g, m.unit, 0);
@@ -7867,7 +8046,18 @@ fn isPreludeStringDirect(g: Generator&, ty: Ty) -> bool {
     let ordinal, err = g.types.nominalOrdinal(owner, nom_id);
     if err != Error.none { return false; }
     let nom = owner.nominal(ordinal);
-    return nom.is_opaque && owner.name(nom.diagnostic_name) == "String";
+    if !nom.is_opaque || nom.packed_width != 0 ||
+        nom.variables.len != 0 || nom.parameters.len != 0 ||
+        owner.name(nom.diagnostic_name) != "String" {
+        return false;
+    }
+    if invariantOwner(g, c).unit != 0 { return false; }
+    let ctors = owner.nominalConstructors(ordinal);
+    if ctors.len != 1 { return false; }
+    let p_id = owner.constructor(ctors[0]).payload;
+    if p_id == 0 { return false; }
+    let p_node = owner.types.node(p_id);
+    return p_node.tag == types::Tag.array && owner.types.node(p_node.a).tag == types::Tag.unsigned8;
 }
 
 // An exported entry: resets temporaries, converts its one ABI argument, calls

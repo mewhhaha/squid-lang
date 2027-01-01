@@ -3280,6 +3280,9 @@ recursive fn expr(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // form is recorded and compiled as a trap, so one build reports every missing
 // form; the compilation still fails.
 recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = false) -> Val, Error {
+    if builder_fuse_node != 0 && id == builder_fuse_node && f.unit == builder_fuse_unit {
+        return emitFusedBuilderAppend(g, f, id);
+    }
     let m .= g.units[f.unit - 1];
     // Only the field's own reference node may see the field flag.
     let field_value = f.field_value;
@@ -6572,7 +6575,7 @@ fn directCellEnvironment(g: const Generator&, instance: u32) -> bool {
 }
 
 // Emits a closure over `captures` into existing locals `(fn_local, env_local)`.
-fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
+recursive fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
     for at in 0..(captures.len as i64) {
         let capture = g.s.vals[captures.start + at];
         let merr = materializeVal(g, f, capture);

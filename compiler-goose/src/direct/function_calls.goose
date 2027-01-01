@@ -478,6 +478,624 @@ fn namedHead(g: Generator&, f: Fn&, id: u32, count: i64) -> BindingRef, Ty, bool
     return target, ty, known && g.types.concrete(ty, 0);
 }
 
+// Match a 2-param pure unwrap-or helper: `case p1 of $Ok x => x; $Err _ => p0`.
+fn matchUnwrapOrTarget(g: Generator&, target: BindingRef) -> bool, u32, BindingRef {
+    let none = BindingRef { 0, 0 };
+    if !g.hasUnit(target.unit) { return false, 0, none; }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return false, 0, none; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime ||
+        ast::isNoInlineHint(tm.binding(resolved.binding).capability_parameters.inline_hint) {
+        return false, 0, none;
+    }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return false, 0, none; }
+    let root = unwrapSingleBody(tm, body.root);
+    if root == 0 || tm.node(root).tag != core::Tag.match_ { return false, 0, none; }
+    let inputs = tm.matchInputs(root);
+    let arms = tm.matchArms(root);
+    if inputs.len != 1 || arms.len != 2 || localRef(tm, inputs[0]) != params[1].binding { return false, 0, none; }
+    if arms[0].guard_ != 0 || arms[1].guard_ != 0 { return false, 0, none; }
+    var ok_tag: u32 = 0;
+    var fb_tag: u32 = 0;
+    var has_ok = false;
+    var has_fb = false;
+    var has_fb_tag = false;
+    for arm, arm_idx in arms {
+        let rows = tm.armRows(arm);
+        if rows.len != 1 { return false, 0, none; }
+        let rp = tm.rowPatterns(rows[0]);
+        if rp.len != 1 { return false, 0, none; }
+        let pat = tm.pattern(rp[0]);
+        let ab = unwrapSingleBody(tm, arm.body);
+        if ab == 0 { return false, 0, none; }
+        if pat.tag == core::PatternTag.constructor && pat.b != 0 {
+            let sub = tm.pattern(pat.b);
+            if sub.tag == core::PatternTag.bind && sub.a != 0 && localRef(tm, ab) == sub.a {
+                ok_tag = tm.constructor(pat.a).tag;
+                has_ok = true;
+                continue;
+            }
+            if sub.tag == core::PatternTag.wildcard &&
+                localRef(tm, ab) == params[0].binding {
+                fb_tag = tm.constructor(pat.a).tag;
+                has_fb = true;
+                has_fb_tag = true;
+                continue;
+            }
+        } else if pat.tag == core::PatternTag.constructor &&
+            localRef(tm, ab) == params[0].binding {
+            fb_tag = tm.constructor(pat.a).tag;
+            has_fb = true;
+            has_fb_tag = true;
+            continue;
+        } else if pat.tag == core::PatternTag.wildcard &&
+            arm_idx == 1 && localRef(tm, ab) == params[0].binding {
+            has_fb = true;
+            continue;
+        }
+        return false, 0, none;
+    }
+    if !has_ok || !has_fb { return false, 0, none; }
+    if has_fb_tag && fb_tag == ok_tag { return false, 0, none; }
+    return true, ok_tag, resolved;
+}
+
+// Conservative check that `node` has zero traps, zero side effects, zero invariant checks,
+// and cannot observe any mutation performed while evaluating `cand_node`.
+recursive fn isPureNonTrappingFallback(g: Generator&, f: const Fn&, m: const Module&, node: u32, budget: i64&) -> bool {
+    if node == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    let nt, nok = lowerInEnv(g, m, m.typeOf(node), f.env);
+    if !nok || g.types.isDomain(nt) || invariantOwner(g, nt).unit != 0 { return false; }
+    let n = m.node(node);
+    match n.tag {
+        constant => { return true; },
+        array => {
+            let ch = m.children(node);
+            if ch.len > 64 { return false; }
+            for c in ch {
+                if !isPureNonTrappingFallback(g, f, m, c, budget) { return false; }
+            }
+            return true;
+        },
+        record, product => {
+            for c in m.children(node) {
+                if !isPureNonTrappingFallback(g, f, m, c, budget) { return false; }
+            }
+            return true;
+        },
+        construct => {
+            if n.b != 0 && !isPureNonTrappingFallback(g, f, m, n.b, budget) { return false; }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Evaluate `candidate` BEFORE `fallback` and skip `fallback` on `$Just`/`$Ok`,
+// eliminating dead `#[]` / literal allocations and `runtime.release` inside hot loops.
+recursive fn tryLazyUnwrapOr(g: Generator&, f: Fn&, target: BindingRef, fallback_id: u32, cand_id: u32, id: u32, elide_nan: bool) -> Val, bool, Error {
+    let matched, ok_tag, resolved = matchUnwrapOrTarget(g, target);
+    if !matched { return neverVal(), false, Error.none; }
+    let m .= g.units[f.unit - 1];
+    var fbud: i64 = 64;
+    if !isPureNonTrappingFallback(g, f, m, fallback_id, fbud) { return neverVal(), false, Error.none; }
+    let cand_ty, cand_ok = lowerInEnv(g, m, m.typeOf(cand_id), f.env);
+    if !cand_ok || tagOf(g, cand_ty) != wasmty::Tag.nominal { return neverVal(), false, Error.none; }
+    let cases, cerr = g.types.variants(cand_ty);
+    if cerr != Error.none || cases.len != 2 { return neverVal(), false, Error.none; }
+    let pos, perr = variantPosition(g, f, cases, ok_tag, id);
+    if perr != Error.none { g.dropFailure(); return neverVal(), false, Error.none; }
+    let payload_ty = g.types.variant_payloads[cases.payloads + pos];
+    let res_ty, res_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
+    let out_ty = if res_ok && res_ty != wasmty::never { res_ty } else { payload_ty };
+    if out_ty != payload_ty { return neverVal(), false, Error.none; }
+    let cand_val, eval_err = expr(g, f, cand_id);
+    if eval_err != Error.none { return cand_val, true, eval_err; }
+    if cand_val.ty == wasmty::never { return neverVal(), true, Error.none; }
+    let result, rerr = fresh(g, f, out_ty, id);
+    if rerr != Error.none { return result, true, rerr; }
+    let terr = emitValueTag(g, f, cand_val, id);
+    if terr != Error.none { return neverVal(), true, terr; }
+    i32Const(g, ok_tag);
+    op(g, OP_i32_eq);
+    let ok_if = open(g, f, OP_if_);
+    let payload, uerr = unwrapVariant(g, f, cand_val, ok_tag, id);
+    if uerr != Error.none { return neverVal(), true, uerr; }
+    let c1 = copy(g, f, payload, result, id);
+    if c1 != Error.none { return neverVal(), true, c1; }
+    popCheckedArraysAt(f, ok_if);
+    op(g, OP_else_);
+    if elide_nan { f.elide_f32_nan_node = fallback_id; }
+    let fb_val, fberr = expr(g, f, fallback_id);
+    f.elide_f32_nan_node = 0;
+    if fberr != Error.none { return neverVal(), true, fberr; }
+    let c2 = copy(g, f, fb_val, result, id);
+    if c2 != Error.none { return neverVal(), true, c2; }
+    close(g, f);
+    if resolved != target { let _ = recordAliasChain(g, target); }
+    g.recordInlined(resolved.unit, resolved.binding);
+    return result, true, Error.none;
+}
+
+// Conservative check that `node` is pure (zero effects/panics/unknown calls) and
+// never references `out_b` (so it cannot observe `out_b`'s prior length or contents).
+recursive fn isPureExprNoOut(g: Generator&, m: const Module&, node: u32, out_b: u32, budget: i64&) -> bool {
+    if node == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(node);
+    match n.tag {
+        constant => { return true; },
+        reference => {
+            let r = m.reference(node);
+            if (r.unit == 0 || r.unit == m.unit) && r.binding == out_b { return false; }
+            return isCoreScalar(m, node) || isConstScalarArrayRef(g, m, node);
+        },
+        scalar, logical, associated => {
+            if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
+            return isPureExprNoOut(g, m, n.a, out_b, budget) && isPureExprNoOut(g, m, n.b, out_b, budget);
+        },
+        project => {
+            let rt = m.types.node(m.typeOf(n.a)).tag;
+            if !types::isNumeric(rt) && rt != types::Tag.boolean { return false; }
+            return isPureScalarProject(g, m, node) && isPureExprNoOut(g, m, n.a, out_b, budget);
+        },
+        array_op => {
+            if m.arrayOperation(node) != collections::Op.get { return false; }
+            let ch = m.children(node);
+            if ch.len != 2 || !isConstScalarArrayRef(g, m, ch[0]) { return false; }
+            return isPureExprNoOut(g, m, ch[1], out_b, budget);
+        },
+        array => {
+            let ch = m.children(node);
+            if ch.len > 64 { return false; }
+            for c in ch {
+                if !isPureExprNoOut(g, m, c, out_b, budget) { return false; }
+            }
+            return true;
+        },
+        if_value => {
+            return isPureExprNoOut(g, m, n.a, out_b, budget) &&
+                isPureExprNoOut(g, m, n.b, out_b, budget) &&
+                isPureExprNoOut(g, m, n.c, out_b, budget);
+        },
+        _ => { return false; },
+    }
+}
+
+// Check that `expr_id` returns `out_b` with only pure append/reserve mutations
+// (so `expr_id(out)` is observationally identical to `out.extend (expr_id #[])`).
+recursive fn isAppendExprOn(g: Generator&, m: const Module&, expr_id: u32, out_b: u32, depth: i64, budget: i64&) -> bool {
+    if expr_id == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    if localRef(m, expr_id) == out_b { return true; }
+    let n = m.node(expr_id);
+    if n.tag == core::Tag.storage {
+        let sop, sok = ops::opFromCode(n.c);
+        if sok != squid_error::Error.none { return false; }
+        let ch = m.children(expr_id);
+        if (sop == ops::Op.push || sop == ops::Op.extend || sop == ops::Op.reserve) && ch.len == 2 &&
+            localRef(m, ch[0]) == out_b {
+            return isPureExprNoOut(g, m, ch[1], out_b, budget);
+        }
+        return false;
+    }
+    if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.project {
+        let pn = m.node(n.a);
+        let sp = m.fieldSpelling(m.projection(pn.b).field);
+        var recv_ty = m.typeOf(pn.a);
+        if recv_ty != 0 && m.types.node(recv_ty).tag == types::Tag.usage { recv_ty = m.types.node(recv_ty).a; }
+        if sp.present && localRef(m, pn.a) == out_b &&
+            (sp.value == "push" || sp.value == "extend" || sp.value == "extend_view" || sp.value == "reserve") &&
+            recv_ty != 0 && m.types.node(recv_ty).tag == types::Tag.array {
+            return isPureExprNoOut(g, m, n.b, out_b, budget);
+        }
+        return false;
+    }
+    if n.tag == core::Tag.call {
+        let ci = m.call(expr_id);
+        if ci.arguments.len != 2 { return false; }
+        let ct = followAliasTarget(g, g.resolve(m, ci.target));
+        if !g.hasUnit(ct.unit) { return false; }
+        let ctm .= g.units[ct.unit - 1];
+        let cbody .= ctm.body(ct.binding);
+        if !cbody || !cbody.is_function || cbody.runtime { return false; }
+        if localRef(m, ci.arguments[0]) == out_b &&
+            (forwardsStorageOp(ctm, cbody, ops::Op.push, 2) ||
+             forwardsStorageOp(ctm, cbody, ops::Op.extend, 2) ||
+             forwardsStorageOp(ctm, cbody, ops::Op.reserve, 2)) {
+            return isPureExprNoOut(g, m, ci.arguments[1], out_b, budget);
+        }
+        if depth < 3 && localRef(m, ci.arguments[1]) == out_b &&
+            isPureExprNoOut(g, m, ci.arguments[0], out_b, budget) {
+            return isPureAppendOnlyHelper(g, ct, depth + 1, budget);
+        }
+    }
+    return false;
+}
+
+recursive fn isAppendStmtOn(g: Generator&, m: const Module&, node: u32, out_b: u32, is_tail: bool, depth: i64, budget: i64&) -> bool {
+    if node == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(node);
+    match n.tag {
+        suite, block_ => {
+            let ch = m.children(node);
+            if ch.len == 0 { return !is_tail; }
+            var cur_out = out_b;
+            for ci in 0..ch.len {
+                let last = ci + 1 == ch.len;
+                let cn = m.node(ch[ci]);
+                if !last && cn.tag == core::Tag.bind && cn.c < 2 && cn.a != 0 {
+                    let saved_bud = budget;
+                    if isAppendExprOn(g, m, cn.b, cur_out, depth, budget) {
+                        cur_out = cn.a;
+                        continue;
+                    }
+                    budget = saved_bud;
+                    if isPureExprNoOut(g, m, cn.b, cur_out, budget) {
+                        continue;
+                    }
+                    return false;
+                }
+                if !isAppendStmtOn(g, m, ch[ci], cur_out, is_tail && last, depth, budget) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if is_tail || n.c >= 2 || n.a == 0 { return false; }
+            let saved_bud = budget;
+            if isAppendExprOn(g, m, n.b, out_b, depth, budget) { return true; }
+            budget = saved_bud;
+            return isPureExprNoOut(g, m, n.b, out_b, budget);
+        },
+        return_ => {
+            let inner = m.node(n.a);
+            if inner.tag == core::Tag.block_ || inner.tag == core::Tag.suite {
+                return isAppendStmtOn(g, m, n.a, out_b, true, depth, budget);
+            }
+            return isAppendExprOn(g, m, n.a, out_b, depth, budget);
+        },
+        if_stmt => {
+            if !isPureExprNoOut(g, m, n.a, out_b, budget) { return false; }
+            if !isAppendStmtOn(g, m, n.b, out_b, is_tail, depth, budget) { return false; }
+            if n.c != 0 {
+                if !isAppendStmtOn(g, m, n.c, out_b, is_tail, depth, budget) { return false; }
+            } else if is_tail {
+                return false;
+            }
+            return true;
+        },
+        if_value => {
+            if !is_tail { return false; }
+            return isPureExprNoOut(g, m, n.a, out_b, budget) &&
+                isAppendStmtOn(g, m, n.b, out_b, true, depth, budget) &&
+                isAppendStmtOn(g, m, n.c, out_b, true, depth, budget);
+        },
+        _ => {
+            if is_tail { return isAppendExprOn(g, m, node, out_b, depth, budget); }
+            return false;
+        },
+    }
+}
+
+recursive fn isPureAppendOnlyHelper(g: Generator&, target: BindingRef, depth: i64, budget: i64&) -> bool {
+    if depth > 3 || !g.hasUnit(target.unit) { return false; }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return false; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime || body.exported || body.scheme.variables.len != 0 { return false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return false; }
+    return isAppendStmtOn(g, tm, body.root, params[1].binding, true, depth, budget);
+}
+
+// Match a 1-arg builder `f(x) => $String (append_fn x #[])` or `f(x) => append_fn x #[]`
+// where `append_fn` is provably pure and append-only on its second argument, so
+// `dst.extend_view (f x).as_bytes` appends directly into `dst` with zero temp buffer.
+recursive fn matchBuilderToAppend(g: Generator&, target: BindingRef, expect_string: bool, depth: i64) -> BindingRef, bool {
+    let none = BindingRef { 0, 0 };
+    if depth > 3 || !g.hasUnit(target.unit) { return none, false; }
+    let resolved = followAliasTarget(g, target);
+    if !g.hasUnit(resolved.unit) { return none, false; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime || body.scheme.variables.len != 0 ||
+        ast::isNoInlineHint(tm.binding(resolved.binding).capability_parameters.inline_hint) {
+        return none, false;
+    }
+    let params = tm.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 { return none, false; }
+    var root = scratchReturned(tm, unwrapSingleBody(tm, body.root));
+    if root == 0 { return none, false; }
+    // Peel single-arg forwarding wrapper (e.g., `string.from_u32 -> String.from_u32`).
+    let rn = tm.node(root);
+    var fwd_target = BindingRef { 0, 0 };
+    if rn.tag == core::Tag.call {
+        let ci = tm.call(root);
+        if ci.arguments.len == 1 && localRef(tm, ci.arguments[0]) == params[0].binding {
+            fwd_target = g.resolve(tm, ci.target);
+        }
+    } else if rn.tag == core::Tag.apply && tm.node(rn.a).tag == core::Tag.reference &&
+        localRef(tm, rn.b) == params[0].binding {
+        fwd_target = g.resolve(tm, tm.reference(rn.a));
+    }
+    if fwd_target.unit != 0 {
+        let app, ok = matchBuilderToAppend(g, fwd_target, expect_string, depth + 1);
+        if ok {
+            if resolved != target { let _ = recordAliasChain(g, target); }
+            g.recordInlined(resolved.unit, resolved.binding);
+            return app, true;
+        }
+        return none, false;
+    }
+    // Peel `$String (...)` when invoked through `.as_bytes`; otherwise expect raw `#[U8]`.
+    if rn.tag == core::Tag.construct {
+        if !expect_string || rn.b == 0 { return none, false; }
+        root = unwrapSingleBody(tm, rn.b);
+    } else if expect_string {
+        return none, false;
+    }
+    let call_node = tm.node(root);
+    var app_target = BindingRef { 0, 0 };
+    var seed_id: u32 = 0;
+    if call_node.tag == core::Tag.call {
+        let ci = tm.call(root);
+        if ci.arguments.len == 2 && localRef(tm, ci.arguments[0]) == params[0].binding {
+            app_target = g.resolve(tm, ci.target);
+            seed_id = ci.arguments[1];
+        }
+    } else if call_node.tag == core::Tag.apply && tm.node(call_node.a).tag == core::Tag.apply &&
+        tm.node(tm.node(call_node.a).a).tag == core::Tag.reference &&
+        localRef(tm, tm.node(call_node.a).b) == params[0].binding {
+        app_target = g.resolve(tm, tm.reference(tm.node(call_node.a).a));
+        seed_id = call_node.b;
+    }
+    if seed_id == 0 || app_target.unit == 0 { return none, false; }
+    let seed = tm.node(seed_id);
+    var seed_ok = seed.tag == core::Tag.array && tm.children(seed_id).len == 0;
+    if !seed_ok && seed.tag == core::Tag.storage {
+        let sop, sok = ops::opFromCode(seed.c);
+        let sch = tm.children(seed_id);
+        if sok == squid_error::Error.none && sop == ops::Op.with_capacity && sch.len == 1 &&
+            tm.node(sch[0]).tag == core::Tag.constant && tm.node(sch[0]).a <= 64 {
+            seed_ok = true;
+        }
+    }
+    if !seed_ok && seed.tag == core::Tag.call {
+        let sci = tm.call(seed_id);
+        if sci.arguments.len == 1 && tm.node(sci.arguments[0]).tag == core::Tag.constant && tm.node(sci.arguments[0]).a <= 64 {
+            let stgt = followAliasTarget(g, g.resolve(tm, sci.target));
+            if g.hasUnit(stgt.unit) {
+                let stm .= g.units[stgt.unit - 1];
+                let sbody .= stm.body(stgt.binding);
+                if sbody && forwardsStorageOp(stm, sbody, ops::Op.with_capacity, 1) { seed_ok = true; }
+            }
+        }
+    }
+    if !seed_ok && seed.tag == core::Tag.apply && tm.node(seed.a).tag == core::Tag.reference &&
+        tm.node(seed.b).tag == core::Tag.constant && tm.node(seed.b).a <= 64 {
+        let stgt = followAliasTarget(g, g.resolve(tm, tm.reference(seed.a)));
+        if g.hasUnit(stgt.unit) {
+            let stm .= g.units[stgt.unit - 1];
+            let sbody .= stm.body(stgt.binding);
+            if sbody && forwardsStorageOp(stm, sbody, ops::Op.with_capacity, 1) { seed_ok = true; }
+        }
+    }
+    if !seed_ok { return none, false; }
+    var abud: i64 = 4096;
+    if !isPureAppendOnlyHelper(g, app_target, 0, abud) { return none, false; }
+    if resolved != target { let _ = recordAliasChain(g, target); }
+    g.recordInlined(resolved.unit, resolved.binding);
+    return app_target, true;
+}
+
+var builder_fuse_unit: u32 = 0;
+var builder_fuse_node: u32 = 0;
+var builder_fuse_self: u32 = 0;
+var builder_fuse_app: BindingRef = BindingRef { 0, 0 };
+var builder_fuse_arg: Val = Val {};
+
+recursive fn emitFusedBuilderAppend(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let app_target = builder_fuse_app;
+    let arg_val = builder_fuse_arg;
+    let self_b = builder_fuse_self;
+    builder_fuse_node = 0;
+    let dst, ok = bindGet(g, f, self_b);
+    if !ok { return neverVal(), g.fail(g.units[f.unit - 1], id, "missing fused builder self binding"); }
+    let all_args = g.reserveVals(2);
+    g.s.vals[all_args.start] = arg_val;
+    g.s.vals[all_args.start + 1] = dst;
+    let callee, cerr = calleeOf(g, f, app_target, all_args, id);
+    if cerr != Error.none { return neverVal(), cerr; }
+    let rest, rerr = restType(g, f, callee, 2, id);
+    if rerr != Error.none { return neverVal(), rerr; }
+    return callTarget(g, f, app_target, all_args, callee, rest, id);
+}
+
+// Match a 2-param wrapper `f (p: own P) (s: String|#[U8]|&[U8]): P` whose body is
+// `p.<path> := self.extend_view s.as_bytes; return p` (or `self.extend s`).
+fn matchFieldExtendWrapper(g: Generator&, resolved: BindingRef) -> bool, u32, u32, bool {
+    if !g.hasUnit(resolved.unit) { return false, 0, 0, false; }
+    let tm .= g.units[resolved.unit - 1];
+    let body .= tm.body(resolved.binding);
+    if !body || !body.is_function || body.runtime || body.exported ||
+        body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 ||
+        ast::isNoInlineHint(tm.binding(resolved.binding).capability_parameters.inline_hint) {
+        return false, 0, 0, false;
+    }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return false, 0, 0, false; }
+    let body_id = unwrapSingleBody(tm, scratchReturned(tm, unwrapSingleBody(tm, body.root)));
+    if body_id == 0 { return false, 0, 0, false; }
+    let root = tm.node(body_id);
+    if root.tag != core::Tag.suite && root.tag != core::Tag.block_ { return false, 0, 0, false; }
+    let ch = tm.children(body_id);
+    if ch.len != 2 { return false, 0, 0, false; }
+    let st0 = unwrapSingleBody(tm, ch[0]);
+    let s0 = tm.node(st0);
+    var upd_id: u32 = 0;
+    var ret_binding = params[0].binding;
+    if s0.tag == core::Tag.update {
+        upd_id = st0;
+    } else if s0.tag == core::Tag.bind && s0.c < 2 && s0.a != 0 && tm.node(s0.b).tag == core::Tag.update {
+        upd_id = s0.b;
+        ret_binding = s0.a;
+    } else {
+        return false, 0, 0, false;
+    }
+    let ret_id = scratchReturned(tm, unwrapSingleBody(tm, ch[1]));
+    if localRef(tm, ret_id) != ret_binding { return false, 0, 0, false; }
+    let uinfo = tm.updateInfo(upd_id);
+    if localRef(tm, uinfo.root) != params[0].binding || uinfo.self_binding == 0 || uinfo.value == 0 {
+        return false, 0, 0, false;
+    }
+    // Selectors must not reference `params[1]` since `params[1]` is elided.
+    var sel_bud: i64 = 64;
+    for sel in tm.updateSelectors(upd_id) {
+        if sel.kind == core::UpdateKind.index && !isPureExprNoOut(g, tm, sel.index, params[1].binding, sel_bud) {
+            return false, 0, 0, false;
+        }
+    }
+    let self_ty, self_ok = lowerInEnv(g, tm, tm.binding(uinfo.self_binding).ty, Env {});
+    if !self_ok || tagOf(g, self_ty) != wasmty::Tag.array || g.types.arrayFrozen(self_ty) ||
+        g.types.node(self_ty).a != wasmty::u8_ {
+        return false, 0, 0, false;
+    }
+    let vn = tm.node(uinfo.value);
+    var src_id: u32 = 0;
+    if vn.tag == core::Tag.storage {
+        let sop, sok = ops::opFromCode(vn.c);
+        let vch = tm.children(uinfo.value);
+        if sok == squid_error::Error.none && sop == ops::Op.extend && vch.len == 2 &&
+            localRef(tm, vch[0]) == uinfo.self_binding {
+            src_id = vch[1];
+        }
+    } else if vn.tag == core::Tag.apply && tm.node(vn.a).tag == core::Tag.project {
+        let pn = tm.node(vn.a);
+        let sp = tm.fieldSpelling(tm.projection(pn.b).field);
+        if sp.present && (sp.value == "extend" || sp.value == "extend_view") &&
+            localRef(tm, pn.a) == uinfo.self_binding {
+            src_id = vn.b;
+        }
+    } else if vn.tag == core::Tag.call {
+        let ci = tm.call(uinfo.value);
+        if ci.arguments.len == 2 && localRef(tm, ci.arguments[0]) == uinfo.self_binding {
+            let ct = followAliasTarget(g, g.resolve(tm, ci.target));
+            if g.hasUnit(ct.unit) {
+                let ctm .= g.units[ct.unit - 1];
+                let cbody .= ctm.body(ct.binding);
+                if cbody && forwardsStorageOp(ctm, cbody, ops::Op.extend, 2) { src_id = ci.arguments[1]; }
+            }
+        }
+    }
+    if src_id == 0 { return false, 0, 0, false; }
+    let nf_tm = unitFn(tm.unit);
+    let inner_s, inner_is_str = unwrapFixedExtendSource(g, nf_tm, tm, src_id, false);
+    if localRef(tm, inner_s) != params[1].binding { return false, 0, 0, false; }
+    return true, uinfo.value, uinfo.self_binding, inner_is_str;
+}
+
+recursive fn tryFieldExtendForwarder(
+    g: Generator&,
+    f: Fn&,
+    target: BindingRef,
+    resolved: BindingRef,
+    first: u32,
+    second: u32,
+    id: u32,
+    prepared: Val,
+) -> Val, bool, Error {
+    match g.s.instances[f.instance_id].key.kind { partial => { return neverVal(), false, Error.none; }, _ => {}, }
+    if f.inline_depth >= 16 || f.inlining_targets_len >= f.inlining_targets.len { return neverVal(), false, Error.none; }
+    for it in 0..f.inlining_targets_len {
+        if f.inlining_targets[it] == resolved { return neverVal(), false, Error.none; }
+    }
+    let matched, fuse_node, fuse_self, inner_is_str = matchFieldExtendWrapper(g, resolved);
+    if !matched { return neverVal(), false, Error.none; }
+    let m .= g.units[f.unit - 1];
+    let inner, caller_is_str = unwrapFixedExtendSource(g, f, m, second, false);
+    let expect_str = inner_is_str || caller_is_str;
+    let in_node = m.node(inner);
+    var b_target = BindingRef { 0, 0 };
+    var b_arg: u32 = 0;
+    if in_node.tag == core::Tag.call {
+        let bci = m.call(inner);
+        if bci.arguments.len == 1 {
+            b_target = g.resolve(m, bci.target);
+            b_arg = bci.arguments[0];
+        }
+    } else if in_node.tag == core::Tag.apply && m.node(in_node.a).tag == core::Tag.reference {
+        b_target = g.resolve(m, m.reference(in_node.a));
+        b_arg = in_node.b;
+    }
+    if b_arg == 0 || b_target.unit == 0 { return neverVal(), false, Error.none; }
+    let app_target, ok_app = matchBuilderToAppend(g, b_target, expect_str, 0);
+    if !ok_app { return neverVal(), false, Error.none; }
+    // Verify concrete monomorphic parameter and return types before evaluating arguments.
+    let tm .= g.units[resolved.unit - 1];
+    let tbody .= tm.body(resolved.binding);
+    if !tbody { return neverVal(), false, Error.none; }
+    let tparams = tm.bodyParameters(tbody);
+    let p0_ty, p0_ok = lowerInEnv(g, tm, tparams[0].ty, Env {});
+    let p1_ty, p1_ok = lowerInEnv(g, tm, tparams[1].ty, Env {});
+    let ret_ty, ret_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
+    if !p0_ok || !p1_ok || !ret_ok || ret_ty == wasmty::never || tagOf(g, ret_ty) == wasmty::Tag.function {
+        return neverVal(), false, Error.none;
+    }
+    let first_ty, f_ok = lowerInEnv(g, m, m.typeOf(first), f.env);
+    let sec_ty, s_ok = lowerInEnv(g, m, m.typeOf(second), f.env);
+    if !f_ok || !s_ok || first_ty != p0_ty || sec_ty != p1_ty { return neverVal(), false, Error.none; }
+    let _, _ = unwrapFixedExtendSource(g, f, m, second, true);
+    var dst_obj = prepared;
+    if dst_obj.ty == wasmty::never {
+        let dv, derr = expr(g, f, first);
+        if derr != Error.none { return dv, true, derr; }
+        if dv.ty == wasmty::never { return neverVal(), true, Error.none; }
+        dst_obj = dv;
+    }
+    let arg_val, aerr = expr(g, f, b_arg);
+    if aerr != Error.none { return arg_val, true, aerr; }
+    if arg_val.ty == wasmty::never { return neverVal(), true, Error.none; }
+    let dummy_p1, ferr = fresh(g, f, p1_ty, id);
+    if ferr != Error.none { return neverVal(), true, ferr; }
+    let all_args = g.reserveVals(2);
+    g.s.vals[all_args.start] = dst_obj;
+    g.s.vals[all_args.start + 1] = dummy_p1;
+    let callee, cerr = calleeOf(g, f, resolved, all_args, id);
+    if cerr != Error.none { return neverVal(), true, cerr; }
+    let after, rerr = restType(g, f, callee, 2, id);
+    if rerr != Error.none { return neverVal(), true, rerr; }
+    let prev_u = builder_fuse_unit;
+    let prev_n = builder_fuse_node;
+    let prev_s = builder_fuse_self;
+    let prev_a = builder_fuse_app;
+    let prev_v = builder_fuse_arg;
+    builder_fuse_unit = resolved.unit;
+    builder_fuse_node = fuse_node;
+    builder_fuse_self = fuse_self;
+    builder_fuse_app = app_target;
+    builder_fuse_arg = arg_val;
+    let inlined, was_inlined, ierr = inlineSmall(g, f, resolved, all_args, callee, after, id, false, true);
+    builder_fuse_unit = prev_u;
+    builder_fuse_node = prev_n;
+    builder_fuse_self = prev_s;
+    builder_fuse_app = prev_a;
+    builder_fuse_arg = prev_v;
+    if ierr != Error.none { return neverVal(), true, ierr; }
+    if was_inlined {
+        if resolved != target { let _ = recordAliasChain(g, target); }
+        g.recordInlined(resolved.unit, resolved.binding);
+        return inlined, true, Error.none;
+    }
+    return neverVal(), true, g.fail(m, id, "fused field extend inline failed");
+}
+
 // Direct calls and methods may use the same path only when the resolved
 // body forwards both arguments unchanged. A method has evaluated its receiver.
 recursive fn tryExtendForwarder(g: Generator&, f: Fn&, target: BindingRef, first: u32, second: u32, id: u32, prepared: Val) -> Val, bool, Error {
@@ -486,13 +1104,63 @@ recursive fn tryExtendForwarder(g: Generator&, f: Fn&, target: BindingRef, first
     if !g.hasUnit(resolved.unit) { return neverVal(), false, Error.none; }
     let tm .= g.units[resolved.unit - 1];
     let body .= tm.body(resolved.binding);
-    if !body || !forwardsStorageOp(tm, body, ops::Op.extend, 2) { return neverVal(), false, Error.none; }
+    if !body || !forwardsStorageOp(tm, body, ops::Op.extend, 2) {
+        return tryFieldExtendForwarder(g, f, target, resolved, first, second, id, prepared);
+    }
     let value, handled, err = tryFixedExtend(g, f, first, second, id, prepared);
     if handled {
         if resolved != target { let _ = recordAliasChain(g, target); }
         g.recordInlined(resolved.unit, resolved.binding);
+        return value, true, err;
     }
-    return value, handled, err;
+    // Builder-extend fusion: `dst.extend_view (string.from_u32 v).as_bytes` -> `append_u32_bytes v dst`.
+    let m .= g.units[f.unit - 1];
+    let dst_ty, dst_ok = lowerInEnv(g, m, m.typeOf(first), f.env);
+    if dst_ok && tagOf(g, dst_ty) == wasmty::Tag.array && !g.types.arrayFrozen(dst_ty) &&
+        g.types.node(dst_ty).a == wasmty::u8_ {
+        let inner, is_str_bytes = unwrapFixedExtendSource(g, f, m, second, false);
+        let in_node = m.node(inner);
+        var b_target = BindingRef { 0, 0 };
+        var b_arg: u32 = 0;
+        if in_node.tag == core::Tag.call {
+            let bci = m.call(inner);
+            if bci.arguments.len == 1 {
+                b_target = g.resolve(m, bci.target);
+                b_arg = bci.arguments[0];
+            }
+        } else if in_node.tag == core::Tag.apply && m.node(in_node.a).tag == core::Tag.reference {
+            b_target = g.resolve(m, m.reference(in_node.a));
+            b_arg = in_node.b;
+        }
+        if b_arg != 0 && b_target.unit != 0 {
+            let app_target, ok_app = matchBuilderToAppend(g, b_target, is_str_bytes, 0);
+            if ok_app {
+                let _, _ = unwrapFixedExtendSource(g, f, m, second, true);
+                var dst = prepared;
+                if dst.ty == wasmty::never {
+                    let dv, derr = expr(g, f, first);
+                    if derr != Error.none { return dv, true, derr; }
+                    if dv.ty == wasmty::never { return neverVal(), true, Error.none; }
+                    dst = dv;
+                }
+                let av, aerr = expr(g, f, b_arg);
+                if aerr != Error.none { return av, true, aerr; }
+                if av.ty == wasmty::never { return neverVal(), true, Error.none; }
+                let all_args = g.reserveVals(2);
+                g.s.vals[all_args.start] = av;
+                g.s.vals[all_args.start + 1] = dst;
+                let callee, cerr = calleeOf(g, f, app_target, all_args, id);
+                if cerr != Error.none { return neverVal(), true, cerr; }
+                let rest, rerr = restType(g, f, callee, 2, id);
+                if rerr != Error.none { return neverVal(), true, rerr; }
+                if resolved != target { let _ = recordAliasChain(g, target); }
+                g.recordInlined(resolved.unit, resolved.binding);
+                let res_v, call_err = callTarget(g, f, app_target, all_args, callee, rest, id);
+                return res_v, true, call_err;
+            }
+        }
+    }
+    return neverVal(), false, Error.none;
 }
 
 recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_nan: bool = false) -> Val, Error {
@@ -555,7 +1223,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_n
         let field_val, target, is_method, error = projectFieldOrMethod(g, f, cursor, receiver);
         if error != Error.none { return neverVal(), error; }
         if is_method {
-            if chain_len == 1 && m.node(chain_args[0]).tag == core::Tag.array && !isColdBindingTarget(g, target) {
+            if chain_len == 1 && !isColdBindingTarget(g, target) {
                 let value, handled, err = tryExtendForwarder(g, f, target, proj.a, chain_args[0], id, receiver);
                 if handled { return value, err; }
             }
@@ -591,6 +1259,22 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_n
             return res_v, res_err;
         }
         return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor, elide_nan);
+    }
+    if chain_len == 2 && m.node(cursor).tag == core::Tag.reference {
+        let u_target = g.resolve(m, m.reference(cursor));
+        if !isColdBindingTarget(g, u_target) {
+            let uval, uhandled, uerr = tryLazyUnwrapOr(g, f, u_target, chain_args[1], chain_args[0], id, elide_nan);
+            if uhandled { return uval, uerr; }
+        }
+    } else if chain_len == 1 && m.node(cursor).tag == core::Tag.call {
+        let uci = m.call(cursor);
+        if uci.arguments.len == 1 {
+            let u_target = g.resolve(m, uci.target);
+            if !isColdBindingTarget(g, u_target) {
+                let uval, uhandled, uerr = tryLazyUnwrapOr(g, f, u_target, uci.arguments[0], chain_args[0], id, elide_nan);
+                if uhandled { return uval, uerr; }
+            }
+        }
     }
     if chain_len > 0 && f.evidence_context != 0 {
         let target, callee, is_named = namedHead(g, f, cursor, chain_len);
@@ -2971,8 +3655,9 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         g.recordInlined(gen_resolved.unit, gen_resolved.binding);
         return emitFillOrGenerate(g, f, false, count_loc, src_val, gen_out_ty, id);
     }
-    if !cold_target && arguments.len == 2 &&
-        (m.node(arguments[1]).tag == core::Tag.reference || m.node(arguments[1]).tag == core::Tag.array) {
+    if !cold_target && arguments.len == 2 {
+        let uval, uhandled, uerr = tryLazyUnwrapOr(g, f, target, arguments[0], arguments[1], id, elide_nan);
+        if uhandled { return uval, uerr; }
         let value, handled, err = tryExtendForwarder(g, f, target, arguments[0], arguments[1], id, neverVal());
         if handled { return value, err; }
     }

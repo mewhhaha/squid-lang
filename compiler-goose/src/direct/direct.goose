@@ -354,6 +354,10 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if emitted != Error.none { return emitted; }
     if g.s.seq_rt_ready { squid_direct_function::patchSeqReleaseEntries(g, inits[..]); }
     var starts: u32[>..<] = [];
+    if g.s.static_strings.len != 0 {
+        // Static string owners MUST run first so slot k == persistent_split + k * entry_bytes, gen == 1.
+        starts.push(squid_direct_function::staticStringInits(g, m));
+    }
     var pools: u32[>..<] = [];
     for pool_id in g.s.pool_order { pools.push(pool_id); }
     // Insertion sort: a program reads few array constants.

@@ -342,38 +342,14 @@ func append_eight (v: U32) -> (out: own Builder): Builder =>
   return push_digits (pack_eight v).to_u64 8 out
 
 func leading_digits (v: U32) -> (out: own Builder): Builder =>
-  if v < 10:
-    return out.push (48 + v).to_u8
-  let x = v
-  let digits = 0u64
-  let count = 0
-  for ever:
-    let hi = x / 100
-    let pair = BCD_PAIR[x - hi * 100].to_u64
-    digits := self | (pair << (4 * count).to_u64)
-    count := self + (if x < 10 then 1 else 2)
-    if hi == 0:
-      break
-    x := hi
-  return push_digits digits count out
+  return append_u32_bytes v out
 
 @[inline]
 pub func append_u32 (value: U32) -> (out: own Builder): Builder =>
-  if value < 100:
-    if value < 10:
-      return out.push (48 + value).to_u8
-    let pair = BCD_PAIR[value]
-    out := self.push (48u8 + (pair >> 4u8))
-    return out.push (48u8 + (pair & 15u8))
-  out := Array.reserve self 10
-  return leading_digits value out
+  return append_u32_bytes value out
 
 pub func append_i32 (value: I32) -> (out: own Builder): Builder =>
-  out := Array.reserve self 11
-  if value < 0i32:
-    out := self.push '-'
-    return leading_digits (0 - value.to_u32) out
-  return leading_digits value.to_u32 out
+  return append_i32_bytes value out
 
 func unsigned_digits (value: U64) -> (out: own Builder): Builder =>
   if value <= 0xffffffffu64:

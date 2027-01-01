@@ -12270,7 +12270,26 @@ recursive fn scanLoopResizeNode(ctx: LoopResizeScan&, resized: u32[16]&, resized
             // A method of a value without arrays of its own has nothing to resize there. Its other arguments are checked
             // where it is applied.
             let is_pure, _, _ = pureFunctionArrow(m, m.typeOf(id), allow_open_tail);
-            if is_pure && lrok && !holdsContainer(g, lowered_recv, 0) { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); }
+            if is_pure && lrok {
+                if !holdsContainer(g, lowered_recv, 0) {
+                    return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
+                }
+                let target, exists, _ = g.dispatchTargetForReceiver(m, m.typeOf(n.a), lowered_recv, proj.field, types::Operator.none);
+                if exists && g.hasUnit(target.unit) {
+                    let resolved = followAliasTarget(g, target);
+                    if g.hasUnit(resolved.unit) {
+                        let tm .= g.units[resolved.unit - 1];
+                        let tbody .= tm.body(resolved.binding);
+                        if tbody && tbody.is_function && !tbody.runtime &&
+                            (tm.binding(resolved.binding).capability_parameters.own & 1) == 0 {
+                            let p0_pure, p0_own, _ = pureFunctionArrow(tm, tbody.scheme.root, allow_open_tail);
+                            if p0_pure && !p0_own {
+                                return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
+                            }
+                        }
+                    }
+                }
+            }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
@@ -15686,6 +15705,8 @@ recursive fn allocationFreeNode(ctx: AllocationScan&, enclosing: const Fn?, left
             if !coreTypeUnboxed(g, env, m, m.typeOf(change.value)) { return false; }
             if !allocationFreeNode(ctx, enclosing, left, change.root) || !allocationFreeNode(ctx, enclosing, left, change.value) { return false; }
             for sel in sels {
+                if (sel.source_type != 0 && !coreTypeUnboxed(g, env, m, sel.source_type)) ||
+                    (sel.result_type != 0 && !coreTypeUnboxed(g, env, m, sel.result_type)) { return false; }
                 if sel.kind == core::UpdateKind.index && !allocationFreeNode(ctx, enclosing, left, sel.index) { return false; }
             }
             return true;
@@ -16145,7 +16166,25 @@ recursive fn collectLoopArrayNode(ctx: LoopArrayScan&, uses: LoopArrayUses&, lef
                 }
                 if is_cont {
                     let owner, _ = resizedReceiver(g, m, id, env);
-                    if owner != 0 || readsElementMethod(g, m, n.a, env) {
+                    var is_read_method = owner != 0 || readsElementMethod(g, m, n.a, env);
+                    if !is_read_method {
+                        let rlt, rlok = lowerInEnv(g, m, rty, env);
+                        if rlok {
+                            let mtgt, mexists, _ = g.dispatchTargetForReceiver(m, rty, rlt, m.projection(m.node(n.a).b).field, types::Operator.none);
+                            if mexists && g.hasUnit(mtgt.unit) {
+                                let mres = followAliasTarget(g, mtgt);
+                                if g.hasUnit(mres.unit) {
+                                    let mtm .= g.units[mres.unit - 1];
+                                    let mbody .= mtm.body(mres.binding);
+                                    if mbody && mbody.is_function && !mbody.runtime &&
+                                        (mtm.binding(mres.binding).capability_parameters.own & 1) == 0 {
+                                        is_read_method = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if is_read_method {
                         addLoopReceiver(m, uses, receiver);
                     }
                 } else if agg_ty > wasmty::never {
