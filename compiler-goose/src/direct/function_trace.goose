@@ -308,7 +308,14 @@ fn ensureTraceEnter(g: Generator&, fns: const TraceFns&) -> u32, Error {
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
     let context = local32(g, f);
-    gget(g, g.runtime_().arena_top); traceAlignUp(g); lset(g, context);
+    let rt = g.runtime_();
+    gget(g, rt.arena_top); traceAlignUp(g); lset(g, context);
+    if rt.answer != 0 {
+        // What the trace leaves behind is not zero, see `emitAnswerBlock`.
+        lget(g, context); gget(g, rt.answer_clean_end);
+        lget(g, context); gget(g, rt.answer_clean_end); op(g, OP_i32_lt_u); op(g, OP_select);
+        gset(g, rt.answer_clean_end);
+    }
     lget(g, context); op(g, OP_i64_extend_i32_u);
     lget(g, 0); traceAddConst(g, trace_context_bytes); traceAlignUp(g); ltee(g, 0); op(g, OP_i64_extend_i32_u);
     op(g, OP_i64_add); callf(g, fns.reach); op(g, OP_i32_eqz);

@@ -2683,7 +2683,7 @@
      },
      "core_nodes": 6372,
      "effect_rows": 106,
-     "emitted_functions": 27,
+     "emitted_functions": 28,
      "filename": "direct/host.sq",
      "files": 2,
      "imported_schemes": 5,
@@ -2696,11 +2696,11 @@
      "syntax_nodes": 100,
      "type_nodes": 337,
      "type_versions": 43,
-     "wasm_bytes": 5894
+     "wasm_bytes": 6314
     }
    ],
-   "wasm_bytes": 5894,
-   "wasm_sha256": "c655a2acb1e253f6eb547aff549913cfeb75fab3ed38dd95a700267a1db839ad"
+   "wasm_bytes": 6314,
+   "wasm_sha256": "32787bd75e756df78d6a9bbca3aced0583bb58d9a53d57b201bb431851058ee1"
   },
   "direct/inferred_types.sq": {
    "exit": 0,

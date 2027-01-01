@@ -1,0 +1,52 @@
+// The program owns each answer, so that it can change, grow, keep and free one.
+const last = func (xs: #[U32]): U32 =>
+  let value = 0
+  for x in xs:
+    value := x
+  return value
+
+io change (host: #[U32] -> #[U32] ! {Foreign}): #[U32] =>
+  use first <- host #[1]
+  use second <- host #[2]
+  let out = first
+  for i in 0..out.length:
+    out[i] := out[i] + 1
+  for x in second:
+    out := @storage.push self x
+  return out
+
+io repeat (host: U32 -> #[U32] ! {Foreign}): U32 => return do:
+  let total = 0
+  for i in 0..64:
+    use answer <- host i
+    total := total + last answer
+  return total
+
+io bytes (host: #[U8] -> #[U8] ! {Foreign}): #[U8] =>
+  use answer <- host b"abc"
+  let out = answer
+  out := @storage.push self 7u8
+  return out
+
+io wide (host: U32 -> #[F64] ! {Foreign}): F64 =>
+  use answer <- host 1
+  let total = 0.0f64
+  for x in answer:
+    total := total + x
+  return total
+
+type List is data = | $Nil | $Cons { head: U32, tail: List }
+
+const sum = func (l: List): U32 =>
+  case l of
+    $Nil => 0
+    $Cons { head, tail } => head + sum tail
+
+// The loop frees what it no longer needs, and leaves its tables in memory that is free.
+io traced (host: U32 -> #[U32] ! {Foreign}): U32 =>
+  let l: List = $Nil
+  for i in 0..100000:
+    if i % 400 == 399: l := $Nil
+    else: l := $Cons { head: i, tail: self }
+  use answer <- host (sum l)
+  return answer.length

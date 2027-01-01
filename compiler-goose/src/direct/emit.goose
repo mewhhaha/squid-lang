@@ -622,6 +622,8 @@ root struct State {
     // Closures that jump to a named function around them.
     leaving_closures: U64Map = U64Map {},
     rt_has_persistent: bool = false,
+    // Whether a host call returns an array that can be written where it stays, see `answer` in the runtime.
+    rt_has_answers: bool = false,
     // Whether workers of a parallel spark can create arrays, see `emitParallel` in the runtime.
     par_storage: bool = false,
     // Whether `deepCopyValue` copies what a worker made: all storage, but not what is older than the worker.
@@ -1700,7 +1702,7 @@ fn runtime_(g: Generator&) -> const Runtime& {
             transport: wasm::transportBudget(),
             ..
         };
-        g.s.rt = rt::emitWithOptions(g.module, budgets, hf, hp, g.s.par_dispatch_import);
+        g.s.rt = rt::emitWithOptions(g.module, budgets, hf, hp, g.s.par_dispatch_import, g.s.rt_has_answers);
         if unitsHaveAborts(g.units) {
             g.s.rt.abort_pending=wasm::addGlobal(g.module,wasm::VT_i32,true,0);
         }

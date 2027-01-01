@@ -122,6 +122,88 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
 }
 
 {
+  const { invoke, packet, copy, guest, memory } = instantiate("compiler/large_answers_stay_where_the_host_wrote_them");
+  const filled = (length, value) => new Uint32Array(length).fill(value);
+  const allocate = guest["squid:allocate"];
+  const words = (ptr, length) => new Uint32Array(memory.buffer, ptr, length);
+  // 64 KiB is the least size of an answer that stays, and a small one is copied.
+  for (const length of [0, 1, 16383, 16384, 16385, 70000]) {
+    for (const second of [3, 20000]) {
+      let calls = 0;
+      const result = invoke("change", (ptr) => {
+        assert.deepEqual(copy(ptr, Uint32Array), Uint32Array.of(++calls));
+        return packet(calls === 1 ? filled(length, 5) : filled(second, 9));
+      }, Uint32Array);
+      assert.equal(result.length, length + second);
+      assert.ok(result.subarray(0, length).every((word) => word === 6));
+      assert.ok(result.subarray(length).every((word) => word === 9));
+    }
+  }
+  for (const length of [3, 65535, 65536, 65537, 200001]) {
+    const sent = Uint8Array.from({ length }, (_, i) => i * 31);
+    const result = invoke("bytes", () => packet(sent), Uint8Array);
+    assert.equal(result.length, length + 1);
+    assert.deepEqual(result.subarray(0, length), sent);
+    assert.equal(result[length], 7);
+  }
+  assert.equal(invoke("wide", () => packet(new Float64Array(50000).fill(0.5))), 25000);
+
+  // A freed answer makes room for the next one, also when the host prepares packets that it does not return.
+  const answers = [
+    () => packet(filled(100000, 1)),
+    () => { packet(filled(100000, 7)); return packet(filled(100000, 1)); },
+    () => { const answer = packet(filled(100000, 1)); packet(filled(30000, 7)); return answer; },
+    () => { packet(filled(100000, 7)); return packet(filled(2, 1)); },
+  ];
+  for (const answer of answers) {
+    for (let round = 0, size; round < 6; ++round) {
+      let calls = 0;
+      assert.ok(invoke("change", () => { ++calls; return answer(); }, Uint32Array).length > 0);
+      assert.equal(calls, 2);
+      if (round === 1) size = memory.buffer.byteLength;
+      if (round > 1) assert.equal(memory.buffer.byteLength, size);
+    }
+  }
+
+  // New packets are zero where an old one was.
+  invoke("change", () => packet(filled(100000, 0xffffffff)));
+  invoke("change", () => {
+    const first = allocate(400004), second = allocate(400004);
+    for (const ptr of [first, second]) assert.ok(words(ptr, 100001).every((word) => word === 0));
+    return first;
+  });
+
+  // Also where a loop kept the tables with which it frees recursive data. Each instance has clean memory once.
+  for (const length of [16384, 100000]) {
+    const { invoke, guest, memory } = loadGuest(output);
+    for (let round = 0; round < 3; ++round) {
+      assert.equal(invoke("traced", () => {
+        const ptr = guest["squid:allocate"](4 * length + 4), answer = new Uint32Array(memory.buffer, ptr, length + 1);
+        assert.ok(answer.every((word) => word === 0));
+        answer.fill(0xffffffff);
+        answer[0] = length;
+        return ptr;
+      }), length);
+    }
+  }
+
+  // The program only takes what the host was given, and recovers.
+  let size;
+  for (let i = 0; i < 5; ++i) {
+    assert.throws(() => invoke("change", () => { packet(filled(100000, 1)); fails(); }), /host failed/);
+    for (const wrong of [
+      () => { const ptr = packet(filled(100000, 1)); words(ptr, 1)[0] = 0x0fffffff; return ptr; },
+      () => { packet(filled(100000, 1)); return -4; },
+      () => -3,
+      () => -4,
+    ]) assert.throws(() => invoke("change", wrong), WebAssembly.RuntimeError);
+    assert.equal(invoke("repeat", () => packet(filled(100000, 2))), 128);
+    if (i === 1) size = memory.buffer.byteLength;
+    if (i > 1) assert.equal(memory.buffer.byteLength, size);
+  }
+}
+
+{
   const { invoke, memory, host } = instantiate("compiler/foreign_callbacks_pass_and_pull_host_views");
   for (const [name, expected, sum] of [["pass_view", [20, 30, 40], 90], ["forward_host_ro", [3, 4], 7]]) {
     assert.equal(invoke(name, (descriptor) => {

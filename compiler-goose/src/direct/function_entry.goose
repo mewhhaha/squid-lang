@@ -211,6 +211,49 @@ fn fromPacket(g: Generator&, f: Fn&, ty: Ty, packet: u32, zero_copy: bool = fals
     op(g, 0);
     return Val { ty, handle.start, handle.len }, Error.none;
 }
+// The array at `packet`, which the host returned. `allocate` may have put it where it can stay.
+fn takeAnswer(g: Generator&, f: Fn&, ty: Ty, packet: u32) -> Val, Error {
+    let rt = g.runtime_();
+    let elem_step = packetElemStep(tagOf(g, g.types.node(ty).a));
+    let slot = local32(g, f);
+    let gen = local32(g, f);
+    lget(g, packet);
+    i32Const(g, 4);
+    op(g, OP_i32_add);
+    gget(g, rt.answer);
+    op(g, OP_i32_eq);
+    let branch = open(g, f, OP_if_);
+    let length = local32(g, f);
+    lget(g, packet);
+    loadI32(g);
+    ltee(g, length);
+    gget(g, rt.answer_cap);
+    i32Const(g, elem_step);
+    op(g, OP_i32_div_u);
+    op(g, OP_i32_gt_u);
+    trap(g, f);
+    gget(g, rt.answer);
+    lget(g, length);
+    gget(g, rt.answer_cap);
+    i32Const(g, rt::state_heap);
+    op(g, OP_i32_or);
+    callf(g, rt.open);
+    lset(g, gen);
+    lset(g, slot);
+    i32Const(g, 0);
+    gset(g, rt.answer);
+    popCheckedArraysAt(f, branch);
+    op(g, OP_else_);
+    callf(g, rt.drop_answer);
+    let copied, error = fromPacket(g, f, ty, packet);
+    if error != Error.none { return neverVal(), error; }
+    lget(g, w(g, copied, 0));
+    lset(g, slot);
+    lget(g, w(g, copied, 1));
+    lset(g, gen);
+    close(g, f);
+    return valOf2(g, ty, slot, gen), Error.none;
+}
 fn emitCopyArrayToPacket(g: Generator&, f: Fn&, dst_packet: u32, src_base: u32, length: u32, bytes: u32, is_bool_arr: bool) {
     if !is_bool_arr {
         lget(g, dst_packet);
@@ -518,11 +561,21 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
     else if has_view_arg { lget(g, view_packed); }
     else if first == Abi.unit { i32Const(g, 0); }
     else { push(g, argument); }
+    let has_answer = isArray(second) && !wasm::singleShotEnabled();
+    if has_answer {
+        let rt = g.runtime_();
+        // Before there is a block, the only packet that matches the answer lies outside the memory.
+        i32Const(g, 1);
+        gset(g, rt.answer);
+        i32Const(g, 0);
+        gset(g, rt.answer_cap);
+    }
     callf(g, key.id);
     if isArray(second) {
         let address = local32(g, f);
         lset(g, address);
         noteAllocation(f);
+        if has_answer { return takeAnswer(g, f, arrow.b, address); }
         return fromPacket(g, f, arrow.b, address);
     }
     if isView(second) {
@@ -7799,6 +7852,7 @@ fn hostImport(g: Generator&, first: Abi, second: Abi) -> u32 {
     name.append(abiName(first));
     name.append("_");
     name.append(abiName(second));
+    if isArray(second) { g.s.rt_has_answers = true; }
     let signature = g.module.signature([VT_externref, abiCallbackParamMachine(first)], [abiMachine(second)]);
     let import_id = g.module.importFunction("squid:host/1", name[..], signature);
     let stored = g.s.host_imports.put(key, import_id);
