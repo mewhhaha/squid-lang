@@ -7,13 +7,13 @@
     "c_flags": [
       "-std=gnu11",
       "-D_GNU_SOURCE",
-      "-O2",
+      "-O0",
       "-pthread",
       "-Wno-parentheses-equality"
     ],
     "cc_sha256": "8ef402d453d1ba4902e4ee0f0f847f6cfa01400c95aa43c24e97818b9c0e3f45",
     "entry": "src/main.goose",
-    "goose_inline": "-O2",
+    "goose_inline": "-O0",
     "goose_sha256": "aafc1757d5094dae132b53503deb668f6d6b4397f35308bd0a04fb39ba10b57e",
     "host": "linux",
     "host_entry": "squid_goose_main",
@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/user/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "b1d3b11c83a47548fced17afd4f06b24447606c6bf35b1d21115163d6bd9d36b",
+  "digest": "6d763a64ec56f9714d21569537988e4aa458d1da4602c3d123959f250aadf6af",
   "goose": "/home/user/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -455,9 +455,9 @@
       "sha256": "698b1a5a54c0e63576628ab80f65d7a8dd4a18077a467a20ab134bfe0e049178"
     },
     {
-      "bytes": 1739868,
+      "bytes": 1740278,
       "path": "src/direct/function_control.goose",
-      "sha256": "445eb8ca11dd6cf86018f4f029ca94eea9297915816fca3cd942f19f1c47ca13"
+      "sha256": "9c73f463bd515a541a54ae3c889126834084c8ee0e43525d8fe1b0de265703f3"
     },
     {
       "bytes": 279291,
@@ -590,9 +590,9 @@
       "sha256": "ef5dec217b648eaf3b79602225c60674f15246b9c04b2c7ec7e514b6f19d0c40"
     },
     {
-      "bytes": 139884,
+      "bytes": 141325,
       "path": "src/direct/runtime.goose",
-      "sha256": "fe2358d34f478924caaf62a92f5710a1d753bfdca8db7fd54fe00d479837ac1d"
+      "sha256": "265c8889ed9021315eb237021554a84b58dcfda8e3a3f79a4da224534bebbfbb"
     },
     {
       "bytes": 36101,
