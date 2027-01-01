@@ -1,0 +1,16 @@
+// Both inputs must validate, even if the first row accepts.
+io observe (packet: #[U8]): U32 =>
+  let $Just text = string.from_bytes packet else: return 4000000000
+  let [count, mode, a, b, x, y] = string.split "#" text else: return 4000000000
+  let $Just n = string.parse_u32 count else: return 4000000001
+  let $Just first = parse a else: return 4000000002
+  let $Just second = parse b else: return 4000000003
+  let $Just even = version.parse x else: return 4000000004
+  let $Just odd = version.parse y else: return 4000000005
+  let joined = mode == "both"
+  let sum = 0u32
+  for i in 0u32..n:
+    let candidate = if i % 2 == 0 then even else odd
+    let hit = if joined then combined first second candidate else single first candidate
+    sum := self * 31 + (if hit then 2 else 1)
+  return sum

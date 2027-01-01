@@ -1,0 +1,28 @@
+// Public analogue. Rows are CSVs of unsigned equality tests, separated by '|'.
+import * as iter from "std/iter"
+import * as string from "std/string"
+
+type Version = U32
+type Comparator = U32
+type VersionRange is data = $VersionRange #[#[Comparator]]
+
+func accepts (value: Version) -> (limit: Comparator): Bool =>
+  if limit == 99: return 1u32 / (limit - 99) == value
+  return value == limit
+
+func VersionRange.contains (ranges: VersionRange) -> (value: Version): Bool =>
+  let $VersionRange rows = ranges
+  if rows.is_empty: return true
+  return iter.any (iter.all (accepts value)) rows
+
+func parse (text: String): Maybe VersionRange =>
+  let rows: #[#[Comparator]] = #[]
+  if not text.is_empty:
+    for group in string.split "|" text:
+      let row: #[Comparator] = #[]
+      if group != "*":
+        for field in string.split "," group:
+          let $Just value = string.parse_u32 field else: return $Nothing
+          row := self.push value
+      rows := self.push row
+  return $Just ($VersionRange rows)
