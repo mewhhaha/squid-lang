@@ -229,6 +229,9 @@ struct Runtime {
     // each effect, or 0. A frame has one entry for each operation of its effect:
     // {closure slot, closure environment, table of the scope that installed it}.
     effect_context: u32 = 0,
+    // Only with trusted owners: how many invocations began or were finished, so that one can tell after a host call that
+    // its arrays are still there.
+    invocations: u32 = 0,
     // Copies the table of the current scope for one that installs providers.
     effect_open: u32 = 0,
     abort_pending: u32 = 0,
@@ -480,7 +483,8 @@ fn emitFlatOwner(h: H&, layout: const Layout&, slot_local: u32) {
 // Closing an owner changes its generation, so a match also means that the slot
 // is open. Handles only come from `open`, so the slot is in range, its block
 // exists, and the generation is not 0, which only slots never opened have.
-fn emitCheck(h: H&, r: const Runtime&) {
+// With trusted owners only the entry is found, unless `always`.
+fn emitCheck(h: H&, r: const Runtime&, always: bool = false) {
     let entry = temp(h);
     if r.layout.flat_owners != 0 {
         emitFlatOwner(h, r.layout, 0);
@@ -496,6 +500,7 @@ fn emitCheck(h: H&, r: const Runtime&) {
         op(h, wasm::OP_i32_and);
         op(h, wasm::OP_i32_add);
     }
+    if wasm::trustOwners() && !always { return; }
     tee(h, entry);
     load(h, entry_generation);
     get(h, 1);
@@ -1376,6 +1381,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     r.transport_cap = wasm::addGlobal(module, i32t, true, 0);
     r.transport_top = wasm::addGlobal(module, i32t, true, 0);
     r.effect_context = wasm::addGlobal(module, i32t, true, 0);
+    if wasm::trustOwners() { r.invocations = wasm::addGlobal(module, i32t, true, 0); }
     r.escape_min_slot = wasm::addGlobal(module, i32t, true, 0xffffffff);
     r.persistent_free_head = wasm::addGlobal(module, i32t, true, 0);
     r.persistent_free_count = wasm::addGlobal(module, i32t, true, 0);
@@ -3593,9 +3599,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             k(h, layout.persistent_split);
             op(h, wasm::OP_i32_lt_u);
             trapIf(h);
-            get(h, 0);
-            get(h, 1);
-            call(h, r.check);
+            // Freeing an entry twice would damage the free lists, and this runs rarely.
+            emitCheck(h, r, true);
             tee(h, entry);
             load(h, entry_capacity);
             tee(h, cap);

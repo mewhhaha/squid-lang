@@ -994,6 +994,12 @@ io run (n: U32): U32 =>
             self.assertGreaterEqual(generation_checks(body), 1, (heap, body))
             self.assertEqual(cli("run", wasm, "run", "0"), "10")
             self.assertEqual(cli("run", wasm, "run", "1"), "30")
+            wasm, wat = self.build_sq("nested_trusted", source, "--heap-mb", heap, "--trust-owners")
+            body, = re.findall(r"^  \(func \$[^\s]*read_nested[^\n]* .*?(?=^  \()", wat, re.M | re.S)
+            self.assertEqual(generation_checks(body), 0, (heap, body))
+            self.assertNotRegex(body, r"i32\.load offset=20492")
+            self.assertEqual(cli("run", wasm, "run", "0"), "10")
+            self.assertEqual(cli("run", wasm, "run", "1"), "30")
 
     def test_host_reentry_does_not_forge_generation_or_skip_checks(self):
         source = """
@@ -1033,8 +1039,8 @@ io clobber (x: U32): U32 =>
   a := self.push (x + 3)
   return a[0]
 """
-        for heap in ("128", "512"):
-            wasm, _ = self.build_sq("reentry", source, "--heap-mb", heap)
+        for flags in (("128",), ("512",), ("128", "--trust-owners"), ("512", "--trust-owners")):
+            wasm, _ = self.build_sq("reentry", source, "--heap-mb", *flags)
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 import { loadGuest } from "./instance.mjs";

@@ -1134,6 +1134,10 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32,
         return;
     }
     emitOwnerEntryUnchecked(g, slot);
+    if wasm::trustOwners() {
+        if keep { ltee(g, entry); } else { lset(g, entry); }
+        return;
+    }
     ltee(g, entry);
     loadI32(g, rt::entry_generation);
     lget(g, generation);
@@ -1147,11 +1151,13 @@ fn checkFlatArray(g: Generator&, f: Fn&, slot: u32, generation: u32) -> u32, u32
     let first = g.runtime_().layout.flat_owners;
     let base = local32(g, f);
     let length = local32(g, f);
-    lget(g, slot);
-    loadI32(g, first + rt::entry_generation);
-    lget(g, generation);
-    op(g, OP_i32_ne);
-    trap(g, f);
+    if !wasm::trustOwners() {
+        lget(g, slot);
+        loadI32(g, first + rt::entry_generation);
+        lget(g, generation);
+        op(g, OP_i32_ne);
+        trap(g, f);
+    }
     lget(g, slot);
     loadI32(g, first + rt::entry_base);
     lset(g, base);

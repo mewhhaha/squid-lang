@@ -23,7 +23,7 @@ fn refreshIdentity() {
  let hb=wasm::heapBudget();
  let tb=wasm::transportBudget();
  let default_budgets=sb==wasm::default_stack_bytes && hb==wasm::default_heap_bytes && tb==wasm::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && !wasm::threeOnly() && !wasm::threeBits() && wasm::parallelDispatchEnabled() && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && !wasm::threeOnly() && !wasm::threeBits() && !wasm::trustOwners() && wasm::parallelDispatchEnabled() && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -49,6 +49,7 @@ fn refreshIdentity() {
  if !wasm::parallelDispatchEnabled() {hash.update("no-parallel-dispatch");}
  if runtime_index_checks {hash.update("runtime-index-checks");}
  if single_shot {hash.update("single-shot");}
+ if wasm::trustOwners() {hash.update("trust-owners");}
  if !default_budgets {
   hash.update("memory-budgets");
   var bbuf:u8[12]=[0;12];
@@ -90,6 +91,10 @@ fn configureTestMode(enabled:bool) {
 }
 fn configureSingleShot(enabled:bool) {
  wasm::setSingleShot(enabled);
+ refreshIdentity();
+}
+fn configureTrustOwners(enabled:bool) {
+ wasm::setTrustOwners(enabled);
  refreshIdentity();
 }
 fn configureReportAlloc(enabled:bool) {
