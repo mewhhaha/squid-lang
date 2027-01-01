@@ -176,6 +176,93 @@ io outside (n: U32): U32 =>
                     for n in (1, 16, 40):
                         cli("run", output, "outside", str(n), status=3)
 
+    def test_counted_appends_match_the_scalar_loop(self):
+        """Each lane width, onto empty and filled arrays, from offset views and over tails."""
+        def module(ty, value, element):
+            return f"""func lanes (own a: #[{ty}]) -> (b: &[{ty}]) -> (lo: U32) -> (hi: U32): #[{ty}] =>
+  let out = a
+  for i in lo .. hi:
+    let x = b[i]
+    out := self.push ({value})
+  return out
+
+func scalar (own a: #[{ty}]) -> (b: &[{ty}]) -> (lo: U32) -> (hi: U32): #[{ty}] =>
+  let out = a
+  let i = lo
+  for ever:
+    if i >= hi:
+      break
+    let x = b[i]
+    out := self.push ({value})
+    i := self + 1
+  return out
+
+// The array has another last element on each step.
+func chain (n: U32) -> (first: {ty}): #[{ty}] =>
+  let out = #[first]
+  for i in 0 .. n:
+    out := self.push out[i]
+  return out
+
+func input (n: U32): #[{ty}] => #[{element} | i <- 0 .. n]
+
+func equal (a: &[{ty}]) -> (b: &[{ty}]): Bool =>
+  if a.length != b.length: return false
+  for i in 0 .. a.length:
+    if a[i] != b[i]: return false
+  return true
+
+io check (n: U32): U32 =>
+  let wrong: U32 = 0
+  let source = input (n + 4)
+  for start in 0u32 .. 4:
+    let view = &source[start ..]
+    for lo in 0u32 .. 3:
+      let fast = lanes (input (start * 3)) view lo n
+      let slow = scalar (input (start * 3)) view lo n
+      if not (equal (&fast[..]) (&slow[..])):
+        wrong := self + 1
+  let copies = chain n source[1]
+  if copies.length != n + 1:
+    wrong := self + 1
+  let counted: #[U32] = #[]
+  for i in 0 .. n:
+    counted := self.push (i * 3 + 1)
+  if counted.length != n:
+    wrong := self + 1
+  for i in 0 .. counted.length:
+    if counted[i] != i * 3 + 1:
+      wrong := self + 1
+  for x in copies:
+    if x != source[1]:
+      wrong := self + 1
+  return wrong
+
+io outside (n: U32): U32 =>
+  let source = input n
+  return (lanes #[] (&source[..]) 0 (n + 1)).length
+"""
+        cases = {
+            "U8": ("(x ^ 3u8) + (x >> 1u8)", "U32.to_u8 (i * 37 & 255)"),
+            "U32": ("x * 3u32 + (x % 7u32) + i", "i * 2654435769u32"),
+            "I32": ("if x < x + x then x else x * x", "U32.to_i32 (i * 2654435769u32)"),
+            "F32": ("x * 0.5 + 1.25", "U32.to_f32 (i * 77 % 101)"),
+            "U64": ("(x << 3u64) | (x + 5u64)", "i.to_u64 * 11400714819323198485u64"),
+            "F64": ("x / 3.0f64 - 1.5f64", "U32.to_f64 (i * 77 % 101)"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for ty, (value, element) in cases.items():
+                with self.subTest(ty=ty):
+                    source = Path(tmp) / f"{ty}.sq"
+                    source.write_text(module(ty, value, element))
+                    output = source.with_suffix(".wasm")
+                    report = build(source, output, "--runtime-index-checks").stderr
+                    self.assertRegex(report, r"three: store .* simd=1 .*reason=append")
+                    for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130):
+                        self.assertEqual(cli("run", output, "check", str(n)), "0", f"{ty} {n}")
+                    for n in (1, 16, 40):
+                        cli("run", output, "outside", str(n), status=3)
+
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):
             self.assertEqual(cli("run", FIXTURE, "swap", "8", *flags), "1973")

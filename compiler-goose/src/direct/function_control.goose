@@ -15948,6 +15948,13 @@ recursive fn tryEmitSingleAppendLoop(
     lget(g, orig_len);
     lset(g, cur_len);
     if pushed != 0 { copyLoadedNumbers(g, f, id, info, pushed, target_val.ty, target_step, index, end_loc, trip, entry, base_loc, cur_len); }
+    if columns.mode != PACKED_SOA {
+        let _, lanes_err = tryThreeStoreLoop(g, f, id, info, carry_in_place, index, end_loc, ThreeAppend {
+            array: target_val, owner: carries[target_ci].iteration, backedge: carries[target_ci].backedge,
+            entry: entry, base: base_loc, length: cur_len,
+        });
+        if lanes_err != Error.none { f.in_specialized_loop = prev_spec; f.spec_loop_depth = prev_sd; return true, lanes_err; }
+    }
     f.append_slot = w(g, target_val, 0);
     f.append_generation = w(g, target_val, 1);
     f.append_entry = entry;

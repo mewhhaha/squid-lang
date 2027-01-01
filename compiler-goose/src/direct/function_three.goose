@@ -10450,6 +10450,9 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
 
 // An in-place write `dst[index] := value` of a counted loop.
 struct ThreeStore { binding: u32, array: Val, elem: Ty, index: u32, value: u32 }
+// The array to which a loop appends one element on every step. It has room for
+// all of them, so that its elements stay at `base` while `length` grows.
+struct ThreeAppend { array: Val = Val {}, owner: u32 = 0, backedge: u32 = 0, entry: u32 = 0, base: u32 = 0, length: u32 = 0 }
 // A word is the loop counter plus loop-invariant terms, so that consecutive
 // steps address consecutive elements even if the sum wraps.
 recursive fn threeUnitStride(n: const three::Net&, id: u32, counter: u32, preloop: const bool[:], depth: u32 = 0) -> bool {
@@ -10509,8 +10512,14 @@ fn threeLaneEmit(g: Generator&, f: const Fn&, n: const three::Net&, lane: const 
 // Runs ahead of the scalar loop and advances its counter. That loop finishes
 // the tail, and keeps the whole range if an access could leave its array or a
 // source overlaps a destination. So traps and partial writes stay its own.
+//
+// With an owner in `append`, the loop is `for i in a..b: dst := push dst value`
+// instead. Nothing else has the memory behind the elements of `dst`, so that no
+// source can overlap it.
 fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
-                     carry_in_place: const bool[64]&, index: u32, end: u32) -> bool, Error {
+                     carry_in_place: const bool[64]&, index: u32, end: u32,
+                     append: ThreeAppend = ThreeAppend {}) -> bool, Error {
+    let appends = append.owner != 0;
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 || info.can_exit ||
         mayFork(g, f) || wasm::memory64Enabled() || wasm::threeBits() { return false, Error.none; }
     let m .= g.units[f.unit - 1];
@@ -10522,8 +10531,22 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     let body = m.node(info.body);
     let nested = body.tag == core::Tag.suite || body.tag == core::Tag.block_;
     let steps = if nested { m.children(info.body).len } else { 1 };
-    if steps == 0 || steps > 32 ||
-        threeStoreUpdate(m, if nested { m.children(info.body)[steps - 1] } else { info.body }) == 0 { return false, Error.none; }
+    if steps == 0 || steps > 32 { return false, Error.none; }
+    let final = if nested { m.children(info.body)[steps - 1] } else { info.body };
+    var pushed: u32 = 0;
+    if appends {
+        let item, _, _ = appendStream(g, m, final, append.array.ty, append.owner, append.backedge, true);
+        pushed = item;
+        if pushed == 0 { return false, Error.none; }
+        // The array has another length on each step.
+        var same: u32[64] = [0; 64];
+        same[0] = append.owner;
+        var budget: i64 = 256;
+        for si in 0..(steps - 1) {
+            if usesAppendOwner(m, m.children(info.body)[si], same, 1, budget) { return false, Error.none; }
+        }
+        if usesAppendOwner(m, pushed, same, 1, budget) { return false, Error.none; }
+    } else if threeStoreUpdate(m, final) == 0 { return false, Error.none; }
 
     var p = ThreePlan { env: f.env };
     var n = three::Net {};
@@ -10551,7 +10574,13 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     for si in 0..steps {
         let stmt = if nested { m.children(info.body)[si] } else { info.body };
         let update = threeStoreUpdate(m, stmt);
-        if update == 0 { let _ = threeWalk(g, f, m, p, n, stmt, 0); }
+        if appends && si == steps - 1 {
+            let elem = g.types.node(append.array.ty).a;
+            let value = threeWalk(g, f, m, p, n, pushed, 0);
+            if p.reason.len != 0 || n.words[value].ty != elem { return threeUnstored(g, f, p, n, id, "store-value"); }
+            stores.push(ThreeStore { binding: append.owner, array: append.array, elem: elem, index: counter, value: value });
+        } else if update == 0 { let _ = threeWalk(g, f, m, p, n, stmt, 0); }
+        else if appends { return threeUnstored(g, f, p, n, id, "store-shape"); }
         else {
             let target = m.updateInfo(update);
             let path = m.updateSelectors(update);
@@ -10642,8 +10671,15 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
 
     // Nothing was emitted so far. From here on the prefix is committed.
     for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
-    let first = m.node(info.first);
-    let trips = if first.tag == core::Tag.constant && first.a == 0 { end } else { emitLaneCount(g, f, index, end) };
+    // An earlier pass can have done a part of the range, or all of it.
+    let trips = emitLaneCount(g, f, index, end);
+    let per = 16 / width;
+    // Most loops that append are short.
+    var long: u32 = 0;
+    if appends {
+        lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u);
+        long = open(g, f, OP_if_);
+    }
     var bases: u32[>..] = [];
     for stream in p.streams[..] {
         if tagOf(g, stream.source.ty) == wasmty::Tag.view {
@@ -10658,11 +10694,14 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
             threeSetPort(n, stream.length, length);
         }
     }
-    let per = 16 / width;
-    lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u);
+    if appends { i32Const(g, 1); } else { lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u); }
     // Cursors over the destinations first, then over the sources.
     var cursor: u32[>..] = [];
     for at in 0..(stores.len + p.reads.len) {
+        if appends && at == 0 {
+            cursor.push(emitOffsetAddress(g, f, append.base, append.length, width));
+            continue;
+        }
         let word = if at < stores.len { stores[at].index } else { p.reads[at - stores.len].index };
         var base: u32 = 0;
         var length: u32 = 0;
@@ -10677,7 +10716,7 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
         if word == counter {
             lget(g, end); lget(g, length); op(g, OP_i32_le_u); op(g, OP_i32_and);
             lget(g, base);
-            if trips != end { lget(g, index); i32Const(g, width); op(g, OP_i32_mul); op(g, OP_i32_add); }
+            lget(g, index); i32Const(g, width); op(g, OP_i32_mul); op(g, OP_i32_add);
         } else {
             // An index wraps as a whole, so the last one cannot be less than the first.
             let start = local32(g, f);
@@ -10692,6 +10731,7 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
     }
     var span: u32 = 0;
     for si in 0..stores.len {
+        if appends { break; }
         for at in (si + 1)..cursor.len {
             if at >= stores.len {
                 // Reading the element about to be written is always in order.
@@ -10779,10 +10819,16 @@ fn tryThreeStoreLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
         popCheckedArraysAt(f, some);
         close(g, f);
     }
+    if appends {
+        lget(g, append.entry);
+        lget(g, append.length); lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and); op(g, OP_i32_add); ltee(g, append.length);
+        storeI32(g, rt::entry_length);
+    }
     lget(g, index); lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and); op(g, OP_i32_add); lset(g, index);
     popCheckedArraysAt(f, entered);
     close(g, f);
+    if appends { popCheckedArraysAt(f, long); close(g, f); }
     p.vectorized = true;
-    threeReport(g, f, id, "store", "lanes", p, n);
+    threeReport(g, f, id, "store", if appends { "append" } else { "lanes" }, p, n);
     return true, Error.none;
 }
