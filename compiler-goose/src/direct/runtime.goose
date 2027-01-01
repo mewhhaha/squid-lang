@@ -222,6 +222,8 @@ struct Runtime {
     answer: u32 = 0,
     answer_cap: u32 = 0,
     drop_answer: u32 = 0,
+    // No worker has used the memory before this address, so that it is zero from `arena_top` on.
+    answer_clean_end: u32 = 0,
     // The installed providers: a table with the address of the newest frame of
     // each effect, or 0. A frame has one entry for each operation of its effect:
     // {closure slot, closure environment, table of the scope that installed it}.
@@ -707,7 +709,7 @@ fn emitAnswerBlock(h: H&, r: const Runtime&, heap_budget: u32) {
     let class = temp(h);
     let size = temp(h);
     let packet = temp(h);
-    let old_end = temp(h);
+    let old_top = temp(h);
     gget(h, r.answer);
     k(h, 1);
     op(h, wasm::OP_i32_eq);
@@ -727,35 +729,31 @@ fn emitAnswerBlock(h: H&, r: const Runtime&, heap_budget: u32) {
     op(h, wasm::OP_i32_or);
     op(h, wasm::OP_i32_eqz);
     open(h, wasm::OP_if_);
-    memorySize(h);
-    k(h, 16);
-    op(h, wasm::OP_i32_shl);
-    set(h, old_end);
+    gget(h, r.arena_top);
+    set(h, old_top);
     get(h, bytes);
     call(h, r.heap_alloc);
     gset(h, r.answer_cap);
     tee(h, packet);
     gset(h, r.answer);
+    // A packet starts at zero, and so does memory that nothing has used.
+    get(h, packet);
+    get(h, old_top);
+    op(h, wasm::OP_i32_lt_u);
+    if r.parallel {
+        gget(h, r.arena_top);
+        gget(h, r.answer_clean_end);
+        op(h, wasm::OP_i32_gt_u);
+        op(h, wasm::OP_i32_or);
+    }
     get(h, packet);
     k(h, 4);
     op(h, wasm::OP_i32_sub);
     set(h, packet);
-    // New pages are zero. The rest of the packet is what lies before the old end of the memory.
-    get(h, old_end);
-    get(h, packet);
-    op(h, wasm::OP_i32_gt_u);
     open(h, wasm::OP_if_);
     get(h, packet);
     k(h, 0);
     get(h, 0);
-    get(h, old_end);
-    get(h, packet);
-    op(h, wasm::OP_i32_sub);
-    tee(h, bytes);
-    get(h, 0);
-    get(h, bytes);
-    op(h, wasm::OP_i32_lt_u);
-    op(h, wasm::OP_select);
     memoryFill(h);
     op(h, wasm::OP_end);
     get(h, packet);
@@ -1109,6 +1107,15 @@ fn emitParallel(module: wasm::Module&, r: const Runtime&, dispatch: u32) {
         memoryFill(h);
         get(h, first);
         gset(h, r.arena_end);
+        if r.answer != 0 {
+            get(h, first);
+            gget(h, r.answer_clean_end);
+            get(h, first);
+            gget(h, r.answer_clean_end);
+            op(h, wasm::OP_i32_lt_u);
+            op(h, wasm::OP_select);
+            gset(h, r.answer_clean_end);
+        }
         get(h, slots);
         gset(h, r.owner_end);
         k(h, 1);
@@ -1397,6 +1404,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     if has_answers {
         r.answer = wasm::addGlobal(module, i32t, true, 0);
         r.answer_cap = wasm::addGlobal(module, i32t, true, 0);
+        if r.parallel { r.answer_clean_end = wasm::addGlobal(module, i32t, true, 0xffffffff); }
     }
     r.alloc_raw = helper(module, 1, 1);
     r.open = helper(module, 3, 2);
