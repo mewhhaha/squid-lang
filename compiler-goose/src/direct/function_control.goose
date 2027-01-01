@@ -15799,9 +15799,11 @@ recursive fn tryEmitSingleAppendLoop(
         lget(g, need); i64Const(g, max_reserved_bytes); op(g, wasm::OP_i64_le_u);
         op(g, OP_i32_and);
         let grow_if = open(g, f, OP_if_);
+        // The plain key marks an empty literal bound right before this loop.
+        let starts_empty = f.fresh_loop == squid_direct_emit::key64(f.unit, id) && target_ci == 0;
         let fresh_local = !wasm::singleShotEnabled() && !wasm::memory64Enabled() &&
             !g.runtime_().has_fork &&
-            ((f.fresh_loop == squid_direct_emit::key64(f.unit, id) && target_ci == 0) ||
+            (starts_empty ||
              f.fresh_loop == (squid_direct_emit::key64(f.unit, id) | ((1 as u64) << 63)));
         if fresh_local {
             let rt = g.runtime_();
@@ -15823,14 +15825,16 @@ recursive fn tryEmitSingleAppendLoop(
             op(g, OP_i32_le_u);
             op(g, OP_i32_and);
             let on_stack = open(g, f, OP_if_);
-            lget(g, orig_len);
-            let has_old = open(g, f, OP_if_);
-            lget(g, new_base);
-            lget(g, entry); loadI32(g, rt::entry_base);
-            let copy_bytes = emitScaledBytes(g, f, orig_len, target_step);
-            lget(g, copy_bytes);
-            memoryCopyOp(g);
-            close(g, f);
+            if !starts_empty {
+                lget(g, orig_len);
+                let has_old = open(g, f, OP_if_);
+                lget(g, new_base);
+                lget(g, entry); loadI32(g, rt::entry_base);
+                let copy_bytes = emitScaledBytes(g, f, orig_len, target_step);
+                lget(g, copy_bytes);
+                memoryCopyOp(g);
+                close(g, f);
+            }
             lget(g, entry); lget(g, new_base); storeI32(g, rt::entry_base);
             lget(g, entry); lget(g, need32); i32Const(g, rt::state_stack); op(g, OP_i32_or); storeI32(g, rt::entry_capacity);
             lget(g, need32); i32Const(g, 15); op(g, OP_i32_add); i32Const(g, 0xfffffff0); op(g, OP_i32_and);
