@@ -23,7 +23,7 @@ fn refreshIdentity() {
  let hb=wasm::heapBudget();
  let tb=wasm::transportBudget();
  let default_budgets=sb==wasm::default_stack_bytes && hb==wasm::default_heap_bytes && tb==wasm::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && !wasm::squidFourEnabled() && !wasm::threeEnabled() && wasm::parallelDispatchEnabled() && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && !wasm::threeEnabled() && wasm::parallelDispatchEnabled() && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -43,7 +43,6 @@ fn refreshIdentity() {
   if mem64 {flags[0]|=4;}
   hash.update(flags);
  }
- if wasm::squidFourEnabled() {hash.update("squid-four-1");}
  if wasm::threeEnabled() {hash.update("squid-three-1");}
  if wasm::threeOnly() {hash.update("only");}
  if wasm::threeBits() {hash.update("bits");}
@@ -60,10 +59,6 @@ fn refreshIdentity() {
   hash.update(bbuf);
  }
  configured_identity=hash.final();
-}
-fn configureSquidFour() {
- wasm::setSquidFour();
- refreshIdentity();
 }
 fn configureThree(strict:bool,bits:bool) {
  wasm::setThree(strict,bits);

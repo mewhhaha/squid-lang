@@ -52,6 +52,7 @@ import .function_trace;
 import .function_kernels;
 import .function_lambda_sets;
 import .function_batch;
+import .function_memories;
 import .function_three;
 
 type Ty = u32;
@@ -679,6 +680,8 @@ struct Fn {
     stream_seek_base: i64 = 0,
     // Prevents recursive loop-specialization cloning.
     in_specialized_loop: bool = false,
+    // The loop whose index a pass before it has already moved ahead.
+    scanned_loop: u32 = 0,
     spec_loop_depth: u32 = 0,
     // 6A: Local holding 1 iff the pre-scanned indirect index array is strictly increasing.
     indirect_bound_distinct_local: u32 = 0xffffffff,
@@ -3278,6 +3281,9 @@ recursive fn expr(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // form is recorded and compiled as a trap, so one build reports every missing
 // form; the compilation still fails.
 recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = false) -> Val, Error {
+    if builder_fuse_node != 0 && id == builder_fuse_node && f.unit == builder_fuse_unit {
+        return emitFusedBuilderAppend(g, f, id);
+    }
     let m .= g.units[f.unit - 1];
     // Only the field's own reference node may see the field flag.
     let field_value = f.field_value;
@@ -3523,7 +3529,8 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         loop_ => { return emitLoop(g, f, id, m.loopInfo(id)); },
         closure => {
             var unused: u32 = 0;
-            return closureNode(g, f, id, unused);
+            var unused_origin: u32 = 0xffffffff;
+            return closureNode(g, f, id, unused, unused_origin);
         },
         apply => { return apply(g, f, id, abort_checked, elide_f32_nan); },
         constructor_function => { return constructorFunction(g, f, id); },
@@ -3540,7 +3547,8 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         operation_value => { return operationValue(g, f, id); },
         effect_provider => {
             var unused: u32 = 0;
-            return effectProvider(g, f, id, unused);
+            var unused_origin: u32 = 0xffffffff;
+            return effectProvider(g, f, id, unused, unused_origin);
         },
         state_provider => { return stateProvider(g, f, id); },
         handle => { return handleNode(g, f, id); },
@@ -6577,7 +6585,7 @@ fn directCellEnvironment(g: const Generator&, instance: u32) -> bool {
 }
 
 // Emits a closure over `captures` into existing locals `(fn_local, env_local)`.
-fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
+recursive fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
     for at in 0..(captures.len as i64) {
         let capture = g.s.vals[captures.start + at];
         let merr = materializeVal(g, f, capture);
@@ -6841,7 +6849,7 @@ fn tryReplayLambda(g: Generator&, f: const Fn&, m: const Module&, key: InstanceK
     return cand, true;
 }
 
-recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
+recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&, env_origin: u32&) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
     if error != Error.none { return inferredClosure(g, f, id); }
@@ -6950,6 +6958,9 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
     let res, merr = makeClosure(g, f, instance, ty, captures, id);
     if merr != Error.none { return res, merr; }
     target = instance;
+    if directCellEnvironment(g, instance) {
+        env_origin = w(g, g.s.vals[captures.start], 0);
+    }
     if capture_ids.len <= 4 {
         var ok = true;
         var kc = KnownClosure {

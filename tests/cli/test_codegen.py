@@ -234,8 +234,10 @@ class Codegen(unittest.TestCase):
         # All six calls through word share one check across the match arms.
         parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
         self.assertEqual(max(map(generation_checks, parts)), 1)
-        # A copy that only gives the constructor reads nothing but the tag.
-        self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
+        # The tag-only copy of shape reads nothing but the tag and is inlined into its callers.
+        kinds, = [body for name, body in functions.items() if name.startswith("named.kinds#")]
+        self.assertNotIn("load", kinds)
+        self.assertNotRegex(kinds, r"call \$")
         for body in parts:
             self.assertLessEqual(generation_checks(body), 1, body)
         for name in functions:
@@ -399,7 +401,7 @@ class Codegen(unittest.TestCase):
     def test_no_frame(self):
         # Views are no new memory, so that a loop with nothing else gives nothing back.
         module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")
-        for name in ("worker.one", "part.worker.text", "named.two", "worker.three"):
+        for name in ("worker.one", "worker.text", "named.two", "worker.three"):
             body, = re.findall(rf"^  \(func \${re.escape(name)}(?:#\d+)? .*?(?=^  \()", wat, re.M | re.S)
             self.assertNotIn("call $runtime.release", body)
         for argument, result in [("0", "0"), ("3", "25"), ("9", "25")]:
@@ -488,8 +490,8 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(prefix.count("i32.load"), 3)
                 body, exit_code = loop.split("br 0", 1)
                 # Only the failing branch publishes state and switches context.
-                # There it also finds the abort's handler, which keeps the error.
-                self.assertEqual(body.count("i32.load"), 3)
+                # The abort handler's environment is already in a promoted global.
+                self.assertEqual(body.count("i32.load"), 1)
                 self.assertEqual(body.count("i32.store"), 3)
                 self.assertRegex(
                     body,
@@ -6278,3 +6280,405 @@ io run_stride8_owner_loop (n: U32): U32 => loop_stride8_owner_store n
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+
+    def test_monomorphic_effect_global_promotion_and_zero_capture_scaling(self):
+        # 1) Uniform-env effect gets direct env global (0 frame loads); distinct-cell
+        #    and reversed-order partial effects get frame globals (reading entry 1 at offset=16).
+        #    An open-row `invoke` helper prevents lexical handler specialization so
+        #    every call genuinely executes through its promoted global.
+        src = """
+type Uniform is effect = {
+  bump: U32 -> U32,
+  peek: Unit -> U32,
+}
+
+type DualCell is effect = {
+  bump_a: U32 -> U32,
+  bump_b: U32 -> U32,
+}
+
+type Partial is effect = {
+  beta: U32 -> U32,
+  alpha: U32 -> U32,
+}
+
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
+func use_uniform (n: U32): U32 ! { Uniform } =>
+  if n == 0: return use Uniform.peek ()
+  use a <- Uniform.bump n
+  use r <- use_uniform (n - 1)
+  return a + r
+
+func use_dual (n: U32): U32 ! { DualCell } =>
+  if n == 0:
+    use a <- DualCell.bump_a 2
+    use b <- DualCell.bump_b 5
+    use c <- DualCell.bump_a 3
+    use d <- DualCell.bump_b 7
+    return a * 10000 + b * 100 + c + d
+  return use use_dual (n - 1)
+
+func use_partial (n: U32): U32 ! { Partial } =>
+  if n == 0:
+    use a <- Partial.alpha 2
+    use b <- Partial.beta 3
+    return a * 1000 + b
+  return use use_partial (n - 1)
+
+@[noinline]
+func with_uniform (init: U32) -> (body: Unit -> U32 ! { Uniform }): U32 =>
+  let h: Uniform = handler run:
+    let total = init
+    func bump d =>
+      total := self + d
+      return total
+    func peek () => return total
+    try:
+      return use run ()
+  return @handle h body
+
+@[noinline]
+func with_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell }): U32 =>
+  let h: DualCell = handler run:
+    let a = a0
+    let b = b0
+    func bump_a d =>
+      a := self + d
+      return a
+    func bump_b d =>
+      b := self + d
+      return b
+    try:
+      return use run ()
+  return @handle h body
+
+@[noinline]
+func with_partial_outer (init: U32) -> (body: Unit -> U32 ! { Partial }): U32 =>
+  let outer: Partial = handler run:
+    let base = init
+    func beta x =>
+      base := self + x * 2
+      return base
+    func alpha x =>
+      base := self + x
+      return base
+    try:
+      return use run ()
+  return @handle outer body
+
+@[noinline]
+func run_partial_inner (extra: U32 -> U32) -> (body: Unit -> U32 ! { Partial }): U32 ! { Partial.alpha } =>
+  return do (@effect.provider Partial.beta extra):
+    return use body ()
+
+io run_uniform (n: U32): U32 =>
+  return with_uniform 1u32 (func () =>
+    return use invoke (func () => return use use_uniform n))
+
+io run_dual (n: U32): U32 =>
+  return with_dual 10u32 40u32 (func () =>
+    return use invoke (func () => return use use_dual n))
+
+io run_partial (n: U32): U32 =>
+  let extra = func x => return x + 100
+  return with_partial_outer 10u32 (func () =>
+    use a0 <- Partial.alpha 1
+    use inner <- run_partial_inner extra (func () =>
+      return use invoke (func () => return use use_partial 1))
+    use b2 <- Partial.beta 4
+    return a0 * 1000000 + inner * 10 + b2 + n)
+"""
+        path = self.work / "monomorphic_promotion.sq"
+        path.write_text(src)
+        module, wat = self.build(str(path.with_suffix("")), "--no-cache")
+        sync_fn, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", wat, re.M | re.S)
+        # Exactly one uniform-env effect (Uniform -> local.tee 1 + local.get 1 / i32.load offset=4)
+        # and two frame-promoted effects (DualCell, Partial -> direct table load into global).
+        self.assertEqual(sync_fn.count("local.tee 1"), 1, sync_fn)
+        self.assertEqual(len(re.findall(r"local\.get 1\s+i32\.load offset=4", sync_fn)), 1, sync_fn)
+        self.assertEqual(len(re.findall(r"global\.set \d+", sync_fn)), 8, sync_fn)
+        env_globals = re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", sync_fn)
+        frame_globals = re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", sync_fn)
+        self.assertEqual(len(env_globals), 1, sync_fn)
+        self.assertEqual(len(frame_globals), 2, sync_fn)
+        env_g = env_globals[0]
+        # Verify EVERY emitted copy of use_uniform/use_dual/use_partial uses the promoted
+        # global (no lexical shadow bypasses promotion).
+        uniform_bodies = re.findall(r"^  \(func \$named\.use_uniform#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(uniform_bodies)
+        self.assertTrue(
+            all(f"global.get {env_g}" in b and "i32.load offset=4" not in b and "i32.load offset=16" not in b
+                for b in uniform_bodies),
+            "\n".join(uniform_bodies),
+        )
+        dual_bodies = re.findall(r"^  \(func \$named\.use_dual#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(dual_bodies)
+        self.assertTrue(
+            all(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+                for b in dual_bodies),
+            "\n".join(dual_bodies),
+        )
+        partial_bodies = re.findall(r"^  \(func \$named\.use_partial#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(partial_bodies)
+        self.assertTrue(
+            all(any(f"global.get {fg}" in b for fg in frame_globals) and "i32.load offset=16" in b
+                for b in partial_bodies),
+            "\n".join(partial_bodies),
+        )
+        self.assertEqual(cli("run", module, "run_uniform", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", module, "run_dual", "1"), str(12 * 10000 + 45 * 100 + 15 + 52))
+        self.assertEqual(cli("run", module, "run_partial", "0"), str(11 * 1000000 + (13 * 1000 + 103) * 10 + 21))
+
+        # 2) Zero-capture monomorphic effects (even behind open-row indirect `invoke`)
+        #    and lexically-dispatched-only stateful effects must not allocate promoted
+        #    globals or emit runtime.set_effect_context.
+        lines = [
+            "@[noinline]",
+            "func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>",
+            "  return use f ()",
+        ]
+        for i in range(32):
+            lines.append(f"type Z{i} is effect = {{ op: U32 -> U32 }}")
+            lines.append(f"func call_z{i} (n: U32): U32 ! {{ Z{i} }} =>")
+            lines.append(f"  if n == 0: return use Z{i}.op {i + 1}u32")
+            lines.append(f"  return use call_z{i} (n - 1)")
+            lines.append("@[noinline]")
+            lines.append(f"func with_z{i} (body: Unit -> U32 ! {{ Z{i} }}): U32 =>")
+            lines.append(f"  let h: Z{i} = handler r:")
+            lines.append(f"    func op v => return v + {i}u32")
+            lines.append("    try:")
+            lines.append("      return use r ()")
+            lines.append("  return @handle h body")
+        lines.append("type LexOnly is effect = { step: U32 -> U32 }")
+        lines.append("func use_lex (x: U32): U32 ! { LexOnly } => return use LexOnly.step x")
+        lines.append("io run_zero (x: U32): U32 =>")
+        lines.append("  let acc = x")
+        for i in range(32):
+            lines.append(f"  acc := self + with_z{i} (func () => return use invoke (func () => return use call_z{i} 1))")
+        lines.append("  let s = 5u32")
+        lines.append("  handler hl: LexOnly =>")
+        lines.append("    step d =>")
+        lines.append("      s := self + d")
+        lines.append("      return s")
+        lines.append("  acc := self + (use_lex.handle hl).run 3u32")
+        lines.append("  return acc")
+        zero_path = self.work / "zero_capture_scaling.sq"
+        zero_path.write_text("\n".join(lines) + "\n")
+        zmod, zwat = self.build(str(zero_path.with_suffix("")), "--no-cache")
+        self.assertNotIn("runtime.set_effect_context", zwat)
+        expected = sum((i + 1) + i for i in range(32)) + 8 + 7
+        self.assertEqual(cli("run", zmod, "run_zero", "7"), str(expected))
+
+        # 3) Many stateful effects whose higher-order runners are fully lexically
+        #    specialized leave dead generic copies in the private function table,
+        #    which must not root unused promoted globals even when an unrelated
+        #    @par_spark export makes `squid:par.dispatch` reachable.
+        slines = []
+        for i in range(32):
+            slines.append(f"type S{i} is effect = {{ bump: U32 -> U32, peek: Unit -> U32 }}")
+            slines.append(f"func call_s{i} (n: U32): U32 ! {{ S{i} }} =>")
+            slines.append(f"  if n == 0: return use S{i}.peek ()")
+            slines.append(f"  use a <- S{i}.bump n")
+            slines.append(f"  use r <- call_s{i} (n - 1)")
+            slines.append("  return a + r")
+            slines.append("@[noinline]")
+            slines.append(f"func with_s{i} (init: U32) -> (body: Unit -> U32 ! {{ S{i} }}): U32 =>")
+            slines.append(f"  let h: S{i} = handler r:")
+            slines.append("    let total = init")
+            slines.append("    func bump d =>")
+            slines.append("      total := self + d")
+            slines.append("      return total")
+            slines.append("    func peek () => return total")
+            slines.append("    try:")
+            slines.append("      return use r ()")
+            slines.append("  return @handle h body")
+            slines.append(f"io run_s{i} (n: U32): U32 =>")
+            slines.append(f"  return with_s{i} {i + 1}u32 (func () => return use call_s{i} n)")
+        slines.extend([
+            "io unrelated_spark (n: U32): U32 =>",
+            "  let xs = @par_spark #[i + n | i <- 0u32..32u32]",
+            "  let sum = 0u32",
+            "  for v in xs:",
+            "    sum := self + v",
+            "  return sum",
+        ])
+        stateful_path = self.work / "stateful_lexical_scaling.sq"
+        stateful_path.write_text("\n".join(slines) + "\n")
+        smod, swat = self.build(str(stateful_path.with_suffix("")), "--no-cache")
+        self.assertNotIn("runtime.set_effect_context", swat)
+        self.assertEqual(cli("run", smod, "run_s0", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", smod, "run_s31", "3"), str(35 + 37 + 38 + 38))
+        self.assertEqual(cli("run", smod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))
+
+        # 4) Mixed lexical + single promoted effect: routing only the final stateful
+        #    effect through open-row `invoke` must promote ONLY that 1 effect (not
+        #    the other 31 lexically-specialized stateful effects).
+        mlines = [
+            "@[noinline]",
+            "func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>",
+            "  return use f ()",
+            *slines[:-8],
+            "io run_s31 (n: U32): U32 =>",
+            "  return with_s31 32u32 (func () => return use invoke (func () => return use call_s31 n))",
+            *slines[-6:],
+        ]
+        mixed_path = self.work / "stateful_mixed_scaling.sq"
+        mixed_path.write_text("\n".join(mlines) + "\n")
+        mmod, mwat = self.build(str(mixed_path.with_suffix("")), "--no-cache")
+        msync, = re.findall(r"^  \(func \$runtime\.set_effect_context\b.*?(?=^  \()", mwat, re.M | re.S)
+        # Exactly 1 promoted uniform-env global (S31) and 0 promoted globals for S0..S30.
+        self.assertEqual(msync.count("local.tee 1"), 1, msync)
+        self.assertEqual(len(re.findall(r"local\.get 1\s+i32\.load offset=4\s+global\.set (\d+)", msync)), 1, msync)
+        self.assertEqual(len(re.findall(r"local\.get 0\s+i32\.load(?: offset=\d+)?\s+global\.set (\d+)", msync)), 0, msync)
+        self.assertEqual(cli("run", mmod, "run_s0", "3"), str(4 + 6 + 7 + 7))
+        self.assertEqual(cli("run", mmod, "run_s31", "3"), str(35 + 37 + 38 + 38))
+        self.assertEqual(cli("run", mmod, "unrelated_spark", "5"), str(sum(i + 5 for i in range(32))))
+
+    def test_fast_runtime_hotpaths(self):
+        src = self.work / "fast_runtime_hotpaths.sq"
+        src.write_text(
+            "func items (n: U32): [U32] => produce:\n"
+            "  let i = 0u32\n"
+            "  for ever:\n"
+            "    if i >= n: break\n"
+            "    yield i + 1u32\n"
+            "    i := self + 1u32\n"
+            "\n"
+            "func build_temp (n: U32): U32 =>\n"
+            "  let total = 0u32\n"
+            "  for i in 0u32..n:\n"
+            "    let a: #[U32] = Array.with_capacity 4\n"
+            "    a := self.push (i + 1u32)\n"
+            "    a := self.push (i + 2u32)\n"
+            "    a := self.reserve 8u32\n"
+            "    a := self.push (i + 3u32)\n"
+            "    if a.length >= 3u32:\n"
+            "      total := self + a[0] + a[1] + a[2]\n"
+            "  let streamed: #[U32] = #[]\n"
+            "  for x in items 8u32:\n"
+            "    streamed := self.push x\n"
+            "  for i in 0u32..streamed.length:\n"
+            "    total := self + streamed[i]\n"
+            "  return total\n"
+            "\n"
+            "@[noinline]\n"
+            "func sum_view (xs: &[U32]) -> (reps: U32): U32 =>\n"
+            "  let acc = 0u32\n"
+            "  for r in 0u32..reps:\n"
+            "    for i in 0u32..xs.length:\n"
+            "      acc := self + xs[i] + r\n"
+            "  return acc\n"
+            "\n"
+            "io run_temp (n: U32): U32 =>\n"
+            "  let first = build_temp n\n"
+            "  let second = build_temp n\n"
+            "  let buf: #[U32] = #[]\n"
+            "  buf := self.reserve 64u32\n"
+            "  for i in 0u32..64u32:\n"
+            "    buf := self.push (i + 1u32)\n"
+            "  return first + second + sum_view buf[..] 4u32\n"
+            "\n"
+            "io run_par (n: U32): U32 =>\n"
+            "  let parts = @par_spark #[build_temp (n + w) | w <- 0u32..4u32]\n"
+            "  let acc = 0u32\n"
+            "  for p in parts:\n"
+            "    acc := self + p\n"
+            "  return acc\n"
+            "\n"
+            "io run_overflow (extra: U32): U32 =>\n"
+            "  let a: #[U32] = #[1u32]\n"
+            "  a := self.reserve extra\n"
+            "  return a.length\n"
+        )
+
+        def runtime_body(wat, name):
+            body, = re.findall(rf"^  \(func \$runtime\.{re.escape(name)}\b.*?(?=^  \()", wat, re.M | re.S)
+            return body
+
+        for heap, is_flat in [("128", False), ("512", True)]:
+            mod, wat = self.build(str(src.with_suffix("")), "--no-cache", "--heap-mb", heap)
+            rel = runtime_body(wat, "release")
+            self.assertIn("i32.const 1073741824", rel)
+            self.assertIn("br_if 0", rel)
+            ov_body = named_body(wat, "run_overflow")
+            res_callees = re.findall(r"\bcall (\S+)", ov_body)
+            self.assertTrue(res_callees, ov_body)
+            res_bodies = [
+                b for target in res_callees
+                for pat in [rf"\(;{target};\)" if target.isdigit() else re.escape(target)]
+                for b in re.findall(rf"^  \(func {pat} .*?(?=^  \()", wat, re.M | re.S)
+                if "i64.mul" in b
+            ]
+            self.assertEqual(len(res_bodies), 1, res_callees)
+            self.assertNotIn("call $runtime.check", res_bodies[0])
+            self.assertNotIn("i32.div_u", res_bodies[0])
+            # The path without growth multiplies once; only the path after push_grow multiplies again.
+            fast, grow = re.split(r"^\s+return$", runtime_body(wat, "push"), maxsplit=1, flags=re.M)
+            self.assertEqual(fast.count("i32.mul"), 1)
+            self.assertEqual(grow.count("i32.mul"), 1)
+            if is_flat:
+                # Flat-owner mode tracks initialized owner blocks via owner_block_end and
+                # addresses entries directly via flat_owners (20480) in release & view hoisting.
+                self.assertIn("i32.const 20480", rel)
+                open_arr = runtime_body(wat, "open_array")
+                self.assertIn("i32.const 20480", open_arr)
+                self.assertIn("i32.ge_u", open_arr)
+                sv = named_body(wat, "sum_view")
+                self.assertIn("20480", sv)
+                self.assertNotIn("offset=1024", sv)
+            # Cross multiple 256-owner blocks, release, reallocate, sum view, and run workers.
+            n = 600
+            bt = lambda m: sum(3 * i + 6 for i in range(m)) + sum(range(1, 9))
+            expected_temp = (2 * bt(n) + sum((i + 1) + r for r in range(4) for i in range(64))) % (1 << 32)
+            self.assertEqual(cli("run", mod, "run_temp", str(n)), str(expected_temp))
+            expected_par = sum(bt(320 + w) for w in range(4)) % (1 << 32)
+            self.assertEqual(cli("run", mod, "run_par", "320"), str(expected_par))
+            # Reserve overflow must still trap cleanly.
+            ov = subprocess.run([CLI, "run", str(mod), "run_overflow", "400000000"], capture_output=True, text=True)
+            self.assertNotEqual(ov.returncode, 0)
+
+    def test_unrolled_loops_carry_all_values_at_once(self):
+        src = self.work / "carried_swaps.sq"
+        src.write_text("""
+io swap (n: U32): U32 =>
+  let a = 19u32
+  let b = 73u32
+  for i in 0u32..n:
+    let t = a
+    a := b
+    b := t
+  return a * 100 + b
+
+io rotate (n: U32): U32 =>
+  let a = 1u32
+  let b = 2u32
+  let c = 3u32
+  for i in 0u32..n:
+    let t = a
+    a := b
+    b := c
+    c := t
+  return a * 100 + b * 10 + c
+
+io swap_and_step (n: U32): U32 =>
+  let a = 5u32
+  let b = 11u32
+  for i in 2u32..n + 2u32:
+    let t = a
+    a := b
+    b := t * 3 + 1
+  return a * 31 + b
+""")
+        mod, _ = self.build(str(src.with_suffix("")), "--no-cache")
+        for n in (0, 1, 3, 4, 7, 8, 9, 15, 16, 19, 33):
+            a, b = (19, 73) if n % 2 == 0 else (73, 19)
+            self.assertEqual(cli("run", mod, "swap", str(n)), str(a * 100 + b), n)
+            turned = [1, 2, 3][n % 3:] + [1, 2, 3][:n % 3]
+            self.assertEqual(cli("run", mod, "rotate", str(n)), "".join(map(str, turned)), n)
+            a, b = 5, 11
+            for _ in range(n):
+                a, b = b, (a * 3 + 1) % (1 << 32)
+            self.assertEqual(cli("run", mod, "swap_and_step", str(n)), str((a * 31 + b) % (1 << 32)), n)

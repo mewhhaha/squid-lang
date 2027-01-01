@@ -11,7 +11,7 @@ from support import COMPILER, ROOT, cli
 from test_codegen import loop_body, named_body
 
 
-FIXTURE = ROOT / "benchmarks/squid-four/primitives.sq"
+FIXTURE = ROOT / "tests/cli/three_primitives.sq"
 RUN = Path(__file__).with_name("three.mjs")
 STRICT = "--squid-three-only"
 BITS = "--squid-three-bits"
@@ -126,8 +126,48 @@ for (let n = 0; n < 128; ++n) {
 """, RUN.with_name("instance.mjs").as_uri(), image], check=True, timeout=30)
 
     def test_collection_drivers(self):
-        source = FIXTURE.with_name("collect.sq")
+        collect_source = """io count (text: #[U8]): U32 =>
+  let prev = 0u8
+  let older = 0u8
+  let total = 1u32
+  for ch in text:
+    if ch == 10 or (prev == 13 and ch != 10) or (older == 226 and prev == 128 and (ch == 168 or ch == 169)):
+      total := self + 1
+    older := prev
+    prev := ch
+  return if prev == 13 then total + 1 else total
+
+io starts (text: #[U8]): #[U32] =>
+  let starts: #[U32] = #[0]
+  for i in 0u32..text.length:
+    let ch = text.at i
+    let row = ch == 10 or (ch == 13 and (i + 1 == text.length or text.at (i + 1) != 10))
+    let separator = (ch == 168 or ch == 169) and i >= 2 and text.at (i - 1) == 128 and text.at (i - 2) == 226
+    if row or separator:
+      starts := self.push (i + 1)
+  return starts
+
+io select (xs: #[U32]): #[U32] =>
+  let out: #[U32] = #[0]
+  let count = 0u32
+  for x in xs:
+    count := self + 1
+    if x < 42:
+      out := self.push (x * count)
+  return out
+
+io even (n: U32): #[U32] =>
+  return #[i + 1 | i <- 0u32..n, i & 1 == 0]
+
+io all (n: U32): #[U32] =>
+  let out: #[U32] = #[0]
+  for i in 0u32..n:
+    if n > 0: out := self.push i
+  return out
+"""
         with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "collect.sq"
+            source.write_text(collect_source)
             for name, flags in (("normal", []), ("words", [STRICT]), ("bits", [STRICT, BITS])):
                 image = Path(work) / (name + ".wasm")
                 report = build(source, image, "--heap-mb", "1", "--transport-mb", "16", *flags).stderr
@@ -153,11 +193,33 @@ for (const [fn, n] of [["even", 262144], ["all", 131071]]) {
 """, RUN.with_name("instance.mjs").as_uri(), image], check=True, timeout=30)
 
     def test_collection_observations(self):
-        examples = FIXTURE.parent.parent / "collection-fusion"
+        examples = ROOT / "benchmarks/collection-fusion"
+        clock_prefix = """io direct (n: U32): U32 => #[i + 1u32 | i <- 0u32..n].length
+
+io exact (n: U32): U32 =>
+  return #[i * i + n | i <- 0u32..n].length
+
+io twice (n: U32): U32 =>
+  let xs = #[i * i + n | i <- 0u32..n]
+  let out = #[x * 2u32 | x <- xs]
+  return out.length
+
+io explicit (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0u32..n:
+    xs := self.push (i + 1)
+  let ys: #[U32] = #[]
+  for x in xs:
+    ys := self.push (x + n)
+  return ys.length
+
+io selected (n: U32): U32 =>
+  return #[i + 1u32 | i <- 0u32..n, i & 1 == 0].length
+
+"""
         with tempfile.TemporaryDirectory() as work:
             src = Path(work) / "observations.sq"
-            cases = FIXTURE.with_name("clock.sq").read_text()
-            src.write_text(cases.split("io discarded ")[0] + "\n".join(
+            src.write_text(clock_prefix + "\n".join(
                 (examples / (name + ".sq")).read_text() for name in ("filtered_count", "mapped_sum")))
             for name, flags in (("words", [STRICT]), ("bits", [STRICT, BITS])):
                 image = Path(work) / (name + ".wasm")

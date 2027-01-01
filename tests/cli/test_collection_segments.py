@@ -158,16 +158,57 @@ assert.deepEqual([...new Uint32Array(guest["squid:memory"].buffer, address, 6)],
                  [5, 60, 8, 10, 16, 26]);
 """, output], check=True, timeout=30)
 
-    def test_squid_four_length(self):
-        source = ROOT / "benchmarks/squid-four/clock.sq"
-        self.assertEqual(cli("run", source, "exact", "37", "--squid-four"), "37")
+    def test_squid_three_length(self):
+        clock_source = """
+io direct (n: U32): U32 => #[i + 1u32 | i <- 0u32..n].length
+
+io exact (n: U32): U32 =>
+  return #[i * i + n | i <- 0u32..n].length
+
+io twice (n: U32): U32 =>
+  let xs = #[i * i + n | i <- 0u32..n]
+  let out = #[x * 2u32 | x <- xs]
+  return out.length
+
+io explicit (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0u32..n:
+    xs := self.push (i + 1)
+  let ys: #[U32] = #[]
+  for x in xs:
+    ys := self.push (x + n)
+  return ys.length
+
+io selected (n: U32): U32 =>
+  return #[i + 1u32 | i <- 0u32..n, i & 1 == 0].length
+
+io discarded (n: U32): U32 =>
+  return #[17u32 / (n - i - 1) | i <- 0u32..n].length
+
+io discarded_map (n: U32): U32 =>
+  let xs = #[i + 2 | i <- 0u32..n]
+  let ys = #[n / (x - 2) | x <- xs]
+  return ys.length
+
+io reused (n: U32): U32 =>
+  let xs = #[i + n | i <- 0u32..n]
+  return xs.length + (xs.get 0 |> Maybe.unwrap_or 0u32)
+
+io filtered_map (n: U32): U32 =>
+  let xs = #[i * 3u32 | i <- 0u32..n]
+  let ys = #[x + 1u32 | x <- xs, x < n]
+  return ys.length
+"""
         with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "clock.sq"
+            source.write_text(clock_source)
+            self.assertEqual(cli("run", source, "exact", "37", "--squid-three"), "37")
             sample = Path(work) / "length.sq"
             sample.write_text('test "length" => #[i + 1u32 | i <- 0u32..7u32].length == 7u32\n')
-            self.assertEqual(json.loads(cli("test", sample, "--squid-four", "--json"))["testsPassed"], 1)
+            self.assertEqual(json.loads(cli("test", sample, "--squid-three", "--json"))["testsPassed"], 1)
             output = Path(work) / "clock.wasm"
             results = {}
-            for tag, flags in (("normal", []), ("four", ["--squid-four"])):
+            for tag, flags in (("normal", []), ("three", ["--squid-three"])):
                 report = build_collections(source, output, "--heap-mb", "32", *flags)
                 wat = subprocess.check_output(["wasm2wat", output], text=True)
                 for name in ("direct", "exact", "twice", "explicit"):
@@ -208,8 +249,8 @@ for (const [name, limit] of [["direct", 8388608], ["exact", 8388608], ["twice", 
   assert.throws(() => invoke(name, 0xffffffff), WebAssembly.RuntimeError);
 }
 """, output], timeout=30)
-            self.assertEqual(results["normal"], results["four"])
-            report = build_collections(source, output, "--heap-mb", "1", "--squid-four")
+            self.assertEqual(results["normal"], results["three"])
+            report = build_collections(source, output, "--heap-mb", "1", "--squid-three")
             self.assertIn("reason=resource-budget", report)
             wat = subprocess.check_output(["wasm2wat", output], text=True)
             self.assertIn("loop", emitted_body(wat, "exact"))

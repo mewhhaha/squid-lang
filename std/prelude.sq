@@ -1272,7 +1272,7 @@ pub func String.copy (value: String): String =>
 
 pub func String.as_bytes (value: String): &[U8] =>
   let $String bytes = value
-  return &bytes[0..bytes.length]
+  return @storage.full_view bytes
 
 pub func String.to_bytes (value: String): #[U8] =>
   let $String bytes = value
@@ -1299,6 +1299,84 @@ pub func String.from_ascii_bytes_own (raw: own #[U8]): Maybe String =>
     if byte > 0x7fu8:
       return $Nothing
   return $Just ($String raw)
+
+const DEC_PAIR: #[U8] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+
+func append_u32_4 (v: U32) -> (out: own #[U8]): #[U8] =>
+  let hi = v / 100
+  let lo = (v - hi * 100) << 1
+  let h2 = hi << 1
+  return out.extend #[DEC_PAIR[h2], DEC_PAIR[h2 + 1], DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+
+func append_u32_1_4 (v: U32) -> (out: own #[U8]): #[U8] =>
+  if v < 10:
+    return out.push (48 + v).to_u8
+  if v < 100:
+    let p = v << 1
+    return out.extend #[DEC_PAIR[p], DEC_PAIR[p + 1]]
+  if v < 1000:
+    let hi = v / 100
+    let lo = (v - hi * 100) << 1
+    return out.extend #[(48 + hi).to_u8, DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+  return append_u32_4 v out
+
+pub func append_u32_bytes (v: U32) -> (out: own #[U8]): #[U8] =>
+  if v < 10:
+    return out.push (48 + v).to_u8
+  if v < 100:
+    let p = v << 1
+    return out.extend #[DEC_PAIR[p], DEC_PAIR[p + 1]]
+  if v < 1000:
+    let hi = v / 100
+    let lo = (v - hi * 100) << 1
+    return out.extend #[(48 + hi).to_u8, DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+  if v < 10000:
+    let hi = v / 100
+    let lo = (v - hi * 100) << 1
+    let h2 = hi << 1
+    return out.extend #[DEC_PAIR[h2], DEC_PAIR[h2 + 1], DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+  if v < 100000:
+    let hi = v / 10000
+    let rem = v - hi * 10000
+    let mid = rem / 100
+    let lo = (rem - mid * 100) << 1
+    let m2 = mid << 1
+    return out.extend #[(48 + hi).to_u8, DEC_PAIR[m2], DEC_PAIR[m2 + 1], DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+  if v < 1000000:
+    let hi = v / 10000
+    let rem = v - hi * 10000
+    let mid = rem / 100
+    let lo = (rem - mid * 100) << 1
+    let h2 = hi << 1
+    let m2 = mid << 1
+    return out.extend #[DEC_PAIR[h2], DEC_PAIR[h2 + 1], DEC_PAIR[m2], DEC_PAIR[m2 + 1], DEC_PAIR[lo], DEC_PAIR[lo + 1]]
+  if v < 100000000:
+    out := Array.reserve self 8
+    let hi = v / 10000
+    let lo = v - hi * 10000
+    out := append_u32_1_4 hi self
+    return append_u32_4 lo out
+  out := Array.reserve self 10
+  let hi = v / 100000000
+  let rem = v - hi * 100000000
+  let mid = rem / 10000
+  let lo = rem - mid * 10000
+  out := append_u32_1_4 hi self
+  out := append_u32_4 mid self
+  return append_u32_4 lo out
+
+pub func append_i32_bytes (v: I32) -> (out: own #[U8]): #[U8] =>
+  if v < 0i32:
+    out := Array.reserve self 11
+    out := self.push '-'
+    return append_u32_bytes (0 - v.to_u32) out
+  return append_u32_bytes v.to_u32 out
+
+pub func String.from_u32 (value: U32): String =>
+  return $String (append_u32_bytes value (Array.with_capacity 10))
+
+pub func String.from_i32 (value: I32): String =>
+  return $String (append_i32_bytes value (Array.with_capacity 11))
 
 pub func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
   let $String bytes = value

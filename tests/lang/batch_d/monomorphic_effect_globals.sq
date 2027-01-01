@@ -1,0 +1,314 @@
+import * as test from "std/test"
+
+type Counter is effect = {
+  bump: U32 -> U32,
+  peek: Unit -> U32,
+}
+
+type Split is effect = {
+  left: U32 -> U32,
+  right: U32 -> U32,
+}
+
+type SplitSingle is effect = {
+  left: U32 -> U32,
+  right: U32 -> U32,
+}
+
+type DualCell is effect = {
+  bump_a: U32 -> U32,
+  bump_b: U32 -> U32,
+}
+
+type PurePair is effect = {
+  first: U32 -> U32,
+  second: U32 -> U32,
+}
+
+type Outer is effect = {
+  call_through: U32 -> U32,
+}
+
+// Put `beta` at entry 0 and `alpha` at entry 1 so overriding `beta` leaves
+// the inherited `alpha` at entry 1 (detecting any wrong entry-0 env sharing).
+type Partial is effect = {
+  beta: U32 -> U32,
+  alpha: U32 -> U32,
+}
+
+type NestedCells is effect = {
+  bump_outer: U32 -> U32,
+  bump_inner: U32 -> U32,
+}
+
+type OuterCell is effect = {
+  enter: U32 -> U32,
+}
+
+// Open-row indirect boundary prevents lexical handler specialization so
+// tests genuinely execute through operations::run promoted globals.
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
+func run_counter (init: U32) -> (body: Unit -> U32 ! { Counter | e }): (U32, U32) ! { | e } =>
+  let h: Counter = handler run:
+    let total = init
+    func bump delta =>
+      total := self + delta
+      return total
+    func peek () => return total
+    try:
+      use res <- run ()
+      return (res, total)
+  return use @handle h body
+
+func make_adder (start: U32): U32 -> U32 =>
+  return func delta => return start + delta
+
+func use_split_rec (n: U32): U32 ! { Split } =>
+  if n == 0:
+    use a <- Split.left 3
+    use b <- Split.right 5
+    use c <- Split.left 7
+    use d <- Split.right 11
+    return a * 10000 + b * 100 + c + d
+  return use use_split_rec (n - 1)
+
+func use_dual_rec (n: U32): U32 ! { DualCell } =>
+  if n == 0:
+    use a <- DualCell.bump_a 2
+    use b <- DualCell.bump_b 5
+    use c <- DualCell.bump_a 3
+    use d <- DualCell.bump_b 7
+    return a * 10000 + b * 100 + c + d
+  return use use_dual_rec (n - 1)
+
+func recursive_nest (depth: U32): U32 ! { Counter } =>
+  if depth == 0: return use Counter.peek ()
+  let (inner_res, inner_total) = run_counter (depth * 10) (func () =>
+    use a <- Counter.bump depth
+    use b <- Counter.peek ()
+    return a + b)
+  use outer_after <- Counter.bump depth
+  use rest <- recursive_nest (depth - 1)
+  return inner_res + inner_total + outer_after + rest
+
+func run_pure_pair (body: Unit -> U32 ! { PurePair }): U32 =>
+  let h: PurePair = handler run:
+    func first x => return x * 3 + 1
+    func second x => return x * 5 + 2
+    try:
+      return use run ()
+  return @handle h body
+
+@[test.suite]
+test "monomorphic uniform-env effect preserves nested scopes and recursion":
+  let (res, total) = run_counter 1 (func () => return use recursive_nest 3)
+  // depth 3: inner (33+33=66, total=33), outer_after=4
+  // depth 2: inner (22+22=44, total=22), outer_after=6
+  // depth 1: inner (11+11=22, total=11), outer_after=7
+  // depth 0: peek=7
+  use test.eq "total" 7u32 total
+  use test.eq "sum" (66u32 + 33 + 4 + 44 + 22 + 6 + 22 + 11 + 7 + 7) res
+
+@[noinline]
+func run_dual (a0: U32) -> (b0: U32) -> (body: Unit -> U32 ! { DualCell | e }): U32 ! { | e } =>
+  let h: DualCell = handler run:
+    let a = a0
+    let b = b0
+    func bump_a d =>
+      a := self + d
+      return a
+    func bump_b d =>
+      b := self + d
+      return b
+    try:
+      return use run ()
+  return use @handle h body
+
+@[test.suite]
+test "single handler with two distinct mutable cells keeps separate operation environments":
+  let got = run_dual 10u32 40u32 (func () =>
+    return use invoke (func () => return use use_dual_rec 1))
+  // a: 10+2=12, then 12+3=15; b: 40+5=45, then 45+7=52
+  use test.eq "dual cells" (12u32 * 10000 + 45 * 100 + 15 + 52) got
+
+@[noinline]
+func run_split_nested (f1: U32 -> U32)
+  -> (f2: U32 -> U32)
+  -> (body: Unit -> U32 ! { Split | e }): U32 ! { | e } =>
+    return do (@effect.provider Split.left (func d => return f1 d)):
+      return do (@effect.provider Split.right (func d => return f2 d)):
+        return use body ()
+
+func use_split_single_rec (n: U32): U32 ! { SplitSingle } =>
+  if n == 0:
+    use a <- SplitSingle.left 3
+    use b <- SplitSingle.right 5
+    use c <- SplitSingle.left 7
+    use d <- SplitSingle.right 11
+    return a * 10000 + b * 100 + c + d
+  return use use_split_single_rec (n - 1)
+
+@[noinline]
+func run_split_single (f1: U32 -> U32)
+  -> (f2: U32 -> U32)
+  -> (body: Unit -> U32 ! { SplitSingle | e }): U32 ! { | e } =>
+    let h: SplitSingle = handler run:
+      func left d => return f1 d
+      func right d => return f2 d
+      try:
+        return use run ()
+    return use @handle h body
+
+@[test.suite]
+test "distinct closures from same factory for operations of one effect stay isolated":
+  let f1 = make_adder 10
+  let f2 = make_adder 20
+  let got = run_split_nested f1 f2 (func () =>
+    return use invoke (func () => return use use_split_rec 1))
+  // left: 10+3=13, 10+7=17; right: 20+5=25, 20+11=31
+  use test.eq "separate cells" (13u32 * 10000 + 25 * 100 + 17 + 31) got
+  let got2 = run_split_single f1 f2 (func () =>
+    return use invoke (func () => return use use_split_single_rec 1))
+  use test.eq "single handler factory closures" (13u32 * 10000 + 25 * 100 + 17 + 31) got2
+
+@[test.suite]
+test "polymorphic outer handler restores outer monomorphic effect context":
+  let h1: Outer = handler run:
+    func call_through x => return use Counter.bump x
+    try:
+      return use run ()
+  let h2: Outer = handler run:
+    func call_through x =>
+      use a <- Counter.bump (x * 2)
+      use b <- Counter.peek ()
+      return a + b
+    try:
+      return use run ()
+  let (res, outer_total) = run_counter 100 (func () =>
+    return use @handle h1 (func () =>
+      use (inner_res, inner_total) <- run_counter 1 (func () =>
+        use from_outer <- Outer.call_through 5
+        use from_inner <- Counter.bump 2
+        return from_outer * 100 + from_inner)
+      use after <- Counter.peek ()
+      return inner_res * 1000 + inner_total * 100 + after))
+  // Outer.call_through 5 runs in outer Counter (100 -> 105); inner Counter bumps 1 -> 3.
+  use test.eq "outer total" 105u32 outer_total
+  use test.eq "combined" ((105u32 * 100 + 3) * 1000 + 3 * 100 + 105) res
+  let (res2, outer2) = run_counter 10 (func () =>
+    return use @handle h2 (func () => return use Outer.call_through 4))
+  use test.eq "second handler outer" 18u32 outer2
+  use test.eq "second handler value" 36u32 res2
+
+func use_pure_rec (n: U32): U32 ! { PurePair } =>
+  if n == 0:
+    use a <- PurePair.first 4
+    use b <- PurePair.second a
+    return a + b
+  return use use_pure_rec (n - 1)
+
+@[test.suite]
+test "zero-capture monomorphic effect operations work across nested calls":
+  let got = run_pure_pair (func () =>
+    return use invoke (func () => return use use_pure_rec 1))
+  use test.eq "zero-capture" (13u32 + 67) got
+
+func run_counter_value (init: U32) -> (body: Unit -> U32 ! { Counter | e }): U32 ! { | e } =>
+  use (res, _) <- run_counter init body
+  return res
+
+@[test.suite]
+test "parallel workers run independent monomorphic effect handlers":
+  let seeds = #[1u32, 2, 3, 4]
+  let results = @par_spark #[
+    run_counter_value (seed * 10) (func () =>
+      use a <- Counter.bump seed
+      use b <- Counter.bump (seed * 2)
+      use c <- Counter.peek ()
+      return a + b + c)
+    | seed <- seeds[..]
+  ]
+  use test.eq "count" 4u32 results.length
+  if results.length == 4:
+    use test.eq "worker 0" (11u32 + 13 + 13) results[0]
+    use test.eq "worker 1" (22u32 + 26 + 26) results[1]
+    use test.eq "worker 2" (33u32 + 39 + 39) results[2]
+    use test.eq "worker 3" (44u32 + 52 + 52) results[3]
+
+func use_partial_rec (n: U32): U32 ! { Partial } =>
+  if n == 0:
+    use a1 <- Partial.alpha 2
+    use b1 <- Partial.beta 3
+    return a1 * 1000 + b1
+  return use use_partial_rec (n - 1)
+
+@[noinline]
+func run_partial_outer (init: U32) -> (body: Unit -> U32 ! { Partial | e }): U32 ! { | e } =>
+  let outer: Partial = handler run:
+    let base = init
+    func beta x =>
+      base := self + x * 2
+      return base
+    func alpha x =>
+      base := self + x
+      return base
+    try:
+      return use run ()
+  return use @handle outer body
+
+@[noinline]
+func run_partial_inner (extra_beta: U32 -> U32)
+  -> (body: Unit -> U32 ! { Partial | e }): U32 ! { Partial.alpha | e } =>
+    return do (@effect.provider Partial.beta extra_beta):
+      return use body ()
+
+@[test.suite]
+test "partial handler keeps outer operation environment":
+  let extra_beta = make_adder 100
+  let got = run_partial_outer 10u32 (func () =>
+    use a0 <- Partial.alpha 1
+    use inner_val <- run_partial_inner extra_beta (func () =>
+      return use invoke (func () => return use use_partial_rec 1))
+    use b2 <- Partial.beta 4
+    return a0 * 1000000 + inner_val * 10 + b2)
+  // outer base: 10+1=11 (a0); inside partial override, alpha (entry 1) uses outer base (11+2=13),
+  // beta (entry 0) uses extra_beta (100+3=103); after override, beta uses outer base (13+8=21).
+  use test.eq "partial override" (11u32 * 1000000 + (13 * 1000 + 103) * 10 + 21) got
+
+func use_nested_cells_rec (n: U32): U32 ! { NestedCells } =>
+  if n == 0:
+    use a <- NestedCells.bump_outer 2
+    use b <- NestedCells.bump_inner 5
+    use c <- NestedCells.bump_outer 3
+    use d <- NestedCells.bump_inner 7
+    return a * 10000 + b * 100 + c + d
+  return use use_nested_cells_rec (n - 1)
+
+@[test.suite]
+test "inner handler mixing outer and inner mutable cells keeps distinct environments":
+  let outer_h: OuterCell = handler run:
+    let outer_v = 10u32
+    func enter init =>
+      let inner_h: NestedCells = handler run2:
+        let inner_v = init
+        func bump_outer d =>
+          outer_v := self + d
+          return outer_v
+        func bump_inner d =>
+          inner_v := self + d
+          return inner_v
+        try:
+          return use run2 ()
+      return @handle inner_h (func () =>
+        return use invoke (func () => return use use_nested_cells_rec 1))
+    try:
+      use r <- run ()
+      return (r, outer_v)
+  let (got, final_outer) = @handle outer_h (func () => return use OuterCell.enter 40)
+  // inner_h runs its own shadowed outer_v (10->12->15) and inner_v (40->45->52);
+  // outer_h's outer_v remains 10.
+  use test.eq "final outer" 10u32 final_outer
+  use test.eq "mixed cells" (12u32 * 10000 + 45 * 100 + 15 + 52) got

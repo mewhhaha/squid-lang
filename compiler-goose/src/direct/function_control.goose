@@ -8495,11 +8495,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             }
                         }
                         if arms_ok {
-                            lazy_arr_node = arr_n;
-                            lazy_idx_node = idx_n;
-                            lazy_input_id = inputs[0];
-                            lazy_input_ty = in_ty;
-                            use_lazy_variant = true;
+                            let _, is_rd = tryResolveRodata(g, f, arr_n);
+                            if !is_rd {
+                                lazy_arr_node = arr_n;
+                                lazy_idx_node = idx_n;
+                                lazy_input_id = inputs[0];
+                                lazy_input_ty = in_ty;
+                                use_lazy_variant = true;
+                            }
                         }
                     }
                 } else if ierr != Error.none {
@@ -11044,6 +11047,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     }
     let rt = g.runtime_();
     let vbase = constLocal(g, f, 0);
+    let entry = local32(g, f);
     lget(g, vslot);
     i32Const(g, 0);
     op(g, OP_i32_ne);
@@ -11051,23 +11055,35 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     i32Const(g, rt.layout.owner_capacity);
     op(g, OP_i32_lt_u);
     op(g, OP_i32_and);
+    if rt.layout.flat_owners != 0 {
+        lget(g, vgen);
+        i32Const(g, 0);
+        op(g, OP_i32_ne);
+        op(g, OP_i32_and);
+    }
     let slot_ok = open(g, f, OP_if_);
-    let block_ptr = local32(g, f);
-    lget(g, vslot);
-    i32Const(g, rt::owner_directory_shift);
-    op(g, OP_i32_shr_u);
-    i32Const(g, rt::ownerDirectoryMask());
-    op(g, OP_i32_and);
-    loadI32(g, rt.layout.owner_table);
-    ltee(g, block_ptr);
-    let block_ok = open(g, f, OP_if_);
-    let entry = local32(g, f);
-    lget(g, block_ptr);
-    lget(g, vslot);
-    i32Const(g, rt::owner_block_mask);
-    op(g, OP_i32_and);
-    op(g, OP_i32_add);
-    ltee(g, entry);
+    if rt.layout.flat_owners != 0 {
+        lget(g, vslot);
+        i32Const(g, rt.layout.flat_owners);
+        op(g, OP_i32_add);
+        ltee(g, entry);
+    } else {
+        let block_ptr = local32(g, f);
+        lget(g, vslot);
+        i32Const(g, rt::owner_directory_shift);
+        op(g, OP_i32_shr_u);
+        i32Const(g, rt::ownerDirectoryMask());
+        op(g, OP_i32_and);
+        loadI32(g, rt.layout.owner_table);
+        ltee(g, block_ptr);
+        let block_ok = open(g, f, OP_if_);
+        lget(g, block_ptr);
+        lget(g, vslot);
+        i32Const(g, rt::owner_block_mask);
+        op(g, OP_i32_and);
+        op(g, OP_i32_add);
+        ltee(g, entry);
+    }
     loadI32(g, rt::entry_generation);
     lget(g, vgen);
     op(g, OP_i32_eq);
@@ -11103,7 +11119,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     lset(g, vbase);
     close(g, f);
     close(g, f);
-    close(g, f);
+    if rt.layout.flat_owners == 0 { close(g, f); }
     close(g, f);
     return vbase;
 }
@@ -12266,7 +12282,26 @@ recursive fn scanLoopResizeNode(ctx: LoopResizeScan&, resized: u32[16]&, resized
             // A method of a value without arrays of its own has nothing to resize there. Its other arguments are checked
             // where it is applied.
             let is_pure, _, _ = pureFunctionArrow(m, m.typeOf(id), allow_open_tail);
-            if is_pure && lrok && !holdsContainer(g, lowered_recv, 0) { return scanLoopResizeNode(ctx, resized, resized_len, left, n.a); }
+            if is_pure && lrok {
+                if !holdsContainer(g, lowered_recv, 0) {
+                    return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
+                }
+                let target, exists, _ = g.dispatchTargetForReceiver(m, m.typeOf(n.a), lowered_recv, proj.field, types::Operator.none);
+                if exists && g.hasUnit(target.unit) {
+                    let resolved = followAliasTarget(g, target);
+                    if g.hasUnit(resolved.unit) {
+                        let tm .= g.units[resolved.unit - 1];
+                        let tbody .= tm.body(resolved.binding);
+                        if tbody && tbody.is_function && !tbody.runtime &&
+                            (tm.binding(resolved.binding).capability_parameters.own & 1) == 0 {
+                            let p0_pure, p0_own, _ = pureFunctionArrow(tm, tbody.scheme.root, allow_open_tail);
+                            if p0_pure && !p0_own {
+                                return scanLoopResizeNode(ctx, resized, resized_len, left, n.a);
+                            }
+                        }
+                    }
+                }
+            }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
@@ -14784,7 +14819,7 @@ struct ReductionPlan {
     limit: u32 = 0
 }
 fn matchCollection(g: Generator&, f: Fn&, m: const Module&, root: u32, plan: ReductionPlan&, quiet: bool) -> bool {
-    let count_exact = wasm::squidFourEnabled() || wasm::threeEnabled();
+    let count_exact = wasm::threeEnabled();
     if !f.exported || f.allocates || mayFork(g, f) || m.loops.len == 0 ||
         m.typeOf(root) != types::u32_type { return false; }
     // A direct expression and a block ending in return can observe the
@@ -15705,6 +15740,8 @@ recursive fn allocationFreeNode(ctx: AllocationScan&, enclosing: const Fn?, left
             if !coreTypeUnboxed(g, env, m, m.typeOf(change.value)) { return false; }
             if !allocationFreeNode(ctx, enclosing, left, change.root) || !allocationFreeNode(ctx, enclosing, left, change.value) { return false; }
             for sel in sels {
+                if (sel.source_type != 0 && !coreTypeUnboxed(g, env, m, sel.source_type)) ||
+                    (sel.result_type != 0 && !coreTypeUnboxed(g, env, m, sel.result_type)) { return false; }
                 if sel.kind == core::UpdateKind.index && !allocationFreeNode(ctx, enclosing, left, sel.index) { return false; }
             }
             return true;
@@ -16164,7 +16201,25 @@ recursive fn collectLoopArrayNode(ctx: LoopArrayScan&, uses: LoopArrayUses&, lef
                 }
                 if is_cont {
                     let owner, _ = resizedReceiver(g, m, id, env);
-                    if owner != 0 || readsElementMethod(g, m, n.a, env) {
+                    var is_read_method = owner != 0 || readsElementMethod(g, m, n.a, env);
+                    if !is_read_method {
+                        let rlt, rlok = lowerInEnv(g, m, rty, env);
+                        if rlok {
+                            let mtgt, mexists, _ = g.dispatchTargetForReceiver(m, rty, rlt, m.projection(m.node(n.a).b).field, types::Operator.none);
+                            if mexists && g.hasUnit(mtgt.unit) {
+                                let mres = followAliasTarget(g, mtgt);
+                                if g.hasUnit(mres.unit) {
+                                    let mtm .= g.units[mres.unit - 1];
+                                    let mbody .= mtm.body(mres.binding);
+                                    if mbody && mbody.is_function && !mbody.runtime &&
+                                        (mtm.binding(mres.binding).capability_parameters.own & 1) == 0 {
+                                        is_read_method = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if is_read_method {
                         addLoopReceiver(m, uses, receiver);
                     }
                 } else if agg_ty > wasmty::never {
@@ -18430,8 +18485,8 @@ fn tryEmitPureScalarUnroll4x(
             let _, serr = stmt(g, f, stmts[si]);
             if serr != Error.none { return serr; }
         }
-        // A backedge can refer to any iteration local. Read the entire
-        // tuple before writing a destination, including in an unrolled swap.
+        // A backedge can refer to any iteration local. Read all of them
+        // before writing any, as a loop can swap its values.
         for ci in 0..carry_count {
             let bv, bok = bindGet(g, f, carry_back[ci]);
             assert(bok && bv.len == 1);
@@ -20175,6 +20230,10 @@ fn resolveU8ScanContainer(
 ) -> bool, u32, u32, u32 {
     let av, aok = bindGet(g, f, hay_b);
     if !aok { return false, 0, 0, 0; }
+    let ok, base, length, mem = resolveU8ScanValue(g, f, av, id);
+    return ok, base, length, mem;
+}
+fn resolveU8ScanValue(g: Generator&, f: Fn&, av: Val, id: u32) -> bool, u32, u32, u32 {
     let atag = tagOf(g, av.ty);
     if atag != wasmty::Tag.array && atag != wasmty::Tag.view {
         return false, 0, 0, 0;
@@ -20458,6 +20517,7 @@ fn tryEmitByteScanLoop(
 
     let idx_loc = w(g, g.s.vals[iteration.start + idx_ci], 0);
     emitSimdByteSkip32(g, f, idx_loc, hay_base, vec_limit, vneedle, mem_idx);
+    f.scanned_loop = loop_id;
     return Error.none;
 }
 
@@ -24678,6 +24738,7 @@ recursive fn emitLoopCore(
         group_rhs = rhs;
         if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
+    let byte_cursor = if has_index || lit_skip.active { MemCursor {} } else { prepareMemoryCursor(g, f, id, info, iteration, slots) };
     let loop_start = g.s.code.len;
     let loop_allocations = f.allocations;
     var snapshot_at: i64 = -1;
@@ -24919,6 +24980,10 @@ recursive fn emitLoopCore(
     f.loop_depth += 1;
     if lit_skip.active {
         emitSimdByteSkip32(g, f, lit_skip.idx_loc, lit_skip.hay_base, lit_skip.vec_limit, lit_skip.vneedle, lit_skip.mem_idx);
+    }
+    if byte_cursor.carry != 0xffffffff {
+        let blocks = emitMemoryCursor(g, f, byte_cursor, id, info, iteration);
+        if blocks != Error.none { return blocks; }
     }
     let saved_ic_bind = f.inplace_carry_bind;
     let saved_ic_val = f.inplace_carry_val;
@@ -29463,6 +29528,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
+    let before_blocks = g.s.code.len;
     var counted_done = false;
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
@@ -29575,6 +29641,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     if !counted_done && info.kind == core::LoopKind.range {
         let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, seed_flags, w(g, end, 0));
         if rvec_err != Error.none { return neverVal(), rvec_err; }
+    }
+    // Loops over bytes that no narrower form above has taken.
+    if !counted_done && !u8_bitmask_done && selective_resize && g.s.code.len == before_blocks &&
+        (info.kind == core::LoopKind.range || (info.kind == core::LoopKind.array && ptr_view_step <= 1)) {
+        let block_err = tryEmitMemoryLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), ptr_view_step == 1);
+        if block_err != Error.none { return neverVal(), block_err; }
     }
     var copy_tail_done = false;
     var forever_emitted = false;
