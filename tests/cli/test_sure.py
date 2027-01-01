@@ -487,12 +487,168 @@ fn buildModule(run_passes: bool) -> u8[>..<] {
     }
     m.exportItem("t12_live_spill", wasm::EXPORT_function, t12);
 
+    // t13: a read-only helper with a loop preserves live array checks and loads.
+    let readonly_loop = m.addFunction(sig_i32_u32);
+    wasm::setName(m, readonly_loop, "helper.readonly_loop");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, 0); lset(c, 1);
+        wasm::byte(c, wasm::OP_loop); wasm::byte(c, 0x40);
+        lget(c, 1); u32c(c, 1); wasm::byte(c, wasm::OP_i32_add); ltee(c, 1);
+        lget(c, 0); wasm::byte(c, wasm::OP_i32_lt_u);
+        wasm::byte(c, wasm::OP_br_if); wasm::uleb(c, 0);
+        wasm::byte(c, wasm::OP_end);
+        lget(c, 1);
+        finishBody(m, readonly_loop, [wasm::VT_i32], c[..]);
+    }
+    let sig_arr = m.signature([wasm::VT_i32, wasm::VT_i32], [wasm::VT_i32]);
+    let t13_work = m.addFunction(sig_arr);
+    wasm::setName(m, t13_work, "test_readonly_preserves_check");
+    {
+        var c: u8[>..<] = [];
+        emitCheckFlat(c, 0, 1);
+        u32c(c, 4); callf(c, readonly_loop); lset(c, 2);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        lget(c, 2); wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, t13_work, [wasm::VT_i32], c[..]);
+    }
+    let t13 = m.addFunction(sig_u32);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 10); u32c(c, rt::state_stack); callf(c, r.open);
+        callf(c, t13_work);
+        finishBody(m, t13, [], c[..]);
+    }
+    m.exportItem("t13_readonly_preserves_check", wasm::EXPORT_function, t13);
+
+    // t14: fresh open_array storage write does not invalidate an already-live array,
+    // and open_array itself does not need a redundant check right after allocation.
+    let t14 = m.addFunction(sig_u32);
+    wasm::setName(m, t14, "test_fresh_open_array");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 4); callf(c, r.open_array);
+        lset(c, 2); lset(c, 1); lset(c, 0);
+        lget(c, 2); u32c(c, 31); wasm::byte(c, wasm::OP_i32_store); wasm::byte(c, 2); wasm::uleb(c, 0);
+        u32c(c, 16); u32c(c, 4); callf(c, r.open_array);
+        lset(c, 5); lset(c, 4); lset(c, 3);
+        lget(c, 5); u32c(c, 9); wasm::byte(c, wasm::OP_i32_store); wasm::byte(c, 2); wasm::uleb(c, 0);
+        emitCheckFlat(c, 0, 1);
+        emitCheckFlat(c, 3, 4);
+        lget(c, 2); load32(c, 0);
+        lget(c, 5); load32(c, 0);
+        wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, t14, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t14_fresh_open_array", wasm::EXPORT_function, t14);
+
+    // t15: reading a non-live (freed) owner slot's table entry before open_array must NOT
+    // forward the stale value after open_array reuses that slot.
+    let t15 = m.addFunction(sig_u32);
+    wasm::setName(m, t15, "test_stale_slot_open_array");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, rt::first_slot); u32c(c, 99); wasm::byte(c, wasm::OP_i32_store); wasm::byte(c, 2); wasm::uleb(c, rt::flat_owner_base + rt::entry_length);
+        u32c(c, rt::first_slot); load32(c, rt::flat_owner_base + rt::entry_length); lset(c, 0);
+        u32c(c, 16); u32c(c, 4); callf(c, r.open_array);
+        lset(c, 3); lset(c, 2); lset(c, 1);
+        u32c(c, rt::first_slot); load32(c, rt::flat_owner_base + rt::entry_length);
+        lget(c, 0); wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, t15, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t15_stale_slot_open_array", wasm::EXPORT_function, t15);
+
+    // t16: runtime.open adopting an existing base invalidates fresh-distinctness so
+    // an aliasing store through the adopted slot is observed.
+    let t16 = m.addFunction(sig_u32);
+    wasm::setName(m, t16, "test_open_aliases_fresh_base");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 4); callf(c, r.open_array);
+        lset(c, 2); lset(c, 1); lset(c, 0);
+        lget(c, 2); u32c(c, 10); wasm::byte(c, wasm::OP_i32_store); wasm::byte(c, 2); wasm::uleb(c, 0);
+        lget(c, 2); u32c(c, 4); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 4); lset(c, 3);
+        lget(c, 3); load32(c, rt::flat_owner_base + rt::entry_base);
+        u32c(c, 99); wasm::byte(c, wasm::OP_i32_store); wasm::byte(c, 2); wasm::uleb(c, 0);
+        lget(c, 2); load32(c, 0);
+        finishBody(m, t16, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t16_open_aliases_fresh_base", wasm::EXPORT_function, t16);
+
+    // t17 & t18: mutable global tracking preserves unchanged globals across calls that
+    // mutate memory or other globals, and invalidates globals written by a callee.
+    let g_kept = m.addGlobal(wasm::VT_i32, true, 0);
+    let g_changed = m.addGlobal(wasm::VT_i32, true, 0);
+    let mutate_other = m.addFunction(sig_void);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, 77); gset(c, g_changed);
+        finishBody(m, mutate_other, [], c[..]);
+    }
+    let t17 = m.addFunction(sig_u32);
+    wasm::setName(m, t17, "test_global_preserved");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 4); callf(c, r.open_array);
+        lset(c, 2); lset(c, 1); lset(c, 0);
+        lget(c, 0); gset(c, g_kept);
+        gget(c, g_kept); lset(c, 3);
+        emitCheckFlat(c, 3, 1);
+        callf(c, mutate_other);
+        gget(c, g_kept); lset(c, 4);
+        emitCheckFlat(c, 4, 1);
+        lget(c, 4); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t17, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t17_global_preserved", wasm::EXPORT_function, t17);
+
+    let t18 = m.addFunction(sig_u32);
+    wasm::setName(m, t18, "test_global_invalidated");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, 11); gset(c, g_changed);
+        gget(c, g_changed); lset(c, 0);
+        callf(c, mutate_other);
+        gget(c, g_changed);
+        lget(c, 0); wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, t18, [wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t18_global_invalidated", wasm::EXPORT_function, t18);
+
+    // t19: post-sure remembered pass deduplicates a caller check hoisted by sure::run.
+    let t19_work = m.addFunction(sig_arr);
+    wasm::setName(m, t19_work, "test_post_sure_dedup");
+    {
+        var c: u8[>..<] = [];
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); lget(c, 1); u32c(c, 37);
+        callf(c, read_arr2);
+        finishBody(m, t19_work, [], c[..]);
+    }
+    let t19 = m.addFunction(sig_u32);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 5); u32c(c, rt::state_stack); callf(c, r.open);
+        callf(c, t19_work);
+        finishBody(m, t19, [], c[..]);
+    }
+    m.exportItem("t19_post_sure_dedup", wasm::EXPORT_function, t19);
+
     if run_passes {
         var reader = unused::Pass { next_array: r.owner_top, .. };
         given::run(m, reader);
         unused::run(m, reader);
         remembered::run(m, reader);
         sure::run(m, reader);
+        remembered::run(m, reader, false);
     }
     var out: u8[>..<] = []; wasm::assemble(m, out); return out;
 }
@@ -575,6 +731,14 @@ class SureAndFlatOwnerRegressions(unittest.TestCase):
         spill, = re.findall(r"^  \(func \$test_live_spill .*?(?=^  \()", wat, re.M | re.S)
         self.assertNotIn("unreachable", spill)
         self.assertNotIn("nop", spill)
+        ro_fn, = re.findall(r"^  \(func \$test_readonly_preserves_check .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(ro_fn.count("unreachable"), 1)
+        fresh_fn, = re.findall(r"^  \(func \$test_fresh_open_array .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(fresh_fn.count("unreachable"), 0)
+        glob_fn, = re.findall(r"^  \(func \$test_global_preserved .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(glob_fn.count("unreachable"), 0)
+        post_sure_fn, = re.findall(r"^  \(func \$test_post_sure_dedup .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(post_sure_fn.count("unreachable"), 1)
 
         subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
@@ -595,6 +759,13 @@ const cases = [
   ["t10_unused_flat_check_dead", [], "RET(99)"],
   ["t11_unused_nested_flat_check_live", [], "TRAP"],
   ["t12_live_spill", [], "RET(42)"],
+  ["t13_readonly_preserves_check", [], "RET(14)"],
+  ["t14_fresh_open_array", [], "RET(40)"],
+  ["t15_stale_slot_open_array", [], "RET(103)"],
+  ["t16_open_aliases_fresh_base", [], "RET(99)"],
+  ["t17_global_preserved", [], "RET(4)"],
+  ["t18_global_invalidated", [], "RET(88)"],
+  ["t19_post_sure_dedup", [], "RET(42)"],
 ];
 const run = (exp, name, args) => {
   try { return "RET(" + exp[name](...args) + ")"; }

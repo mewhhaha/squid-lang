@@ -20138,6 +20138,10 @@ fn resolveU8ScanContainer(
 ) -> bool, u32, u32, u32 {
     let av, aok = bindGet(g, f, hay_b);
     if !aok { return false, 0, 0, 0; }
+    let ok, base, length, mem = resolveU8ScanValue(g, f, av, id);
+    return ok, base, length, mem;
+}
+fn resolveU8ScanValue(g: Generator&, f: Fn&, av: Val, id: u32) -> bool, u32, u32, u32 {
     let atag = tagOf(g, av.ty);
     if atag != wasmty::Tag.array && atag != wasmty::Tag.view {
         return false, 0, 0, 0;
@@ -20421,6 +20425,7 @@ fn tryEmitByteScanLoop(
 
     let idx_loc = w(g, g.s.vals[iteration.start + idx_ci], 0);
     emitSimdByteSkip32(g, f, idx_loc, hay_base, vec_limit, vneedle, mem_idx);
+    f.scanned_loop = loop_id;
     return Error.none;
 }
 
@@ -24641,6 +24646,7 @@ recursive fn emitLoopCore(
         group_rhs = rhs;
         if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
+    let byte_cursor = if has_index || lit_skip.active { MemCursor {} } else { prepareMemoryCursor(g, f, id, info, iteration, slots) };
     let loop_start = g.s.code.len;
     let loop_allocations = f.allocations;
     var snapshot_at: i64 = -1;
@@ -24882,6 +24888,10 @@ recursive fn emitLoopCore(
     f.loop_depth += 1;
     if lit_skip.active {
         emitSimdByteSkip32(g, f, lit_skip.idx_loc, lit_skip.hay_base, lit_skip.vec_limit, lit_skip.vneedle, lit_skip.mem_idx);
+    }
+    if byte_cursor.carry != 0xffffffff {
+        let blocks = emitMemoryCursor(g, f, byte_cursor, id, info, iteration);
+        if blocks != Error.none { return blocks; }
     }
     let saved_ic_bind = f.inplace_carry_bind;
     let saved_ic_val = f.inplace_carry_val;
@@ -29426,6 +29436,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
+    let before_blocks = g.s.code.len;
     var counted_done = false;
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
@@ -29533,6 +29544,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     if !counted_done && info.kind == core::LoopKind.range {
         let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, seed_flags, w(g, end, 0));
         if rvec_err != Error.none { return neverVal(), rvec_err; }
+    }
+    // Loops over bytes that no narrower form above has taken.
+    if !counted_done && !u8_bitmask_done && selective_resize && g.s.code.len == before_blocks &&
+        (info.kind == core::LoopKind.range || (info.kind == core::LoopKind.array && ptr_view_step <= 1)) {
+        let block_err = tryEmitMemoryLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), ptr_view_step == 1);
+        if block_err != Error.none { return neverVal(), block_err; }
     }
     var copy_tail_done = false;
     var forever_emitted = false;

@@ -19,7 +19,7 @@ import std;
 
 let none: i64 = -1;
 let no_local: u32 = 0xffffffff;
-let most_facts: i64 = 48;
+let most_facts: i64 = 64;
 let buckets: i64 = 1024;
 // In a body with more locals and constructs than this, a local that a construct writes has an unknown value after it.
 let most_saved: i64 = 1 << 22;
@@ -47,6 +47,11 @@ struct Number {
     kept: u32 = no_local,
     // For `loaded`: how often an array may have been put into another one before.
     round: i64 = 0,
+    // Proven freshly allocated in `fresh_epoch` (distinct from every other live slot/storage).
+    is_fresh: bool = false,
+    fresh_epoch: i64 = -1,
+    // Proven live in `live_epoch` (valid owner table slot and non-free storage).
+    live_epoch: i64 = -1,
     // The operation that made it, to find it again.
     opcode: u8 = 0,
     left: u32 = 0,
@@ -63,6 +68,8 @@ struct Frame {
     at: i64,
     height: i64,
     log: i64,
+    glog: i64,
+    livelog: i64,
     before: Facts,
     // What holds at each jump to its end.
     exits: Facts,
@@ -71,22 +78,43 @@ struct Frame {
     saved: i64 = none
 }
 struct Write { local: u32, before: u32 }
+struct LiveWrite { number: u32, before: i64 }
 // What becomes of a step: its value is in a local, with or without the steps before it, or nobody needs its operands, or the
 // value that it writes to a local.
 enum Change { no, read, drop_and_read, drop_one, drop_two, write }
 
 root struct Memory {
-    is_pure: bool[>..<] = [],
+    // True when a function or indirect-call signature cannot write linear memory.
+    reads_only: bool[>..<] = [],
+    table_reads_only: bool[>..<] = [],
     // What may change generations: these functions, and calls through the table.
     release: bool[>..<] = [],
     table_releases: bool[>..<] = [],
+    // Bitset of globals each function (0..total) or indirect signature (total..total+sigs) may write.
+    total: i64 = 0,
+    gcount: i64 = 0,
+    gwords: i64 = 0,
+    mutable_global: bool[>..<] = [],
+    writes_global: u64[>..<] = [],
+    used_globals: u64[>..<] = [],
+    dirty_globals: u64[>..<] = [],
+    has_used_globals: bool = false,
     check: u32 = no_local,
     push: u32 = no_local,
     push_grow: u32 = no_local,
+    open: u32 = no_local,
+    open_heap: u32 = no_local,
+    open_array: u32 = no_local,
+    open_filled: u32 = no_local,
+    create_empty: u32 = no_local,
+    stack_alloc: u32 = no_local,
     numbers: Number[>..<] = [],
     heads: u32[>..<] = [],
     locals: u32[>..<] = [],
     log: Write[>..<] = [],
+    globals: u32[>..<] = [],
+    glog: Write[>..<] = [],
+    livelog: LiveWrite[>..<] = [],
     stack: Value[>..<] = [],
     frames: Frame[>..<] = [],
     ends: i64[>..<] = [],
@@ -99,6 +127,8 @@ root struct Memory {
     saved: u32[>..<] = [],
     has_changed: bool = false,
     round: i64 = 0,
+    fresh_epoch: i64 = 0,
+    live_epoch: i64 = 0,
     out: u8[>..<] = []
 }
 
@@ -199,8 +229,97 @@ fn isAround(m: const Memory&, outer: u32, inner: u32) -> bool {
     }
     return false;
 }
+fn isFresh(m: const Memory&, slot: u32) -> bool {
+    return slot != 0 && m.numbers[slot].is_fresh && m.numbers[slot].fresh_epoch == m.fresh_epoch;
+}
+fn isLive(m: const Memory&, slot: u32) -> bool {
+    return slot != 0 && m.numbers[slot].live_epoch == m.live_epoch;
+}
+fn markLive(m: Memory&, slot: u32) {
+    if slot == 0 || m.numbers[slot].live_epoch == m.live_epoch { return; }
+    m.livelog.push(LiveWrite { slot, m.numbers[slot].live_epoch });
+    m.numbers[slot].live_epoch = m.live_epoch;
+}
+fn goBackLive(m: Memory&, log: i64) {
+    while m.livelog.len > log {
+        let last = m.livelog[m.livelog.len - 1];
+        m.numbers[last.number].live_epoch = last.before;
+        m.livelog.pop();
+    }
+}
+fn writeGlobal(m: Memory&, g: u32, number: u32) {
+    if (g as i64) >= m.gcount || !m.mutable_global[g] { return; }
+    if ((m.used_globals[(g >> 6) as i64] >> (g & 63)) & 1) == 0 { return; }
+    m.glog.push(Write { g, m.globals[g] });
+    m.globals[g] = number;
+}
+fn goBackGlobals(m: Memory&, log: i64) {
+    while m.glog.len > log {
+        let last = m.glog[m.glog.len - 1];
+        m.globals[last.local] = last.before;
+        m.glog.pop();
+    }
+}
+fn applyDirtyGlobals(m: Memory&) {
+    for w in 0..m.gwords {
+        var bits = m.dirty_globals[w] & m.used_globals[w];
+        var b: i64 = 0;
+        while bits != 0 {
+            if (bits & 0xff) == 0 { bits >>= 8; b += 8; continue; }
+            if (bits & 1) != 0 {
+                let g = (w * 64 + b) as! u32;
+                if (g as i64) < m.gcount && m.mutable_global[g] {
+                    m.glog.push(Write { g, m.globals[g] });
+                    m.globals[g] = fresh(m);
+                }
+            }
+            bits >>= 1;
+            b += 1;
+        }
+    }
+}
+fn forgetGlobalsMask(m: Memory&, node: i64) {
+    if !m.has_used_globals { return; }
+    let base = node * m.gwords;
+    for w in 0..m.gwords {
+        var bits = m.writes_global[base + w] & m.used_globals[w];
+        var b: i64 = 0;
+        while bits != 0 {
+            if (bits & 0xff) == 0 { bits >>= 8; b += 8; continue; }
+            if (bits & 1) != 0 {
+                let g = (w * 64 + b) as! u32;
+                if (g as i64) < m.gcount && m.mutable_global[g] {
+                    m.glog.push(Write { g, m.globals[g] });
+                    m.globals[g] = fresh(m);
+                }
+            }
+            bits >>= 1;
+            b += 1;
+        }
+    }
+}
+fn forgetGlobalsInRange(p: const unused::Pass&, m: Memory&, first: i64, last: i64) {
+    if !m.has_used_globals { return; }
+    for w in 0..m.gwords { m.dirty_globals[w] = 0; }
+    for at in first..last {
+        let step = p.steps[at];
+        if step.opcode == wasm::OP_global_set {
+            let g = step.operand;
+            if (g as i64) < m.gcount { m.dirty_globals[(g >> 6) as i64] |= (1 as u64) << (g & 63); }
+        } else if step.opcode == wasm::OP_call {
+            let base = (step.operand as i64) * m.gwords;
+            for w in 0..m.gwords { m.dirty_globals[w] |= m.writes_global[base + w]; }
+        } else if step.opcode == wasm::OP_call_indirect {
+            let base = (m.total + step.operand as i64) * m.gwords;
+            for w in 0..m.gwords { m.dirty_globals[w] |= m.writes_global[base + w]; }
+        }
+    }
+    applyDirtyGlobals(m);
+}
 fn areApart(m: const Memory&, first: u32, second: u32) -> bool {
-    return first != 0 && second != 0 && (isAround(m, first, second) || isAround(m, second, first));
+    if first == 0 || second == 0 || first == second { return false; }
+    if isFresh(m, first) || isFresh(m, second) { return true; }
+    return isAround(m, first, second) || isAround(m, second, first);
 }
 fn field(place: Place) -> u32 { return ((place.offset - rt::flat_owner_base) % rt::entry_bytes) as! u32; }
 
@@ -252,6 +371,20 @@ fn forgetAll(facts: Facts&, keeps_generations: bool) {
     }
     facts.count = kept;
 }
+// Opening a fresh array or stack buffer only writes a new owner slot, fresh
+// storage, or runtime metadata, never already-live owner entries or live array
+// storage.
+fn forgetAlloc(m: const Memory&, facts: Facts&) {
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        let place = facts.items[i].place;
+        let keep = (place.area == Area.table || place.area == Area.storage) && isLive(m, place.slot);
+        if !keep { continue; }
+        facts.items[kept] = facts.items[i];
+        kept += 1;
+    }
+    facts.count = kept;
+}
 fn findFact(facts: const Facts&, place: Place, opcode: u8) -> i64 {
     for i in 0..facts.count {
         let fact = facts.items[i];
@@ -291,9 +424,14 @@ fn forgetWritten(p: const unused::Pass&, m: Memory&, first: i64, last: i64) {
 // The value of a local that had one of two others. A place in the storage of the same array stays one.
 fn either(m: Memory&, first: u32, second: u32) -> u32 {
     if first == second { return first; }
-    let slot = storageOf(m, first);
+    if isFresh(m, first) { m.numbers[first].is_fresh = false; }
+    if isFresh(m, second) { m.numbers[second].is_fresh = false; }
+    let s1 = storageOf(m, first);
+    let s2 = storageOf(m, second);
+    if isFresh(m, s1) { m.numbers[s1].is_fresh = false; }
+    if isFresh(m, s2) { m.numbers[s2].is_fresh = false; }
     let number = fresh(m);
-    if slot != 0 && slot == storageOf(m, second) { m.numbers[number].kind = Kind.inside; m.numbers[number].slot = slot; }
+    if s1 != 0 && s1 == s2 { m.numbers[number].kind = Kind.inside; m.numbers[number].slot = s1; }
     return number;
 }
 // Notes what holds at a jump to the end of a construct.
@@ -388,6 +526,10 @@ fn homeOf(p: const unused::Pass&, m: Memory&, number: u32) -> u32 {
     return local;
 }
 
+fn isAllocHelper(m: const Memory&, called: u32) -> bool {
+    return called != no_local && (called == m.open || called == m.open_heap || called == m.open_array ||
+        called == m.open_filled || called == m.create_empty || called == m.stack_alloc);
+}
 fn callNamed(p: const unused::Pass&, m: Memory&, facts: Facts&, step: unused::Step) -> bool {
     let base = m.stack.len - step.pops as i64;
     if step.operand == m.push { forgetArray(m, facts, m.stack[base].number); return true; }
@@ -397,7 +539,16 @@ fn callNamed(p: const unused::Pass&, m: Memory&, facts: Facts&, step: unused::St
         forgetArray(m, facts, place.slot);
         return true;
     }
-    return step.operand == m.check;
+    if step.operand == m.check {
+        markLive(m, m.stack[base].number);
+        return true;
+    }
+    if isAllocHelper(m, step.operand) {
+        forgetAlloc(m, facts);
+        if step.operand == m.open { m.fresh_epoch += 1; }
+        return true;
+    }
+    return false;
 }
 // Leaves out the steps that make a condition. The only thing that often stays is the address of a table entry in a local.
 fn removeCondition(p: const unused::Pass&, m: Memory&, first: i64, end: i64) {
@@ -412,13 +563,19 @@ fn removeCondition(p: const unused::Pass&, m: Memory&, first: i64, end: i64) {
     m.changes[end] = Change.drop_one;
 }
 // After a comparison that fails if a generation is another one, the one in the table is known.
-fn learnGeneration(m: const Memory&, facts: Facts&, condition: u32) {
+fn learnGeneration(m: Memory&, facts: Facts&, condition: u32) {
     let compared = m.numbers[condition];
     if compared.opcode != wasm::OP_i32_ne { return; }
     for i in 0..facts.count {
         let fact = facts.items[i];
         if fact.place.area != Area.table || field(fact.place) != rt::entry_generation { continue; }
-        if fact.value == compared.left { facts.items[i].value = compared.right; } else if fact.value == compared.right { facts.items[i].value = compared.left; }
+        if fact.value == compared.left {
+            facts.items[i].value = compared.right;
+            if !isZero(m, compared.right) { markLive(m, fact.place.slot); }
+        } else if fact.value == compared.right {
+            facts.items[i].value = compared.left;
+            if !isZero(m, compared.left) { markLive(m, fact.place.slot); }
+        }
     }
 }
 // What a loop may change before it comes back to its beginning.
@@ -428,26 +585,32 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
     for step in p.steps[first..last] {
         if step.opcode == wasm::OP_call {
             if m.release[step.operand] { keeps_generations = false; }
-            if !m.is_pure[step.operand] { writes = true; }
+            if !m.reads_only[step.operand] { writes = true; }
         } else if step.opcode == wasm::OP_call_indirect {
             if m.table_releases[step.operand] { keeps_generations = false; }
-            writes = true;
+            if !m.table_reads_only[step.operand] { writes = true; }
         } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
         else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
+        else if step.opcode == wasm::OP_memory_grow { writes = true; }
         else if isStore(step.opcode) && !unused::isOtherMemory(p, step) {
             writes = true;
             let offset = unused::offsetOf(p, step);
             if offset == rt::entry_generation || offset == rt::flat_owner_base + rt::entry_generation { keeps_generations = false; }
         }
     }
-    if writes { forgetAll(facts, keeps_generations); }
+    if writes {
+        forgetAll(facts, keeps_generations);
+        if !keeps_generations { m.live_epoch += 1; }
+    }
+    forgetGlobalsInRange(p, m, first, last);
 }
 
 // Follows the values through a body and decides what becomes of each step.
 fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
     let count = p.steps.len;
     m.numbers.clear(); m.heads.clear(); m.heads.resize(buckets, 0);
-    m.saved.clear(); m.locals.clear(); m.log.clear(); m.stack.clear(); m.frames.clear(); m.added.clear();
+    m.saved.clear(); m.locals.clear(); m.log.clear(); m.globals.clear(); m.glog.clear(); m.livelog.clear();
+    m.stack.clear(); m.frames.clear(); m.added.clear();
     m.ends.clear(); m.ends.resize(count, none);
     m.is_removed.clear(); m.is_removed.resize(count, false);
     m.changes.clear(); m.changes.resize(count, Change.no);
@@ -455,16 +618,35 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
     m.keeps.clear(); m.keeps.resize(count, no_local);
     m.has_changed = false;
     m.round = 0;
+    m.fresh_epoch = 0;
+    m.live_epoch = 0;
     // Number 0 is no value.
     let _ = fresh(m);
-    for step, at in p.steps { if step.opcode == wasm::OP_end && step.begin >= 0 { m.ends[step.begin] = at; } }
+    for w in 0..m.gwords { m.used_globals[w] = 0; }
+    m.has_used_globals = false;
+    for step, at in p.steps {
+        if step.opcode == wasm::OP_end && step.begin >= 0 { m.ends[step.begin] = at; }
+        else if step.opcode == wasm::OP_global_get && (step.operand as i64) < m.gcount && m.mutable_global[step.operand] {
+            m.used_globals[(step.operand >> 6) as i64] |= (1 as u64) << (step.operand & 63);
+            m.has_used_globals = true;
+        }
+    }
     for _, local in p.kinds { m.locals.push(fresh(m)); m.numbers[m.locals[local]].home = local as! u32; }
+    for _ in 0..m.gcount { m.globals.push(fresh(m)); }
     for at in 0..addresses.len / 2 {
         let local = addresses[at * 2] as u32;
         let of = addresses[at * 2 + 1];
         var address = fresh(m);
-        if of == wasm::address_storage { m.numbers[address].kind = Kind.base; m.numbers[address].slot = fresh(m); }
-        else { address = plus(m, if of == wasm::address_entry { address } else { m.locals[of] }, rt::flat_owner_base); }
+        if of == wasm::address_storage {
+            let slot = fresh(m);
+            m.numbers[address].kind = Kind.base;
+            m.numbers[address].slot = slot;
+            markLive(m, slot);
+        } else {
+            let slot = if of == wasm::address_entry { address } else { m.locals[of] };
+            markLive(m, slot);
+            address = plus(m, slot, rt::flat_owner_base);
+        }
         m.locals[local] = address;
         m.numbers[address].home = local;
     }
@@ -487,14 +669,15 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
                     at = end;
                     continue;
                 }
-                if p.steps[at + 1].opcode == wasm::OP_unreachable_ { learnGeneration(m, facts, condition.number); }
+                if !is_dead && p.steps[at + 1].opcode == wasm::OP_unreachable_ { learnGeneration(m, facts, condition.number); }
             }
             if opcode == wasm::OP_loop {
                 forgetWritten(p, m, at, m.ends[at]);
                 enterLoop(p, m, facts, at, m.ends[at]);
                 m.round += 1;
+                m.fresh_epoch += 1;
             }
-            m.frames.push(Frame { at: at, height: m.stack.len, log: m.log.len, before: facts, exits: Facts {}, .. });
+            m.frames.push(Frame { at: at, height: m.stack.len, log: m.log.len, glog: m.glog.len, livelog: m.livelog.len, before: facts, exits: Facts {}, .. });
             continue;
         }
         if opcode == wasm::OP_else_ {
@@ -503,6 +686,8 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             facts = m.frames[last].before;
             is_dead = false;
             goBack(m, m.frames[last].log);
+            goBackGlobals(m, m.frames[last].glog);
+            goBackLive(m, m.frames[last].livelog);
             m.stack.resize(m.frames[last].height);
             continue;
         }
@@ -510,6 +695,8 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             if step.begin < 0 { continue; }
             let begin = p.steps[step.begin];
             let last = m.frames.len - 1;
+            let guard_dead = begin.opcode == wasm::OP_if_ && !begin.has_else && is_dead && !m.frames[last].has_exit;
+            let single_block = begin.opcode == wasm::OP_block && !m.frames[last].has_exit && !is_dead;
             if !is_dead { leaveTo(m, last, facts); }
             if begin.opcode == wasm::OP_if_ && !begin.has_else {
                 goBack(m, m.frames[last].log);
@@ -518,9 +705,15 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             }
             is_dead = !m.frames[last].has_exit;
             facts = m.frames[last].exits;
+            if !single_block {
+                goBackLive(m, m.frames[last].livelog);
+                goBackGlobals(m, m.frames[last].glog);
+                if !guard_dead && !is_dead && begin.opcode != wasm::OP_loop { forgetGlobalsInRange(p, m, step.begin, at); }
+            }
             if is_dead { facts.count = 0; }
             else if m.frames[last].saved != none { takeSaved(m, m.frames[last].saved); }
-            else { forgetWritten(p, m, step.begin, at); }
+            else { forgetWritten(p, m, step.begin, at); m.round += 1; m.fresh_epoch += 1; }
+            if step.pushes != 0 { m.round += 1; m.fresh_epoch += 1; }
             m.stack.resize(m.frames[last].height);
             m.frames.pop();
             for _ in 0..step.pushes { m.stack.push(Value { fresh(m), if step.pushes == 1 { at } else { none } }); }
@@ -552,7 +745,26 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
         let base = m.stack.len - step.pops as i64;
         var result: u32 = 0;
         if opcode == wasm::OP_i32_const { result = constant(m, unused::constantOf(p, at)); }
-        else if isLoad(opcode) && !unused::isOtherMemory(p, step) {
+        else if opcode == wasm::OP_global_get {
+            if (step.operand as i64) < m.gcount { result = m.globals[step.operand]; }
+        } else if opcode == wasm::OP_global_set {
+            let val = m.stack[base].number;
+            if isFresh(m, val) { m.numbers[val].is_fresh = false; }
+            let stored_slot = storageOf(m, val);
+            if isFresh(m, stored_slot) { m.numbers[stored_slot].is_fresh = false; }
+            if (step.operand as i64) < m.gcount && m.mutable_global[step.operand] {
+                writeGlobal(m, step.operand, val);
+            }
+        } else if opcode == wasm::OP_select {
+            let left = m.stack[base].number;
+            let right = m.stack[base + 1].number;
+            if isFresh(m, left) { m.numbers[left].is_fresh = false; }
+            if isFresh(m, right) { m.numbers[right].is_fresh = false; }
+            let s1 = storageOf(m, left);
+            let s2 = storageOf(m, right);
+            if isFresh(m, s1) { m.numbers[s1].is_fresh = false; }
+            if isFresh(m, s2) { m.numbers[s2].is_fresh = false; }
+        } else if isLoad(opcode) && !unused::isOtherMemory(p, step) {
             let place = placeAt(m, m.stack[base].number, unused::offsetOf(p, step));
             let known = findFact(facts, place, opcode);
             if known != none && !is_dead {
@@ -587,6 +799,9 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
                 if isPlain(p, m, step.first, at - 1) { removeSteps(m, step.first, at); } else { m.changes[at] = Change.drop_two; }
             } else {
                 forgetPlace(m, facts, place, widthOf(opcode));
+                if isFresh(m, value) { m.numbers[value].is_fresh = false; }
+                let stored_slot = storageOf(m, value);
+                if isFresh(m, stored_slot) { m.numbers[stored_slot].is_fresh = false; }
                 if opcode == wasm::OP_i32_store && place.area != Area.table && mayBeArray(m, value) { m.round += 1; }
                 if load != 0 { learn(facts, Fact { place, load, widthOf(opcode), value }); }
             }
@@ -594,25 +809,66 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             // Bytes that are copied or filled.
             m.round += 1;
             let place = placeAt(m, m.stack[base].number, 0);
-            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
+            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); m.live_epoch += 1; m.fresh_epoch += 1; }
         } else if opcode == wasm::OP_prefix_fd && step.pushes == 0 {
             let place = placeAt(m, m.stack[base].number, 0);
-            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
+            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); m.live_epoch += 1; m.fresh_epoch += 1; }
         } else if opcode == wasm::OP_call || opcode == wasm::OP_call_indirect {
-            if opcode == wasm::OP_call_indirect || (!m.is_pure[step.operand] && !callNamed(p, m, facts, step)) {
-                forgetAll(facts, if opcode == wasm::OP_call_indirect { !m.table_releases[step.operand] } else { !m.release[step.operand] });
+            let reads = if opcode == wasm::OP_call_indirect { m.table_reads_only[step.operand] } else { m.reads_only[step.operand] };
+            let named = opcode == wasm::OP_call && callNamed(p, m, facts, step);
+            if !reads && !named {
+                let keeps = if opcode == wasm::OP_call_indirect { !m.table_releases[step.operand] } else { !m.release[step.operand] };
+                forgetAll(facts, keeps);
+                if !keeps { m.live_epoch += 1; }
                 m.round += 1;
+                m.fresh_epoch += 1;
             }
-            if opcode == wasm::OP_call && step.operand == m.check { result = plus(m, m.stack[base].number, rt::flat_owner_base); }
-            if opcode == wasm::OP_call && step.operand == m.push { result = fresh(m); m.numbers[result].kind = Kind.inside; m.numbers[result].slot = m.stack[base].number; }
+            if opcode == wasm::OP_call {
+                forgetGlobalsMask(m, step.operand as i64);
+                if step.operand == m.check { result = plus(m, m.stack[base].number, rt::flat_owner_base); }
+                if step.operand == m.push { result = fresh(m); m.numbers[result].kind = Kind.inside; m.numbers[result].slot = m.stack[base].number; }
+            } else {
+                forgetGlobalsMask(m, m.total + step.operand as i64);
+            }
         } else if isPlainOperation(opcode) && step.pushes == 1 {
-            result = operation(m, opcode, m.stack[base].number, if step.pops == 2 { m.stack[base + 1].number } else { 0 });
+            let left = m.stack[base].number;
+            let right = if step.pops == 2 { m.stack[base + 1].number } else { 0 };
+            result = operation(m, opcode, left, right);
+            if result != left && isFresh(m, left) && !(opcode == wasm::OP_i32_add && isConstant(m, right)) {
+                m.numbers[left].is_fresh = false;
+            }
+            if right != 0 && result != right && isFresh(m, right) && !(opcode == wasm::OP_i32_add && isConstant(m, left)) {
+                m.numbers[right].is_fresh = false;
+            }
         }
         m.stack.resize(base);
         for _ in 0..step.pushes {
             if result == 0 { result = fresh(m); }
             m.stack.push(Value { result, if step.pushes == 1 { at } else { none } });
             if step.pushes > 1 { result = 0; }
+        }
+        if opcode == wasm::OP_call && isAllocHelper(m, step.operand) && step.operand != m.stack_alloc && step.pushes >= 2 {
+            let first = m.stack.len - step.pushes as i64;
+            let slot = m.stack[first].number;
+            let gen = m.stack[first + 1].number;
+            markLive(m, slot);
+            if step.operand != m.open {
+                m.numbers[slot].is_fresh = true;
+                m.numbers[slot].fresh_epoch = m.fresh_epoch;
+            }
+            learn(facts, Fact {
+                Place { Area.table, slot, (rt::flat_owner_base + rt::entry_generation) as i64, slot, false },
+                wasm::OP_i32_load, 4, gen
+            });
+            if (step.operand == m.open_array || step.operand == m.open_heap) && step.pushes >= 3 {
+                let ptr = m.stack[first + 2].number;
+                m.numbers[ptr].kind = Kind.base;
+                m.numbers[ptr].slot = slot;
+                learn(facts, Fact {
+                    Place { Area.table, slot, (rt::flat_owner_base + rt::entry_base) as i64, slot, false },
+                    wasm::OP_i32_load, 4, ptr
+                });
+            }
         }
     }
 }
@@ -640,7 +896,147 @@ fn isNamed(module: const wasm::Module&, function: i64, name: const u8[:]) -> boo
     return function < module.names.len && module.names[function].present && wasm::text(module, module.names[function].text) == name;
 }
 
-fn run(module: wasm::Module&, p: unused::Pass&) {
+struct Edge { caller: u32, next: u32 }
+root struct CallGraph {
+    heads: u32[>..<] = [],
+    edges: Edge[>..<] = []
+}
+fn addEdge(g: CallGraph&, caller: i64, target: i64) {
+    g.edges.push(Edge { caller as! u32, g.heads[target] });
+    g.heads[target] = g.edges.len as! u32;
+}
+fn setAllGlobals(m: Memory&, node: i64) {
+    let base = node * m.gwords;
+    for w in 0..m.gwords { m.writes_global[base + w] = 0xffffffffffffffff; }
+}
+fn setGlobalBit(m: Memory&, node: i64, g: u32) {
+    if (g as i64) >= m.gcount { return; }
+    m.writes_global[node * m.gwords + (g >> 6) as i64] |= (1 as u64) << (g & 63);
+}
+
+// Compute exact memory-write and global-write summaries over the call graph.
+// Unlike unused::findPure, loops and traps do not write memory.
+fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
+    let imports = module.imports.len;
+    let total = imports + module.functions.len;
+    let sigs = module.signatures.len;
+    let nodes = total + sigs;
+    m.total = total;
+    m.gcount = module.globals.len;
+    m.gwords = (m.gcount + 63) / 64;
+    m.mutable_global.clear();
+    for glob in module.globals { m.mutable_global.push(glob.mutable); }
+    m.writes_global.clear();
+    m.writes_global.resize(nodes * m.gwords, 0);
+    m.used_globals.clear();
+    m.used_globals.resize(m.gwords, 0);
+    m.dirty_globals.clear();
+    m.dirty_globals.resize(m.gwords, 0);
+
+    var writes_mem: bool[>..<] = [];
+    writes_mem.resize(nodes, false);
+    var graph = CallGraph {};
+    graph.heads.resize(nodes, 0);
+
+    for i in 0..imports {
+        writes_mem[i] = true;
+        setAllGlobals(m, i);
+    }
+    for called in module.table {
+        let sig = if called < imports { module.imports[called].signature } else { module.functions[called - imports].signature };
+        addEdge(graph, total + sig, called);
+    }
+    for function, index in module.functions {
+        if function.body.len == 0 { continue; }
+        let id = imports + index;
+        let summary = p.summaries[index];
+        if !summary.readable {
+            writes_mem[id] = true;
+            setAllGlobals(m, id);
+        } else {
+            if function.prepares { writes_mem[id] = true; }
+            if unused::read(module, p, index) {
+                for step in p.steps {
+                    let op = step.opcode;
+                    if isStore(op) || op == wasm::OP_memory_grow || op == 0xfe ||
+                        (op == wasm::OP_prefix_fc && step.pushes == 0) ||
+                        (op == wasm::OP_prefix_fd && step.pushes == 0) {
+                        writes_mem[id] = true;
+                    } else if op == wasm::OP_global_set {
+                        setGlobalBit(m, id, step.operand);
+                    }
+                }
+            } else {
+                writes_mem[id] = true;
+                setAllGlobals(m, id);
+            }
+        }
+        for called in p.called[summary.first..summary.end] {
+            addEdge(graph, id, called as i64);
+        }
+    }
+
+    // Propagate writes_mem backward through callers and table signatures.
+    var waiting: u32[>..<] = [];
+    for w, id in writes_mem { if w { waiting.push(id as! u32); } }
+    var next: i64 = 0;
+    while next < waiting.len {
+        var link = graph.heads[waiting[next]];
+        next += 1;
+        while link != 0 {
+            let edge = graph.edges[link - 1];
+            link = edge.next;
+            if writes_mem[edge.caller] { continue; }
+            writes_mem[edge.caller] = true;
+            waiting.push(edge.caller);
+        }
+    }
+    m.reads_only.clear();
+    for i in 0..total {
+        let is_const = i >= imports && module.functions[i - imports].is_constant;
+        m.reads_only.push(is_const || !writes_mem[i]);
+    }
+    m.table_reads_only.clear();
+    for sig in 0..sigs { m.table_reads_only.push(!writes_mem[total + sig]); }
+
+    // Propagate writes_global bitsets backward through callers and table signatures.
+    if m.gwords > 0 {
+        waiting.clear();
+        var in_queue: bool[>..<] = [];
+        in_queue.resize(nodes, false);
+        for id in 0..nodes {
+            var any = false;
+            let base = id * m.gwords;
+            for w in 0..m.gwords { if m.writes_global[base + w] != 0 { any = true; break; } }
+            if any { in_queue[id] = true; waiting.push(id as! u32); }
+        }
+        next = 0;
+        while next < waiting.len {
+            let cur = waiting[next] as i64;
+            next += 1;
+            in_queue[cur] = false;
+            let src = cur * m.gwords;
+            var link = graph.heads[cur];
+            while link != 0 {
+                let edge = graph.edges[link - 1];
+                link = edge.next;
+                let dst = (edge.caller as i64) * m.gwords;
+                var changed = false;
+                for w in 0..m.gwords {
+                    let before = m.writes_global[dst + w];
+                    let after = before | m.writes_global[src + w];
+                    if after != before { m.writes_global[dst + w] = after; changed = true; }
+                }
+                if changed && !in_queue[edge.caller] {
+                    in_queue[edge.caller] = true;
+                    waiting.push(edge.caller);
+                }
+            }
+        }
+    }
+}
+
+fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
     let imports = module.imports.len;
@@ -650,17 +1046,23 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     for releases, sig in c.table_releases_sig {
         m.table_releases.push(releases || c.table_invalidates_sig[sig]);
     }
-    unused::findPure(module, p);
+    findEffects(module, p, m);
     for i in 0..imports + module.functions.len {
-        m.is_pure.push(i >= imports && p.known[i - imports].is_pure);
         m.release.push(c.release[i] || c.invalidates_all[i]);
         if isNamed(module, i, "runtime.check") { m.check = i as! u32; }
         if isNamed(module, i, "runtime.push") { m.push = i as! u32; }
         if isNamed(module, i, "runtime.push_grow") { m.push_grow = i as! u32; }
+        if isNamed(module, i, "runtime.open") { m.open = i as! u32; }
+        if isNamed(module, i, "runtime.open_heap") { m.open_heap = i as! u32; }
+        if isNamed(module, i, "runtime.open_array") { m.open_array = i as! u32; }
+        if isNamed(module, i, "runtime.open_filled") { m.open_filled = i as! u32; }
+        if isNamed(module, i, "runtime.create_empty") { m.create_empty = i as! u32; }
+        if isNamed(module, i, "runtime.stack") { m.stack_alloc = i as! u32; }
     }
+    var empty_addrs: u8[0] = [];
     for index in 0..module.functions.len {
         if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
-        follow(p, m, wasm::types(module, module.functions[index].addresses));
+        follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] });
         if !m.has_changed { continue; }
         change(p, m);
         module.functions[index].body = wasm::own(module, m.out[..]);
