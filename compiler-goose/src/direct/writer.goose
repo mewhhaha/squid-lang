@@ -817,6 +817,8 @@ struct SmallFunction {
 
 root struct Inliner {
     small: SmallFunction[>..<] = [],
+    // When non-empty, only inline functions whose index is marked true.
+    only: bool[>..<] = [],
     // The locals added to the caller. Each is only busy while a copy that uses it is written.
     added: ValType[>..<] = [],
     busy: bool[>..<] = [],
@@ -934,6 +936,7 @@ fn readSmall(module: const Module&, index: i64) -> SmallFunction {
 fn findSmall(module: const Module&, s: Inliner&, called: u32) -> i64 {
     let index = called - module.imports.len;
     if index < 0 || index >= module.functions.len || index == s.caller { return -1; }
+    if s.only.len != 0 && (index >= s.only.len || !s.only[index]) { return -1; }
     if !s.small[index].known { s.small[index] = readSmall(module, index); }
     return if s.small[index].fits && !s.small[index].open { index } else { -1 };
 }
@@ -1170,6 +1173,31 @@ fn inlineAll(module: Module&) {
         var first: i64 = 0;
         let _, _ = codeU32(body[..], first);
         bodies.push(own(module, body[first..]));
+    }
+    for body, index in bodies { module.functions[index].body = body; }
+}
+
+// Inlines only the small functions marked in `only` into their callers, recording rewritten callers in `changed`.
+fn inlineSelected(module: Module&, only: const bool[:], changed: bool[>..<]&) {
+    var bodies: Range[>..<] = [];
+    var inliner = Inliner {};
+    inliner.small.resize(module.functions.len, SmallFunction {});
+    inliner.only.append(only);
+    changed.clear();
+    changed.resize(module.functions.len, false);
+    var exported: bool[>..<] = [];
+    exportedFunctions(module, exported);
+    var body: u8[>..<] = [];
+    for index in 0..module.functions.len {
+        body.clear();
+        if exported[index] || !inlineBody(module, inliner, index, body) {
+            bodies.push(module.functions[index].body);
+            continue;
+        }
+        var first: i64 = 0;
+        let _, _ = codeU32(body[..], first);
+        bodies.push(own(module, body[first..]));
+        changed[index] = true;
     }
     for body, index in bodies { module.functions[index].body = body; }
 }

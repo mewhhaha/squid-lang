@@ -467,12 +467,18 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
         squid_direct_given::run(g.module, reader);
         squid_direct_unused::run(g.module, reader);
-        squid_direct_known_cases::run(g.module);
+        var shortened: bool[>..<] = [];
+        if squid_direct_known_cases::run(g.module, shortened) {
+            var inlined_into: bool[>..<] = [];
+            wasm::inlineSelected(g.module, shortened[..], inlined_into);
+            squid_direct_unused::cleanSelected(g.module, reader, inlined_into[..]);
+        }
         squid_direct_prune::run(g.module);
         squid_direct_joined::run(g.module, reader);
         squid_direct_prune::run(g.module);
         squid_direct_remembered::run(g.module, reader);
         squid_direct_sure::run(g.module, reader);
+        squid_direct_remembered::run(g.module, reader, false);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);
         }
