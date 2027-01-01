@@ -6615,7 +6615,10 @@ io run_partial (n: U32): U32 =>
             self.assertEqual(len(res_bodies), 1, res_callees)
             self.assertNotIn("call $runtime.check", res_bodies[0])
             self.assertNotIn("i32.div_u", res_bodies[0])
-            self.assertEqual(runtime_body(wat, "push").count("i32.mul"), 1)
+            # The path without growth multiplies once; only the path after push_grow multiplies again.
+            fast, grow = re.split(r"^\s+return$", runtime_body(wat, "push"), maxsplit=1, flags=re.M)
+            self.assertEqual(fast.count("i32.mul"), 1)
+            self.assertEqual(grow.count("i32.mul"), 1)
             if is_flat:
                 # Flat-owner mode tracks initialized owner blocks via owner_block_end and
                 # addresses entries directly via flat_owners (20480) in release & view hoisting.

@@ -1623,6 +1623,10 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         emitTempSlot(h, r, slot, dir, blk);
         set(h, entry);
         emitFirstGeneration(h, entry, gen);
+        // Write entry_length before heap_alloc so param 1 does not stay live across the call.
+        get(h, entry);
+        get(h, 1);
+        store(h, entry_length);
         get(h, 0);
         call(h, r.heap_alloc);
         set(h, size);
@@ -1630,9 +1634,6 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, entry);
         get(h, base);
         store(h, entry_base);
-        get(h, entry);
-        get(h, 1);
-        store(h, entry_length);
         get(h, entry);
         get(h, size);
         k(h, state_heap);
@@ -1683,6 +1684,10 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         emitTempSlot(h, r, slot, dir, blk);
         set(h, entry);
         emitFirstGeneration(h, entry, gen);
+        // Write entry_length before the fast/slow branch so param 1 dies early.
+        get(h, entry);
+        get(h, 1);
+        store(h, entry_length);
         // The chunk ends at a multiple of 16 bytes and is within the budget, so that what fits still fits when it is rounded up.
         get(h, 0);
         gget(h, r.stack_limit);
@@ -1691,6 +1696,16 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_sub);
         op(h, wasm::OP_i32_le_u);
         open(h, wasm::OP_if_);
+        // Write entry fields before rounding so entry and bytes die early and the
+        // fast path returns bare without spilling to callee-saved registers.
+        get(h, entry);
+        get(h, base);
+        store(h, entry_base);
+        get(h, entry);
+        get(h, 0);
+        k(h, state_stack);
+        op(h, wasm::OP_i32_or);
+        store(h, entry_capacity);
         get(h, 0);
         k(h, 15);
         op(h, wasm::OP_i32_add);
@@ -1704,11 +1719,11 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, need);
         op(h, wasm::OP_i32_add);
         gset(h, r.stack_live_bytes);
-        get(h, 0);
-        k(h, state_stack);
-        op(h, wasm::OP_i32_or);
-        set(h, cap_word);
-        op(h, wasm::OP_else_);
+        get(h, slot);
+        get(h, gen);
+        get(h, base);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
         k(h, 0);
         set(h, base);
         get(h, 0);
@@ -1750,13 +1765,9 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         set(h, cap_word);
         set(h, base);
         op(h, wasm::OP_end);
-        op(h, wasm::OP_end);
         get(h, entry);
         get(h, base);
         store(h, entry_base);
-        get(h, entry);
-        get(h, 1);
-        store(h, entry_length);
         get(h, entry);
         get(h, cap_word);
         store(h, entry_capacity);
@@ -2840,7 +2851,6 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let entry = temp(h);
         let capacity = temp(h);
         let length = temp(h);
-        let offset = temp(h);
         let need = temp(h);
         emitCheck(h, r);
         tee(h, entry);
@@ -2860,18 +2870,30 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         }
         get(h, entry);
         load(h, entry_length);
+        k(h, 1);
+        op(h, wasm::OP_i32_add);
         tee(h, length);
         get(h, 2);
         op(h, wasm::OP_i32_mul);
-        tee(h, offset);
-        get(h, 2);
-        op(h, wasm::OP_i32_add);
         tee(h, need);
         get(h, capacity);
         k(h, capacity_mask);
         op(h, wasm::OP_i32_and);
-        op(h, wasm::OP_i32_gt_u);
+        op(h, wasm::OP_i32_le_u);
         open(h, wasm::OP_if_);
+        // Fast path: fits in existing capacity; return directly without a second multiply
+        // and with only volatile registers live.
+        get(h, entry);
+        get(h, length);
+        store(h, entry_length);
+        get(h, entry);
+        load(h, entry_base);
+        get(h, need);
+        get(h, 2);
+        op(h, wasm::OP_i32_sub);
+        op(h, wasm::OP_i32_add);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
         if has_fork {
             emitMustUndo(h, r, 0);
             open(h, wasm::OP_if_);
@@ -2879,22 +2901,28 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             call(h, r.undo_reserve);
             op(h, wasm::OP_end);
         }
-        get(h, 0);
+        // push_grow only inspects slot when fork undo is enabled.
+        if has_fork { get(h, 0); } else { k(h, 0); }
         get(h, entry);
         get(h, need);
         get(h, length);
+        k(h, 1);
+        op(h, wasm::OP_i32_sub);
         get(h, 2);
         get(h, capacity);
         call(h, push_grow);
-        op(h, wasm::OP_end);
         get(h, entry);
         get(h, length);
-        k(h, 1);
-        op(h, wasm::OP_i32_add);
         store(h, entry_length);
+        // Recompute the old byte offset on the cold grow path so `need` does not
+        // stay live across `push_grow` and force a frame spill in the entry block.
         get(h, entry);
         load(h, entry_base);
-        get(h, offset);
+        get(h, length);
+        k(h, 1);
+        op(h, wasm::OP_i32_sub);
+        get(h, 2);
+        op(h, wasm::OP_i32_mul);
         op(h, wasm::OP_i32_add);
         finish(h, module, r.push);
     }
@@ -3032,7 +3060,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             call(h, r.undo_reserve);
             op(h, wasm::OP_end);
         }
-        get(h, 0);
+        // push_grow only inspects slot when fork undo is enabled.
+        if has_fork { get(h, 0); } else { k(h, 0); }
         get(h, entry);
         get(h, need);
         get(h, entry);
