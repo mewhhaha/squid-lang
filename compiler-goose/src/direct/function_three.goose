@@ -7263,6 +7263,7 @@ fn threeReport(g: const Generator&, f: const Fn&, root: u32, kind: Chars, why: C
     line.append("three: ");
     line.append(kind);
     line.append(" unit="); appendU32Dec(line, f.unit);
+    line.append(" offset="); appendU32Dec(line, if root == 0 { 0 } else { g.units[f.unit - 1].span(root).start });
     line.append(" instance="); appendU32Dec(line, f.instance_id);
     let function = if f.worker_spec < 0 { g.s.instances[f.instance_id].function }
                    else { g.s.worker_specs[f.worker_spec].scc_fns[f.worker_scc_idx] };
@@ -7654,7 +7655,7 @@ fn tryThree(g: Generator&, f: Fn&, m: const Module&, root: u32, body: bool, elig
                 g.put(p.reason);
                 return neverVal(), false, g.failClose();
             }
-        }
+        } else if loop_region { threeReport(g, f, root, "declined", p.reason, p, n); }
         return neverVal(), false, Error.none;
     }
     for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }

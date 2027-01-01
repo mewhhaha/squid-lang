@@ -401,9 +401,6 @@ fn tupleItem(g: Generator&, f: const Fn&, tuple: Val, index: i64, id: u32) -> Va
     if error != Error.none { return neverVal(), error; }
     return Val { item_ty, tuple.start + start, width }, Error.none;
 }
-fn byteElement(tag: wasmty::Tag) -> bool {
-    return tag == wasmty::Tag.boolean || tag == wasmty::Tag.u8_ || tag == wasmty::Tag.i8_;
-}
 // Bytes per element of a container holding `element`.
 fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
     let bytes, error = flatBytes(g, f, element, id);
