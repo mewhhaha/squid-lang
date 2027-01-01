@@ -482,6 +482,12 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_prune::run(g.module);
         squid_direct_remembered::run(g.module, reader);
         squid_direct_sure::run(g.module, reader);
+        if wasm::trustOwners() {
+            // Nobody reads most generations now, nor what only led to them.
+            var all: bool[>..<] = [];
+            all.resize(g.module.functions.len, true);
+            squid_direct_unused::cleanSelected(g.module, reader, all[..]);
+        }
         squid_direct_remembered::run(g.module, reader, false);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);

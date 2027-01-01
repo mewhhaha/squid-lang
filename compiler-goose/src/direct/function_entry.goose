@@ -555,6 +555,12 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
         lset(g, view_packed);
         has_view_arg = true;
     }
+    var invocation: u32 = 0;
+    if wasm::trustOwners() {
+        invocation = local32(g, f);
+        gget(g, g.runtime_().invocations);
+        lset(g, invocation);
+    }
     lget(g, w(g, g.s.vals[captures.start], 0));
     opIndex(g, OP_table_get, 1);
     if has_packet { lget(g, packet); }
@@ -571,6 +577,14 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
         gset(g, rt.answer_cap);
     }
     callf(g, key.id);
+    if wasm::trustOwners() {
+        // A host that called the program meanwhile, or ended the invocation, gave back the arrays of this one. Nothing else
+        // would notice.
+        gget(g, g.runtime_().invocations);
+        lget(g, invocation);
+        op(g, OP_i32_ne);
+        trap(g, f);
+    }
     if isArray(second) {
         let address = local32(g, f);
         lset(g, address);
@@ -7915,8 +7929,17 @@ fn responseAllocationSite(m: const Module&, body: const core::Body&) -> u32 {
 
 // Recovers temporaries, speculative fork state, and providers a trapped earlier call left behind.
 // Rewinds fork journal BEFORE releasing owners so realloc sentinels free cleanly and pre-fork entries restore.
+fn countInvocation(g: Generator&) {
+    if !wasm::trustOwners() { return; }
+    let rt = g.runtime_();
+    gget(g, rt.invocations);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    gset(g, rt.invocations);
+}
 fn resetEntry(g: Generator&, f: Fn&) {
     let rt = g.runtime_();
+    countInvocation(g);
     if rt.has_fork {
         i32Const(g, 0);
         callf(g, rt.undo_rewind);
@@ -7957,6 +7980,7 @@ fn discardResponse(g: Generator&, f: Fn&) {
 }
 fn releaseEntry(g: Generator&, rewind_stack: bool = true) {
     let rt = g.runtime_();
+    countInvocation(g);
     i32Const(g, rt::first_slot);
     callf(g, rt.release);
     emitSeqReleaseCall(g);

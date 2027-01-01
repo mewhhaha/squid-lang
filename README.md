@@ -451,7 +451,10 @@ execution reduced the repeated call to 38 ms. Small programs can take
 longer with `--aot`. Running a prebuilt `.wasm` file also skips parsing.
 
 For project checks and plain Wasm builds, `--runtime-index-checks` permits unresolved array
-indices and keeps their runtime traps. To enforce a specific optimization,
+indices and keeps their runtime traps. `--trust-owners` leaves out the check that an array
+still exists before its first use. The ownership rules already guarantee that, so the check only
+catches mistakes of the compiler; with the flag such a mistake can read or write the wrong array.
+A host that calls back into a program during one of its host calls still gets a trap. To enforce a specific optimization,
 name an emitted function and request a property. A failed or inconclusive
 check leaves the previous module in place.
 
