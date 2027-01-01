@@ -1760,7 +1760,7 @@ fn tryEmitMemoryLoop(
     end: u32,
     ptr_view: bool,
 ) -> Error {
-    if mayFork(g, f) || info.body == 0 || wasm::memory64Enabled() { return Error.none; }
+    if info.body == 0 || wasm::memory64Enabled() { return Error.none; }
     let m .= g.units[f.unit - 1];
     let carries = m.loopCarries(loop_id);
     if carries.len == 0 || carries.len > 12 { return Error.none; }
@@ -1893,7 +1893,8 @@ fn memEmitLoop(
     p.index = index;
     for push in p.pushes[..] {
         let owner = g.s.vals[iteration.start + (push.carry as i64)];
-        if findDirectArrayBySlot(f, w(g, owner, 0)) < 0 { let _ = ensureCheckedGrow(g, f, owner); }
+        // A push that an open fork can undo goes through the runtime.
+        if !mayFork(g, f) && findDirectArrayBySlot(f, w(g, owner, 0)) < 0 { let _ = ensureCheckedGrow(g, f, owner); }
     }
     // The last index at which a whole block still fits, plus one.
     let stop = local32(g, f);
@@ -1995,7 +1996,7 @@ fn memPlanCursor(g: Generator&, f: Fn&, m: const Module&, p: MemPlan&, loop_id: 
     if p.reason.len == 0 && p.text == 0 { memReject(p, loop_id, "no-bytes"); }
 }
 fn prepareMemoryCursor(g: Generator&, f: Fn&, loop_id: u32, info: core::LoopInfo, iteration: Vals, slots: Words) -> MemCursor {
-    if info.kind != core::LoopKind.forever || info.body == 0 || f.scanned_loop == loop_id || mayFork(g, f) || wasm::memory64Enabled() { return MemCursor {}; }
+    if info.kind != core::LoopKind.forever || info.body == 0 || f.scanned_loop == loop_id || wasm::memory64Enabled() { return MemCursor {}; }
     let m .= g.units[f.unit - 1];
     let carries = m.loopCarries(loop_id);
     if carries.len == 0 || carries.len > 12 { return MemCursor {}; }
