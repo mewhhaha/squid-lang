@@ -261,10 +261,13 @@ fn shorten(p: const unused::Pass&, r: Runner&, param: i64, out: u8[>..<]&) -> bo
     return write(r, out, param as! u32, rest);
 }
 
-fn run(module: wasm::Module&) {
+fn run(module: wasm::Module&, shortened: bool[>..<]&) -> bool {
     var p = unused::Pass {};
     var r = Runner {};
     var out: u8[>..<] = [];
+    shortened.clear();
+    shortened.resize(module.functions.len, false);
+    var any = false;
     for index in 0..module.functions.len {
         let function = module.functions[index];
         let results = wasm::types(module, module.signatures[function.signature].results);
@@ -285,7 +288,11 @@ fn run(module: wasm::Module&) {
         for param in 0..p.params {
             if p.kinds[param] != wasm::VT_i32 || !shorten(p, r, param, out) { continue; }
             wasm::setBody(module, (module.imports.len + index) as! u32, out[..]);
+            module.functions[index].separate = false;
+            shortened[index] = true;
+            any = true;
             break;
         }
     }
+    return any;
 }

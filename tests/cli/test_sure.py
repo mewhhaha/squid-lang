@@ -928,3 +928,87 @@ io run (n: U32): U32 => return step n
             self.assertIn("i64.const 1048576", body)
             self.assertNotIn("i64.const 65536", body)
             self.assertEqual(cli("run", wasm, "run", "100"), "5051")
+
+    def test_unused_view_precheck_unlocks_known_cases_and_inlining(self):
+        cases = "\n".join(
+            f"    {i} => $S{i} {{ at: words.get {i % 4} |> Maybe.unwrap_or 0 }}"
+            if i % 3 != 0 else f"    {i} => $S{i}"
+            for i in range(1, 22)
+        )
+        ctors = "\n".join(
+            f"  | $S{i} {{ at: U32 }}" if i % 3 != 0 else f"  | $S{i}"
+            for i in range(1, 22)
+        )
+        source = f"""
+type Shape is data =
+  | $S0
+{ctors}
+
+@[noinline]
+func read_view (words: &[U32]) -> (tag: U32): Shape => return
+  case tag of
+{cases}
+    _ => $S0
+
+@[noinline]
+func tag_only (xs: #[U32]) -> (tag: U32): U32 =>
+  return case read_view xs[..] tag of
+    $S0 => 100
+    $S1 _ => 101
+    $S2 _ => 102
+    $S3 => 103
+    $S4 _ => 104
+    $S5 _ => 105
+    $S6 => 106
+    $S7 _ => 107
+    $S8 _ => 108
+    $S9 => 109
+    $S10 _ => 110
+    $S11 _ => 111
+    $S12 => 112
+    $S13 _ => 113
+    $S14 _ => 114
+    $S15 => 115
+    $S16 _ => 116
+    $S17 _ => 117
+    $S18 => 118
+    $S19 _ => 119
+    $S20 _ => 120
+    $S21 => 121
+
+@[noinline]
+func read_field (xs: #[U32]) -> (tag: U32): U32 =>
+  return case read_view xs[..] tag of
+    $S1 {{ at }} => at + 1
+    $S4 {{ at }} => at + 4
+    _ => 0
+
+@[noinline]
+func slice_must_trap (xs: #[U32]) -> (start: U32) -> (count: U32): U32 =>
+  if count != 0:
+    let _ = xs.slice start count
+  return 77
+
+io run_tag (tag: U32): U32 => return tag_only #[10, 20, 30, 40] tag
+io run_field (tag: U32): U32 => return read_field #[10, 20, 30, 40] tag
+io run_slice (count: U32): U32 => return slice_must_trap #[10, 20] 1 count
+"""
+        for heap in ("128", "512"):
+            wasm, wat = self.build_sq("view_kc", source, "--heap-mb", heap)
+            tag_body, = re.findall(r"^  \(func \$worker\.tag_only\b.*?(?=^  \()", wat, re.M | re.S)
+            field_body, = re.findall(r"^  \(func \$worker\.read_field\b.*?(?=^  \()", wat, re.M | re.S)
+            # Tag-only copy of read_view should be folded by known_cases, inlined into tag_only,
+            # and stripped of dead view setup loads.
+            self.assertNotIn("call $part.worker.read_view", tag_body)
+            self.assertNotIn("i32.gt_u", tag_body)
+            self.assertNotIn("i32.load", tag_body)
+            self.assertIn("call $part.worker.read_view", field_body)
+            self.assertEqual(cli("run", wasm, "run_tag", "0"), "100")
+            self.assertEqual(cli("run", wasm, "run_tag", "7"), "107")
+            self.assertEqual(cli("run", wasm, "run_tag", "21"), "121")
+            self.assertEqual(cli("run", wasm, "run_tag", "99"), "100")
+            self.assertEqual(cli("run", wasm, "run_field", "1"), "21")
+            self.assertEqual(cli("run", wasm, "run_field", "4"), "14")
+            self.assertEqual(cli("run", wasm, "run_field", "3"), "0")
+            self.assertEqual(cli("run", wasm, "run_slice", "1"), "77")
+            cli("run", wasm, "run_slice", "5", status=3)

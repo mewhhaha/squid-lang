@@ -234,8 +234,10 @@ class Codegen(unittest.TestCase):
         # All six calls through word share one check across the match arms.
         parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
         self.assertEqual(max(map(generation_checks, parts)), 1)
-        # A copy that only gives the constructor reads nothing but the tag.
-        self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
+        # The tag-only copy of shape reads nothing but the tag and is inlined into its callers.
+        kinds, = [body for name, body in functions.items() if name.startswith("named.kinds#")]
+        self.assertNotIn("load", kinds)
+        self.assertNotRegex(kinds, r"call \$")
         for body in parts:
             self.assertLessEqual(generation_checks(body), 1, body)
         for name in functions:
