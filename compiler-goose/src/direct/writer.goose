@@ -50,6 +50,9 @@ var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
 var opt_single_shot: bool = false;
 var opt_parallel_dispatch: bool = true;
+// Whether the program goes by the ownership rules alone: an owner that the source can name is open, so a use of it does not
+// compare its generation. Without this, a mistake of the compiler traps instead of using an array that replaced the other.
+var opt_trust_owners: bool = false;
 var opt_three_only: bool = false;
 var opt_three_bits: bool = false;
 fn threeOnly() -> bool { return opt_three_only; }
@@ -63,6 +66,8 @@ fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
 fn singleShotEnabled() -> bool { return opt_single_shot; }
+fn trustOwners() -> bool { return opt_trust_owners; }
+fn setTrustOwners(enabled: bool) { opt_trust_owners = enabled; }
 // Whether workers of a parallel spark can create arrays. The build finds that out from the program.
 var opt_parallel_storage: bool = false;
 fn parallelStorage() -> bool { return opt_parallel_storage; }

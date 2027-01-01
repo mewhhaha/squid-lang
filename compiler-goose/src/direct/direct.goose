@@ -28,6 +28,7 @@ import direct.equal;
 import direct.prune;
 import direct.remembered;
 import direct.sure;
+import direct.unread;
 import direct.operations;
 import direct.relocations;
 import direct.types;
@@ -482,7 +483,14 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_prune::run(g.module);
         squid_direct_remembered::run(g.module, reader);
         squid_direct_sure::run(g.module, reader);
+        if wasm::trustOwners() {
+            // Nobody reads most generations now, nor what only led to them.
+            var all: bool[>..<] = [];
+            all.resize(g.module.functions.len, true);
+            squid_direct_unused::cleanSelected(g.module, reader, all[..]);
+        }
         squid_direct_remembered::run(g.module, reader, false);
+        squid_direct_unread::run(g.module, reader);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);
         }

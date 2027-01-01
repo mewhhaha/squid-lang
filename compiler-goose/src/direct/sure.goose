@@ -470,6 +470,7 @@ fn load(out: u8[>..<]&, offset: u32) {
 }
 // Writes the comparison of a generation on the stack with the one of a slot.
 fn compare(out: u8[>..<]&, slot: u32) {
+    if wasm::trustOwners() { wasm::byte(out, wasm::OP_drop); return; }
     wasm::localOp(out, wasm::OP_local_get, slot);
     load(out, entry_offset);
     wasm::byte(out, wasm::OP_i32_ne);
