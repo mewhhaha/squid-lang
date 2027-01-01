@@ -1,0 +1,14 @@
+// One event per step. A row-end tick accepts. A mismatch skips its suffix.
+func ticks (rows: #[#[Comparator]]) -> (candidate: Version): Bool =>
+  let r = 0u32
+  let c = 0u32
+  for ever:
+    if r >= rows.length: return false
+    let row = rows[r]
+    if c >= row.length: return true
+    if accepts candidate row[c]:
+      c := self + 1
+    else:
+      r := self + 1
+      c := 0
+  return false
