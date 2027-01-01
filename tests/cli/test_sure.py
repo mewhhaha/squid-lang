@@ -642,6 +642,156 @@ fn buildModule(run_passes: bool) -> u8[>..<] {
     }
     m.exportItem("t19_post_sure_dedup", wasm::EXPORT_function, t19);
 
+    // t20: no-else dead `if` releasing storage must not invalidate pre-`if` facts on the fallthrough path.
+    let t20 = m.addFunction(sig_i32_u32);
+    wasm::setName(m, t20, "test_early_return_release_preserves");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        lget(c, 0);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 99); wasm::byte(c, wasm::OP_return_);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 1, 2);
+        lget(c, 1); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t20, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t20_early_return_release_preserves", wasm::EXPORT_function, t20);
+
+    // t21: `then` releasing storage restores pre-`if` facts for `else`, but still invalidates after `if/else`.
+    let t21 = m.addFunction(sig_i32_u32);
+    wasm::setName(m, t21, "test_else_restores_post_if_invalidates");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        lget(c, 0);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        wasm::byte(c, wasm::OP_else_);
+        emitCheckFlat(c, 1, 2);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 1, 2);
+        lget(c, 1); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t21, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t21_else_restores_post_if_invalidates", wasm::EXPORT_function, t21);
+
+    // t22: check proven in both `then` and `else` survives after `if/else`.
+    let t22 = m.addFunction(sig_arr_i32_u32);
+    wasm::setName(m, t22, "test_both_arms_intersect");
+    {
+        var c: u8[>..<] = [];
+        lget(c, 2);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        emitCheckFlat(c, 0, 1);
+        wasm::byte(c, wasm::OP_else_);
+        emitCheckFlat(c, 0, 1);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t22, [], c[..]);
+    }
+    m.exportItem("t22_both_arms_intersect", wasm::EXPORT_function, t22);
+    let t22_run = m.addFunction(sig_i32_u32);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        lget(c, 0); u32c(c, 2); wasm::byte(c, wasm::OP_i32_ge_u);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        wasm::byte(c, wasm::OP_end);
+        lget(c, 1); lget(c, 2); lget(c, 0); u32c(c, 1); wasm::byte(c, wasm::OP_i32_and);
+        callf(c, t22);
+        finishBody(m, t22_run, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t22_run", wasm::EXPORT_function, t22_run);
+
+    // t23: `then` dead, `else` proves check -> survives after `if/else`.
+    let t23 = m.addFunction(sig_arr_i32_u32);
+    wasm::setName(m, t23, "test_then_dead_else_keeps");
+    {
+        var c: u8[>..<] = [];
+        lget(c, 2);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, 55); wasm::byte(c, wasm::OP_return_);
+        wasm::byte(c, wasm::OP_else_);
+        emitCheckFlat(c, 0, 1);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t23, [], c[..]);
+    }
+    m.exportItem("t23_then_dead_else_keeps", wasm::EXPORT_function, t23);
+    let t23_run = m.addFunction(sig_i32_u32);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        lget(c, 1); lget(c, 2); lget(c, 0);
+        callf(c, t23);
+        finishBody(m, t23_run, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t23_run", wasm::EXPORT_function, t23_run);
+
+    // t24: `then` proves check, `else` dead -> survives after `if/else`.
+    let t24 = m.addFunction(sig_arr_i32_u32);
+    wasm::setName(m, t24, "test_then_keeps_else_dead");
+    {
+        var c: u8[>..<] = [];
+        lget(c, 2);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        emitCheckFlat(c, 0, 1);
+        wasm::byte(c, wasm::OP_else_);
+        u32c(c, 66); wasm::byte(c, wasm::OP_return_);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t24, [], c[..]);
+    }
+    m.exportItem("t24_then_keeps_else_dead", wasm::EXPORT_function, t24);
+    let t24_run = m.addFunction(sig_i32_u32);
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        lget(c, 1); lget(c, 2); lget(c, 0);
+        callf(c, t24);
+        finishBody(m, t24_run, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t24_run", wasm::EXPORT_function, t24_run);
+
+    // t25: dead `if` releasing and branching to an enclosing `block` keeps fact inside `block`
+    // after the `if`, but MUST invalidate the fact at the enclosing `block`'s `end`.
+    let t25 = m.addFunction(sig_i32_u32);
+    wasm::setName(m, t25, "test_dead_if_br_release_enclosing_block");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 42); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        wasm::byte(c, wasm::OP_block); wasm::byte(c, 0x40);
+        lget(c, 0);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        wasm::byte(c, wasm::OP_br); wasm::uleb(c, 1);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 1, 2);
+        wasm::byte(c, wasm::OP_end);
+        emitCheckFlat(c, 1, 2);
+        lget(c, 1); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t25, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t25_dead_if_br_release_enclosing_block", wasm::EXPORT_function, t25);
+
     if run_passes {
         var reader = unused::Pass { next_array: r.owner_top, .. };
         given::run(m, reader);
@@ -739,6 +889,18 @@ class SureAndFlatOwnerRegressions(unittest.TestCase):
         self.assertEqual(glob_fn.count("unreachable"), 0)
         post_sure_fn, = re.findall(r"^  \(func \$test_post_sure_dedup .*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(post_sure_fn.count("unreachable"), 1)
+        early_rel_fn, = re.findall(r"^  \(func \$test_early_return_release_preserves .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(early_rel_fn.count("unreachable"), 0)
+        else_res_fn, = re.findall(r"^  \(func \$test_else_restores_post_if_invalidates .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(else_res_fn.count("unreachable"), 1)
+        both_arms_fn, = re.findall(r"^  \(func \$test_both_arms_intersect .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(both_arms_fn.count("unreachable"), 2)
+        then_dead_fn, = re.findall(r"^  \(func \$test_then_dead_else_keeps .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(then_dead_fn.count("unreachable"), 1)
+        else_dead_fn, = re.findall(r"^  \(func \$test_then_keeps_else_dead .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(else_dead_fn.count("unreachable"), 1)
+        br_block_fn, = re.findall(r"^  \(func \$test_dead_if_br_release_enclosing_block .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(br_block_fn.count("unreachable"), 1)
 
         subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
@@ -766,6 +928,20 @@ const cases = [
   ["t17_global_preserved", [], "RET(4)"],
   ["t18_global_invalidated", [], "RET(88)"],
   ["t19_post_sure_dedup", [], "RET(42)"],
+  ["t20_early_return_release_preserves", [0], "RET(42)"],
+  ["t20_early_return_release_preserves", [1], "RET(99)"],
+  ["t21_else_restores_post_if_invalidates", [0], "RET(42)"],
+  ["t21_else_restores_post_if_invalidates", [1], "TRAP"],
+  ["t22_run", [0], "RET(42)"],
+  ["t22_run", [1], "RET(42)"],
+  ["t22_run", [2], "TRAP"],
+  ["t22_run", [3], "TRAP"],
+  ["t23_run", [0], "RET(42)"],
+  ["t23_run", [1], "RET(55)"],
+  ["t24_run", [0], "RET(66)"],
+  ["t24_run", [1], "RET(42)"],
+  ["t25_dead_if_br_release_enclosing_block", [0], "RET(42)"],
+  ["t25_dead_if_br_release_enclosing_block", [1], "TRAP"],
 ];
 const run = (exp, name, args) => {
   try { return "RET(" + exp[name](...args) + ")"; }
