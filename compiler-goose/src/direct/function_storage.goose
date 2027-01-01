@@ -3466,6 +3466,7 @@ fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: 
 fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, id: u32) -> Val, Error {
     let position, perr = expr(g, f, idx_node);
     if perr != Error.none { return position, perr; }
+    if position.ty == wasmty::never { return neverVal(), Error.none; }
     let index, ierr = scalarLocal(g, f, position, id);
     if ierr != Error.none { return neverVal(), ierr; }
     let cf, known = constU32(f, index);
@@ -3499,6 +3500,82 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
     }
     let scaled = if rd.step == 1 { index } else { emitScaledBytes(g, f, index, rd.step) };
     return readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
+}
+
+fn emitRodataCheckedGet(
+    g: Generator&,
+    f: Fn&,
+    rd: emit::RodataEntry,
+    idx_node: u32,
+    result_ty: Ty,
+    just_tag: u32,
+    nothing_tag: u32,
+    id: u32,
+) -> Val, Error {
+    let position, perr = expr(g, f, idx_node);
+    if perr != Error.none { return position, perr; }
+    if position.ty == wasmty::never { return neverVal(), Error.none; }
+    let index, ierr = scalarLocal(g, f, position, id);
+    if ierr != Error.none { return neverVal(), ierr; }
+    if rd.count == 0 {
+        return wrapVariant(g, f, result_ty, nothing_tag, unitVal(), id, false);
+    }
+    let cf, known = constU32(f, index);
+    if known {
+        useConstU32(cf);
+        if cf.value < rd.count {
+            let zero = constLocal(g, f, 0);
+            let elem, eerr = loadElement(g, f, zero, rd.addr + cf.value * rd.step, rd.elem_ty, id);
+            if eerr != Error.none { return neverVal(), eerr; }
+            return wrapVariant(g, f, result_ty, just_tag, elem, id, false);
+        }
+        return wrapVariant(g, f, result_ty, nothing_tag, unitVal(), id, false);
+    }
+    var always_in = false;
+    if (position.ty == wasmty::u8_ && rd.count >= 256) ||
+        (position.ty == wasmty::u16_ && rd.count >= 65536) {
+        always_in = true;
+    }
+    let cm = findCheckedMask(f, index);
+    if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const < rd.count {
+        always_in = true;
+    }
+    if !always_in && !f.checked_range.is_view && f.checked_range.end_local != 0xffffffff && index == f.checked_range.index {
+        let ce, ek = constU32(f, f.checked_range.end_local);
+        if ek && ce.value <= rd.count {
+            useConstU32(ce);
+            always_in = true;
+        }
+    }
+    if !always_in { always_in = hasConstantBound(f, index, rd.count); }
+    if always_in {
+        let scaled = if rd.step == 1 { index } else { emitScaledBytes(g, f, index, rd.step) };
+        let elem, eerr = readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
+        if eerr != Error.none { return neverVal(), eerr; }
+        return wrapVariant(g, f, result_ty, just_tag, elem, id, false);
+    }
+    let out_val, oerr = fresh(g, f, result_ty, id);
+    if oerr != Error.none { return neverVal(), oerr; }
+    lget(g, index);
+    i32Const(g, rd.count);
+    op(g, OP_i32_lt_u);
+    let branch = open(g, f, OP_if_);
+    let scaled = if rd.step == 1 { index } else { emitScaledBytes(g, f, index, rd.step) };
+    let elem, eerr = readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
+    if eerr != Error.none { return neverVal(), eerr; }
+    let jv, jerr = wrapVariant(g, f, result_ty, just_tag, elem, id, false);
+    if jerr != Error.none { return neverVal(), jerr; }
+    let c1 = copy(g, f, jv, out_val, id);
+    if c1 != Error.none { return neverVal(), c1; }
+    popCheckedArraysAt(f, branch);
+    op(g, OP_else_);
+    let nv, nerr = wrapVariant(g, f, result_ty, nothing_tag, unitVal(), id, false);
+    if nerr != Error.none { return neverVal(), nerr; }
+    let c2 = copy(g, f, nv, out_val, id);
+    if c2 != Error.none { return neverVal(), c2; }
+    popCheckedArraysAt(f, branch);
+    close(g, f);
+    return out_val, Error.none;
 }
 
 // Calls the runtime to grow an array to `next_len` elements. A mutable worker
