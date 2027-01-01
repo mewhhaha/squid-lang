@@ -1,7 +1,7 @@
 // Comprehensive regression suite for:
 // 1. tryEmitU8BitmaskPackLoop (predicate bitmask packing & multi-plane bit-sliced `case` LUTs)
 // 2. prepareThresholdSkipLoop / emitThresholdSkipPrefix (U8/U16/U32 SIMD block-skip & saturation)
-// 3. tryEmitU64BitwiseForLoop (2-wide U64 elementwise bitwise/arith on direct & struct-field arrays)
+// 3. tryThreeStoreLoop (2-wide U64 elementwise bitwise/arith), and struct-field arrays
 // 4. Fixed-array `has_slice` bounds proof & single-shot `.bss` preservation with `View.has_slice`
 
 import * as test from "std/test"

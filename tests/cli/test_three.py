@@ -105,6 +105,77 @@ assert.throws(() => invoke("quotient", 7), WebAssembly.RuntimeError);
         declined = re.findall(r"three: declined unit=\d+ offset=(\d+) .* reason=(\S+)", report)
         self.assertIn((str(source.index("for i")), "loop-result"), declined, report)
 
+    def test_counted_stores_match_the_scalar_loop(self):
+        """Each lane width, from offset views, over tails and both overlap directions."""
+        def module(ty, value, element):
+            return f"""func lanes (own a: #[{ty}]) -> (b: &[{ty}]) -> (n: U32) -> (off: U32): #[{ty}] =>
+  for i in 0 .. n:
+    a[i + off] := {value}
+  return a
+
+func scalar (own a: #[{ty}]) -> (b: &[{ty}]) -> (n: U32) -> (off: U32): #[{ty}] =>
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      break
+    a[i + off] := {value}
+    i := self + 1
+  return a
+
+func shift (own a: #[{ty}]) -> (n: U32): #[{ty}] =>
+  for i in 0 .. n:
+    a[i + 1] := a[i]
+  return a
+
+func input (n: U32): #[{ty}] => #[{element} | i <- 0 .. n]
+
+func equal (a: &[{ty}]) -> (b: &[{ty}]): Bool =>
+  if a.length != b.length: return false
+  for i in 0 .. a.length:
+    if a[i] != b[i]: return false
+  return true
+
+io check (n: U32): U32 =>
+  let wrong: U32 = 0
+  for off in 0u32 .. 4:
+    for start in 0u32 .. 4:
+      let source = input (n + 4)
+      let view = &source[start ..]
+      let fast = lanes (input (n + 9)) view n off
+      let slow = scalar (input (n + 9)) view n off
+      if not (equal (&fast[..]) (&slow[..])):
+        wrong := self + 1
+  let moved = shift (input (n + 1)) n
+  for x in moved:
+    if x != moved[0]:
+      wrong := self + 1
+  return wrong
+
+io outside (n: U32): U32 =>
+  let source = input n
+  return (lanes (input n) (&source[..]) n 1).length
+"""
+        cases = {
+            "U8": ("(b[i] ^ 3u8) + (a[i + off] >> 1u8)", "U32.to_u8 (i * 37 & 255)"),
+            "U32": ("b[i] * 3u32 + (a[i + off] % 7u32) + i", "i * 2654435769u32"),
+            "I32": ("if b[i] < a[i + off] then b[i] else a[i + off]", "U32.to_i32 (i * 2654435769u32)"),
+            "F32": ("b[i] * 0.5 + a[i + off]", "U32.to_f32 (i * 77 % 101)"),
+            "U64": ("(b[i] << 3u64) | (a[i + off] + 5u64)", "i.to_u64 * 11400714819323198485u64"),
+            "F64": ("b[i] / 3.0f64 - a[i + off]", "U32.to_f64 (i * 77 % 101)"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for ty, (value, element) in cases.items():
+                with self.subTest(ty=ty):
+                    source = Path(tmp) / f"{ty}.sq"
+                    source.write_text(module(ty, value, element))
+                    output = source.with_suffix(".wasm")
+                    report = build(source, output, "--runtime-index-checks").stderr
+                    self.assertRegex(report, r"three: store .* simd=1 ")
+                    for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130):
+                        self.assertEqual(cli("run", output, "check", str(n)), "0", f"{ty} {n}")
+                    for n in (1, 16, 40):
+                        cli("run", output, "outside", str(n), status=3)
+
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):
             self.assertEqual(cli("run", FIXTURE, "swap", "8", *flags), "1973")

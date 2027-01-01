@@ -2248,7 +2248,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/u8_bitmask_thresh_u64_simd.sq": {
-    "fmt": "76a46d47593188d4b2f4c9d437cb4c412794491e9e3f5216c51c8a76eb40b867",
+    "fmt": "89afcbd26d5618b7068d0b4b36c7c7654191486ec0ad14b765ee68795fe6d81d",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/use_pattern_execution.sq": {

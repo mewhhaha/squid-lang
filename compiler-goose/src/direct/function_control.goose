@@ -29265,13 +29265,13 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let cp_done, cp_err = tryEmitArrayCopyRangeLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
         if cp_err != Error.none { return neverVal(), cp_err; }
         counted_done = cp_done;
+        var stored = false;
         if !counted_done {
-            let vec_err = tryEmitVectorForLoop(loop_plan, g, f, id, info, carry_in_place, index, w(g, end, 0));
-            if vec_err != Error.none { return neverVal(), vec_err; }
-            let u64b_err = tryEmitU64BitwiseForLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
-            if u64b_err != Error.none { return neverVal(), u64b_err; }
-            let u8e_err = tryEmitU8ElementwiseForLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
-            if u8e_err != Error.none { return neverVal(), u8e_err; }
+            let made, store_err = tryThreeStoreLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
+            if store_err != Error.none { return neverVal(), store_err; }
+            stored = made;
+        }
+        if !counted_done && !stored {
             let ainit_err = tryEmitAffineInitLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if ainit_err != Error.none { return neverVal(), ainit_err; }
             let red_err = tryEmitVectorReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
