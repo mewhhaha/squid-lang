@@ -3852,16 +3852,19 @@ recursive fn normalizeAssociatedLabels(self_:Engine&,id:u32,row:effects::Row,sou
         let operation=self_.types.operation(label);
         let type_span_38=checkedOperationArguments(self_.types,label);
         let arg_count=type_span_38.len as i64;
+        if arg_count==0 && (operation.instance.unit!=0 || operation.instance.decl==0) {
+            continue;
+        }
         var next:u32=0;
         var error=Error.none;
         if arg_count<=8 {
             var args_buf:u32[8]=[0;8];
             for index in 0..arg_count {args_buf[index]=self_.types.list(type_span_38)[index];}
-            next,error=normalizeAssociatedOperation(self_,operation,source,requirements,memo,active,depth,args_buf[..arg_count]);
+            next,error=normalizeAssociatedOperation(self_,label,operation,source,requirements,memo,active,depth,args_buf[..arg_count]);
         } else {
             let arguments=equation_type_ids.alloc_slice(arg_count);
             for index in 0..arg_count {arguments[index]=self_.types.list(type_span_38)[index];}
-            next,error=normalizeAssociatedOperation(self_,operation,source,requirements,memo,active,depth,arguments);
+            next,error=normalizeAssociatedOperation(self_,label,operation,source,requirements,memo,active,depth,arguments);
             equation_type_ids.free_slice(arguments);
         }
         if error!=Error.none {return 0,error;}
@@ -3872,7 +3875,19 @@ recursive fn normalizeAssociatedLabels(self_:Engine&,id:u32,row:effects::Row,sou
     let result,err=self_.types.effects.rowAt(labels,row.tail,row.cursor);
     return result,types::effectError(err);
 }
-recursive fn normalizeAssociatedOperation(self_:Engine&,operation:types::Operation,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:u32[:])->u32,Error {for &argument in arguments {let root,err=self_.normalizeAssociatedNode(argument,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}argument=root;}return self_.types.internScopedOperation(operation.identity,operation.instance,arguments);}
+recursive fn normalizeAssociatedOperation(self_:Engine&,label:u32,operation:types::Operation,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:u32[:])->u32,Error {
+    var arg_changed=false;
+    for &argument in arguments {
+        let root,err=self_.normalizeAssociatedNode(argument,source,requirements,memo,active,depth+1);
+        if err!=Error.none {return 0,err;}
+        if root!=argument {arg_changed=true;}
+        argument=root;
+    }
+    if !arg_changed && !self_.types.has_projections && (operation.instance.unit!=0 || operation.instance.decl==0) {
+        return label,Error.none;
+    }
+    return self_.types.internScopedOperation(operation.identity,operation.instance,arguments);
+}
 fn validateMemberRequirements(self_:Engine&,index:u32)->Error {let member=self_.contract_members[index];if member.root==0 || member.contract.unit!=self_.unit {return Error.none;}let contract_index:u32={let scalar_lookup_45 .= self_.catalogs.contract_identities.get(member.contract);assert(scalar_lookup_45!=null);let scalar_value_45:u32=scalar_lookup_45;scalar_value_45};let contract=self_.contracts[contract_index];let source:u32={let scalar_lookup_46 .= self_.member_sources.get(index);assert(scalar_lookup_46!=null);let scalar_value_46:u32=scalar_lookup_46;scalar_value_46};let start=self_.pending.len;let err=validateMemberRequirementsBody(self_,member,contract,source,start);self_.pending.resize(start);return err;}
 fn validateMemberRequirementsBody(self_:Engine&,member:ContractMember,contract:Contract,source:u32,start:i64)->Error {let normalized,err=self_.normalizeAssociated(member.root,source,true);if err!=Error.none {return err;}var cursor=start;while cursor<self_.pending.len {let pending=self_.pending[cursor];let wanted=pending.value;if wanted.kind==types::ObligationKind.contract && wanted.identity==contract.identity {cursor+=1;continue;}var supplied=false;for given in self_.contract_predicates[contract.predicates.start..contract.predicates.start+contract.predicates.len] {let same,err=self_.unifyRequirement(wanted,given);if err!=Error.none {return err;}if same {supplied=true;break;}}if supplied {cursor+=1;continue;}let open,err=self_.requirementOpen(wanted);if err!=Error.none {return err;}if open || wanted.kind==types::ObligationKind.contract {let err=self_.diagnostic(Code.missing_predicate,source);if err!=Error.none {return err;}cursor+=1;continue;}self_.pending[cursor].suspended=false;let attempted,err=self_.attemptPending(cursor,self_.pending[cursor]);if err!=Error.none {return err;}if !self_.pending[cursor].solved {let err=self_.diagnostic(Code.missing_predicate,source);if err!=Error.none {return err;}}cursor+=1;}return Error.none;}
 fn constructorStorageType(self_:Engine&,index:u32)->u32,Error {return self_.constructorUse(index,true);}

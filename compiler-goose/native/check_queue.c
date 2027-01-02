@@ -1132,6 +1132,235 @@ void squid_emit_pool_worker_fail(uint64_t h) {
     if (slot < EMIT_POOL_MAX_JOBS)
         (void)syscall(SYS_futex, &p->replies[slot].size_plus_one, FUTEX_WAKE, 1, NULL, NULL, 0);
 }
+
+/* Persistent multi-wave shared-memory pool for post-emit Wasm cleanup passes.
+ * Forked once per cleanup stage (Half 1 / Half 2) so workers keep their own
+ * sharded decoded-body caches across passes with zero inter-pass forks.
+ * Parent broadcasts compact pass metadata, runs lane 0, waits on one futex
+ * barrier per wave, and commits replies in exact function-index order. */
+enum {
+    CSTAGE_MAX_WORKERS = 16,
+    CSTAGE_MAX_ITEMS = 1 << 22,
+    CSTAGE_META_CAP = 32 * 1024 * 1024,
+    CSTAGE_LANE_CAP = 64 * 1024 * 1024,
+};
+struct cstage_slot {
+    uint32_t lane;
+    uint32_t offset;
+    uint32_t length;
+    uint32_t flags;
+};
+struct cstage_pool {
+    _Atomic uint32_t wave_seq;
+    _Atomic uint32_t done_count;
+    _Atomic uint32_t sleeping_workers;
+    _Atomic uint32_t stopped;
+    _Atomic uint32_t failed;
+    _Atomic pid_t worker_pids[CSTAGE_MAX_WORKERS];
+    pid_t parent_pid;
+    uint32_t worker_count;
+    uint32_t max_items;
+    uint32_t item_count;
+    uint32_t wave_kind;
+    uint32_t wave_arg;
+    uint64_t meta_len;
+    size_t slots_offset;
+    size_t meta_offset;
+    size_t bufs_offset;
+    size_t map_length;
+    uint64_t lane_used[CSTAGE_MAX_WORKERS];
+};
+static struct cstage_pool *cstage_ptr(uint64_t h) {
+    return (struct cstage_pool *)(uintptr_t)h;
+}
+static struct cstage_slot *cstage_slots(struct cstage_pool *p) {
+    return (struct cstage_slot *)((uint8_t *)p + p->slots_offset);
+}
+static uint8_t *cstage_meta_buf(struct cstage_pool *p) {
+    return (uint8_t *)p + p->meta_offset;
+}
+static uint8_t *cstage_lane_buf(struct cstage_pool *p, uint32_t lane) {
+    return (uint8_t *)p + p->bufs_offset + (size_t)lane * (size_t)CSTAGE_LANE_CAP;
+}
+uint64_t squid_cstage_open(uint32_t workers, uint32_t max_items) {
+    if (workers < 2 || workers > CSTAGE_MAX_WORKERS ||
+        max_items == 0 || max_items > CSTAGE_MAX_ITEMS) return 0;
+    size_t slots_off = (sizeof(struct cstage_pool) + 15) & ~(size_t)15;
+    size_t slots_bytes = (size_t)max_items * sizeof(struct cstage_slot);
+    size_t meta_off = (slots_off + slots_bytes + 4095) & ~(size_t)4095;
+    size_t bufs_off = meta_off + (size_t)CSTAGE_META_CAP;
+    size_t map_len = bufs_off + (size_t)workers * (size_t)CSTAGE_LANE_CAP;
+    struct cstage_pool *p = mmap(NULL, map_len, PROT_READ | PROT_WRITE,
+                                 MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return 0;
+    atomic_init(&p->wave_seq, 0);
+    atomic_init(&p->done_count, 0);
+    atomic_init(&p->sleeping_workers, 0);
+    atomic_init(&p->stopped, 0);
+    atomic_init(&p->failed, 0);
+    for (uint32_t i = 0; i < CSTAGE_MAX_WORKERS; ++i) atomic_init(&p->worker_pids[i], 0);
+    p->parent_pid = getpid();
+    p->worker_count = workers;
+    p->max_items = max_items;
+    p->slots_offset = slots_off;
+    p->meta_offset = meta_off;
+    p->bufs_offset = bufs_off;
+    p->map_length = map_len;
+    return (uint64_t)(uintptr_t)p;
+}
+void squid_cstage_close(uint64_t h) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (p) munmap(p, p->map_length);
+}
+void squid_cstage_register(uint64_t h, uint32_t lane) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || lane >= CSTAGE_MAX_WORKERS) return;
+    atomic_store_explicit(&p->worker_pids[lane], getpid(), memory_order_release);
+}
+bool squid_cstage_begin_wave(uint64_t h, uint32_t wave_kind, uint32_t wave_arg,
+                             uint32_t item_count, const uint8_t *meta, uint64_t meta_len) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || item_count > p->max_items || meta_len > CSTAGE_META_CAP ||
+        atomic_load_explicit(&p->failed, memory_order_acquire) != 0) return false;
+    if (item_count != 0) memset(cstage_slots(p), 0, (size_t)item_count * sizeof(struct cstage_slot));
+    for (uint32_t i = 0; i < p->worker_count; ++i) p->lane_used[i] = 0;
+    if (meta_len != 0) memcpy(cstage_meta_buf(p), meta, (size_t)meta_len);
+    p->wave_kind = wave_kind;
+    p->wave_arg = wave_arg;
+    p->item_count = item_count;
+    p->meta_len = meta_len;
+    atomic_store_explicit(&p->done_count, 0, memory_order_release);
+    atomic_fetch_add_explicit(&p->wave_seq, 1, memory_order_seq_cst);
+    if (atomic_load_explicit(&p->sleeping_workers, memory_order_seq_cst) > 0)
+        (void)syscall(SYS_futex, &p->wave_seq, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+    return true;
+}
+uint32_t squid_cstage_worker_wait(uint64_t h, uint32_t last_seq, uint32_t *out_kind,
+                                  uint32_t *out_arg, uint32_t *out_items, uint64_t *out_meta_len) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p) return 0;
+    for (;;) {
+        if (atomic_load_explicit(&p->stopped, memory_order_acquire) != 0 ||
+            atomic_load_explicit(&p->failed, memory_order_acquire) != 0) return 0;
+        uint32_t seq = atomic_load_explicit(&p->wave_seq, memory_order_acquire);
+        if (seq != last_seq) {
+            *out_kind = p->wave_kind;
+            *out_arg = p->wave_arg;
+            *out_items = p->item_count;
+            *out_meta_len = p->meta_len;
+            return seq;
+        }
+        if (p->parent_pid > 1 && kill(p->parent_pid, 0) < 0 && errno == ESRCH) return 0;
+        atomic_fetch_add_explicit(&p->sleeping_workers, 1, memory_order_seq_cst);
+        if (atomic_load_explicit(&p->wave_seq, memory_order_seq_cst) == last_seq &&
+            atomic_load_explicit(&p->stopped, memory_order_acquire) == 0 &&
+            atomic_load_explicit(&p->failed, memory_order_acquire) == 0) {
+            struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
+            (void)syscall(SYS_futex, &p->wave_seq, FUTEX_WAIT, last_seq, &wait, NULL, 0);
+        }
+        atomic_fetch_sub_explicit(&p->sleeping_workers, 1, memory_order_release);
+    }
+}
+bool squid_cstage_read_meta(uint64_t h, uint8_t *dst, uint64_t len) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || len != p->meta_len || len > CSTAGE_META_CAP) return false;
+    if (len != 0) memcpy(dst, cstage_meta_buf(p), (size_t)len);
+    return true;
+}
+bool squid_cstage_put(uint64_t h, uint32_t lane, uint32_t item, uint32_t flags,
+                      const uint8_t *bytes, uint64_t len) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || lane >= p->worker_count || item >= p->item_count) {
+        if (p) atomic_store_explicit(&p->failed, 1, memory_order_release);
+        return false;
+    }
+    uint64_t used = p->lane_used[lane];
+    if (len > (uint64_t)CSTAGE_LANE_CAP - used) {
+        atomic_store_explicit(&p->failed, 1, memory_order_release);
+        return false;
+    }
+    if (len != 0) memcpy(cstage_lane_buf(p, lane) + used, bytes, (size_t)len);
+    p->lane_used[lane] = used + len;
+    struct cstage_slot *slot = &cstage_slots(p)[item];
+    slot->lane = lane;
+    slot->offset = (uint32_t)used;
+    slot->length = (uint32_t)len;
+    slot->flags = flags;
+    return true;
+}
+void squid_cstage_worker_done(uint64_t h) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p) return;
+    uint32_t prev = atomic_fetch_add_explicit(&p->done_count, 1, memory_order_seq_cst);
+    if (prev + 1 >= p->worker_count - 1)
+        (void)syscall(SYS_futex, &p->done_count, FUTEX_WAKE, 1, NULL, NULL, 0);
+}
+bool squid_cstage_wait_wave(uint64_t h, const uint32_t *leader_pids, uint32_t leader_count) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p) return false;
+    const uint32_t target = p->worker_count - 1;
+    const pid_t caller = getpid();
+    uint64_t next_check = squid_clock_ns() + PERSIST_WAIT_NS;
+    for (;;) {
+        uint32_t d = atomic_load_explicit(&p->done_count, memory_order_acquire);
+        if (d >= target) return atomic_load_explicit(&p->failed, memory_order_acquire) == 0;
+        if (atomic_load_explicit(&p->failed, memory_order_acquire) != 0) return false;
+        uint64_t now = squid_clock_ns();
+        if (now >= next_check) {
+            for (uint32_t i = 0; i < leader_count; ++i) {
+                if (leader_pids[i] && persist_worker_exited((pid_t)leader_pids[i], caller)) {
+                    atomic_store_explicit(&p->failed, 1, memory_order_release);
+                    return false;
+                }
+            }
+            for (uint32_t i = 1; i < p->worker_count; ++i) {
+                pid_t wpid = atomic_load_explicit(&p->worker_pids[i], memory_order_acquire);
+                if (wpid > 0 && persist_worker_exited(wpid, caller)) {
+                    atomic_store_explicit(&p->failed, 1, memory_order_release);
+                    return false;
+                }
+            }
+            next_check = now + PERSIST_WAIT_NS;
+        }
+        struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
+        (void)syscall(SYS_futex, &p->done_count, FUTEX_WAIT, d, &wait, NULL, 0);
+    }
+}
+void squid_cstage_stop(uint64_t h) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p) return;
+    atomic_store_explicit(&p->stopped, 1, memory_order_release);
+    atomic_fetch_add_explicit(&p->wave_seq, 1, memory_order_seq_cst);
+    (void)syscall(SYS_futex, &p->wave_seq, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+}
+void squid_cstage_fail(uint64_t h) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p) return;
+    atomic_store_explicit(&p->failed, 1, memory_order_release);
+    atomic_fetch_add_explicit(&p->wave_seq, 1, memory_order_seq_cst);
+    (void)syscall(SYS_futex, &p->wave_seq, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+    (void)syscall(SYS_futex, &p->done_count, FUTEX_WAKE, 1, NULL, NULL, 0);
+}
+uint32_t squid_cstage_get_meta(uint64_t h, uint32_t item, uint32_t *out_flags) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || item >= p->item_count) {
+        if (out_flags) *out_flags = 0;
+        return 0;
+    }
+    const struct cstage_slot *slot = &cstage_slots(p)[item];
+    if (out_flags) *out_flags = slot->flags;
+    return slot->length;
+}
+bool squid_cstage_read(uint64_t h, uint32_t item, uint8_t *dst, uint64_t len) {
+    struct cstage_pool *p = cstage_ptr(h);
+    if (!p || item >= p->item_count) return false;
+    const struct cstage_slot *slot = &cstage_slots(p)[item];
+    if (len != slot->length || slot->lane >= p->worker_count ||
+        slot->offset > CSTAGE_LANE_CAP ||
+        len > (uint64_t)CSTAGE_LANE_CAP - slot->offset) return false;
+    if (len != 0) memcpy(dst, cstage_lane_buf(p, slot->lane) + slot->offset, (size_t)len);
+    return true;
+}
 #else
 uint8_t squid_available_workers(void) { return 1; }
 void squid_persist_kill_child(uint32_t pid) { (void)pid; }
@@ -1214,4 +1443,32 @@ bool squid_emit_pool_read_job(uint64_t h, uint32_t q_slot, uint8_t *out, uint64_
     (void)h; (void)q_slot; (void)out; (void)len; return false;
 }
 void squid_emit_pool_worker_fail(uint64_t h) { (void)h; }
+uint64_t squid_cstage_open(uint32_t workers, uint32_t max_items) { (void)workers; (void)max_items; return 0; }
+void squid_cstage_close(uint64_t h) { (void)h; }
+void squid_cstage_register(uint64_t h, uint32_t lane) { (void)h; (void)lane; }
+bool squid_cstage_begin_wave(uint64_t h, uint32_t wave_kind, uint32_t wave_arg,
+                             uint32_t item_count, const uint8_t *meta, uint64_t meta_len) {
+    (void)h; (void)wave_kind; (void)wave_arg; (void)item_count; (void)meta; (void)meta_len; return false;
+}
+uint32_t squid_cstage_worker_wait(uint64_t h, uint32_t last_seq, uint32_t *out_kind,
+                                  uint32_t *out_arg, uint32_t *out_items, uint64_t *out_meta_len) {
+    (void)h; (void)last_seq; (void)out_kind; (void)out_arg; (void)out_items; (void)out_meta_len; return 0;
+}
+bool squid_cstage_read_meta(uint64_t h, uint8_t *dst, uint64_t len) { (void)h; (void)dst; (void)len; return false; }
+bool squid_cstage_put(uint64_t h, uint32_t lane, uint32_t item, uint32_t flags,
+                      const uint8_t *bytes, uint64_t len) {
+    (void)h; (void)lane; (void)item; (void)flags; (void)bytes; (void)len; return false;
+}
+void squid_cstage_worker_done(uint64_t h) { (void)h; }
+bool squid_cstage_wait_wave(uint64_t h, const uint32_t *leader_pids, uint32_t leader_count) {
+    (void)h; (void)leader_pids; (void)leader_count; return false;
+}
+void squid_cstage_stop(uint64_t h) { (void)h; }
+void squid_cstage_fail(uint64_t h) { (void)h; }
+uint32_t squid_cstage_get_meta(uint64_t h, uint32_t item, uint32_t *out_flags) {
+    (void)h; (void)item; if (out_flags) *out_flags = 0; return 0;
+}
+bool squid_cstage_read(uint64_t h, uint32_t item, uint8_t *dst, uint64_t len) {
+    (void)h; (void)item; (void)dst; (void)len; return false;
+}
 #endif

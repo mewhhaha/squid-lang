@@ -796,9 +796,9 @@ fn buildModule(run_passes: bool) -> u8[>..<] {
         var reader = unused::Pass { next_array: r.owner_top, .. };
         given::run(m, reader);
         unused::run(m, reader);
-        remembered::run(m, reader);
+        remembered::run(m, reader, true, remembered::Stacks {});
         sure::run(m, reader);
-        remembered::run(m, reader, false);
+        remembered::run(m, reader, false, remembered::Stacks {});
     }
     var out: u8[>..<] = []; wasm::assemble(m, out); return out;
 }

@@ -389,6 +389,7 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
             let effect = (target.table / 4) as i64;
             let is_env = effect < uniform_effects.len && uniform_effects[effect];
             let g = wasm::addGlobal(module, wasm::VT_i32, true, 0);
+            module.globals[g].effect_env = true;
             promoted.push(Promoted { table: target.table, global: g, is_env: is_env });
         }
         if promoted.len != 0 {

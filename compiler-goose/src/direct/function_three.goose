@@ -137,6 +137,13 @@ root struct ThreePlan {
     functions: ThreeFunction[>..<] = [],
     captured: ThreeBinding[>..<] = [],
     written: ThreeWritten[>..<] = [],
+    // The writes of a step in lanes, and from how many updates they are.
+    stores: ThreeStore[>..<] = [],
+    updates: u32 = 0,
+    // Write on the path of an update only, and not on every step.
+    records: bool = false,
+    // The number of reads ahead of the first write.
+    settled: i64 = 0,
     reason: Chars = ""
 }
 
@@ -374,7 +381,12 @@ recursive fn threePlain(g: Generator&, t: Ty, depth: u32) -> bool {
     let count, payload = threeShape(g, t);
     if count == 0 {
         let some, _, _ = threeOptional(g, t);
-        return some != wasmty::never;
+        if some != wasmty::never { return true; }
+        if threeSumTagBytes(g, t) == 0 { return false; }
+        let cases, err = g.types.variants(t);
+        if err != Error.none { return false; }
+        for i in 0..(cases.len as i64) { if !threePlain(g, g.types.variant_payloads[cases.payloads + i], depth + 1) { return false; } }
+        return true;
     }
     if payload == wasmty::unit { return true; }
     if count > 16 { return false; }
@@ -503,7 +515,7 @@ fn threeSumTagBytes(g: Generator&, t: Ty) -> u32 {
 fn threeItem(p: ThreePlan&, n: three::Net&, read: ThreeRead, t: Ty) -> u32 {
     for old in p.written[..] {
         if old.stream != read.stream { continue; }
-        if old.index != read.index { return threeReject(p, read.site, "written-index"); }
+        if old.index != read.index || p.records { return threeReject(p, read.site, "written-index"); }
         if old.offset != read.offset { continue; }
         return if old.ty == t { old.value } else { threeReject(p, read.site, "written-type") };
     }
@@ -540,6 +552,28 @@ recursive fn threeFlatRecordRead(g: Generator&, f: const Fn&, m: const Module&, 
             if raw_item == 0 { return 0; }
             let tag_word = if tb == 4 { raw_item } else { three::operation(n, core::Op.numeric_convert, wasmty::u32_, raw_item) };
             if tag_word == 0 { return 0; }
+            if n.lanes {
+                // All payloads can be read. The tag says which of them counts.
+                let some, _, _ = threeOptional(g, t);
+                let _, start, serr = g.types.sumTagInfo(t);
+                let cases, cerr = g.types.variants(t);
+                var slots: u32[16] = [0; 16];
+                if serr != Error.none || cerr != Error.none || cases.len >= slots.len { return 0; }
+                slots[0] = tag_word;
+                var made: i64 = 1;
+                for ci in 0..(cases.len as i64) {
+                    let child = g.types.variant_payloads[cases.payloads + ci];
+                    if child == wasmty::unit {
+                        if some == wasmty::never { slots[made] = three::literal(n, wasmty::u32_, 0); made += 1; }
+                        continue;
+                    }
+                    slots[made] = if wasmty::variantOutlinedBit(g.types, t, ci) { three::addWord(n, three::Word { form: three::Form.input, ty: child }) }
+                        else { threeFlatRecordRead(g, f, m, p, n, stream, site, index, valid, invalid, child, byte_off + start, first_leaf, leaf_count, depth + 1) };
+                    if slots[made] == 0 { return 0; }
+                    made += 1;
+                }
+                return threeTuple(n, t, slots[..made]);
+            }
             let sentinel = three::addWord(n, three::Word { form: three::Form.input, ty: wasmty::never });
             var tag_pair: u32[2] = [tag_word, sentinel];
             return threeTuple(n, t, tag_pair[..]);
@@ -1564,6 +1598,39 @@ recursive fn threeCallNamed(g: Generator&, f: Fn&, p: ThreePlan&, n: three::Net&
     return value;
 }
 
+// Where the value of a sum in lanes has the payload of a constructor. It starts
+// with the tag, and the payloads of the others are any values.
+fn threeSumSlot(g: Generator&, t: Ty, tag: u32) -> i64 {
+    let cases, err = g.types.variants(t);
+    if err != Error.none { return 0; }
+    for i in 0..(cases.len as i64) { if g.types.variant_tags[cases.tags + i] == tag { return i + 1; } }
+    return 0;
+}
+recursive fn threeZero(g: Generator&, n: three::Net&, t: Ty, depth: u32 = 0) -> u32 {
+    if three::isScalar(t) { return three::literal(n, t, 0); }
+    if depth > 6 { return 0; }
+    var fields: u32[16] = [0; 16];
+    let count, payload = threeShape(g, t);
+    if count > fields.len { return 0; }
+    for i in 0..(count as i64) {
+        fields[i] = threeZero(g, n, threeMember(g, t, payload, i), depth + 1);
+        if fields[i] == 0 { return 0; }
+    }
+    if count != 0 { return threeTuple(n, t, fields[..count]); }
+    let cases, err = g.types.variants(t);
+    if err != Error.none || cases.len >= fields.len || threeSumTagBytes(g, t) == 0 { return 0; }
+    let some, _, _ = threeOptional(g, t);
+    fields[0] = three::literal(n, wasmty::u32_, 0);
+    var made: i64 = 1;
+    for i in 0..(cases.len as i64) {
+        let child = g.types.variant_payloads[cases.payloads + i];
+        if child == wasmty::unit && some != wasmty::never { continue; }
+        fields[made] = if child == wasmty::unit { fields[0] } else { threeZero(g, n, child, depth + 1) };
+        if fields[made] == 0 { return 0; }
+        made += 1;
+    }
+    return threeTuple(n, t, fields[..made]);
+}
 recursive fn threeProduct(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
     let node = m.node(id);
     let t = threeConcrete(g, m, p.env, m.typeOf(id));
@@ -1575,8 +1642,20 @@ recursive fn threeProduct(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&
         if hasConstructorInvariants(g, m, m.typeOf(id), tag) { return threeReject(p, id, "invariant"); }
         if count == 0 {
             let some, present, absent = threeOptional(g, t);
-            if some == wasmty::never { return threeReject(p, id, "sum-layout"); }
+            if some == wasmty::never && !(n.lanes && threeSumTagBytes(g, t) != 0) { return threeReject(p, id, "sum-layout"); }
             fields[0] = three::literal(n, wasmty::u32_, tag);
+            if some == wasmty::never {
+                let empty = threeZero(g, n, t);
+                let slot = threeSumSlot(g, t, tag);
+                if empty == 0 { return threeReject(p, id, "sum-layout"); }
+                let cases, _ = g.types.variants(t);
+                for i in 1..(cases.len as i64 + 1) { fields[i] = three::field(n, empty, i); }
+                if node.b != 0 {
+                    fields[slot] = threeWalk(g, f, m, p, n, node.b, depth + 1);
+                    if n.words[fields[slot]].ty != g.types.variant_payloads[cases.payloads + slot - 1] { return threeReject(p, id, "payload"); }
+                }
+                return threeTuple(n, t, fields[..(cases.len as i64 + 1)]);
+            }
             if tag == absent && node.b == 0 { fields[1] = three::literal(n, some, 0); }
             else if tag == present {
                 fields[1] = threeWalk(g, f, m, p, n, node.b, depth + 1);
@@ -1709,11 +1788,14 @@ recursive fn threePattern(g: Generator&, m: const Module&, p: ThreePlan&, n: thr
         if count == 0 {
             let some, present, absent = threeOptional(g, t);
             if some == wasmty::never {
-                if threeSumTagBytes(g, t) != 0 && (pat.b == 0 || m.pattern(pat.b).tag == core::PatternTag.wildcard) {
-                    let tag = three::literal(n, wasmty::u32_, m.constructor(pat.a).tag);
-                    return three::operation(n, core::Op.equal, wasmty::boolean, item, tag);
-                }
-                return 0;
+                if threeSumTagBytes(g, t) == 0 { return 0; }
+                let wanted = m.constructor(pat.a).tag;
+                let found = three::operation(n, core::Op.equal, wasmty::boolean, item, three::literal(n, wasmty::u32_, wanted));
+                if pat.b == 0 || m.pattern(pat.b).tag == core::PatternTag.wildcard { return found; }
+                if !n.lanes { return 0; }
+                let child = threePattern(g, m, p, n, m.pattern(pat.b), three::field(n, input, threeSumSlot(g, t, wanted)), can_bind);
+                if child == 0 { return 0; }
+                return threeAnd(n, p, found, child);
             }
             let tag = m.constructor(pat.a).tag;
             let value = three::literal(n, wasmty::u32_, tag);
@@ -1749,6 +1831,41 @@ recursive fn threePattern(g: Generator&, m: const Module&, p: ThreePlan&, n: thr
     let left = three::operation(n, core::Op.greater_equal, wasmty::boolean, input, low);
     let right = three::operation(n, core::Op.less_equal, wasmty::boolean, input, high);
     return threeAnd(n, p, left, right);
+}
+
+// A named constant is its literal, or the small expression that computes it.
+// The expression gets its own frame, like a call without arguments.
+recursive fn threeConstant(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, t: Ty, depth: u32) -> u32 {
+    let target = recordAliasChain(g, g.resolve(m, m.reference(id)));
+    if !g.hasUnit(target.unit) { return 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.runtime || body.is_function || body.root == 0 || threeType(tm, body.root) != t { return 0; }
+    let value = tm.node(body.root);
+    if value.tag == core::Tag.constant {
+        g.recordInlined(target.unit, target.binding);
+        p.constants.push(ThreeLiteral { tm.unit, body.root });
+        return three::literal(n, t, value.a, value.b);
+    }
+    var budget: i64 = 24;
+    if body.exported || p.calls.len >= 24 || !canInlineConstBody(g, tm, body.root, target, budget) { return 0; }
+    g.recordInlined(target.unit, target.binding);
+    let env = p.env;
+    let base = p.base;
+    let start = p.bindings.len;
+    let exits = p.exits.len;
+    p.calls.push(target);
+    p.bindings.push(ThreeBinding { 0, 0 });
+    p.base = start + 1;
+    p.env = Env {};
+    let made = threeWalk(g, f, tm, p, n, body.root, depth + 1);
+    p.bindings.resize(start);
+    p.calls.pop();
+    p.env = env;
+    p.base = base;
+    if p.reason.len != 0 { p.failed = id; return 0; }
+    if p.exits.len != exits || n.words[made].ty != t { return threeReject(p, id, "constant"); }
+    return made;
 }
 
 // Priority is part of the clock. A later arm can only fire if the earlier
@@ -1847,6 +1964,7 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
     if depth > 96 || p.visited >= 1024 { return threeReject(p, id, "budget"); }
     p.visited += 1;
     let v = m.node(id);
+    if n.lanes && v.tag == core::Tag.update { return laneUpdate(g, f, m, p, n, id, depth); }
     let t = threeType(m, id);
     if p.base == 0 && p.sink.ty != 0 {
         let sink_elem = g.types.node(p.sink.ty).a;
@@ -1898,18 +2016,9 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         },
         reference => {
             let local = localRef(m, id);
-            if local == 0 && (three::width(t) != 0 || (n.packed && three::isFloat(t))) {
-                let target = recordAliasChain(g, g.resolve(m, m.reference(id)));
-                if g.hasUnit(target.unit) {
-                    let tm .= g.units[target.unit - 1];
-                    let body .= tm.body(target.binding);
-                    if body && !body.runtime && !body.is_function && body.root != 0 &&
-                        tm.node(body.root).tag == core::Tag.constant && threeType(tm, body.root) == t {
-                        g.recordInlined(target.unit, target.binding);
-                        p.constants.push(ThreeLiteral { tm.unit, body.root });
-                        return three::literal(n, t, tm.node(body.root).a, tm.node(body.root).b);
-                    }
-                }
+            if !isLocalOrParamRef(m, id) && (three::width(t) != 0 || (n.packed && three::isFloat(t))) {
+                let made = threeConstant(g, f, m, p, n, id, t, depth);
+                if made != 0 || p.reason.len != 0 { return made; }
             }
             let value = threeLocal(g, f, m, p, n, id, local);
             let expected_ref = threeConcrete(g, m, p.env, m.typeOf(id));
@@ -10764,7 +10873,7 @@ fn tryThreeLoopFastForward(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo,
 
 // An in-place write of a scalar at `offset` of the element `index`, in a
 // counted loop. A stored record is one such write for each of its fields.
-struct ThreeStore { stream: u32, index: u32, offset: u32, elem: Ty, value: u32, port: u32 = 0, at: u32 = 0 }
+struct ThreeStore { stream: u32, index: u32, offset: u32, elem: Ty, value: u32, port: u32 = 0, at: u32 = 0, path: u32 = 0 }
 // Split a stored value into its scalars, as `threeFlatRecordRead` reads them.
 recursive fn threeStoreLeaves(g: Generator&, f: const Fn&, n: three::Net&, stream: u32, index: u32, t: Ty, value: u32, offset: u32, site: u32, out: ThreeStore[>..]&, depth: u32 = 0) -> bool {
     if value == 0 || depth > 6 || out.len >= 16 { return false; }
@@ -10774,7 +10883,28 @@ recursive fn threeStoreLeaves(g: Generator&, f: const Fn&, n: three::Net&, strea
     }
     if n.words[value].form != three::Form.pair { return false; }
     let count, payload = threeShape(g, t);
-    if count == 0 || count > 16 { return false; }
+    if count > 16 { return false; }
+    if count == 0 {
+        let bytes = threeSumTagBytes(g, t);
+        let _, start, serr = g.types.sumTagInfo(t);
+        let cases, cerr = g.types.variants(t);
+        if !n.lanes || bytes == 0 || serr != Error.none || cerr != Error.none { return false; }
+        let some, _, _ = threeOptional(g, t);
+        let raw: Ty = if bytes == 1 { wasmty::u8_ } else if bytes == 2 { wasmty::u16_ } else { wasmty::u32_ };
+        let tag = three::field(n, value, 0);
+        let small = if bytes == 4 || tag == 0 { tag } else { three::operation(n, core::Op.numeric_convert, raw, tag) };
+        if !threeStoreLeaves(g, f, n, stream, index, raw, small, offset, site, out, depth + 1) { return false; }
+        // Two payloads have the same place.
+        var full = false;
+        for i in 0..(cases.len as i64) {
+            let child = g.types.variant_payloads[cases.payloads + i];
+            if child == wasmty::unit { continue; }
+            if full || wasmty::variantOutlinedBit(g.types, t, i) { return false; }
+            full = true;
+            if !threeStoreLeaves(g, f, n, stream, index, child, three::field(n, value, if some != wasmty::never { 1 } else { i + 1 }), offset + start, site, out, depth + 1) { return false; }
+        }
+        return true;
+    }
     if payload == wasmty::unit {
         let bytes, err = flatBytes(g, f, t, site);
         if err != Error.none || (bytes != 1 && bytes != 2 && bytes != 4) { return false; }
@@ -10812,9 +10942,3 @@ fn threeStorePlace(g: Generator&, m: const Module&, elem: Ty, path: const core::
 // The array to which a loop appends one element on every step. It has room for
 // all of them, so that its elements stay at `base` while `length` grows.
 struct ThreeAppend { array: Val = Val {}, owner: u32 = 0, backedge: u32 = 0, entry: u32 = 0, base: u32 = 0, length: u32 = 0 }
-fn threeStoreUpdate(m: const Module&, id: u32) -> u32 {
-    let v = m.node(id);
-    if v.tag == core::Tag.update { return id; }
-    if v.tag == core::Tag.bind && v.c < 2 && m.node(v.b).tag == core::Tag.update { return v.b; }
-    return 0;
-}

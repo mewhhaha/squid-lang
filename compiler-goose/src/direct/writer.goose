@@ -307,7 +307,7 @@ struct Range { start: i64 = 0, len: i64 = 0 }
 // `next` chains the signatures of one hash bucket, as an ordinal plus one.
 struct Signature { params: Range, results: Range, next: u32 = 0 }
 struct Import { module: Range, name: Range, signature: u32 = 0 }
-struct Global { ty: ValType = 0x7f, mutable: bool = false, init: u32 = 0 }
+struct Global { ty: ValType = 0x7f, mutable: bool = false, init: u32 = 0, effect_env: bool = false }
 type ExportKind = u8;
 let EXPORT_function: ExportKind = 0;
 let EXPORT_table: ExportKind = 1;
@@ -322,6 +322,8 @@ struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_co
     effect_handler: bool = false, effect_trampoline: bool = false,
     // The parameters where the handle of an array begins, for the first 64.
     arrays: u64 = 0,
+    // Subset of `arrays` whose length and backing storage are fixed/frozen (`#[N; T]` or `shared #[T]`).
+    fixed_arrays: u64 = 0,
     // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
     addresses: Range = Range {} }
 // The address of an array's storage, or of the table entry of one that is not passed itself. Any other number is the
@@ -369,20 +371,8 @@ inline fn skipCodeMemarg(code: const u8[:], at: i64&) -> bool {
     return skipCodeLeb(code, at);
 }
 
-// Returns false for instructions outside the emitted subset. The optimizer
-// must leave the entire body untouched if it cannot identify every local use.
-fn skipCodeOperand(code: const u8[:], at: i64&, opcode: u8) -> bool {
-    if opcode >= 0x45 && opcode <= 0xc4 { return true; }
-    if opcode >= 0x28 && opcode <= 0x3e { return skipCodeMemarg(code, at); }
-    if opcode == 0x00 || opcode == 0x01 || opcode == 0x05 || opcode == 0x0b ||
-        opcode == 0x0f || opcode == 0x1a || opcode == 0x1b || opcode == 0xd1 {
-        return true;
-    }
-    if (opcode >= 0x02 && opcode <= 0x04) || opcode == 0x0c || opcode == 0x0d ||
-        opcode == 0x10 || opcode == 0x12 || (opcode >= 0x20 && opcode <= 0x26) ||
-        (opcode >= 0x3f && opcode <= 0x42) || opcode == 0xd0 || opcode == 0xd2 {
-        return skipCodeLeb(code, at);
-    }
+// Slow path for rare multi-operand / SIMD / bulk-memory opcodes.
+fn skipCodeOperandSlow(code: const u8[:], at: i64&, opcode: u8) -> bool {
     if opcode == 0x11 || opcode == 0x13 {
         return skipCodeLeb(code, at) && skipCodeLeb(code, at);
     }
@@ -424,6 +414,23 @@ fn skipCodeOperand(code: const u8[:], at: i64&, opcode: u8) -> bool {
         return at <= code.len;
     }
     return false;
+}
+
+// Returns false for instructions outside the emitted subset. The optimizer
+// must leave the entire body untouched if it cannot identify every local use.
+inline fn skipCodeOperand(code: const u8[:], at: i64&, opcode: u8) -> bool {
+    if opcode >= 0x45 && opcode <= 0xc4 { return true; }
+    if opcode >= 0x28 && opcode <= 0x3e { return skipCodeMemarg(code, at); }
+    if opcode == 0x00 || opcode == 0x01 || opcode == 0x05 || opcode == 0x0b ||
+        opcode == 0x0f || opcode == 0x1a || opcode == 0x1b || opcode == 0xd1 {
+        return true;
+    }
+    if (opcode >= 0x02 && opcode <= 0x04) || opcode == 0x0c || opcode == 0x0d ||
+        opcode == 0x10 || opcode == 0x12 || (opcode >= 0x20 && opcode <= 0x26) ||
+        (opcode >= 0x3f && opcode <= 0x42) || opcode == 0xd0 || opcode == 0xd2 {
+        return skipCodeLeb(code, at);
+    }
+    return skipCodeOperandSlow(code, at, opcode);
 }
 
 let signature_buckets = 1024;
@@ -559,7 +566,7 @@ fn setBody(module: Module&, function: u32, body: const u8[:]) {
 fn addGlobal(module: Module&, ty: ValType, mutable: bool, init_value: u32) -> u32 {
     if module.readonly { module.readonly_hit = true; return 0; }
     let id = module.globals.len as! u32;
-    module.globals.push(Global { ty: ty, mutable: mutable, init: init_value });
+    module.globals.push(Global { ty: ty, mutable: mutable, init: init_value, .. });
     return id;
 }
 fn exportItem(module: Module&, exported: const u8[:], kind: ExportKind, index: u32) {
@@ -1179,6 +1186,16 @@ fn exportedFunctions(module: const Module&, exported: bool[>..<]&) {
     }
 }
 
+// Inlines small callees into a single non-exported function, writing its new body
+// (without the outer body-length prefix) into `body[first..]` and returning `(true, first)`.
+fn inlineOne(module: const Module&, inliner: Inliner&, exported: const bool[:], index: i64, body: u8[>..<]&) -> bool, i64 {
+    body.clear();
+    if exported[index] || !inlineBody(module, inliner, index, body) { return false, 0; }
+    var first: i64 = 0;
+    let _, _ = codeU32(body[..], first);
+    return true, first;
+}
+
 // The bodies of all functions with small functions put in. Those of the module stay as they are.
 fn inlineAll(module: Module&) {
     var bodies: Range[>..<] = [];
@@ -1226,8 +1243,8 @@ fn inlineSelected(module: Module&, only: const bool[:], changed: bool[>..<]&) {
 }
 
 // Inlines loop-free monomorphic effect handlers marked in `only` up to `limit` code bytes
-// into non-trampoline callers, recording rewritten callers in `changed`.
-fn inlineEffects(module: Module&, only: const bool[:], limit: i64, changed: bool[>..<]&) {
+// into non-trampoline callers.
+fn inlineEffects(module: Module&, only: const bool[:], limit: i64) {
     var bodies: Range[>..<] = [];
     var inliner = Inliner {
         limit: limit,
@@ -1240,8 +1257,6 @@ fn inlineEffects(module: Module&, only: const bool[:], limit: i64, changed: bool
     };
     inliner.small.resize(module.functions.len, SmallFunction {});
     inliner.only.append(only);
-    changed.clear();
-    changed.resize(module.functions.len, false);
     var exported: bool[>..<] = [];
     exportedFunctions(module, exported);
     var body: u8[>..<] = [];
@@ -1254,7 +1269,6 @@ fn inlineEffects(module: Module&, only: const bool[:], limit: i64, changed: bool
         var first: i64 = 0;
         let _, _ = codeU32(body[..], first);
         bodies.push(own(module, body[first..]));
-        changed[index] = true;
     }
     for body, index in bodies { module.functions[index].body = body; }
 }

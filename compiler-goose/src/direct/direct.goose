@@ -29,6 +29,7 @@ import direct.prune;
 import direct.remembered;
 import direct.sure;
 import direct.unread;
+import direct.cleanup_parallel;
 import direct.operations;
 import direct.relocations;
 import direct.types;
@@ -468,80 +469,17 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         var reader = squid_direct_unused::Pass { keeps_bodies: true, .. };
         if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
         squid_direct_equal::run(g.module);
-        wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
-        squid_direct_given::run(g.module, reader);
-        squid_direct_unused::run(g.module, reader);
-        var shortened: bool[>..<] = [];
-        if squid_direct_known_cases::run(g.module, reader, shortened) {
-            var inlined_into: bool[>..<] = [];
-            wasm::inlineSelected(g.module, shortened[..], inlined_into);
-            squid_direct_unused::cleanSelected(g.module, reader, inlined_into[..]);
-        }
-        squid_direct_prune::run(g.module);
+        squid_direct_cleanup_parallel::runStage1(g.module, reader);
         squid_direct_unused::resetSummaries(g.module, reader);
         squid_direct_joined::run(g.module, reader);
         let joined = g.module.functions.len;
         squid_direct_prune::run(g.module);
         if g.module.functions.len != joined { squid_direct_unused::resetSummaries(g.module, reader); }
-        var env_globals: u32[>..<] = [];
-        for item in effect_sync.promoted { env_globals.push(item.global); }
-        squid_direct_remembered::runWithEffects(g.module, reader, true, env_globals[..]);
-        squid_direct_sure::run(g.module, reader);
-        if wasm::trustOwners() {
-            // Nobody reads most generations now, nor what only led to them.
-            var all: bool[>..<] = [];
-            all.resize(g.module.functions.len, true);
-            squid_direct_unused::cleanSelected(g.module, reader, all[..]);
-        }
-        // Inline monomorphic effect handlers once generation checks and unused
-        // results are gone, so `remembered` can CSE env and owner-table loads
-        // across adjacent effect calls in the same caller.
-        var effect_changed: bool[>..<] = [];
-        squid_direct_joined::runEffects(g.module, reader, effect_changed);
-        var effect_candidates: bool[>..<] = [];
-        effect_candidates.resize(g.module.functions.len, false);
-        var has_effect_candidates = false;
-        for fn_item, idx in g.module.functions {
-            if !fn_item.effect_handler || fn_item.separate || fn_item.is_constant || fn_item.prepares || fn_item.traces ||
-                fn_item.body.len == 0 || fn_item.body.len > 900 ||
-                squid_direct_unused::isRuntime(g.module, (g.module.imports.len + idx) as! u32) { continue; }
-            if !squid_direct_unused::read(g.module, reader, idx) { continue; }
-            var calls: i64 = 0;
-            var writes = false;
-            var has_loop = false;
-            for step in reader.steps {
-                if step.opcode == wasm::OP_loop { has_loop = true; break; }
-                if step.opcode == wasm::OP_call || step.opcode == wasm::OP_call_indirect ||
-                    step.opcode == wasm::OP_return_call || step.opcode == wasm::OP_return_call_indirect { calls += 1; }
-                else if squid_direct_unused::isStore(step.opcode) ||
-                    (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) ||
-                    (step.opcode == wasm::OP_prefix_fd && step.pushes == 0) { writes = true; }
-            }
-            if has_loop { continue; }
-            // Admit read-only effect getters (up to 560 code bytes, <= 1 call) so `remembered`
-            // can CSE their env/owner-table loads across adjacent calls, plus tiny leaf handlers.
-            let ok_ro = !writes && calls <= 1;
-            let ok_tiny = calls == 0 && fn_item.body.len <= 200;
-            if ok_ro || ok_tiny {
-                effect_candidates[idx] = true;
-                has_effect_candidates = true;
-            }
-        }
-        if has_effect_candidates {
-            var inlined_into: bool[>..<] = [];
-            wasm::inlineEffects(g.module, effect_candidates[..], 560, inlined_into);
-            for was_inlined, idx in inlined_into {
-                if was_inlined { effect_changed[idx] = true; }
-            }
-        }
-        squid_direct_remembered::runWithEffects(g.module, reader, false, env_globals[..]);
-        var any_effect_changed = false;
-        for c in effect_changed { if c { any_effect_changed = true; break; } }
-        if any_effect_changed {
-            squid_direct_unused::cleanSelected(g.module, reader, effect_changed[..]);
-        }
-        squid_direct_unread::run(g.module, reader);
+        let stacks = if g.s.has_rt {
+            squid_direct_remembered::Stacks { owner_top: g.s.rt.owner_top, stack_pointer: g.s.rt.stack_pointer, escape_min_slot: g.s.rt.escape_min_slot }
+        } else { squid_direct_remembered::Stacks {} };
+        squid_direct_cleanup_parallel::runPostPrunePasses(g.module, reader, stacks);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);
         }

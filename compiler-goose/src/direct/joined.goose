@@ -284,9 +284,9 @@ recursive fn join(module: wasm::Module&, p: unused::Pass&, q: unused::Pass&, j: 
     }
 }
 
-fn run(module: wasm::Module&, p: unused::Pass&) {
+fn run(module: wasm::Module&, p: unused::Pass&, effects_only: bool = false) {
     let count = module.functions.len;
-    var j = Joiner {};
+    var j = Joiner { effects_only: effects_only, .. };
     var q = unused::Pass {};
     j.caller.resize(count, none);
     j.first.resize(count, none);
@@ -303,28 +303,44 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     for index in 0..count { join(module, p, q, j, index); }
 }
 
-// Inlines monomorphic effect handlers that have a single direct non-trampoline call site.
-fn runEffects(module: wasm::Module&, p: unused::Pass&, changed: bool[>..<]&) {
-    let count = module.functions.len;
-    changed.clear();
-    changed.resize(count, false);
-    var j = Joiner { effects_only: true, .. };
-    var q = unused::Pass {};
-    j.caller.resize(count, none);
-    j.first.resize(count, none);
-    j.next.resize(count, none);
-    j.is_open.resize(count, false);
-    j.is_done.resize(count, false);
-    findCallers(module, j);
-    for index in 0..count {
-        if !isJoined(module, j, index) { continue; }
-        let caller = j.caller[index];
-        j.next[index] = j.first[caller];
-        j.first[caller] = index;
+// Join single-use handlers first so small wrappers can then be inlined at
+// multiple sites. Nested joins also append bodies, before their caller.
+fn inlineEffects(module: wasm::Module&, p: unused::Pass&, changed: bool[>..<]&) {
+    var any = false;
+    for f in module.functions { if f.effect_handler { any = true; break; } }
+    if !any { return; }
+    let before = module.text.len;
+    run(module, p, true);
+    var effect_candidates: bool[>..<] = [];
+    effect_candidates.resize(module.functions.len, false);
+    var has_effect_candidates = false;
+    for fn_item, idx in module.functions {
+        if !fn_item.effect_handler || fn_item.separate || fn_item.is_constant || fn_item.prepares || fn_item.traces ||
+            fn_item.body.len == 0 || fn_item.body.len > 900 ||
+            unused::isRuntime(module, (module.imports.len + idx) as! u32) { continue; }
+        if !unused::read(module, p, idx) { continue; }
+        var calls: i64 = 0;
+        var writes = false;
+        var has_loop = false;
+        for step in p.steps {
+            if step.opcode == wasm::OP_loop { has_loop = true; break; }
+            if step.opcode == wasm::OP_call || step.opcode == wasm::OP_call_indirect ||
+                step.opcode == wasm::OP_return_call || step.opcode == wasm::OP_return_call_indirect { calls += 1; }
+            else if unused::isStore(step.opcode) ||
+                (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) ||
+                (step.opcode == wasm::OP_prefix_fd && step.pushes == 0) { writes = true; }
+        }
+        if has_loop { continue; }
+        // Admit read-only effect getters (up to 560 code bytes, <= 1 call) so `remembered`
+        // can CSE their env/owner-table loads across adjacent calls, plus tiny leaf handlers.
+        let ok_ro = !writes && calls <= 1;
+        let ok_tiny = calls == 0 && fn_item.body.len <= 200;
+        if ok_ro || ok_tiny {
+            effect_candidates[idx] = true;
+            has_effect_candidates = true;
+        }
     }
-    for index in 0..count {
-        let before = module.functions[index].body.start;
-        join(module, p, q, j, index);
-        if module.functions[index].body.start != before { changed[index] = true; }
-    }
+    if has_effect_candidates { wasm::inlineEffects(module, effect_candidates[..], 560); }
+    if module.text.len == before { return; }
+    for f in module.functions { changed.push(f.body.start >= before && f.body.len != 0); }
 }
