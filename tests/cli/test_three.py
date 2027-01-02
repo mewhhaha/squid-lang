@@ -114,12 +114,13 @@ assert.throws(() => invoke("quotient", 7), WebAssembly.RuntimeError);
   return a
 
 func scalar (own a: #[{ty}]) -> (b: &[{ty}]) -> (n: U32) -> (off: U32): #[{ty}] =>
-  let i: U32 = 0
+  let count = #[0u32]
   for ever:
+    let i = count[0]
     if i >= n:
       break
     a[i + off] := {value}
-    i := self + 1
+    count[0] := i + 1
   return a
 
 func shift (own a: #[{ty}]) -> (n: U32): #[{ty}] =>
@@ -188,13 +189,14 @@ io outside (n: U32): U32 =>
 
 func scalar (own a: #[{ty}]) -> (b: &[{ty}]) -> (lo: U32) -> (hi: U32): #[{ty}] =>
   let out = a
-  let i = lo
+  let count = #[lo]
   for ever:
+    let i = count[0]
     if i >= hi:
       break
     let x = b[i]
     out := self.push ({value})
-    i := self + 1
+    count[0] := i + 1
   return out
 
 // The array has another last element on each step.
@@ -295,6 +297,10 @@ io outside (n: U32): U32 =>
     s := self + 3
     if x == k: any := true
     all := self and x != 9""", "s, if any then 1 else 0, if all then 1 else 0"),
+            # Named numbers, and one that takes a few steps to work out.
+            "constants": ("U32", "  let s = 0u32\n  let t = SEED", """
+    if x & MASK != LIMIT: s := self + (x ^ MASK) * k
+    t := self + x.to_f64 * SCALE""", "s, (t.to_bits >> 20u64).to_u32"),
             # The test is the same on every step.
             "fixed_stop": ("U8", "  let s = 0u32", """
     if k > 2: break
@@ -302,6 +308,11 @@ io outside (n: U32): U32 =>
         }
         elements = {"U8": "U32.to_u8 ((i * 37 + (i >> 3)) & 127)", "U32": "(i * 2654435769u32) >> 20"}
         parts = ["""import * as iter from "std/iter"
+
+const MASK: U32 = 0xff
+const LIMIT = (MASK >> 1u32) + 5
+const SEED = 0.25f64
+const SCALE: F64 = -1.5f64
 
 func scans (xs: &[U32]): U32 =>
   return iter.from_view xs |> iter.enumerate |> iter.map (func (i, x) => i * x) |> iter.sum
@@ -314,11 +325,12 @@ func scans (xs: &[U32]): U32 =>
 
 func {name}_steps (xs: &[{ty}]) -> (k: U32): #[U32] =>
 {state}
-  let at = 0u32
+  let count = #[0u32]
   for ever:
+    let at = count[0]
     if at >= xs.length: break
     let x = xs[at]{body}
-    at := self + 1
+    count[0] := at + 1
   return #[{result}]
 
 io {name} (n: U32): U32 =>
@@ -334,11 +346,12 @@ io {name} (n: U32): U32 =>
         parts.append("""io pipeline (n: U32): U32 =>
   let source: #[U32] = #[i * 7 | i <- 0 .. n]
   let total = 0u32
-  let at = 0u32
+  let count = #[0u32]
   for ever:
+    let at = count[0]
     if at >= n: break
     total := self + at * at * 7
-    at := self + 1
+    count[0] := at + 1
   return if scans (&source[..]) == total then 0 else 1
 """)
         with tempfile.TemporaryDirectory() as tmp:
@@ -351,6 +364,62 @@ io {name} (n: U32): U32 =>
             self.assertEqual(len(kinds), 2 * len(bodies) + 1, report)
             for name in (*bodies, "pipeline"):
                 for n in (0, 1, 3, 4, 15, 16, 17, 31, 64, 67, 130, 1000):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", output, name, str(n)), "0")
+
+    def test_counted_loops_match_the_single_steps(self):
+        """Loops that count by hand, with the test written in each way, in lanes."""
+        guards = {
+            "past": "if i >= n: break", "under": "if n <= i: break", "not_yet": "if not (i < n): break",
+            "ends": "if i == n: break", "either": "if i >= n or xs[i] == 77: break", "other": "if i == 99 or i >= n: break",
+        }
+        bodies = {
+            "sum": ("    s := self + xs[i] * 3\n", "s ^ i"),
+            "first": ("    if xs[i] == 90: break\n", "i"),
+            "skips": ("    if xs[i] & 3 == 1:\n      STEP\n      continue\n    s := self + i\n", "s * 31 + i"),
+            "store": ("    out[i] := xs[i] + i\n", "i"),
+            # The counter after its own step.
+            "late": ("    s := self + (xs[i] ^ i)\n    STEP\n    s := self + i * 5\n", "s ^ i"),
+        }
+        parts = []
+        names = []
+        for guard, test in guards.items():
+            for body, (text, result) in bodies.items():
+                name = f"{body}_{guard}"
+                names.append(name)
+                loops = {
+                    "lanes": ("  let i = lo\n", f"    {test}\n", "i := self + 1", ""),
+                    "steps": ("  let count = #[lo]\n  let i = lo\n", f"    i := count[0]\n    {test}\n", "count[0] := i + 1", "    i := count[0]\n"),
+                }
+                for kind, (start, head, step, seen) in loops.items():
+                    inner = text.replace("    STEP\n", f"    {step}\n{seen}") if body == "late" else text.replace("STEP", step) + f"    {step}\n"
+                    parts.append(f"""func {name}_{kind} (xs: #[U32]) -> (lo: U32) -> (n: U32): U32 =>
+  let out = #[7u32 | j <- 0 .. n + 2]
+  let s = 5u32
+{start}  for ever:
+{head}{inner}  for x in out:
+    s := self * 31 ^ x
+  return s * 31 ^ ({result})
+""")
+                parts.append(f"""io {name} (n: U32): U32 =>
+  let wrong = 0u32
+  for lo in 0u32 .. 3:
+    let end = max n lo
+    for seed in 0u32 .. 2:
+      let xs = #[if seed == 0 then j & 63 else j | j <- 0 .. end + 2]
+      if {name}_lanes xs lo end != {name}_steps xs lo end:
+        wrong := self + 1
+  return wrong
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "counted.sq"
+            source.write_text("\n".join(parts))
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            self.assertEqual(len(re.findall(r"three: scalar .* reason=loop-guard", report)), len(names), report)
+            self.assertEqual(len(re.findall(r"three: lanes .* simd=1 .*reason=(?:reduce|search|store)", report)), len(names), report)
+            for name in names:
+                for n in (0, 1, 3, 4, 16, 17, 66, 131):
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
 
@@ -441,10 +510,10 @@ func rounds (c: U8): U32 =>
   return h
 """
         for name, body in cases.items():
-            step = body.replace("continue", "i := self + 1\n      continue")
+            step = body.replace("continue", "count[0] := i + 1\n      continue")
             parts.append(f"func {name}_lanes (n: U32): U32 =>\n{head}  for i in 0u32 .. s.length:\n    let c = s[i]\n    {body}\n{tail}")
-            parts.append(f"func {name}_steps (n: U32): U32 =>\n{head}  let i = 0u32\n  for ever:\n    if i >= s.length: break\n"
-                         f"    let c = s[i]\n    {step}\n    i := self + 1\n{tail}")
+            parts.append(f"func {name}_steps (n: U32): U32 =>\n{head}  let count = #[0u32]\n  for ever:\n    let i = count[0]\n    if i >= s.length: break\n"
+                         f"    let c = s[i]\n    {step}\n    count[0] := i + 1\n{tail}")
             parts.append(f"io {name} (n: U32): U32 => {name}_lanes n ^ {name}_steps n\n")
         # The one byte that panics is the last of a whole group.
         parts.append("""io trap (n: U32): U32 =>
@@ -521,7 +590,7 @@ func rounds (c: U8): U32 =>
                     fill = lambda v, salt: (f"  let {v} = @array.generate (n + 1) (func k => {item(salt)})\n" if columns else
                                             f"  let {v}: #[{record}] = #[]\n  for k in 0 .. n + 1:\n    {v} := self.push {item(salt)}\n")
                     for kind, loop in (("lanes", f"  for i in 0u32 .. n:\n    {text}\n"),
-                                       ("steps", f"  let i = 0u32\n  for ever:\n    if i >= n: break\n    {text}\n    i := self + 1\n")):
+                                       ("steps", f"  let count = #[0u32]\n  for ever:\n    let i = count[0]\n    if i >= n: break\n    {text}\n    count[0] := i + 1\n")):
                         parts.append(f"func {case}_{kind} (n: U32): U32 =>\n" + fill("a", 1) + fill("b", 9) +
                                      "  let s = 77u32\n  let t = 0u32\n  let h = 0u32\n" + loop +
                                      "  let out = s ^ t * 31 ^ h * 131\n  let at = 0u32\n  for ever:\n    if at > n: break\n" +
@@ -535,7 +604,7 @@ func rounds (c: U8): U32 =>
             report = build(source, output, "--runtime-index-checks").stderr
             kinds = re.findall(r"three: lanes .* simd=1 .*reason=(store|reduce)", report)
             self.assertGreaterEqual(len(kinds), len(names), report)
-            self.assertNotRegex(report, r"three: scalar .* reason=(?!nested-loop|gather)")
+            self.assertNotRegex(report, r"three: scalar .* reason=(?!nested-loop|gather|loop-guard)")
             for name in names:
                 for n in (0, 1, 3, 4, 7, 16, 17, 31, 66, 131):
                     with self.subTest(name=name, n=n):

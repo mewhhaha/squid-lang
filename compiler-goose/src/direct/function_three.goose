@@ -1751,6 +1751,41 @@ recursive fn threePattern(g: Generator&, m: const Module&, p: ThreePlan&, n: thr
     return threeAnd(n, p, left, right);
 }
 
+// A named constant is its literal, or the small expression that computes it.
+// The expression gets its own frame, like a call without arguments.
+recursive fn threeConstant(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, t: Ty, depth: u32) -> u32 {
+    let target = recordAliasChain(g, g.resolve(m, m.reference(id)));
+    if !g.hasUnit(target.unit) { return 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.runtime || body.is_function || body.root == 0 || threeType(tm, body.root) != t { return 0; }
+    let value = tm.node(body.root);
+    if value.tag == core::Tag.constant {
+        g.recordInlined(target.unit, target.binding);
+        p.constants.push(ThreeLiteral { tm.unit, body.root });
+        return three::literal(n, t, value.a, value.b);
+    }
+    var budget: i64 = 24;
+    if body.exported || p.calls.len >= 24 || !canInlineConstBody(g, tm, body.root, target, budget) { return 0; }
+    g.recordInlined(target.unit, target.binding);
+    let env = p.env;
+    let base = p.base;
+    let start = p.bindings.len;
+    let exits = p.exits.len;
+    p.calls.push(target);
+    p.bindings.push(ThreeBinding { 0, 0 });
+    p.base = start + 1;
+    p.env = Env {};
+    let made = threeWalk(g, f, tm, p, n, body.root, depth + 1);
+    p.bindings.resize(start);
+    p.calls.pop();
+    p.env = env;
+    p.base = base;
+    if p.reason.len != 0 { p.failed = id; return 0; }
+    if p.exits.len != exits || n.words[made].ty != t { return threeReject(p, id, "constant"); }
+    return made;
+}
+
 // Priority is part of the clock. A later arm can only fire if the earlier
 // rows (including their guards) have all missed.
 recursive fn threeMatch(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
@@ -1898,18 +1933,9 @@ recursive fn threeWalk(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n
         },
         reference => {
             let local = localRef(m, id);
-            if local == 0 && (three::width(t) != 0 || (n.packed && three::isFloat(t))) {
-                let target = recordAliasChain(g, g.resolve(m, m.reference(id)));
-                if g.hasUnit(target.unit) {
-                    let tm .= g.units[target.unit - 1];
-                    let body .= tm.body(target.binding);
-                    if body && !body.runtime && !body.is_function && body.root != 0 &&
-                        tm.node(body.root).tag == core::Tag.constant && threeType(tm, body.root) == t {
-                        g.recordInlined(target.unit, target.binding);
-                        p.constants.push(ThreeLiteral { tm.unit, body.root });
-                        return three::literal(n, t, tm.node(body.root).a, tm.node(body.root).b);
-                    }
-                }
+            if !isLocalOrParamRef(m, id) && (three::width(t) != 0 || (n.packed && three::isFloat(t))) {
+                let made = threeConstant(g, f, m, p, n, id, t, depth);
+                if made != 0 || p.reason.len != 0 { return made; }
             }
             let value = threeLocal(g, f, m, p, n, id, local);
             let expected_ref = threeConcrete(g, m, p.env, m.typeOf(id));

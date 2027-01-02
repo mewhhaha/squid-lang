@@ -901,6 +901,39 @@ recursive fn laneSteady(n: const three::Net&, p: const ThreePlan&, id: u32, movi
     return depth < 24 && (w.form == three::Form.operation || w.form == three::Form.choose) && laneSteady(n, p, w.a, moving, depth + 1) &&
         laneSteady(n, p, w.b, moving, depth + 1) && laneSteady(n, p, w.c, moving, depth + 1);
 }
+// The carry and its limit if `id` tests whether a loop is at its end, and the
+// other reasons to leave at that place. `turned` asks for the opposite of `id`.
+recursive fn laneGuard(n: three::Net&, p: const ThreePlan&, id: u32, moving: const u32[:], turned: bool = false, depth: u32 = 0) -> u32, u32, u32 {
+    let w = n.words[id];
+    if w.form != three::Form.operation || depth > 12 { return 0, 0, 0; }
+    if w.op == core::Op.not_ { return laneGuard(n, p, w.a, moving, !turned, depth + 1); }
+    if w.op == (if turned { core::Op.and_ } else { core::Op.or_ }) && w.ty == wasmty::boolean {
+        for side in 0..2 {
+            let other = if side == 0 { w.b } else { w.a };
+            let at, limit, rest = laneGuard(n, p, if side == 0 { w.a } else { w.b }, moving, turned, depth + 1);
+            if at != 0 { return at, limit, threeOr(n, p, rest, if turned { three::mux(n, other, p.no, p.yes) } else { other }); }
+        }
+        return 0, 0, 0;
+    }
+    if w.b == 0 || n.words[w.a].ty != wasmty::u32_ { return 0, 0, 0; }
+    var at = w.a;
+    var limit = w.b;
+    match w.op {
+        greater_equal => { if turned { return 0, 0, 0; } },
+        less => { if !turned { return 0, 0, 0; } },
+        less_equal => { if turned { return 0, 0, 0; } at = w.b; limit = w.a; },
+        greater => { if !turned { return 0, 0, 0; } at = w.b; limit = w.a; },
+        equal => { if turned { return 0, 0, 0; } },
+        not_equal => { if !turned { return 0, 0, 0; } },
+        _ => { return 0, 0, 0; },
+    }
+    for _ in 0..2 {
+        for other in moving { if other == at && laneSteady(n, p, limit, moving) { return at, limit, p.no; } }
+        if w.op != core::Op.equal && w.op != core::Op.not_equal { break; }
+        let swapped = at; at = limit; limit = swapped;
+    }
+    return 0, 0, 0;
+}
 // The steps on which a carry gets another value, and that value.
 recursive fn laneSet(n: three::Net&, id: u32, carry: u32, on: const bool[:], yes: u32, no: u32, depth: u32 = 0) -> u32, u32, bool {
     if id == carry { return no, 0, true; }
@@ -1727,15 +1760,19 @@ fn laneKnownSteps(m: const Module&, info: core::LoopInfo) -> u32, bool {
 // writes stay its own.
 fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
                  carry_in_place: const bool[64]&, source: Val, zipped: Vals, pointer: u32,
-                 index: u32, end: u32, append: ThreeAppend = ThreeAppend {}) -> bool, bool, Error {
+                 first: u32, last: u32, append: ThreeAppend = ThreeAppend {}) -> bool, bool, Error {
     let appends = append.owner != 0;
     let ranged = info.kind == core::LoopKind.range;
-    if (!ranged && info.kind != core::LoopKind.array) || info.pattern == 0 || info.body == 0 ||
+    // It starts with a test that ends it, and a carry counts the steps.
+    let counted = info.kind == core::LoopKind.forever;
+    var index = first;
+    var end = last;
+    if (!counted && ((!ranged && info.kind != core::LoopKind.array) || info.pattern == 0)) || info.body == 0 ||
         mayFork(g, f) || wasm::threeBits() { return false, false, Error.none; }
     let m .= g.units[f.unit - 1];
-    let pattern = m.pattern(info.pattern);
+    let pattern = if counted { core::Pattern {..} } else { m.pattern(info.pattern) };
     let carries = m.loopCarries(id);
-    if carries.len == 0 || carries.len > 64 { return false, false, Error.none; }
+    if carries.len > 64 { return false, false, Error.none; }
     let body = m.node(info.body);
     let nested = body.tag == core::Tag.suite || body.tag == core::Tag.block_;
     let steps = if nested { m.children(info.body).len } else { 1 };
@@ -1768,8 +1805,11 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     p.left = p.no;
     p.loop_id = id;
     p.direct_sources = true;
-    let counter = three::input(n, wasmty::u32_, index);
-    if ranged {
+    var counter: u32 = 0;
+    var until: u32 = 0;
+    if !counted { counter = three::input(n, wasmty::u32_, index); }
+    if counted {}
+    else if ranged {
         if pattern.tag == core::PatternTag.bind { threeBind(p, pattern.a, counter); }
         else if pattern.tag != core::PatternTag.wildcard { return false, false, Error.none; }
     } else {
@@ -1826,6 +1866,17 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     var updates: u32 = 0;
     for si in 0..steps {
         let stmt = if nested { m.children(info.body)[si] } else { info.body };
+        if counted && si == 0 {
+            let _ = threeWalk(g, f, m, p, n, stmt, 0);
+            if p.reason.len != 0 || n.broken || p.again != p.no || p.exits.len != 0 { return laneDecline(g, f, p, n, id, "control"); }
+            var moving: u32[>..] = [];
+            for state in states[..] { moving.push(state.word); }
+            let at, limit, rest = laneGuard(n, p, p.left, moving[..]);
+            if at == 0 { return laneDecline(g, f, p, n, id, "loop-guard"); }
+            counter = at; until = limit; p.left = rest;
+            p.path = if rest == p.no { p.yes } else { three::mux(n, rest, p.no, p.yes) };
+            continue;
+        }
         let update = threeStoreUpdate(m, stmt);
         if appends && si == steps - 1 {
             let value = threeWalk(g, f, m, p, n, pushed, 0);
@@ -1990,10 +2041,16 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         }
         sums.push(sum);
     }
+    if counted {
+        var steps_by_one = false;
+        for state in states[..] { if state.word == counter && state.slope == 1 { index = state.local; steps_by_one = true; } }
+        if !steps_by_one { return laneDecline(g, f, p, n, id, "loop-step"); }
+    }
     var outputs: u32[>..] = [];
+    if counted { outputs.push(until); }
     for state in states[..] { if state.set != 0 { outputs.push(state.set); } }
     var advances = false;
-    for state in states[..] { if state.slope != 0 || state.chain { advances = true; } }
+    for state in states[..] { if (state.slope != 0 && state.word != counter) || state.chain { advances = true; } }
     if stores.len == 0 && sums.len == 0 && lasts.len == 0 && stop == 0 && !advances { return laneDecline(g, f, p, n, id, "no-result"); }
     if stop != 0 { outputs.push(stop); }
     for store in stores[..] { outputs.push(store.index); outputs.push(store.value); }
@@ -2176,6 +2233,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         full.push(min(size, 1 << 20));
         if (at as u32) < count && L.checked[at] == 1 && L.uses[at] != 0 && (L.fixed[at] || L.line[at]) { once += size; }
     }
+    once += full[until];
     for state in states[..] { once += full[state.set]; }
     for term in terms[..] { once += full[term.value]; }
     for port in ports[..] { once += full[port.index]; }
@@ -2189,7 +2247,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     let per = L.steps;
     let known, fixed = laneKnownSteps(m, info);
     // No more steps than the end, whatever the first one is.
-    if pointer == 0 { L.limit = end; }
+    if pointer == 0 && !counted { L.limit = end; }
     // Bits and bytes of steps that do not exist are easy to leave out. So a
     // last group can read past the end, and short loops need no other code.
     L.partial = lanes && stop == 0 && stores.len == 0 && !appends && lasts.len == 0 && L.chains.len == 0 && ports.len != 0 && L.fields == 1;
@@ -2197,14 +2255,14 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     if sums.len == 0 || (fixed && known % per == 0) { L.partial = false; }
     if fixed { L.known = known; }
     let fewest = if L.partial { 4 } else { per };
-    if (fixed && known < fewest) || (lanes && !appends && pointer == 0 && scalarAtMost(f, end, fewest - 1)) { return laneDecline(g, f, p, n, id, "short"); }
+    if (fixed && known < fewest) || (lanes && !appends && pointer == 0 && !counted && scalarAtMost(f, end, fewest - 1)) { return laneDecline(g, f, p, n, id, "short"); }
     if wasm::memory64Enabled() && stores.len + ports.len != 0 { return laneDecline(g, f, p, n, id, "memory64"); }
 
     // Nothing was emitted so far. From here on the prefix is committed.
     for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
     // An earlier pass can have done a part of the range, or all of it.
     let trips = local32(g, f);
-    lget(g, end); lget(g, index); op(g, OP_i32_sub);
+    if !counted { lget(g, end); lget(g, index); op(g, OP_i32_sub); }
     if ranged {
         let from_zero, first = loopLiteral(m, info.first);
         if !from_zero || first != 0 {
@@ -2212,7 +2270,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             lget(g, index); lget(g, end); op(g, OP_i32_lt_u); op(g, OP_select);
         }
     }
-    lset(g, trips);
+    if !counted { lset(g, trips); }
     if pointer > 1 { lget(g, trips); i32Const(g, floorLog2U32(pointer)); op(g, OP_i32_shr_u); lset(g, trips); }
     // Most loops that append are short.
     var long: u32 = 0;
@@ -2261,6 +2319,15 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             }
         }
         memories.push(memory);
+    }
+    if counted {
+        // The end can be the length of one of them.
+        end = local32(g, f);
+        threeWord(g, f, n, until); ltee(g, end);
+        lget(g, index); op(g, OP_i32_sub);
+        i32Const(g, 0);
+        lget(g, index); lget(g, end); op(g, OP_i32_lt_u); op(g, OP_select);
+        lset(g, trips);
     }
     if appends { i32Const(g, 1); } else { lget(g, trips); i32Const(g, if L.partial { 1 } else { per }); op(g, OP_i32_ge_u); }
     for base in doubtful[..] { lget(g, base); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); }
@@ -2333,15 +2400,17 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         lget(g, append.length); lget(g, done); op(g, OP_i32_add); ltee(g, append.length);
         storeI32(g, rt::entry_length);
     }
-    lget(g, index); lget(g, done);
-    if pointer > 1 { i32Const(g, pointer); op(g, OP_i32_mul); }
-    op(g, OP_i32_add); lset(g, index);
+    if !counted {
+        lget(g, index); lget(g, done);
+        if pointer > 1 { i32Const(g, pointer); op(g, OP_i32_mul); }
+        op(g, OP_i32_add); lset(g, index);
+    }
     popCheckedArraysAt(f, entered);
     close(g, f);
     if appends { popCheckedArraysAt(f, long); close(g, f); }
     p.vectorized = true;
     threeReport(g, f, id, "lanes", if appends { "append" } else if stores.len != 0 { "store" } else if stop != 0 { "search" } else { "reduce" }, p, n);
-    return true, !lanes && !appends && stop == 0 && ports.len == 0, Error.none;
+    return true, !lanes && !appends && !counted && stop == 0 && ports.len == 0, Error.none;
 }
 // Read the elements of one group.
 fn laneLoads(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const ThreePlan&, ports: const LanePort[:], places: const u32[:], group: u32) {
