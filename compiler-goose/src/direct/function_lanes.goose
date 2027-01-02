@@ -2260,6 +2260,10 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
 
     // Nothing was emitted so far. From here on the prefix is committed.
     for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+    // A caller can hand in any number but 0 for true. Lanes combine bits.
+    for state in states[..] {
+        if state.moves && state.ty == wasmty::boolean { lget(g, state.local); i32Const(g, 0); op(g, OP_i32_ne); lset(g, state.local); }
+    }
     // An earlier pass can have done a part of the range, or all of it.
     let trips = local32(g, f);
     if !counted { lget(g, end); lget(g, index); op(g, OP_i32_sub); }

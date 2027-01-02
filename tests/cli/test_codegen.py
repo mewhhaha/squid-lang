@@ -31,6 +31,10 @@ def loop_body(wat, name):
     return body
 
 
+def loops(body):
+    return [m[2] for m in re.finditer(r"(?ms)^( *)(loop .*?)^\1end", body)]
+
+
 def called_workers(wat, body):
     """Follow direct edges even if the ordinary entry was pruned."""
     for target in re.findall(r"\bcall (\$(?:part\.)?worker[^\s)]*)", body):
@@ -5843,8 +5847,7 @@ io run_links (n: U32): F32 => sum_links n 10.0
         self.assertEqual(mb.count("memory.copy"), 0, mb)
         # Non-trivial module-level const F32 (`link = 4.8 / U32.to_f32 14`) is hoisted before the loop.
         sl = loop_body(wat, "sum_links")
-        _, after_loop = sl.split("loop ", 1)
-        self.assertEqual(after_loop.count("f32.div"), 0, sl)
+        self.assertEqual(sum(body.count("f32.div") for body in loops(sl)), 0, sl)
         self.assertEqual(cli("run", module, "run_ops", "4"), "24")
         self.assertEqual(cli("run", module, "run_big", "5"), str(5 + sum(5 + i for i in range(34))))
         got_links = float(cli("run", module, "run_links", "5"))

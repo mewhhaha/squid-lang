@@ -423,6 +423,38 @@ io {name} (n: U32): U32 =>
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
 
+    def test_any_number_but_zero_is_true(self):
+        """A host can pass any number for a Bool. Lanes combine bits, so a carry starts with 0 or 1."""
+        bodies = {
+            "kept": "if on: t := self + 1\n    on := i % 3 == 0",
+            "flip": "if on: t := self + 1\n    if i % 3 != 2: on := not self",
+            "off": "if i == 90: on := false\n    t := self + i",
+            "fixed": "if seed: t := self + i",
+        }
+        source = "\n".join(f"""io {name} (seed: Bool): U32 =>
+  let t = 0u32
+  let on = seed
+  for i in 0 .. 70:
+    {body}
+  return t * 2 + (if on then 1 else 0)
+""" for name, body in bodies.items())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "truth.sq"
+            path.write_text(source)
+            output = path.with_suffix(".wasm")
+            report = build(path, output).stderr
+            self.assertGreaterEqual(len(re.findall(r"three: lanes .* simd=1 ", report)), 2, report)
+            result = subprocess.run(["node", "--input-type=module", "-e", """
+import fs from "node:fs";
+const e = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports;
+for (const name of process.argv.slice(2)) {
+  const want = e[name](1);
+  for (const seed of [2, 3, 256, -1]) if (e[name](seed) !== want) throw new Error(`${name} ${seed}: ${e[name](seed)}, not ${want}`);
+  if (e[name](0) === want) throw new Error(`${name} 0`);
+}
+""", str(output), *bodies], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_bytes_match_the_single_steps(self):
         """Loops over bytes: lookups, steps that go on early, remembered values, panics and inner loops."""
         helpers = """func rank (c: U8): U8 => case c of
