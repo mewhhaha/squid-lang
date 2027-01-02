@@ -108,6 +108,9 @@ root struct Memory {
     open_filled: u32 = no_local,
     create_empty: u32 = no_local,
     stack_alloc: u32 = no_local,
+    owner_top: u32 = no_local,
+    stack_pointer: u32 = no_local,
+    escape_min_slot: u32 = no_local,
     numbers: Number[>..<] = [],
     heads: u32[>..<] = [],
     locals: u32[>..<] = [],
@@ -195,7 +198,7 @@ recursive fn operation(m: Memory&, opcode: u8, left: u32, right: u32) -> u32 {
         if slot != 0 { m.numbers[sum].kind = Kind.inside; m.numbers[sum].slot = slot; }
         return sum;
     }
-    if opcode == wasm::OP_i32_ne && left == right { return constant(m, 0); }
+    if (opcode == wasm::OP_i32_ne || opcode == wasm::OP_i32_xor) && left == right { return constant(m, 0); }
     if (opcode == wasm::OP_i32_or || opcode == wasm::OP_i32_and) && left == right { return left; }
     if opcode == wasm::OP_i32_or && isZero(m, left) { return right; }
     if opcode == wasm::OP_i32_or && isZero(m, right) { return left; }
@@ -577,28 +580,120 @@ fn learnGeneration(m: Memory&, facts: Facts&, condition: u32) {
         }
     }
 }
+fn forgetLoop(m: const Memory&, facts: Facts&, keeps_generations: bool, keeps_table: bool, writes_alloc: bool) {
+    if !keeps_table {
+        forgetAll(facts, keeps_generations);
+        return;
+    }
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        let place = facts.items[i].place;
+        if place.area != Area.table { continue; }
+        let keep_gen = keeps_generations && field(place) == rt::entry_generation;
+        let keep_entry = !writes_alloc || isLive(m, place.slot);
+        if !keep_gen && !keep_entry { continue; }
+        facts.items[kept] = facts.items[i];
+        kept += 1;
+    }
+    facts.count = kept;
+}
+fn skipOperandsBack(p: const unused::Pass&, first: i64, start: i64, skip: i64) -> i64 {
+    var k = start;
+    var need = skip;
+    while k >= first && need > 0 {
+        let step = p.steps[k];
+        let op = step.opcode;
+        if op == wasm::OP_block || op == wasm::OP_loop || op == wasm::OP_if_ || op == wasm::OP_else_ ||
+            op == wasm::OP_end || step.jumps || op == wasm::OP_unreachable_ || op == wasm::OP_return_ {
+            return none;
+        }
+        need = need - step.pushes as i64 + step.pops as i64;
+        k -= 1;
+    }
+    if need != 0 || k < first { return none; }
+    return k;
+}
+recursive fn exprIsStorage(p: const unused::Pass&, m: const Memory&, loop_first: i64, first: i64, end: i64, depth: i64) -> bool {
+    if end < first || depth > 4 { return false; }
+    let step = p.steps[end];
+    let op = step.opcode;
+    if op == wasm::OP_local_get || op == wasm::OP_local_tee {
+        if (step.operand as i64) < m.locals.len && storageOf(m, m.locals[step.operand]) != 0 { return true; }
+        if op == wasm::OP_local_tee { return exprIsStorage(p, m, loop_first, first, end - 1, depth + 1); }
+        if end == first && end > loop_first {
+            let prev = p.steps[end - 1];
+            if prev.opcode == wasm::OP_local_set && prev.operand == step.operand && prev.first >= loop_first {
+                return exprIsStorage(p, m, loop_first, prev.first, end - 2, depth + 1);
+            }
+        }
+        return false;
+    }
+    if op == wasm::OP_i32_load && !unused::isOtherMemory(p, step) {
+        let offset = unused::offsetOf(p, step) as i64;
+        if offset == (rt::flat_owner_base + rt::entry_base) as i64 {
+            return !exprIsStorage(p, m, loop_first, first, end - 1, depth + 1);
+        }
+        if offset == rt::entry_base as i64 && end > first {
+            let prev = p.steps[end - 1];
+            if (prev.opcode == wasm::OP_local_get || prev.opcode == wasm::OP_local_tee) &&
+                (prev.operand as i64) < m.locals.len {
+                let p0 = placeAt(m, m.locals[prev.operand], rt::entry_base);
+                if p0.area == Area.table && field(p0) == rt::entry_base { return true; }
+            }
+        }
+        return false;
+    }
+    if op == wasm::OP_i32_add {
+        if exprIsStorage(p, m, loop_first, first, end - 1, depth + 1) { return true; }
+        let left_end = skipOperandsBack(p, first, end - 1, 1);
+        if left_end != none && exprIsStorage(p, m, loop_first, first, left_end, depth + 1) { return true; }
+        return false;
+    }
+    return false;
+}
+fn storeAddrIsStorage(p: const unused::Pass&, m: const Memory&, loop_first: i64, at: i64, skip: i64) -> bool {
+    let step = p.steps[at];
+    if step.first < loop_first { return false; }
+    let addr_end = skipOperandsBack(p, step.first, at - 1, skip);
+    if addr_end == none { return false; }
+    return exprIsStorage(p, m, loop_first, step.first, addr_end, 0);
+}
 // What a loop may change before it comes back to its beginning.
 fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last: i64) {
     var writes = false;
     var keeps_generations = true;
-    for step in p.steps[first..last] {
+    var writes_table = false;
+    var writes_alloc = false;
+    for at in first..last {
+        let step = p.steps[at];
         if step.opcode == wasm::OP_call {
             if m.release[step.operand] { keeps_generations = false; }
-            if !m.reads_only[step.operand] { writes = true; }
+            if !m.reads_only[step.operand] {
+                writes = true;
+                if isAllocHelper(m, step.operand) { writes_alloc = true; }
+                else { writes_table = true; }
+            }
         } else if step.opcode == wasm::OP_call_indirect {
             if m.table_releases[step.operand] { keeps_generations = false; }
-            if !m.table_reads_only[step.operand] { writes = true; }
-        } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
-        else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
-        else if step.opcode == wasm::OP_memory_grow { writes = true; }
+            if !m.table_reads_only[step.operand] { writes = true; writes_table = true; }
+        } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) {
+            writes = true;
+            if step.pops != 3 || !storeAddrIsStorage(p, m, first, at, 2) { writes_table = true; }
+        } else if (step.opcode == wasm::OP_prefix_fd && step.pushes == 0) {
+            writes = true;
+            if step.pops != 2 || !storeAddrIsStorage(p, m, first, at, 1) { writes_table = true; }
+        } else if step.opcode == wasm::OP_memory_grow { writes = true; writes_table = true; }
         else if unused::isStore(step.opcode) && !unused::isOtherMemory(p, step) {
             writes = true;
-            let offset = unused::offsetOf(p, step);
-            if offset == rt::entry_generation || offset == rt::flat_owner_base + rt::entry_generation { keeps_generations = false; }
+            if !storeAddrIsStorage(p, m, first, at, 1) {
+                writes_table = true;
+                let offset = unused::offsetOf(p, step);
+                if offset == rt::entry_generation || offset == rt::flat_owner_base + rt::entry_generation { keeps_generations = false; }
+            }
         }
     }
     if writes {
-        forgetAll(facts, keeps_generations);
+        forgetLoop(m, facts, keeps_generations, !writes_table, writes_alloc);
         if !keeps_generations { m.live_epoch += 1; }
     }
     forgetGlobalsInRange(p, m, first, last);
@@ -765,6 +860,9 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             if isFresh(m, s2) { m.numbers[s2].is_fresh = false; }
         } else if isLoad(opcode) && !unused::isOtherMemory(p, step) {
             let place = placeAt(m, m.stack[base].number, unused::offsetOf(p, step));
+            if wasm::trustOwners() && !is_dead && place.area == Area.table && place.slot != 0 && field(place) != rt::entry_generation {
+                markLive(m, place.slot);
+            }
             let known = findFact(facts, place, opcode);
             if known != none && !is_dead {
                 result = facts.items[known].value;
@@ -833,6 +931,28 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             let left = m.stack[base].number;
             let right = if step.pops == 2 { m.stack[base + 1].number } else { 0 };
             result = operation(m, opcode, left, right);
+            if opcode == wasm::OP_i32_or && !is_dead && step.pops == 2 {
+                let left_val = m.stack[base];
+                let right_val = m.stack[base + 1];
+                if isZero(m, right) && right_val.at != none && isPlain(p, m, p.steps[right_val.at].first, right_val.at) {
+                    m.has_changed = true;
+                    removeSteps(m, p.steps[right_val.at].first, right_val.at);
+                    m.is_removed[at] = true;
+                    m.changes[at] = Change.no;
+                    m.stack.resize(base);
+                    m.stack.push(Value { left, left_val.at });
+                    continue;
+                }
+                if isZero(m, left) && left_val.at != none && isPlain(p, m, p.steps[left_val.at].first, left_val.at) {
+                    m.has_changed = true;
+                    removeSteps(m, p.steps[left_val.at].first, left_val.at);
+                    m.is_removed[at] = true;
+                    m.changes[at] = Change.no;
+                    m.stack.resize(base);
+                    m.stack.push(Value { right, right_val.at });
+                    continue;
+                }
+            }
             if result != left && isFresh(m, left) && !(opcode == wasm::OP_i32_add && isConstant(m, right)) {
                 m.numbers[left].is_fresh = false;
             }
@@ -1021,9 +1141,246 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
     }
 }
 
-fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
+fn writesGlobal(m: const Memory&, node: i64, g: u32) -> bool {
+    if (g as i64) >= m.gcount { return true; }
+    return ((m.writes_global[node * m.gwords + (g >> 6) as i64] >> (g & 63)) & 1) != 0;
+}
+
+struct EscFrame {
+    at: i64,
+    opcode: u8,
+    before: bool,
+    has_exit: bool = false,
+    exit_live: bool = false,
+}
+
+fn isEscSaveAt(p: const unused::Pass&, at: i64, esc: u32, saved: u32) -> bool {
+    if at + 3 >= p.steps.len { return false; }
+    return p.steps[at].opcode == wasm::OP_global_get && p.steps[at].operand == esc &&
+        p.steps[at + 1].opcode == wasm::OP_local_set && p.steps[at + 1].operand == saved &&
+        p.steps[at + 2].opcode == wasm::OP_i32_const && unused::constantOf(p, at + 2) == 0xffffffff &&
+        p.steps[at + 3].opcode == wasm::OP_global_set && p.steps[at + 3].operand == esc;
+}
+
+fn isEscMergeDirectAt(p: const unused::Pass&, at: i64, esc: u32, saved: u32) -> bool {
+    if at + 6 >= p.steps.len { return false; }
+    return p.steps[at].opcode == wasm::OP_global_get && p.steps[at].operand == esc &&
+        p.steps[at + 1].opcode == wasm::OP_local_get && p.steps[at + 1].operand == saved &&
+        p.steps[at + 2].opcode == wasm::OP_global_get && p.steps[at + 2].operand == esc &&
+        p.steps[at + 3].opcode == wasm::OP_local_get && p.steps[at + 3].operand == saved &&
+        p.steps[at + 4].opcode == wasm::OP_i32_lt_u &&
+        p.steps[at + 5].opcode == wasm::OP_select &&
+        p.steps[at + 6].opcode == wasm::OP_global_set && p.steps[at + 6].operand == esc;
+}
+
+fn localDeadAfter(p: const unused::Pass&, start: i64, loc: u32, in_loop: bool) -> bool {
+    var k = start;
+    while k < p.steps.len {
+        let step = p.steps[k];
+        let op = step.opcode;
+        if op == wasm::OP_local_get && step.operand == loc { return false; }
+        if (op == wasm::OP_local_set || op == wasm::OP_local_tee) && step.operand == loc { return true; }
+        if op == wasm::OP_return_ || op == wasm::OP_unreachable_ { return true; }
+        if op == wasm::OP_end {
+            if step.begin < 0 { return true; }
+            let begin_op = p.steps[step.begin].opcode;
+            if begin_op == wasm::OP_block || begin_op == wasm::OP_if_ { k += 1; continue; }
+            break;
+        }
+        if op == wasm::OP_block || op == wasm::OP_loop || op == wasm::OP_if_ || op == wasm::OP_else_ || step.jumps { break; }
+        k += 1;
+    }
+    if in_loop { return false; }
+    for j in start..p.steps.len {
+        if p.steps[j].opcode == wasm::OP_local_get && p.steps[j].operand == loc { return false; }
+    }
+    return true;
+}
+
+fn isEscMergeTmpAt(p: const unused::Pass&, at: i64, esc: u32, saved: u32, in_loop: bool) -> bool {
+    if at + 8 >= p.steps.len { return false; }
+    if p.steps[at].opcode != wasm::OP_global_get || p.steps[at].operand != esc { return false; }
+    if p.steps[at + 1].opcode != wasm::OP_local_set { return false; }
+    let tmp = p.steps[at + 1].operand;
+    if tmp == saved || (tmp as i64) < p.params { return false; }
+    if p.steps[at + 2].opcode != wasm::OP_local_get || p.steps[at + 2].operand != tmp { return false; }
+    if p.steps[at + 3].opcode != wasm::OP_local_get || p.steps[at + 3].operand != saved { return false; }
+    if p.steps[at + 4].opcode != wasm::OP_local_get || p.steps[at + 4].operand != tmp { return false; }
+    if p.steps[at + 5].opcode != wasm::OP_local_get || p.steps[at + 5].operand != saved { return false; }
+    if p.steps[at + 6].opcode != wasm::OP_i32_lt_u || p.steps[at + 7].opcode != wasm::OP_select { return false; }
+    if p.steps[at + 8].opcode != wasm::OP_global_set || p.steps[at + 8].operand != esc { return false; }
+    return localDeadAfter(p, at + 9, tmp, in_loop);
+}
+
+// In a function that never writes `owner_top` or `stack_pointer` (nor calls
+// anything that does), no release/compaction/trace can observe `escape_min_slot`.
+// Balanced save-reset-merge pairs on `escape_min_slot` are pure min-semilattice
+// identities and can be stripped.
+fn stripDeadEscapeSaves(p: const unused::Pass&, m: Memory&) -> bool {
+    let esc = m.escape_min_slot;
+    let count = p.steps.len;
+    var cands: u32[16] = [0; 16];
+    var cand_len: i64 = 0;
+    for at in 0..count {
+        if at + 3 >= count { break; }
+        if p.steps[at].opcode == wasm::OP_global_get && p.steps[at].operand == esc &&
+            p.steps[at + 1].opcode == wasm::OP_local_set &&
+            p.steps[at + 2].opcode == wasm::OP_i32_const && unused::constantOf(p, at + 2) == 0xffffffff &&
+            p.steps[at + 3].opcode == wasm::OP_global_set && p.steps[at + 3].operand == esc {
+            let s = p.steps[at + 1].operand;
+            if (s as i64) < p.params { continue; }
+            var seen = false;
+            for ci in 0..cand_len { if cands[ci] == s { seen = true; break; } }
+            if !seen && cand_len < 16 { cands[cand_len] = s; cand_len += 1; }
+        }
+    }
+    if cand_len == 0 { return false; }
+    m.is_removed.clear();
+    m.is_removed.resize(count, false);
+    m.changes.clear();
+    m.changes.resize(count, Change.no);
+    m.keeps.clear();
+    m.keeps.resize(count, no_local);
+    m.added.clear();
+    var any_removed = false;
+    var frames: EscFrame[>..<] = [];
+    var starts: i64[>..<] = [];
+    var ends: i64[>..<] = [];
+    for ci in 0..cand_len {
+        let s = cands[ci];
+        frames.clear();
+        starts.clear();
+        ends.clear();
+        var live = false;
+        var dead = false;
+        var loop_depth: i64 = 0;
+        var ok = true;
+        var at: i64 = 0;
+        while at < count {
+            if !m.is_removed[at] && isEscSaveAt(p, at, esc, s) {
+                if !dead {
+                    if live { ok = false; break; }
+                    live = true;
+                }
+                starts.push(at);
+                ends.push(at + 4);
+                at += 4;
+                continue;
+            }
+            if !m.is_removed[at] && isEscMergeTmpAt(p, at, esc, s, loop_depth > 0) {
+                if !dead {
+                    if !live { ok = false; break; }
+                    live = false;
+                }
+                starts.push(at);
+                ends.push(at + 9);
+                at += 9;
+                continue;
+            }
+            if !m.is_removed[at] && isEscMergeDirectAt(p, at, esc, s) {
+                if !dead {
+                    if !live { ok = false; break; }
+                    live = false;
+                }
+                starts.push(at);
+                ends.push(at + 7);
+                at += 7;
+                continue;
+            }
+            let step = p.steps[at];
+            let op = step.opcode;
+            if (op == wasm::OP_local_get || op == wasm::OP_local_set || op == wasm::OP_local_tee) && step.operand == s {
+                ok = false;
+                break;
+            }
+            if op == wasm::OP_block || op == wasm::OP_loop || op == wasm::OP_if_ {
+                frames.push(EscFrame { at: at, opcode: op, before: live, .. });
+                if op == wasm::OP_loop { loop_depth += 1; }
+            } else if op == wasm::OP_else_ {
+                let last = frames.len - 1;
+                if !dead {
+                    if frames[last].has_exit && frames[last].exit_live != live { ok = false; break; }
+                    frames[last].has_exit = true;
+                    frames[last].exit_live = live;
+                }
+                live = frames[last].before;
+                dead = false;
+            } else if op == wasm::OP_end {
+                if step.begin < 0 {
+                    if !dead && live { ok = false; break; }
+                } else {
+                    let last = frames.len - 1;
+                    let fr = frames[last];
+                    if fr.opcode == wasm::OP_loop {
+                        if !dead && live != fr.before { ok = false; break; }
+                        loop_depth -= 1;
+                    }
+                    if !dead {
+                        if frames[last].has_exit && frames[last].exit_live != live { ok = false; break; }
+                        frames[last].has_exit = true;
+                        frames[last].exit_live = live;
+                    }
+                    if fr.opcode == wasm::OP_if_ && !p.steps[step.begin].has_else {
+                        if frames[last].has_exit && frames[last].exit_live != fr.before { ok = false; break; }
+                        frames[last].has_exit = true;
+                        frames[last].exit_live = fr.before;
+                    }
+                    let has_ex = frames[last].has_exit;
+                    let ex_live = frames[last].exit_live;
+                    frames.pop();
+                    if !has_ex { dead = true; }
+                    else { dead = false; live = ex_live; }
+                }
+            } else if op == wasm::OP_br || op == wasm::OP_br_if || op == wasm::OP_br_table {
+                if !dead {
+                    let targets = if op == wasm::OP_br_table { unused::tableLength(p, step) as i64 } else { 1 };
+                    for ti in 0..targets {
+                        let target = if op == wasm::OP_br_table { p.targets[step.operand as i64 + ti] } else { step.target };
+                        if target < 0 {
+                            if live { ok = false; break; }
+                            continue;
+                        }
+                        for fi in 0..frames.len {
+                            if frames[fi].at != target { continue; }
+                            if frames[fi].opcode == wasm::OP_loop {
+                                if live != frames[fi].before { ok = false; break; }
+                            } else {
+                                if frames[fi].has_exit && frames[fi].exit_live != live { ok = false; break; }
+                                frames[fi].has_exit = true;
+                                frames[fi].exit_live = live;
+                            }
+                        }
+                        if !ok { break; }
+                    }
+                    if !ok { break; }
+                }
+                if op == wasm::OP_br || op == wasm::OP_br_table { dead = true; }
+            } else if op == wasm::OP_return_ || op == wasm::OP_return_call || op == wasm::OP_return_call_indirect {
+                if !dead && live { ok = false; break; }
+                dead = true;
+            } else if op == wasm::OP_unreachable_ {
+                dead = true;
+            }
+            at += 1;
+        }
+        if ok && starts.len > 0 {
+            for ri in 0..starts.len {
+                for k in starts[ri]..ends[ri] { m.is_removed[k] = true; }
+            }
+            any_removed = true;
+        }
+    }
+    if !any_removed { return false; }
+    change(p, m);
+    return true;
+}
+
+fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true, owner_top: u32 = no_local, stack_pointer: u32 = no_local, escape_min_slot: u32 = no_local) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
+    m.owner_top = owner_top;
+    m.stack_pointer = stack_pointer;
+    m.escape_min_slot = escape_min_slot;
     let imports = module.imports.len;
     var c = sure::Checker {};
     if !sure::findReleases(module, p, c) { return; }
@@ -1047,9 +1404,17 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
     for index in 0..module.functions.len {
         if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
         follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] });
-        if !m.has_changed { continue; }
-        change(p, m);
-        module.functions[index].body = wasm::own(module, m.out[..]);
+        if m.has_changed {
+            change(p, m);
+            module.functions[index].body = wasm::own(module, m.out[..]);
+        }
+        let id = imports + index;
+        if m.escape_min_slot != no_local && m.owner_top != no_local && m.stack_pointer != no_local &&
+            !m.release[id] && !writesGlobal(m, id, m.owner_top) && !writesGlobal(m, id, m.stack_pointer) {
+            if (!m.has_changed || unused::read(module, p, index)) && stripDeadEscapeSaves(p, m) {
+                module.functions[index].body = wasm::own(module, m.out[..]);
+            }
+        }
     }
 }
 fn isRuntime(module: const wasm::Module&, function: i64) -> bool {
