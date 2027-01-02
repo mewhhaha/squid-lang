@@ -468,7 +468,6 @@ fn goBack(m: Memory&, log: i64) {
     }
 }
 
-fn isStore(opcode: u8) -> bool { return opcode >= wasm::OP_i32_store && opcode <= wasm::OP_i64_store32; }
 fn isLoad(opcode: u8) -> bool { return opcode >= wasm::OP_i32_load && opcode <= wasm::OP_i64_load32_u; }
 fn widthOf(opcode: u8) -> i64 {
     if opcode == wasm::OP_i64_load || opcode == OP_f64_load || opcode == OP_i64_store || opcode == OP_f64_store { return 8; }
@@ -592,7 +591,7 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
         } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
         else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
         else if step.opcode == wasm::OP_memory_grow { writes = true; }
-        else if isStore(step.opcode) && !unused::isOtherMemory(p, step) {
+        else if unused::isStore(step.opcode) && !unused::isOtherMemory(p, step) {
             writes = true;
             let offset = unused::offsetOf(p, step);
             if offset == rt::entry_generation || offset == rt::flat_owner_base + rt::entry_generation { keeps_generations = false; }
@@ -789,7 +788,7 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
                 }
                 learn(facts, Fact { place, opcode, widthOf(opcode), result });
             }
-        } else if isStore(opcode) && !unused::isOtherMemory(p, step) {
+        } else if unused::isStore(opcode) && !unused::isOtherMemory(p, step) {
             let place = placeAt(m, m.stack[base].number, unused::offsetOf(p, step));
             let value = m.stack[base + 1].number;
             let load = loadFor(opcode);
@@ -954,25 +953,11 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
             writes_mem[id] = true;
             setAllGlobals(m, id);
         } else {
-            if function.prepares { writes_mem[id] = true; }
-            if unused::read(module, p, index) {
-                for step in p.steps {
-                    let op = step.opcode;
-                    if isStore(op) || op == wasm::OP_memory_grow || op == 0xfe ||
-                        (op == wasm::OP_prefix_fc && step.pushes == 0) ||
-                        (op == wasm::OP_prefix_fd && step.pushes == 0) {
-                        writes_mem[id] = true;
-                    } else if op == wasm::OP_global_set {
-                        setGlobalBit(m, id, step.operand);
-                    }
-                }
-            } else {
-                writes_mem[id] = true;
-                setAllGlobals(m, id);
-            }
+            if function.prepares || summary.writes_memory { writes_mem[id] = true; }
+            for global in p.written_globals[summary.first_global..summary.end_global] { setGlobalBit(m, id, global); }
         }
-        for called in p.called[summary.first..summary.end] {
-            addEdge(graph, id, called as i64);
+        for target in p.called[summary.first..summary.end] {
+            addEdge(graph, id, unused::nodeOf(module, target));
         }
     }
 
@@ -1040,7 +1025,6 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
     let imports = module.imports.len;
-    unused::resetSummaries(module, p);
     var c = sure::Checker {};
     if !sure::findReleases(module, p, c) { return; }
     for releases, sig in c.table_releases_sig {
