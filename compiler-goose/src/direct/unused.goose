@@ -1179,6 +1179,7 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
     }
     let made = wasm::addFunction(module, wasm::signature(module, params[..], kept[..]));
     module.functions[module.functions.len - 1].separate = module.functions[index].separate;
+    module.functions[module.functions.len - 1].effect_handler = module.functions[index].effect_handler;
     module.functions[module.functions.len - 1].arrays = module.functions[index].arrays;
     module.functions[module.functions.len - 1].addresses = module.functions[index].addresses;
     if called < module.names.len && module.names[called].present {

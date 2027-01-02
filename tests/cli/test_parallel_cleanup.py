@@ -52,6 +52,22 @@ def read_wasm_code_section(data: bytes) -> tuple[int, int]:
 def generate_source() -> str:
     """Build a multi-pass Squid program exercising given, unused, remembered, sure, and unread."""
     lines = [
+        # Rewritten callers on different shards must see the same inlined bodies.
+        "type Scale is effect = { apply: U32 -> U32 }",
+        "",
+        "@[noinline]",
+        "func scaled (n: U32): U32 ! { Scale } =>",
+        "  use a <- Scale.apply n",
+        "  use b <- Scale.apply (n + 1u32)",
+        "  return a + b",
+        "",
+        "io exercise_effect (n: U32): U32 =>",
+        "  let h: Scale = handler run:",
+        "    func apply x => return x * n",
+        "    try:",
+        "      return use run ()",
+        "  return @handle h (func () => return use scaled n)",
+        "",
         "type Carry is data = $Carry { a: U32, b: U32, dead: U32 }",
         "",
         "@[noinline]",
@@ -197,6 +213,7 @@ class ParallelCleanup(unittest.TestCase):
                 subprocess.run(["wasm-validate", "--enable-all", w4], check=True, timeout=30)
                 for n in (0, 5):
                     self.assertEqual(cli("run", w4, "run", str(n)), str(expected_run(n)))
+                    self.assertEqual(cli("run", w4, "exercise_effect", str(n)), str((2 * n + 1) * n))
 
 
 if __name__ == "__main__":

@@ -137,6 +137,14 @@ fn run(module: wasm::Module&) {
     while rounds < round_limit && findSame(module, f) { rounds += 1; }
     if rounds == 0 { return; }
     for i in 0..f.same_as.len { f.same_as[i] = standing(f, i as! u32); }
+    let imports = module.imports.len;
+    for i in 0..module.functions.len {
+        let rep = (f.same_as[imports + i] as i64) - imports;
+        if rep >= 0 && rep != i {
+            if module.functions[i].effect_handler { module.functions[rep].effect_handler = true; }
+            if module.functions[i].effect_trampoline { module.functions[rep].effect_trampoline = true; }
+        }
+    }
     var out: u8[>..<] = [];
     for i in 0..module.functions.len {
         let calls = f.ranges[i];

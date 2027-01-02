@@ -6680,3 +6680,114 @@ io swap_and_step (n: U32): U32 =>
             for _ in range(n):
                 a, b = b, (a * 3 + 1) % (1 << 32)
             self.assertEqual(cli("run", mod, "swap_and_step", str(n)), str((a * 31 + b) % (1 << 32)), n)
+
+    def test_monomorphic_effect_handler_inlining_and_owner_table_cse(self):
+        src = """
+type Store is effect = {
+  get: U32 -> U32,
+  has: (U32, U32) -> Bool,
+  replace: (U32, U32) -> Unit,
+}
+
+type Poly is effect = {
+  eval: U32 -> U32,
+}
+
+@[noinline]
+func invoke (f: Unit -> U32 ! { | e }): U32 ! { | e } =>
+  return use f ()
+
+@[noinline]
+func with_store (base: U32) -> (body: Unit -> U32 ! { Store | e }): U32 ! { | e } =>
+  let items: #[U32] = #[base + 1u32, base + 2u32, base + 4u32, base + 8u32]
+  let h: Store = handler run:
+    func get i =>
+      if let $Just v = items.get i: return v
+      return 0u32
+    func has pair =>
+      let (i, mask) = pair
+      if let $Just v = items.get i: return (v & mask) != 0u32
+      return false
+    func replace pair =>
+      let (i, v) = pair
+      items := #[v, v + i, v + 2u32, v + 3u32]
+      return ()
+    try:
+      return use run ()
+  return use @handle h body
+
+@[noinline]
+func sum_three (i: U32) -> (j: U32) -> (k: U32): U32 ! { Store } =>
+  use a <- Store.get i
+  use b <- Store.get j
+  use flag <- Store.has (k, 1u32)
+  use c <- Store.get k
+  return a * 1000u32 + b * 100u32 + c * 10u32 + (if flag then 1u32 else 0u32)
+
+@[noinline]
+func mutate_between (i: U32) -> (v: U32): U32 ! { Store } =>
+  use before <- Store.get i
+  use _ <- Store.replace (i, v)
+  use after <- Store.get i
+  return before * 1000u32 + after
+
+@[noinline]
+func nested_scopes (i: U32): U32 ! { Store } =>
+  use outer1 <- Store.get i
+  use inner <- with_store 100u32 (func () =>
+    return use invoke (func () => return use sum_three 0u32 1u32 2u32))
+  use outer2 <- Store.get i
+  return outer1 * 1000000u32 + inner * 10u32 + outer2
+
+@[noinline]
+func use_poly (x: U32): U32 ! { Poly } =>
+  return use Poly.eval x
+
+io run_inlined (i: U32): U32 =>
+  return with_store 10u32 (func () =>
+    return use invoke (func () => return use sum_three i 1u32 2u32))
+
+io run_mutated (v: U32): U32 =>
+  return with_store 20u32 (func () =>
+    return use invoke (func () => return use mutate_between 1u32 v))
+
+io run_nested (i: U32): U32 =>
+  return with_store 30u32 (func () =>
+    return use invoke (func () => return use nested_scopes i))
+
+io run_poly (x: U32): U32 =>
+  let h1: Poly = handler r:
+    func eval v => return v + 7u32
+    try:
+      return use r ()
+  let h2: Poly = handler r:
+    func eval v => return v * 3u32
+    try:
+      return use r ()
+  let a = @handle h1 (func () => return use invoke (func () => return use use_poly x))
+  let b = @handle h2 (func () => return use invoke (func () => return use use_poly x))
+  return a * 1000u32 + b
+"""
+        path = self.work / "monomorphic_effect_inlining.sq"
+        path.write_text(src)
+        for extra in ((), ("--heap-mb", "512"), ("--heap-mb", "512", "--trust-owners")):
+            mod, wat = self.build(str(path.with_suffix("")), "--no-cache", *extra)
+            sum_bodies = re.findall(r"^  \(func \$named\.sum_three#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertTrue(sum_bodies, wat)
+            # Both read-only monomorphic handlers (`get` and `has`) must be inlined into `sum_three`
+            # with zero calls to any handler lambda, and under flat owners (`--heap-mb 512`) the
+            # owner-table base loads are CSE'd across all 4 inlined effect operations.
+            for body in sum_bodies:
+                self.assertNotIn("call $lambda.", body, body)
+                self.assertNotIn("call_indirect", body, body)
+                if "--heap-mb" in extra:
+                    self.assertEqual(body.count("i32.load offset=20480"), 1, body)
+            # Polymorphic effect must stay dynamically dispatched (not devirtualized/inlined).
+            poly_bodies = re.findall(r"^  \(func \$named\.use_poly#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertTrue(poly_bodies)
+            # Verify exact runtime results for CSE, intervening mutation, nested scopes, and polymorphic handlers.
+            self.assertEqual(cli("run", mod, "run_inlined", "0"), str(11 * 1000 + 12 * 100 + 14 * 10 + 0))
+            self.assertEqual(cli("run", mod, "run_mutated", "99"), str(22 * 1000 + 100))
+            inner_expected = 101 * 1000 + 102 * 100 + 104 * 10 + 0
+            self.assertEqual(cli("run", mod, "run_nested", "0"), str(31 * 1000000 + inner_expected * 10 + 31))
+            self.assertEqual(cli("run", mod, "run_poly", "5"), str(12 * 1000 + 15))

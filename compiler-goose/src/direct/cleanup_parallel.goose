@@ -19,6 +19,7 @@ import direct.runtime;
 import direct.writer;
 import direct.unused;
 import direct.given;
+import direct.joined;
 import direct.known_cases;
 import direct.prune;
 import direct.remembered;
@@ -55,6 +56,7 @@ let W2_FIND_PURE: u32 = 23;
 let W2_CLEAN_SELECTED: u32 = 24;
 let W2_UNREAD_ANALYZE: u32 = 25;
 let W2_UNREAD_REWRITE: u32 = 26;
+let W2_EFFECT_BODIES: u32 = 27;
 
 fn stageWorkers(module: const wasm::Module&) -> i64 {
     if module.functions.len < 64 || squid_native::platform_is_linux() == 0 { return 1; }
@@ -1544,6 +1546,7 @@ fn packRememberedMeta(m: const remembered::Memory&, out: u8[>..<]&) {
     packU32(out, m.gcount as! u32);
     packU32(out, m.gwords as! u32);
     packBoolVec(out, m.mutable_global[..]);
+    packBoolVec(out, m.is_env_global[..]);
     packU32(out, m.writes_global.len as! u32);
     for w in m.writes_global { packU64(out, w); }
     packU32(out, m.check);
@@ -1577,6 +1580,7 @@ fn unpackRememberedMeta(buf: const u8[:], at: i64&, m: remembered::Memory&) {
     m.gcount = unpackU32(buf, at) as i64;
     m.gwords = unpackU32(buf, at) as i64;
     unpackBoolVec(buf, at, m.mutable_global);
+    unpackBoolVec(buf, at, m.is_env_global);
     let nw = unpackU32(buf, at) as i64;
     m.writes_global.clear();
     for _ in 0..nw { m.writes_global.push(unpackU64(buf, at)); }
@@ -1598,6 +1602,15 @@ fn s2ExecWave(module: wasm::Module&, p: unused::Pass&, shards: const Shards&, ha
     let my_end = shards.starts[lane as i64 + 1];
     var at: i64 = 0;
     applySigDelta(module, lane, meta_buf, at);
+    if kind == W2_EFFECT_BODIES {
+        while at < meta_buf.len {
+            let idx = unpackU32(meta_buf, at);
+            let len = unpackU32(meta_buf, at) as i64;
+            module.functions[idx].body = wasm::own(module, meta_buf[at..at + len]);
+            at += len;
+        }
+        return true;
+    }
     if kind == W2_FIND_RELEASES {
         var missing: bool[>..<] = [];
         unpackBoolVec(meta_buf, at, missing);
@@ -2022,39 +2035,30 @@ fn s2UnreadRound(s: Stage2&, module: wasm::Module&, p: unused::Pass&) -> bool {
     return !s.failed;
 }
 
-// Runs `remembered1 -> sure -> (trustOwners ? cleanSelected) -> remembered2 -> unread`
-// on ONE persistent Stage 2 worker pool (zero inter-pass forks, warm sharded `p.kept`).
-fn runPostPrunePasses(module: wasm::Module&, p: unused::Pass&, stacks: remembered::Stacks) {
-    let width = stageWorkers(module);
-    if width <= 1 {
-        remembered::run(module, p, true, stacks);
-        sure::run(module, p);
-        if wasm::trustOwners() {
-            var all: bool[>..<] = [];
-            all.resize(module.functions.len, true);
-            unused::cleanSelected(module, p, all[..]);
-        }
-        remembered::run(module, p, false, stacks);
-        unread::run(module, p);
-        return;
+// The coordinator inlines across shards after sure has removed the checks.
+// Refresh only rewritten bodies before workers summarize them again.
+fn syncEffects(s: Stage2&, module: const wasm::Module&, changed: const bool[:]) {
+    var meta: u8[>..<] = [];
+    packSigDelta(module, s.synced_types, s.synced_sigs, s.sigs_dirty, meta);
+    for flag, i in changed {
+        if !flag { continue; }
+        let body = module.functions[i].body;
+        packU32(meta, i as! u32);
+        packU32(meta, body.len as! u32);
+        meta.append(wasm::text(module, body));
     }
-    let count = module.functions.len;
-    let shards = buildShards(module, width);
-    let handle = squid_native::cstage_open(width as u32, count as u32);
-    if handle == 0 {
-        remembered::run(module, p, true, stacks);
-        sure::run(module, p);
-        if wasm::trustOwners() {
-            var all: bool[>..<] = [];
-            all.resize(module.functions.len, true);
-            unused::cleanSelected(module, p, all[..]);
-        }
-        remembered::run(module, p, false, stacks);
-        unread::run(module, p);
-        return;
-    }
+    s.failed = !beginWaveSlice(s.handle, W2_EFFECT_BODIES, 0, module.functions.len as u32, meta[..]) ||
+        !squid_native::cstage_wait_wave(s.handle, s.leader_pids[0], s.leaders as u32);
+}
 
-    var s = Stage2 {
+fn startStage2(module: wasm::Module&, p: unused::Pass&, s: Stage2&) {
+    let width = stageWorkers(module);
+    if width <= 1 { return; }
+    let count = module.functions.len;
+    let handle = squid_native::cstage_open(width as u32, count as u32);
+    if handle == 0 { return; }
+    let shards = buildShards(module, width);
+    s = Stage2 {
         handle: handle,
         width: width,
         leaders: if width >= 4 { 2 } else { width - 1 },
@@ -2090,42 +2094,40 @@ fn runPostPrunePasses(module: wasm::Module&, p: unused::Pass&, stacks: remembere
         else { spawn_ok = false; break; }
     }
     if !spawn_ok { s.failed = true; }
+}
 
-    var done_rem1 = false;
-    var done_sure = false;
-    var done_clean = false;
-    var done_rem2 = false;
-    var done_unread = false;
-
-    if !s.failed { s2Remembered(s, module, p, true, stacks); if !s.failed { done_rem1 = true; } }
-    if !s.failed { s2Sure(s, module, p); if !s.failed { done_sure = true; } }
-    if !s.failed {
-        if wasm::trustOwners() {
-            var all: bool[>..<] = [];
-            all.resize(count, true);
-            s2CleanSelected(s, module, p, all[..]);
-        }
-        if !s.failed { done_clean = true; }
-    }
-    if !s.failed { s2Remembered(s, module, p, false, stacks); if !s.failed { done_rem2 = true; } }
-    if !s.failed {
-        for _ in 0..unread::most_rounds { if !s2UnreadRound(s, module, p) { break; } }
-        if !s.failed { done_unread = true; }
-    }
-
-    if !s.failed { squid_native::cstage_stop(handle); }
-    else { squid_native::cstage_fail(handle); }
-    let _ = joinChildren(s.leader_pids[..], s.leaders, !s.failed);
-    squid_native::cstage_close(handle);
-
-    // Sequential fallback for any pass not completed if a worker failed.
-    if !done_rem1 { remembered::run(module, p, true, stacks); }
-    if !done_sure { sure::run(module, p); }
-    if !done_clean && wasm::trustOwners() {
+// Run the same pass order with or without a pool. If a wave fails,
+// finish from the last committed pass on the coordinator.
+fn runPostPrunePasses(module: wasm::Module&, p: unused::Pass&, stacks: remembered::Stacks) {
+    var s = Stage2 { failed: true, .. };
+    startStage2(module, p, s);
+    if !s.failed { s2Remembered(s, module, p, true, stacks); }
+    if s.failed { remembered::run(module, p, true, stacks); }
+    if !s.failed { s2Sure(s, module, p); }
+    if s.failed { sure::run(module, p); }
+    if wasm::trustOwners() {
         var all: bool[>..<] = [];
         all.resize(module.functions.len, true);
-        unused::cleanSelected(module, p, all[..]);
+        if !s.failed { s2CleanSelected(s, module, p, all[..]); }
+        if s.failed { unused::cleanSelected(module, p, all[..]); }
     }
-    if !done_rem2 { remembered::run(module, p, false, stacks); }
-    if !done_unread { unread::run(module, p); }
+    var changed: bool[>..<] = [];
+    squid_direct_joined::inlineEffects(module, p, changed);
+    if !s.failed && changed.len != 0 { syncEffects(s, module, changed[..]); }
+    if !s.failed { s2Remembered(s, module, p, false, stacks); }
+    if s.failed { remembered::run(module, p, false, stacks); }
+    if changed.len != 0 {
+        if !s.failed { s2CleanSelected(s, module, p, changed[..]); }
+        if s.failed { unused::cleanSelected(module, p, changed[..]); }
+    }
+    if !s.failed {
+        for _ in 0..unread::most_rounds { if !s2UnreadRound(s, module, p) { break; } }
+    }
+    if s.handle != 0 {
+        if s.failed { squid_native::cstage_fail(s.handle); }
+        else { squid_native::cstage_stop(s.handle); }
+        let _ = joinChildren(s.leader_pids[..], s.leaders, !s.failed);
+        squid_native::cstage_close(s.handle);
+    }
+    if s.failed { unread::run(module, p); }
 }
