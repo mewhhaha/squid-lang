@@ -820,7 +820,12 @@ fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
     emitOwnerEntryFromBlock(h, blk, slot);
 }
 // Sets `gen` to the generation of a slot, which starts at 1.
-fn emitFirstGeneration(h: H&, entry: u32, gen: u32) {
+fn emitFirstGeneration(h: H&, entry: u32, gen: u32, persistent: bool = false) {
+    if !persistent && wasm::trustOwners() {
+        k(h, 1);
+        set(h, gen);
+        return;
+    }
     get(h, entry);
     load(h, entry_generation);
     tee(h, gen);
@@ -903,7 +908,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
     op(h, wasm::OP_i32_and);
     op(h, wasm::OP_select);
     store(h, entry_capacity);
-    emitFirstGeneration(h, entry, gen);
+    emitFirstGeneration(h, entry, gen, persistent);
     get(h, slot);
     get(h, gen);
     finish(h, module, function);
@@ -2118,18 +2123,20 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             emitOwner(h, layout, slot, blk);
             tee(h, entry);
         }
-        load(h, entry_generation);
-        k(h, 1);
-        op(h, wasm::OP_i32_add);
-        tee(h, next_gen);
-        op(h, wasm::OP_i32_eqz);
-        get(h, next_gen);
-        op(h, wasm::OP_i32_add);
-        set(h, next_gen);
-        get(h, entry);
-        get(h, next_gen);
-        store(h, entry_generation);
-        get(h, entry);
+        if !wasm::trustOwners() {
+            load(h, entry_generation);
+            k(h, 1);
+            op(h, wasm::OP_i32_add);
+            tee(h, next_gen);
+            op(h, wasm::OP_i32_eqz);
+            get(h, next_gen);
+            op(h, wasm::OP_i32_add);
+            set(h, next_gen);
+            get(h, entry);
+            get(h, next_gen);
+            store(h, entry_generation);
+            get(h, entry);
+        }
         load(h, entry_capacity);
         set(h, capacity);
         get(h, entry);

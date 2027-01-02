@@ -11055,7 +11055,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     i32Const(g, rt.layout.owner_capacity);
     op(g, OP_i32_lt_u);
     op(g, OP_i32_and);
-    if rt.layout.flat_owners != 0 {
+    if rt.layout.flat_owners != 0 && !wasm::trustOwners() {
         lget(g, vgen);
         i32Const(g, 0);
         op(g, OP_i32_ne);
@@ -11084,9 +11084,13 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
         op(g, OP_i32_add);
         ltee(g, entry);
     }
-    loadI32(g, rt::entry_generation);
-    lget(g, vgen);
-    op(g, OP_i32_eq);
+    if wasm::trustOwners() {
+        loadI32(g, rt::entry_capacity);
+    } else {
+        loadI32(g, rt::entry_generation);
+        lget(g, vgen);
+        op(g, OP_i32_eq);
+    }
     let gen_ok = open(g, f, OP_if_);
     let end_pos = local32(g, f);
     lget(g, vstart);

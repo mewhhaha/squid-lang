@@ -104,8 +104,9 @@ struct Summary {
     acts: bool = true,
     checked_releases: bool = false,
     invalidates: bool = false,
-    // Whether it writes memory, and the globals it writes, in `written_globals`.
+    // Whether it writes memory, may touch owner-table addresses, and the globals it writes, in `written_globals`.
     writes_memory: bool = true,
+    touches_table: bool = true,
     first_global: i64 = 0,
     end_global: i64 = 0
 }
@@ -641,13 +642,24 @@ inline fn isStore(opcode: u8) -> bool { return opcode >= wasm::OP_i32_store && o
 
 // Record the current decode while its steps are still available.
 fn summarize(module: const wasm::Module&, p: Pass&, index: i64, readable: bool) {
-    var summary = Summary { body: module.functions[index].body, first: p.called.len, readable: readable, acts: !readable, writes_memory: !readable, first_global: p.written_globals.len, .. };
+    var summary = Summary { body: module.functions[index].body, first: p.called.len, readable: readable, acts: !readable, writes_memory: !readable, touches_table: !readable, first_global: p.written_globals.len, .. };
     if readable {
-        for step in p.steps {
+        let flat_base = rt::flat_owner_base;
+        let flat_end = rt::flatOwnersEnd();
+        for step, at in p.steps {
             let opcode = step.opcode;
             if isStore(opcode) || opcode == wasm::OP_memory_grow || opcode == 0xfe ||
-                ((opcode == wasm::OP_prefix_fc || opcode == wasm::OP_prefix_fd) && step.pushes == 0) { summary.writes_memory = true; }
-            else if opcode == wasm::OP_global_set { p.written_globals.push(step.operand); }
+                ((opcode == wasm::OP_prefix_fc || opcode == wasm::OP_prefix_fd) && step.pushes == 0) {
+                summary.writes_memory = true;
+                if opcode == wasm::OP_memory_grow || opcode == 0xfe || (opcode == wasm::OP_prefix_fc && step.pushes == 0) {
+                    summary.touches_table = true;
+                } else if isStore(opcode) && !isOtherMemory(p, step) && offsetOf(p, step) >= flat_base {
+                    summary.touches_table = true;
+                }
+            } else if opcode == wasm::OP_i32_const && flat_end > flat_base {
+                let k = constantOf(p, at);
+                if k >= flat_base && k < flat_end { summary.touches_table = true; }
+            } else if opcode == wasm::OP_global_set { p.written_globals.push(step.operand); }
             if step.acts { summary.acts = true; }
             if step.opcode == wasm::OP_call {
                 if step.operand < module.imports.len { summary.acts = true; }
