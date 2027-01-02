@@ -29,6 +29,7 @@ import direct.prune;
 import direct.remembered;
 import direct.sure;
 import direct.unread;
+import direct.cleanup_parallel;
 import direct.operations;
 import direct.relocations;
 import direct.types;
@@ -470,13 +471,12 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_equal::run(g.module);
         wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
-        squid_direct_given::run(g.module, reader);
-        squid_direct_unused::run(g.module, reader);
+        squid_direct_cleanup_parallel::runGivenAndUnused(g.module, reader);
         var shortened: bool[>..<] = [];
         if squid_direct_known_cases::run(g.module, reader, shortened) {
             var inlined_into: bool[>..<] = [];
             wasm::inlineSelected(g.module, shortened[..], inlined_into);
-            squid_direct_unused::cleanSelected(g.module, reader, inlined_into[..]);
+            squid_direct_cleanup_parallel::runCleanSelected(g.module, reader, inlined_into[..]);
         }
         squid_direct_prune::run(g.module);
         squid_direct_unused::resetSummaries(g.module, reader);
@@ -484,16 +484,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let joined = g.module.functions.len;
         squid_direct_prune::run(g.module);
         if g.module.functions.len != joined { squid_direct_unused::resetSummaries(g.module, reader); }
-        squid_direct_remembered::run(g.module, reader);
-        squid_direct_sure::run(g.module, reader);
-        if wasm::trustOwners() {
-            // Nobody reads most generations now, nor what only led to them.
-            var all: bool[>..<] = [];
-            all.resize(g.module.functions.len, true);
-            squid_direct_unused::cleanSelected(g.module, reader, all[..]);
-        }
-        squid_direct_remembered::run(g.module, reader, false);
-        squid_direct_unread::run(g.module, reader);
+        squid_direct_cleanup_parallel::runPostPrunePasses(g.module, reader);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);
         }

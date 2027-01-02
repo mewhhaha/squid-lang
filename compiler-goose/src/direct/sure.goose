@@ -752,8 +752,60 @@ fn depend(graph: Callers&, caller: i64, target: i64) {
     graph.heads[target] = graph.edges.len as! u32;
 }
 
-// Finds what may give arrays back that its caller has. Returns false for a module with code that this cannot read.
-fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
+// Fallback call/invalidation scanner writing into caller-provided `called_out`.
+// Returns `(ok, invalidates)`.
+fn readCallsOnly(module: const wasm::Module&, p: const unused::Pass&, index: i64, protected: bool, called_out: u32[>..<]&) -> bool, bool {
+    called_out.clear();
+    let code = wasm::text(module, module.functions[index].body);
+    let total = module.imports.len + module.functions.len;
+    var invalidates = false;
+    var at: i64 = 0;
+    let groups, valid_groups = wasm::codeU32(code, at);
+    if !valid_groups { return false, false; }
+    for _ in 0..(groups as i64) {
+        let _, valid = wasm::codeU32(code, at);
+        if !valid || at >= code.len { return false, false; }
+        at += 1;
+    }
+    while at < code.len {
+        let opcode = code[at];
+        at += 1;
+        var place = at;
+        if !wasm::skipCodeOperand(code, at, opcode) { return false, false; }
+        if opcode == wasm::OP_call || opcode == wasm::OP_return_call {
+            let called, valid = wasm::codeU32(code, place);
+            if !valid || called >= total { return false, false; }
+            called_out.push(called);
+        } else if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
+            let sig, valid = wasm::codeU32(code, place);
+            if !valid || sig >= module.signatures.len { return false, false; }
+            called_out.push(unused::indirect + sig);
+        } else if !protected && opcode == wasm::OP_global_set && p.next_array != unused::no_global {
+            let glob, valid = wasm::codeU32(code, place);
+            if !valid { return false, false; }
+            if glob == p.next_array { invalidates = true; }
+        }
+    }
+    return true, invalidates;
+}
+
+// Per-function release/effect analysis for parallel workers.
+// Returns `(ok, readable, acts, writes_memory, invalidates)`.
+fn analyzeReleaseOne(module: const wasm::Module&, p: unused::Pass&, c: const Checker&, index: i64, called_out: u32[>..<]&, globals_out: u32[>..<]&) -> bool, bool, bool, bool, bool {
+    let id = module.imports.len + index;
+    let protected = c.invalidates_all[id] || c.opens[id] || id == c.par_enter;
+    let readable = unused::read(module, p, index);
+    if readable {
+        let acts, writes_memory = unused::summarizeOnly(module, p, true, called_out, globals_out);
+        let inv = if !protected { invalidatesLocally(module, p, c) } else { false };
+        return true, true, acts, writes_memory, inv;
+    }
+    globals_out.clear();
+    let ok, inv = readCallsOnly(module, p, index, protected, called_out);
+    return ok, false, true, true, inv;
+}
+
+fn findReleasesInit(module: const wasm::Module&, p: unused::Pass&, c: Checker&) {
     let imports = module.imports.len;
     let total = imports + module.functions.len;
     unused::addSummaries(module, p);
@@ -775,34 +827,25 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         if is_rel { c.rt_release = i as! u32; }
         if isNamed(module, i, "runtime.check") { c.check = i as! u32; }
     }
+    c.table_releases_sig.resize(module.signatures.len, false);
+}
+
+fn findReleasesPropagate(module: const wasm::Module&, p: const unused::Pass&, c: Checker&) {
+    let imports = module.imports.len;
+    let total = imports + module.functions.len;
     // A table entry invalidates its signature, which in turn invalidates
     // indirect callers. A local release only affects that signature directly.
     var graph = Callers {};
     graph.heads.resize(total + module.signatures.len, 0);
-    c.table_releases_sig.resize(module.signatures.len, false);
     for called in module.table {
         let sig = if called < imports { module.imports[called].signature } else { module.functions[called - imports].signature };
         depend(graph, total + sig, called);
         if c.release[called] { c.table_releases_sig[sig] = true; }
     }
-
-    // remembered can replace bodies before sure runs. Reuse local proofs
-    // for unchanged bodies, but rebuild reachability so removed edges and
-    // cycles that lost their last invalidating call can become safe again.
     for function, index in module.functions {
         if function.body.len == 0 { continue; }
         let id = imports + index;
         let protected = c.invalidates_all[id] || c.opens[id] || id == c.par_enter;
-        if !p.summaries[index].checked_releases || !unused::current(p, index, function.body) {
-            let readable = unused::read(module, p, index);
-            unused::summarize(module, p, index, readable);
-            if readable {
-                if !protected { p.summaries[index].invalidates = invalidatesLocally(module, p, c); }
-            } else if !readCalls(module, p, index, protected) {
-                return false;
-            }
-            p.summaries[index].checked_releases = true;
-        }
         let summary = p.summaries[index];
         if !summary.readable { c.arrays[index] = 0; }
         if summary.invalidates { c.invalidates_all[id] = true; }
@@ -816,7 +859,6 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             depend(graph, id, called);
         }
     }
-
     // Each newly invalidating function or signature enters the queue once.
     c.invalidates_all.resize(graph.heads.len, false);
     var waiting: u32[>..<] = [];
@@ -837,7 +879,71 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
     }
     c.table_invalidates_sig.append(c.invalidates_all[total..]);
     c.invalidates_all.resize(total);
+}
+
+// Finds what may give arrays back that its caller has. Returns false for a module with code that this cannot read.
+fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
+    let imports = module.imports.len;
+    findReleasesInit(module, p, c);
+    // remembered can replace bodies before sure runs. Reuse local proofs
+    // for unchanged bodies, but rebuild reachability so removed edges and
+    // cycles that lost their last invalidating call can become safe again.
+    for function, index in module.functions {
+        if function.body.len == 0 { continue; }
+        let id = imports + index;
+        let protected = c.invalidates_all[id] || c.opens[id] || id == c.par_enter;
+        if !p.summaries[index].checked_releases || !unused::current(p, index, function.body) {
+            let readable = unused::read(module, p, index);
+            unused::summarize(module, p, index, readable);
+            if readable {
+                if !protected { p.summaries[index].invalidates = invalidatesLocally(module, p, c); }
+            } else if !readCalls(module, p, index, protected) {
+                return false;
+            }
+            p.summaries[index].checked_releases = true;
+        }
+    }
+    findReleasesPropagate(module, p, c);
     return true;
+}
+
+fn chooseInit(module: const wasm::Module&, c: Checker&) {
+    let imports = module.imports.len;
+    for function in module.functions { c.arrays.push(function.arrays); }
+    for item in module.exports { if item.kind == wasm::EXPORT_function && item.index >= imports { c.arrays[item.index - imports] = 0; } }
+    for called in module.table { if called >= imports { c.arrays[called - imports] = 0; } }
+    if module.has_start && module.start >= imports { c.arrays[module.start - imports] = 0; }
+}
+
+fn chooseFinish(module: const wasm::Module&, c: Checker&) -> bool {
+    let imports = module.imports.len;
+    var has_any = false;
+    for index in 0..module.functions.len {
+        if c.invalidates_all[imports + index] { c.arrays[index] = 0; }
+        if c.arrays[index] != 0 { has_any = true; }
+    }
+    return has_any;
+}
+
+// Rewrites one function body into `c.out`. Returns true iff `c.out` differs from the existing body bytes.
+fn rewriteFunction(module: const wasm::Module&, p: unused::Pass&, c: Checker&, index: i64) -> bool {
+    let body = module.functions[index].body;
+    if body.len == 0 || !unused::read(module, p, index) { return false; }
+    follow(module, p, c, index);
+    change(module, p, c, index);
+    return c.out[..] != wasm::text(module, body);
+}
+
+fn applySignatures(module: wasm::Module&, c: const Checker&) {
+    for index in 0..module.functions.len {
+        if c.arrays[index] == 0 { continue; }
+        let signature = module.signatures[module.functions[index].signature];
+        var params: u8[>..<] = [];
+        for param in 0..signature.params.len { if param == 0 || !hasArray(c.arrays[index], param - 1) { params.push(module.types[signature.params.start + param]); } }
+        var results: u8[>..<] = [];
+        results.append(wasm::types(module, signature.results));
+        module.functions[index].signature = wasm::signature(module, params[..], results[..]);
+    }
 }
 
 fn run(module: wasm::Module&, p: unused::Pass&) {
@@ -847,19 +953,8 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     var bodies: wasm::Range[>..<] = [];
     for index in 0..module.functions.len {
         bodies.push(module.functions[index].body);
-        if bodies[index].len == 0 || !unused::read(module, p, index) { continue; }
-        follow(module, p, c, index);
-        change(module, p, c, index);
-        bodies[index] = wasm::own(module, c.out[..]);
+        if rewriteFunction(module, p, c, index) { bodies[index] = wasm::own(module, c.out[..]); }
     }
-    for index in 0..module.functions.len {
-        module.functions[index].body = bodies[index];
-        if c.arrays[index] == 0 { continue; }
-        let signature = module.signatures[module.functions[index].signature];
-        var params: u8[>..<] = [];
-        for param in 0..signature.params.len { if param == 0 || !hasArray(c.arrays[index], param - 1) { params.push(module.types[signature.params.start + param]); } }
-        var results: u8[>..<] = [];
-        results.append(wasm::types(module, signature.results));
-        module.functions[index].signature = wasm::signature(module, params[..], results[..]);
-    }
+    for index in 0..module.functions.len { module.functions[index].body = bodies[index]; }
+    applySignatures(module, c);
 }

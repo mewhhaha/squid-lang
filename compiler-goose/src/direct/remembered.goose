@@ -1021,12 +1021,8 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
     }
 }
 
-fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
-    if rt::flatOwners() == 0 { return; }
-    var m = Memory {};
+fn prepareAfterReleases(module: const wasm::Module&, p: unused::Pass&, c: const sure::Checker&, m: Memory&) {
     let imports = module.imports.len;
-    var c = sure::Checker {};
-    if !sure::findReleases(module, p, c) { return; }
     for releases, sig in c.table_releases_sig {
         m.table_releases.push(releases || c.table_invalidates_sig[sig]);
     }
@@ -1043,13 +1039,28 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
         if isNamed(module, i, "runtime.create_empty") { m.create_empty = i as! u32; }
         if isNamed(module, i, "runtime.stack") { m.stack_alloc = i as! u32; }
     }
+}
+
+fn rewriteFunction(module: const wasm::Module&, p: unused::Pass&, m: Memory&, index: i64, use_addresses: bool) -> bool {
+    let imports = module.imports.len;
+    if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { return false; }
     var empty_addrs: u8[0] = [];
+    follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] });
+    if !m.has_changed { return false; }
+    change(p, m);
+    return true;
+}
+
+fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
+    if rt::flatOwners() == 0 { return; }
+    var m = Memory {};
+    var c = sure::Checker {};
+    if !sure::findReleases(module, p, c) { return; }
+    prepareAfterReleases(module, p, c, m);
     for index in 0..module.functions.len {
-        if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
-        follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] });
-        if !m.has_changed { continue; }
-        change(p, m);
-        module.functions[index].body = wasm::own(module, m.out[..]);
+        if rewriteFunction(module, p, m, index, use_addresses) {
+            module.functions[index].body = wasm::own(module, m.out[..]);
+        }
     }
 }
 fn isRuntime(module: const wasm::Module&, function: i64) -> bool {
