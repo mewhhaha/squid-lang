@@ -465,7 +465,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     squid_direct_function::finishOperations(g, effect_sync);
     if !g.module.memory64 && !squid_direct_relocations::isRecording() {
         let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
-        var reader = squid_direct_unused::Pass {};
+        var reader = squid_direct_unused::Pass { keeps_bodies: true, .. };
         if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
         squid_direct_equal::run(g.module);
         wasm::inlineAll(g.module);
@@ -473,14 +473,17 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_given::run(g.module, reader);
         squid_direct_unused::run(g.module, reader);
         var shortened: bool[>..<] = [];
-        if squid_direct_known_cases::run(g.module, shortened) {
+        if squid_direct_known_cases::run(g.module, reader, shortened) {
             var inlined_into: bool[>..<] = [];
             wasm::inlineSelected(g.module, shortened[..], inlined_into);
             squid_direct_unused::cleanSelected(g.module, reader, inlined_into[..]);
         }
         squid_direct_prune::run(g.module);
+        squid_direct_unused::resetSummaries(g.module, reader);
         squid_direct_joined::run(g.module, reader);
+        let joined = g.module.functions.len;
         squid_direct_prune::run(g.module);
+        if g.module.functions.len != joined { squid_direct_unused::resetSummaries(g.module, reader); }
         squid_direct_remembered::run(g.module, reader);
         squid_direct_sure::run(g.module, reader);
         if wasm::trustOwners() {

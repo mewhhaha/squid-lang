@@ -38,30 +38,31 @@ let no_global: u32 = 0xffffffff;
 // Numbers of arrays are below this.
 let array_limit: u32 = 786432 * rt::entry_bytes;
 
+// Every pass goes over all steps of a module a few times, so that a step should stay small.
 struct Step {
     opcode: u8 = 0,
+    has_else: bool = false,
+    // It does more than to make a value and to write locals.
+    acts: bool = false,
+    jumps: bool = false,
+    leaves: bool = false,
     pops: i32 = 0,
     pushes: i32 = 0,
     // A local, a function, or the first of `targets` of a `br_table`.
     operand: u32 = 0,
     // Where it is in the code.
-    at: i64 = 0,
-    end: i64 = 0,
+    at: i32 = 0,
+    end: i32 = 0,
     // Where the instructions begin that make its operands.
-    first: i64 = 0,
+    first: i32 = 0,
     // At `else` and `end`: the beginning of the construct.
-    begin: i64 = no_step,
-    has_else: bool = false,
+    begin: i32 = -1,
     // How many constructs are around it.
-    depth: i64 = 0,
-    // It does more than to make a value and to write locals.
-    acts: bool = false,
+    depth: i32 = 0,
     // The outermost construct that a jump goes to, or `no_step` for the whole function.
-    jumps: bool = false,
-    target: i64 = no_step,
+    target: i32 = -1,
     // Values that leave the function here, in `leaving`.
-    leaving: i64 = 0,
-    leaves: bool = false
+    leaving: i32 = 0
 }
 struct Open { at: i64, height: i64, results: i64, is_loop: bool }
 // A value on the stack. `call` is the call that made it together with others, and `part` its place there.
@@ -89,8 +90,11 @@ struct Known {
     first_copy: u32 = 0
 }
 
-// Facts local to one immutable body. Calls use Wasm function numbers, followed
-// by one node per interned signature for indirect calls. Keep the order and
+// In `called`, this and a signature stand for an indirect call.
+let indirect: u32 = 0x80000000;
+
+// Facts local to one immutable body. Calls use Wasm function numbers, and
+// `nodeOf` gives a node to each signature for indirect calls. Keep the order and
 // multiplicity of calls, including ones whose results are dropped.
 struct Summary {
     body: wasm::Range = wasm::Range {},
@@ -99,8 +103,24 @@ struct Summary {
     readable: bool = false,
     acts: bool = true,
     checked_releases: bool = false,
-    invalidates: bool = false
+    invalidates: bool = false,
+    // Whether it writes memory, and the globals it writes, in `written_globals`.
+    writes_memory: bool = true,
+    first_global: i64 = 0,
+    end_global: i64 = 0
 }
+
+// A body that was read, in the `kept` arrays of a pass. The place of its code tells whether the function still has it.
+struct Kept {
+    body: wasm::Range = wasm::Range {},
+    steps: wasm::Range = wasm::Range {},
+    targets: wasm::Range = wasm::Range {},
+    leaving: wasm::Range = wasm::Range {},
+    kinds: wasm::Range = wasm::Range {},
+    params: i64 = 0
+}
+// With more steps than this it starts again. They take half a gigabyte, less than what the workers needed before.
+let most_kept: i64 = 12000000;
 
 root struct Pass {
     code: u8[>..<] = [],
@@ -158,6 +178,7 @@ root struct Pass {
     known: Known[>..<] = [],
     summaries: Summary[>..<] = [],
     called: u32[>..<] = [],
+    written_globals: u32[>..<] = [],
     copies: Copy[>..<] = [],
     copied: i64 = 0,
     // From `given`: which results of each function are the same as a parameter, and the number of that parameter plus one
@@ -168,6 +189,14 @@ root struct Pass {
     first_source: i64[>..<] = [],
     sources: u32[>..<] = [],
     may_copy: i64 = 0,
+    // The passes go over the same bodies many times, and change few of them. To copy what was read takes far less time than
+    // to read it again.
+    keeps_bodies: bool = false,
+    kept: Kept[>..<] = [],
+    kept_steps: Step[>..<] = [],
+    kept_targets: i64[>..<] = [],
+    kept_leaving: Entry[>..<] = [],
+    kept_kinds: u8[>..<] = [],
     scalar_load: u32[>..<] = [],
     out: u8[>..<] = []
 }
@@ -240,7 +269,7 @@ fn hasOpcodes(p: const Pass&, opcodes: const u8[:]) -> bool {
 fn isOtherMemory(p: const Pass&, step: Step) -> bool { return (p.code[step.at + 1] & 64) != 0; }
 // The offset of a load or a store in the first memory follows its alignment.
 fn offsetOf(p: const Pass&, step: Step) -> u32 {
-    var at = step.at + 2;
+    var at: i64 = step.at + 2;
     let offset, _ = wasm::codeU32(p.code[..], at);
     return offset;
 }
@@ -349,13 +378,63 @@ fn isUnreadSlot(p: const Pass&, at: i64) -> bool {
 fn leave(p: Pass&, step: Step&, results: i64) -> bool {
     if p.stack.len < results { return false; }
     step.leaves = true;
-    step.leaving = p.leaving.len;
+    step.leaving = p.leaving.len as! i32;
     for i in p.stack.len - results..p.stack.len { p.leaving.push(p.stack[i]); }
     return true;
 }
 
-// Reads a body. Returns false for one with something in it that this does not know. What cannot be reached is left out.
+fn forgetBodies(p: Pass&) {
+    p.kept.clear();
+    p.kept_steps.clear();
+    p.kept_targets.clear();
+    p.kept_leaving.clear();
+    p.kept_kinds.clear();
+}
+
+fn keep(module: const wasm::Module&, p: Pass&, index: i64) {
+    if p.kept.len > module.functions.len || p.kept_steps.len + p.steps.len > most_kept { forgetBodies(p); }
+    p.kept.resize(module.functions.len, Kept {});
+    p.kept[index] = Kept {
+        body: module.functions[index].body,
+        steps: wasm::Range { p.kept_steps.len, p.steps.len },
+        targets: wasm::Range { p.kept_targets.len, p.targets.len },
+        leaving: wasm::Range { p.kept_leaving.len, p.leaving.len },
+        kinds: wasm::Range { p.kept_kinds.len, p.kinds.len },
+        params: p.params
+    };
+    p.kept_steps.append(p.steps[..]);
+    p.kept_targets.append(p.targets[..]);
+    p.kept_leaving.append(p.leaving[..]);
+    p.kept_kinds.append(p.kinds[..]);
+}
+
+// Reads a body, or takes what was read of it before. Returns false for one with something in it that this does not know.
 fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
+    let body = module.functions[index].body;
+    if p.keeps_bodies && index < p.kept.len && p.kept.len <= module.functions.len && body.len != 0 {
+        let kept = p.kept[index];
+        if kept.body.start == body.start && kept.body.len == body.len {
+            p.code.clear();
+            p.code.append(wasm::text(module, body));
+            p.steps.clear();
+            p.steps.append(p.kept_steps[kept.steps.start..kept.steps.start + kept.steps.len]);
+            p.targets.clear();
+            p.targets.append(p.kept_targets[kept.targets.start..kept.targets.start + kept.targets.len]);
+            p.leaving.clear();
+            p.leaving.append(p.kept_leaving[kept.leaving.start..kept.leaving.start + kept.leaving.len]);
+            p.kinds.clear();
+            p.kinds.append(p.kept_kinds[kept.kinds.start..kept.kinds.start + kept.kinds.len]);
+            p.params = kept.params;
+            return true;
+        }
+    }
+    if !decode(module, p, index) { return false; }
+    if p.keeps_bodies { keep(module, p, index); }
+    return true;
+}
+
+// Reads a body. Returns false for one with something in it that this does not know. What cannot be reached is left out.
+fn decode(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
     let function = module.functions[index];
     let signature = module.signatures[function.signature];
     p.code.clear();
@@ -368,6 +447,8 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
     p.kinds.clear();
     p.kinds.append(wasm::types(module, signature.params));
     p.params = p.kinds.len;
+    // The places in a step are this small.
+    if p.code.len > 0x7fffffff { return false; }
     var at: i64 = 0;
     let groups, valid_groups = wasm::codeU32(p.code[..], at);
     if !valid_groups { return false; }
@@ -386,7 +467,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
         let opcode = p.code[at];
         at += 1;
         let here = p.steps.len;
-        var step = Step { opcode: opcode, at: start, first: here, depth: p.open.len, .. };
+        var step = Step { opcode: opcode, at: start as! i32, first: here as! i32, depth: p.open.len as! i32, .. };
         var block_results: i64 = 0;
         if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
             if at >= p.code.len { return false; }
@@ -407,7 +488,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
             let count, valid = wasm::codeU32(p.code[..], at);
             if !valid { return false; }
             step.operand = p.targets.len as! u32;
-            step.target = here;
+            step.target = here as! i32;
             for _ in 0..(count as i64) + 1 {
                 let label, valid_label = wasm::codeU32(p.code[..], at);
                 if !valid_label { return false; }
@@ -416,7 +497,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
                 let to = p.open[p.open.len - 1 - label];
                 if !to.is_loop && to.results != 0 { return false; }
                 p.targets.push(to.at);
-                if to.at < step.target { step.target = to.at; }
+                if to.at < step.target { step.target = to.at as! i32; }
             }
             step.jumps = true;
         } else if opcode == wasm::OP_call_indirect {
@@ -440,7 +521,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
             step.acts = pushes == 0;
         } else if opcode == wasm::OP_return_call || opcode == wasm::OP_return_call_indirect ||
             !wasm::skipCodeOperand(p.code[..], at, opcode) { return false; }
-        step.end = at;
+        step.end = at as! i32;
         if dead {
             if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ { skipped += 1; continue; }
             if opcode == wasm::OP_end && skipped != 0 { skipped -= 1; continue; }
@@ -457,7 +538,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
             }
             p.stack.resize(around.height);
             dead = false;
-            step.begin = around.at;
+            step.begin = around.at as! i32;
             step.first = p.steps[around.at].first;
             step.depth = p.steps[around.at].depth;
             if opcode == wasm::OP_else_ {
@@ -492,7 +573,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
         }
         if p.stack.len < floor + step.pops { return false; }
         if step.pops != 0 {
-            step.first = p.stack[p.stack.len - step.pops].first;
+            step.first = p.stack[p.stack.len - step.pops].first as! i32;
             p.stack.resize(p.stack.len - step.pops);
         }
         if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
@@ -505,7 +586,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
             if step.operand >= p.open.len { return false; }
             let to = p.open[p.open.len - 1 - step.operand];
             step.jumps = true;
-            step.target = to.at;
+            step.target = to.at as! i32;
             if to.at == no_step {
                 if opcode == wasm::OP_br_if { if results != 0 { return false; } }
                 else if !leave(p, step, results) { return false; }
@@ -529,12 +610,26 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
     return false;
 }
 
-// A rewrite appends a new body to module.text. Renumbering functions or
-// signatures invalidates the entire graph, even for unchanged bodies.
+// A rewrite appends a new body to module.text, so that the place of a body tells
+// whether it is still the one that was read. Call this when functions got other
+// numbers, which invalidates the entire graph, even for unchanged bodies. New
+// functions come after all others and change no number.
 fn resetSummaries(module: const wasm::Module&, p: Pass&) {
     p.called.clear();
+    p.written_globals.clear();
     p.summaries.clear();
     p.summaries.resize(module.functions.len, Summary {});
+    forgetBodies(p);
+}
+
+fn addSummaries(module: const wasm::Module&, p: Pass&) {
+    if p.summaries.len > module.functions.len { resetSummaries(module, p); }
+    p.summaries.resize(module.functions.len, Summary {});
+}
+
+// The node of a call in a graph of all functions, followed by one node for each signature.
+inline fn nodeOf(module: const wasm::Module&, called: u32) -> u32 {
+    return if called < indirect { called } else { (module.imports.len + module.functions.len + (called - indirect)) as! u32 };
 }
 
 fn current(p: const Pass&, index: i64, body: wasm::Range) -> bool {
@@ -542,27 +637,34 @@ fn current(p: const Pass&, index: i64, body: wasm::Range) -> bool {
     return saved.start == body.start && saved.len == body.len;
 }
 
+inline fn isStore(opcode: u8) -> bool { return opcode >= wasm::OP_i32_store && opcode <= wasm::OP_i64_store32; }
+
 // Record the current decode while its steps are still available.
 fn summarize(module: const wasm::Module&, p: Pass&, index: i64, readable: bool) {
-    var summary = Summary { body: module.functions[index].body, first: p.called.len, readable: readable, acts: !readable, .. };
+    var summary = Summary { body: module.functions[index].body, first: p.called.len, readable: readable, acts: !readable, writes_memory: !readable, first_global: p.written_globals.len, .. };
     if readable {
         for step in p.steps {
+            let opcode = step.opcode;
+            if isStore(opcode) || opcode == wasm::OP_memory_grow || opcode == 0xfe ||
+                ((opcode == wasm::OP_prefix_fc || opcode == wasm::OP_prefix_fd) && step.pushes == 0) { summary.writes_memory = true; }
+            else if opcode == wasm::OP_global_set { p.written_globals.push(step.operand); }
             if step.acts { summary.acts = true; }
             if step.opcode == wasm::OP_call {
                 if step.operand < module.imports.len { summary.acts = true; }
                 p.called.push(step.operand);
             } else if step.opcode == wasm::OP_call_indirect {
-                p.called.push((module.imports.len + module.functions.len + step.operand) as! u32);
+                p.called.push(indirect + step.operand);
             }
         }
     }
     summary.end = p.called.len;
+    summary.end_global = p.written_globals.len;
     p.summaries[index] = summary;
 }
 
 // Finds the functions that only make values. One that may call itself is none of them.
 fn findPure(module: const wasm::Module&, p: Pass&) {
-    if p.summaries.len != module.functions.len { resetSummaries(module, p); }
+    addSummaries(module, p);
     p.known.clear();
     var waiting: i64[>..<] = [];
     for function, index in module.functions {
@@ -829,7 +931,7 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
     return grew;
 }
 fn tableLength(p: const Pass&, step: Step) -> i64 {
-    var at = step.at + 1;
+    var at: i64 = step.at + 1;
     let count, _ = wasm::codeU32(p.code[..], at);
     return (count as i64) + 1;
 }
@@ -1258,7 +1360,7 @@ fn findShorts(p: Pass&) {
         if !p.has_shorts { p.other = value; p.has_shorts = true; }
         p.shorts[at] = Short.leaves;
         p.steps[at].jumps = true;
-        p.steps[at].target = no_step;
+        p.steps[at].target = no_step as! i32;
         for i in at + 1..last { p.shorts[i] = Short.gone; }
     }
 }
@@ -1297,7 +1399,7 @@ fn askedOf(module: const wasm::Module&, p: Pass&, at: i64, needed: u64) -> Asked
 // The results of a call through the table or of a construct with more than one.
 fn resultsOf(module: const wasm::Module&, p: const Pass&, step: Step) -> wasm::Range {
     if step.opcode == wasm::OP_call_indirect { return module.signatures[step.operand].results; }
-    var at = p.steps[step.begin].at + 1;
+    var at: i64 = p.steps[step.begin].at + 1;
     let signature, _ = wasm::codeU32(p.code[..], at);
     return module.signatures[signature].results;
 }
@@ -1548,7 +1650,7 @@ fn writeJump(module: const wasm::Module&, p: Pass&, at: i64, results: wasm::Rang
 fn vectorLoadOffset(p: const Pass&, at_step: i64) -> u32, bool {
     let step = p.steps[at_step];
     if step.opcode != wasm::OP_prefix_fd { return 0, false; }
-    var at = step.at + 1;
+    var at: i64 = step.at + 1;
     let sub, ok_sub = wasm::codeU32(p.code[..], at);
     if !ok_sub || sub != 0 { return 0, false; }
     let align, ok_align = wasm::codeU32(p.code[..], at);
@@ -1561,7 +1663,7 @@ fn vectorLoadOffset(p: const Pass&, at_step: i64) -> u32, bool {
 fn extractI32Lane(p: const Pass&, at_step: i64) -> u32, bool {
     let step = p.steps[at_step];
     if step.opcode != wasm::OP_prefix_fd { return 0, false; }
-    var at = step.at + 1;
+    var at: i64 = step.at + 1;
     let sub, ok_sub = wasm::codeU32(p.code[..], at);
     if !ok_sub || sub != 27 || at >= p.code.len { return 0, false; }
     let lane = p.code[at] as u32;
@@ -1962,7 +2064,6 @@ fn cleanSelected(module: wasm::Module&, p: Pass&, selected: const bool[:]) {
     var any = false;
     for flag in selected { if flag { any = true; break; } }
     if !any { return; }
-    resetSummaries(module, p);
     findPure(module, p);
     p.asked = Asked {};
     for index in 0..module.functions.len {
