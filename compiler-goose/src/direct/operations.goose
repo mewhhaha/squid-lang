@@ -401,7 +401,10 @@ fn run(module: wasm::Module&, context: u32, targets: const Target[:], uniform_ef
             uses.push(true);
         }
     }
+    let imports = module.imports.len;
     for target, t in targets {
+        if (target.called as i64) >= imports { module.functions[target.called - imports].effect_handler = true; }
+        if (target.operation as i64) >= imports { module.functions[target.operation - imports].effect_trampoline = true; }
         writeOperation(module, context, target, uses[target.called], needs_env[t], promoted[..], sync_fn, out);
         wasm::setBody(module, target.operation, out[..]);
     }

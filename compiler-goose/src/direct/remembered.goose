@@ -52,13 +52,15 @@ struct Number {
     fresh_epoch: i64 = -1,
     // Proven live in `live_epoch` (valid owner table slot and non-free storage).
     live_epoch: i64 = -1,
+    // Proven pointer to a promoted effect handler environment or frame (disjoint from owner table and array storage).
+    is_env: bool = false,
     // The operation that made it, to find it again.
     opcode: u8 = 0,
     left: u32 = 0,
     right: u32 = 0,
     next: u32 = 0
 }
-enum Area { table, storage, unknown }
+enum Area { table, storage, env, unknown }
 // `offset` is after `root`, or before it if it is negative.
 struct Place { area: Area = Area.unknown, root: u32 = 0, offset: i64 = 0, slot: u32 = 0, is_pointer: bool = false }
 struct Fact { place: Place = Place {}, opcode: u8 = 0, width: i64 = 0, value: u32 = 0 }
@@ -95,6 +97,7 @@ root struct Memory {
     gcount: i64 = 0,
     gwords: i64 = 0,
     mutable_global: bool[>..<] = [],
+    is_env_global: bool[>..<] = [],
     writes_global: u64[>..<] = [],
     used_globals: u64[>..<] = [],
     dirty_globals: u64[>..<] = [],
@@ -213,6 +216,7 @@ fn placeAt(m: const Memory&, address: u32, offset: u32) -> Place {
     let base = rt::flat_owner_base as i64;
     if root != 0 && place_offset >= base && place_offset < base + rt::entry_bytes { return Place { Area.table, root, place_offset, root, .. }; }
     if root == 0 && place_offset >= base && place_offset < rt::flatOwnersEnd() as i64 { return Place { Area.table, root, place_offset, .. }; }
+    if root != 0 && m.numbers[root].is_env { return Place { Area.env, root, place_offset, 0, false }; }
     return Place { area: Area.unknown, root: root, offset: place_offset, slot: 0, is_pointer: root != 0 && m.numbers[root].kind == Kind.loaded };
 }
 
@@ -332,6 +336,8 @@ fn mayChange(m: const Memory&, place: Place, width: i64, fact: Fact) -> bool {
         return other.area == Area.unknown && !other.is_pointer;
     }
     if other.area == Area.table { return place.area == Area.unknown && !place.is_pointer; }
+    if place.area == Area.env { return other.area == Area.env || other.area == Area.unknown; }
+    if other.area == Area.env { return place.area == Area.unknown; }
     if place.area == Area.storage && other.area == Area.storage { return !areApart(m, place.slot, other.slot); }
     return true;
 }
@@ -353,7 +359,7 @@ fn forgetArray(m: const Memory&, facts: Facts&, slot: u32) {
     var kept: i64 = 0;
     for i in 0..facts.count {
         let place = facts.items[i].place;
-        let is_other = place.area != Area.unknown && areApart(m, slot, place.slot);
+        let is_other = place.area == Area.env || (place.area != Area.unknown && areApart(m, slot, place.slot));
         if !is_other && (place.area != Area.table || field(place) != rt::entry_generation) { continue; }
         facts.items[kept] = facts.items[i];
         kept += 1;
@@ -378,7 +384,7 @@ fn forgetAlloc(m: const Memory&, facts: Facts&) {
     var kept: i64 = 0;
     for i in 0..facts.count {
         let place = facts.items[i].place;
-        let keep = (place.area == Area.table || place.area == Area.storage) && isLive(m, place.slot);
+        let keep = place.area == Area.env || ((place.area == Area.table || place.area == Area.storage) && isLive(m, place.slot));
         if !keep { continue; }
         facts.items[kept] = facts.items[i];
         kept += 1;
@@ -745,7 +751,10 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
         var result: u32 = 0;
         if opcode == wasm::OP_i32_const { result = constant(m, unused::constantOf(p, at)); }
         else if opcode == wasm::OP_global_get {
-            if (step.operand as i64) < m.gcount { result = m.globals[step.operand]; }
+            if (step.operand as i64) < m.gcount {
+                result = m.globals[step.operand];
+                if m.is_env_global[step.operand] { m.numbers[result].is_env = true; }
+            }
         } else if opcode == wasm::OP_global_set {
             let val = m.stack[base].number;
             if isFresh(m, val) { m.numbers[val].is_fresh = false; }
@@ -785,6 +794,10 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
                 if place.area == Area.table && opcode == wasm::OP_i32_load && field(place) == rt::entry_base && place.slot != 0 {
                     m.numbers[result].kind = Kind.base;
                     m.numbers[result].slot = place.slot;
+                }
+                if wasm::trustOwners() && place.area == Area.table && place.slot != 0 &&
+                    (field(place) == rt::entry_base || field(place) == rt::entry_length) {
+                    markLive(m, place.slot);
                 }
                 learn(facts, Fact { place, opcode, widthOf(opcode), result });
             }
@@ -1022,6 +1035,11 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
 }
 
 fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
+    var empty: u32[0] = [];
+    runWithEffects(module, p, use_addresses, empty[..]);
+}
+
+fn runWithEffects(module: wasm::Module&, p: unused::Pass&, use_addresses: bool, env_globals: const u32[:]) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
     let imports = module.imports.len;
@@ -1031,6 +1049,10 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true) {
         m.table_releases.push(releases || c.table_invalidates_sig[sig]);
     }
     findEffects(module, p, m);
+    m.is_env_global.resize(m.gcount, false);
+    for g in env_globals {
+        if (g as i64) < m.gcount { m.is_env_global[g] = true; }
+    }
     for i in 0..imports + module.functions.len {
         m.release.push(c.release[i] || c.invalidates_all[i]);
         if isNamed(module, i, "runtime.check") { m.check = i as! u32; }

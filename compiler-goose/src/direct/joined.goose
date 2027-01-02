@@ -14,10 +14,15 @@ let many: i64 = -2;
 let dropped: u32 = 0xffffffff;
 // A function that only checks and calls is not longer than this.
 let checks_limit: i64 = 600;
+let effect_single_caller_limit: i64 = 2048;
+let effect_single_combined_limit: i64 = 6144;
+let effect_single_small_limit: i64 = 300;
+let effect_wrapper_limit: i64 = 128;
 let body_limit: i64 = 1 << 20;
 let locals_limit: i64 = 20000;
 
 root struct Joiner {
+    effects_only: bool = false,
     // The only function that calls each one, `none` or `many`.
     caller: i64[>..<] = [],
     // The functions that go into each one, as lists.
@@ -46,11 +51,16 @@ fn refer(module: const wasm::Module&, j: Joiner&, index: u32, from: i64) {
 
 // Notes for each function where it is called. What is not a call counts as many.
 fn findCallers(module: const wasm::Module&, j: Joiner&) {
+    let imports = module.imports.len;
     for item in module.exports { if item.kind == wasm::EXPORT_function { refer(module, j, item.index, many); } }
-    for index in module.table { refer(module, j, index, many); }
+    for index in module.table {
+        if j.effects_only && (index as i64) >= imports && module.functions[index - imports].effect_handler { continue; }
+        refer(module, j, index, many);
+    }
     if module.has_start { refer(module, j, module.start, many); }
     for function, index in module.functions {
         if function.body.len == 0 { continue; }
+        if j.effects_only && function.effect_trampoline { continue; }
         let code = wasm::text(module, function.body);
         var at: i64 = 0;
         let _, valid = wasm::skipLocals(code, at);
@@ -76,6 +86,11 @@ fn isJoined(module: const wasm::Module&, j: const Joiner&, index: i64) -> bool {
     let around = module.functions[caller];
     if function.body.len == 0 || function.is_constant || function.prepares || function.traces || around.is_constant || around.prepares || around.traces { return false; }
     if function.body.len + around.body.len > body_limit || unused::isRuntime(module, (module.imports.len + index) as! u32) || unused::isRuntime(module, (module.imports.len + caller) as! u32) { return false; }
+    if j.effects_only {
+        if !function.effect_handler || function.separate || around.effect_trampoline { return false; }
+        if function.body.len <= effect_single_small_limit { return true; }
+        return around.body.len <= effect_single_caller_limit && function.body.len + around.body.len <= effect_single_combined_limit;
+    }
     // The caller keeps its own place, so that the other one does too.
     return around.separate && around.body.len <= checks_limit;
 }
@@ -248,6 +263,7 @@ recursive fn join(module: wasm::Module&, p: unused::Pass&, q: unused::Pass&, j: 
         changed = true;
     }
     if !changed { return; }
+    let orig_len = module.functions[index].body.len;
     for i in done..p.steps.len { j.code.append(p.code[p.steps[i].at..p.steps[i].end]); }
     var body: u8[>..<] = [];
     var groups: i64 = 0;
@@ -263,6 +279,9 @@ recursive fn join(module: wasm::Module&, p: unused::Pass&, q: unused::Pass&, j: 
     }
     body.append(j.code[..]);
     module.functions[index].body = wasm::own(module, body[..]);
+    if j.effects_only && orig_len <= effect_wrapper_limit && !module.functions[index].separate {
+        module.functions[index].effect_handler = true;
+    }
 }
 
 fn run(module: wasm::Module&, p: unused::Pass&) {
@@ -282,4 +301,30 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
         j.first[caller] = index;
     }
     for index in 0..count { join(module, p, q, j, index); }
+}
+
+// Inlines monomorphic effect handlers that have a single direct non-trampoline call site.
+fn runEffects(module: wasm::Module&, p: unused::Pass&, changed: bool[>..<]&) {
+    let count = module.functions.len;
+    changed.clear();
+    changed.resize(count, false);
+    var j = Joiner { effects_only: true, .. };
+    var q = unused::Pass {};
+    j.caller.resize(count, none);
+    j.first.resize(count, none);
+    j.next.resize(count, none);
+    j.is_open.resize(count, false);
+    j.is_done.resize(count, false);
+    findCallers(module, j);
+    for index in 0..count {
+        if !isJoined(module, j, index) { continue; }
+        let caller = j.caller[index];
+        j.next[index] = j.first[caller];
+        j.first[caller] = index;
+    }
+    for index in 0..count {
+        let before = module.functions[index].body.start;
+        join(module, p, q, j, index);
+        if module.functions[index].body.start != before { changed[index] = true; }
+    }
 }

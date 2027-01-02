@@ -319,6 +319,7 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // One that `is_constant` returns a constant, and only makes it at the first call. One that `prepares` makes such constants
 // before the program runs, in memory that stays. All its calls matter.
 struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false,
+    effect_handler: bool = false, effect_trampoline: bool = false,
     // The parameters where the handle of an array begins, for the first 64.
     arrays: u64 = 0,
     // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
@@ -799,7 +800,7 @@ fn section(out: u8[>..<]&, id: u8, payload: u8[>..<]&) {
 // keeps stay as they were emitted, because a later build replays them.
 let small_limit: i64 = 48;
 let small_params: i64 = 16;
-let small_locals: i64 = 32;
+let small_locals: i64 = 64;
 // Copies go into a copy up to this depth and this many bytes.
 let small_depth: i64 = 4;
 let copied_limit: i64 = 512;
@@ -820,7 +821,7 @@ struct SmallFunction {
     param_types: ValType[small_params] = [0; small_params],
     local_types: ValType[small_locals] = [0; small_locals],
     // Locals that may be read before they are written, so that they have to start at 0.
-    zeroed: u32 = 0,
+    zeroed: u64 = 0,
     // Parameters that get another value.
     written: u32 = 0,
     // Whether something leaves before the end. Then a block goes around it.
@@ -832,6 +833,12 @@ root struct Inliner {
     small: SmallFunction[>..<] = [],
     // When non-empty, only inline functions whose index is marked true.
     only: bool[>..<] = [],
+    limit: i64 = small_limit,
+    reject_loops: bool = false,
+    growth_num: i64 = 1,
+    growth_den: i64 = 2,
+    growth_add: i64 = grown_limit,
+    max_body: i64 = body_limit,
     // The locals added to the caller. Each is only busy while a copy that uses it is written.
     added: ValType[>..<] = [],
     busy: bool[>..<] = [],
@@ -857,10 +864,10 @@ fn skipLocals(code: const u8[:], at: i64&) -> u32, bool {
     return total, total <= 50000;
 }
 
-fn readSmall(module: const Module&, index: i64) -> SmallFunction {
+fn readSmall(module: const Module&, index: i64, limit: i64, reject_loops: bool) -> SmallFunction {
     var small = SmallFunction { known: true, .. };
     let function = module.functions[index];
-    if function.separate || function.body.len == 0 || function.body.len > small_limit + 2 * small_locals { return small; }
+    if function.separate || function.body.len == 0 { return small; }
     let code = text(module, function.body);
     let params = types(module, module.signatures[function.signature].params);
     let results = types(module, module.signatures[function.signature].results);
@@ -881,12 +888,10 @@ fn readSmall(module: const Module&, index: i64) -> SmallFunction {
     }
     small.first = at;
     small.end = code.len - 1;
-    if small.end - small.first > small_limit { return small; }
-    // One bit for each open label, set for an `if`.
-    var labels: u64 = 0;
+    if small.end - small.first > limit { return small; }
+    // Locals definitely written on all paths from entry to the current point at each nesting depth.
+    var definite: u64[64] = [0; 64];
     var depth: u32 = 0;
-    var jumped = false;
-    var seen: u32 = 0;
     while at < small.end {
         let opcode = code[at];
         at += 1;
@@ -899,19 +904,21 @@ fn readSmall(module: const Module&, index: i64) -> SmallFunction {
             let label, valid_label = codeU32(code, at);
             if !valid_label { return small; }
             if label == depth { small.leaves = true; }
-            else { jumped = true; }
         } else if opcode == OP_br_table || opcode == OP_call_indirect || opcode == OP_return_call || opcode == OP_return_call_indirect {
             return small;
         } else if opcode == OP_call {
             let called, valid_call = codeU32(code, at);
             if !valid_call || called == index + module.imports.len { return small; }
         } else if opcode == OP_block || opcode == OP_loop || opcode == OP_if_ {
+            if reject_loops && opcode == OP_loop { return small; }
             if depth == 60 || !skipCodeLeb(code, at) { return small; }
-            labels = (labels << 1) | (if opcode == OP_if_ { 1 as u64 } else { 0 });
             depth += 1;
+            definite[depth] = definite[depth - 1];
+        } else if opcode == OP_else_ {
+            if depth == 0 { return small; }
+            definite[depth] = definite[depth - 1];
         } else if opcode == OP_end {
             if depth == 0 { return small; }
-            labels >>= 1;
             depth -= 1;
         } else if opcode == OP_local_get || opcode == OP_local_set || opcode == OP_local_tee {
             let local, valid_local = codeU32(code, at);
@@ -919,9 +926,12 @@ fn readSmall(module: const Module&, index: i64) -> SmallFunction {
             if local < small.params {
                 if opcode != OP_local_get { small.written |= (1 as u32) << local; }
             } else {
-                let bit = (1 as u32) << (local - small.params);
-                if (seen & bit) == 0 && (opcode == OP_local_get || labels != 0 || jumped) { small.zeroed |= bit; }
-                seen |= bit;
+                let bit = (1 as u64) << ((local - small.params) as u64);
+                if opcode == OP_local_get {
+                    if (definite[depth] & bit) == 0 { small.zeroed |= bit; }
+                } else {
+                    definite[depth] |= bit;
+                }
             }
         } else if !skipCodeOperand(code, at, opcode) {
             return small;
@@ -930,7 +940,7 @@ fn readSmall(module: const Module&, index: i64) -> SmallFunction {
     if at != small.end || depth != 0 { return small; }
     for i in 0..(small.locals as i64) {
         let kind = small.local_types[i];
-        if (small.zeroed >> (i as u32) & 1) != 0 && kind != VT_i32 && kind != VT_i64 && kind != VT_f32 && kind != VT_f64 { return small; }
+        if ((small.zeroed >> (i as u64)) & 1) != 0 && kind != VT_i32 && kind != VT_i64 && kind != VT_f32 && kind != VT_f64 { return small; }
     }
     if small.leaves {
         if results.len == 1 {
@@ -950,7 +960,7 @@ fn findSmall(module: const Module&, s: Inliner&, called: u32) -> i64 {
     let index = called - module.imports.len;
     if index < 0 || index >= module.functions.len || index == s.caller { return -1; }
     if s.only.len != 0 && (index >= s.only.len || !s.only[index]) { return -1; }
-    if !s.small[index].known { s.small[index] = readSmall(module, index); }
+    if !s.small[index].known { s.small[index] = readSmall(module, index, s.limit, s.reject_loops); }
     return if s.small[index].fits && !s.small[index].open { index } else { -1 };
 }
 
@@ -1014,7 +1024,7 @@ recursive fn copySmall(module: const Module&, s: Inliner&, index: i64, reads: co
         let kind = small.local_types[i];
         places[params + i] = takeLocal(s, kind);
         taken[params + i] = true;
-        if (small.zeroed >> (i as u32) & 1) == 0 { continue; }
+        if ((small.zeroed >> (i as u64)) & 1) == 0 { continue; }
         if kind == VT_i32 || kind == VT_i64 {
             byte(s.code, if kind == VT_i32 { OP_i32_const } else { OP_i64_const });
             byte(s.code, 0);
@@ -1108,7 +1118,7 @@ fn inlineBody(module: const Module&, s: Inliner&, index: i64, out: u8[>..<]&) ->
         }
         if opcode == OP_call {
             let called, valid_call = codeU32(code, at);
-            let has_room = s.code.len - (done - first) < code.len / 2 + grown_limit && s.code.len < body_limit;
+            let has_room = s.code.len - (done - first) < (code.len * s.growth_num) / s.growth_den + s.growth_add && s.code.len < s.max_body;
             let small = if has_room { findSmall(module, s, called) } else { -1 };
             if small >= 0 {
                 let wanted = s.small[small].params as i64;
@@ -1204,6 +1214,40 @@ fn inlineSelected(module: Module&, only: const bool[:], changed: bool[>..<]&) {
     for index in 0..module.functions.len {
         body.clear();
         if exported[index] || !inlineBody(module, inliner, index, body) {
+            bodies.push(module.functions[index].body);
+            continue;
+        }
+        var first: i64 = 0;
+        let _, _ = codeU32(body[..], first);
+        bodies.push(own(module, body[first..]));
+        changed[index] = true;
+    }
+    for body, index in bodies { module.functions[index].body = body; }
+}
+
+// Inlines loop-free monomorphic effect handlers marked in `only` up to `limit` code bytes
+// into non-trampoline callers, recording rewritten callers in `changed`.
+fn inlineEffects(module: Module&, only: const bool[:], limit: i64, changed: bool[>..<]&) {
+    var bodies: Range[>..<] = [];
+    var inliner = Inliner {
+        limit: limit,
+        reject_loops: true,
+        growth_num: 1,
+        growth_den: 1,
+        growth_add: 2048,
+        max_body: 256 * 1024,
+        ..
+    };
+    inliner.small.resize(module.functions.len, SmallFunction {});
+    inliner.only.append(only);
+    changed.clear();
+    changed.resize(module.functions.len, false);
+    var exported: bool[>..<] = [];
+    exportedFunctions(module, exported);
+    var body: u8[>..<] = [];
+    for index in 0..module.functions.len {
+        body.clear();
+        if exported[index] || module.functions[index].effect_trampoline || !inlineBody(module, inliner, index, body) {
             bodies.push(module.functions[index].body);
             continue;
         }
