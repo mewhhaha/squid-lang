@@ -471,7 +471,6 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_equal::run(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
         squid_direct_cleanup_parallel::runStage1(g.module, reader);
-        squid_direct_prune::run(g.module);
         squid_direct_unused::resetSummaries(g.module, reader);
         squid_direct_joined::run(g.module, reader);
         let joined = g.module.functions.len;

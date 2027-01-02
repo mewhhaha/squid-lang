@@ -1741,6 +1741,10 @@ fn internOperationMode(self_: Store&, identity: NominalIdentity, instance: Nomin
 }
 fn internResolvedOperation(self_: Store&, identity: NominalIdentity, instance: NominalIdentity, resolved: const Id[:], symbolic: bool) -> effects::Label, Error {
     self_.normalization.interner_requests += 1;
+    if identity.unit == 0 && identity.decl == 1 && instance.unit == 0 && instance.decl == 0 && resolved.len == 0 && self_.operations.len > foreign_operation {
+        self_.normalization.interner_candidates += 1;
+        return foreign_operation, Error.none;
+    }
     let enabled = self_.use_operation_shapes && !self_.has_projections && self_.closed_generation != 0xffff;
     if self_.operation_links.len != self_.operations.len || self_.operation_links.len == 0 || self_.operation_shape_generation != self_.closed_generation || self_.operation_shape_enabled != enabled {
         let linked = linkOperations(self_); if linked != Error.none { return 0, linked; }

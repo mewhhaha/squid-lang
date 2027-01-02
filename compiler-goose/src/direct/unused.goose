@@ -2233,6 +2233,108 @@ fn narrowAnalyze(module: const wasm::Module&, p: Pass&, index: i64, needed: u64,
     return if emitNarrowBody(module, p, index, needed, true) { 1 } else { 0 };
 }
 
+struct SavedNeeded { step: u32, needed: u64 }
+struct SavedNarrow {
+    flag_start: i64 = 0,
+    flag_len: i64 = 0,
+    need_start: i64 = 0,
+    need_len: i64 = 0,
+    req_start: i64 = 0,
+    req_len: i64 = 0
+}
+
+// Read-only narrowing for parallel workers that also saves mark state when `copyFor` is needed
+// (only for main sweep where `p.asked.count == 0` and `!p.has_shorts`).
+fn narrowAnalyzeSave(module: const wasm::Module&, p: Pass&, index: i64, needed: u64, reqs: CopyReq[>..<]&, flags_pool: u8[>..<]&, needed_pool: SavedNeeded[>..<]&, req_steps_pool: u32[>..<]&, saved: SavedNarrow&) -> u32 {
+    reqs.clear();
+    if !prepareNarrow(module, p, index, needed, true) { return 3; }
+    let before = p.kinds.len;
+    let r_start = req_steps_pool.len;
+    for i in 0..p.steps.len {
+        if p.removed[i] || p.steps[i].opcode != wasm::OP_call { continue; }
+        let step = p.steps[i];
+        if !p.narrowed[i] { p.needed[i] = allOf(step.pushes); }
+        let asked = if step.pushes > 64 { Asked {} } else { askedOf(module, p, i, p.needed[i]) };
+        if asked.count == 0 && !p.narrowed[i] { continue; }
+        p.narrowed[i] = true;
+        reqs.push(CopyReq { called: step.operand, needed: p.needed[i], asked: asked });
+        req_steps_pool.push(i as! u32);
+    }
+    if reqs.len != 0 {
+        let f_start = flags_pool.len;
+        let n_start = needed_pool.len;
+        let sc = p.steps.len;
+        flags_pool.resize(f_start + sc, 0);
+        for i in 0..sc {
+            var bits: u8 = 0;
+            if p.removed[i] { bits |= 1; }
+            if p.dropped[i] { bits |= 2; }
+            if p.drop_after[i] { bits |= 4; }
+            if p.narrowed[i] { bits |= 8; }
+            if p.passed_on[i] { bits |= 16; }
+            flags_pool[f_start + i] = bits;
+            if (bits & 24) != 0 { needed_pool.push(SavedNeeded { step: i as! u32, needed: p.needed[i] }); }
+        }
+        saved = SavedNarrow {
+            flag_start: f_start, flag_len: sc,
+            need_start: n_start, need_len: needed_pool.len - n_start,
+            req_start: r_start, req_len: req_steps_pool.len - r_start
+        };
+        return 2;
+    }
+    p.callees.clear();
+    p.callees.resize(p.steps.len, Callee {});
+    finishNonCallCallees(module, p, before);
+    return if emitNarrowBody(module, p, index, needed, true) { 1 } else { 0 };
+}
+
+// Completes main-sweep narrowing from saved mark state without re-running `prepareNarrow`.
+fn narrowEmitSaved(module: const wasm::Module&, p: Pass&, index: i64, needed: u64, saved: SavedNarrow, flags_pool: const u8[:], needed_pool: const SavedNeeded[:], req_steps_pool: const u32[:], resolved: const ResolvedCallee[:]) -> bool {
+    if !read(module, p, index) { return false; }
+    let sc = p.steps.len;
+    assert(sc == saved.flag_len);
+    p.has_shorts = false;
+    p.out.clear();
+    p.removed.clear(); p.removed.resize(sc, false);
+    p.dropped.clear(); p.dropped.resize(sc, false);
+    p.drop_after.clear(); p.drop_after.resize(sc, false);
+    p.narrowed.clear(); p.narrowed.resize(sc, false);
+    p.passed_on.clear(); p.passed_on.resize(sc, false);
+    p.needed.resize(sc, 0);
+    for i in 0..sc {
+        let bits = flags_pool[saved.flag_start + i];
+        if bits == 0 { continue; }
+        if (bits & 1) != 0 { p.removed[i] = true; }
+        if (bits & 2) != 0 { p.dropped[i] = true; }
+        if (bits & 4) != 0 { p.drop_after[i] = true; }
+        if (bits & 8) != 0 { p.narrowed[i] = true; }
+        if (bits & 16) != 0 { p.passed_on[i] = true; }
+    }
+    for k in saved.need_start..saved.need_start + saved.need_len {
+        let sn = needed_pool[k];
+        p.needed[sn.step] = sn.needed;
+    }
+    let before = p.kinds.len;
+    p.callees.clear();
+    p.callees.resize(sc, Callee {});
+    for r_at in 0..saved.req_len {
+        let i = req_steps_pool[saved.req_start + r_at] as i64;
+        let step = p.steps[i];
+        let res = resolved[r_at];
+        var callee = Callee { index: res.index, given: res.given, .. };
+        if p.passed_on[i] && res.given != p.needed[i] {
+            callee.first = p.kinds.len;
+            let results = calledSignature(module, step.operand).results;
+            for part in 0..(step.pushes as i64) {
+                if (res.given >> (part as u32) & 1) != 0 { p.kinds.push(module.types[results.start + part]); }
+            }
+        }
+        p.callees[i] = callee;
+    }
+    finishNonCallCallees(module, p, before);
+    return emitNarrowBody(module, p, index, needed, true);
+}
+
 // Completes narrowing using `copyFor` results resolved sequentially on the coordinator.
 fn narrowWithResolved(module: const wasm::Module&, p: Pass&, index: i64, needed: u64, resolved: const ResolvedCallee[:]) -> bool {
     if !prepareNarrow(module, p, index, needed, true) { return false; }

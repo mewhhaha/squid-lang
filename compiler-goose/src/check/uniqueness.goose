@@ -423,6 +423,9 @@ root struct Analyzer {
     lends_cache: u8[>..<] = [],
     calls_cache: u8[>..<] = [],
     holds_keeper_cache: u8[>..<] = [],
+    holds_keeper_takers_stamp: u32[>..<] = [],
+    holds_keeper_takers_val: u8[>..<] = [],
+    holds_keeper_takers_gen: u32 = 1,
     // Generic inputs that cannot be captured in a returned callback.
     hidden_inputs: u32[>..<] = [],
     // The root of the function being checked when its result must be owned,
@@ -619,6 +622,9 @@ fn resetAnalyzer(a: Analyzer&) {
     a.lends_cache.clear();
     a.calls_cache.clear();
     a.holds_keeper_cache.clear();
+    a.holds_keeper_takers_stamp.clear();
+    a.holds_keeper_takers_val.clear();
+    a.holds_keeper_takers_gen = 1;
     a.hidden_inputs.clear();
     a.owned_result = 0;
     a.exempt_root = 0;
@@ -1301,6 +1307,9 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.lends_cache.resize(type_count, 0);
     analyzer.calls_cache.resize(type_count, 0);
     analyzer.holds_keeper_cache.resize(type_count, 0);
+    analyzer.holds_keeper_takers_stamp.resize(type_count, 0);
+    analyzer.holds_keeper_takers_val.resize(type_count, 0);
+    analyzer.holds_keeper_takers_gen = 1;
     indexedStorage(analyzer, module);
     // A summary can only help a complete call with a non-scalar argument.
     // Record eligible local functions here. Most modules never request one.
@@ -1442,6 +1451,13 @@ fn patternTail(m: const Module&, body: core::Body) -> u32 {
 fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step: u32) {
     analyzer.in_fork = 0;
     analyzer.closed_rows = body.closed_rows;
+    if body.closed_rows.len != 0 {
+        analyzer.holds_keeper_takers_gen += 1;
+        if analyzer.holds_keeper_takers_gen == 0 {
+            for &s in analyzer.holds_keeper_takers_stamp { s = 0; }
+            analyzer.holds_keeper_takers_gen = 1;
+        }
+    }
     // An `own` parameter arrives unique all the way down: every call
     // names this function and gives up an argument that was.
     let own = module.bindings[body.binding].capability_parameters.own;
@@ -5508,11 +5524,17 @@ fn givesView(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
 // whether one takes a view.
 fn holdsKeeper(self_: Analyzer&, m: const Module&, ty: u32, takers: bool = false) -> bool {
     if ty == 0 || ty <= types::never { return false; }
-    let can_cache = (!takers || self_.closed_rows.len == 0) && ty < self_.holds_keeper_cache.len;
+    let in_range = ty < self_.holds_keeper_cache.len;
+    let use_global = in_range && (!takers || self_.closed_rows.len == 0);
+    let use_body = in_range && takers && self_.closed_rows.len != 0;
     let shift: u32 = if takers { 2 } else { 0 };
-    if can_cache {
+    if use_global {
         let bits = (self_.holds_keeper_cache[ty] >> shift) & 3;
         if bits != 0 { return bits == 2; }
+    } else if use_body {
+        if self_.holds_keeper_takers_stamp[ty] == self_.holds_keeper_takers_gen {
+            return self_.holds_keeper_takers_val[ty] != 0;
+        }
     }
     var seen: u32[256] = [0; 256];
     var seen_len: i64 = 0;
@@ -5556,9 +5578,12 @@ fn holdsKeeper(self_: Analyzer&, m: const Module&, ty: u32, takers: bool = false
             _ => {},
         }
     }
-    if can_cache {
+    if use_global {
         let bits: u8 = if result { 2 } else { 1 };
         self_.holds_keeper_cache[ty] |= bits << shift;
+    } else if use_body {
+        self_.holds_keeper_takers_stamp[ty] = self_.holds_keeper_takers_gen;
+        self_.holds_keeper_takers_val[ty] = if result { 1 } else { 0 };
     }
     return result;
 }
