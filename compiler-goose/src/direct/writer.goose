@@ -321,6 +321,8 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false,
     // The parameters where the handle of an array begins, for the first 64.
     arrays: u64 = 0,
+    // Subset of `arrays` whose length and backing storage are fixed/frozen (`#[N; T]` or `shared #[T]`).
+    fixed_arrays: u64 = 0,
     // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
     addresses: Range = Range {} }
 // The address of an array's storage, or of the table entry of one that is not passed itself. Any other number is the

@@ -484,7 +484,10 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let joined = g.module.functions.len;
         squid_direct_prune::run(g.module);
         if g.module.functions.len != joined { squid_direct_unused::resetSummaries(g.module, reader); }
-        squid_direct_remembered::run(g.module, reader);
+        let rt_owner_top = if g.s.has_rt { g.s.rt.owner_top } else { 0xffffffff as u32 };
+        let rt_stack_ptr = if g.s.has_rt { g.s.rt.stack_pointer } else { 0xffffffff as u32 };
+        let rt_escape_min = if g.s.has_rt { g.s.rt.escape_min_slot } else { 0xffffffff as u32 };
+        squid_direct_remembered::run(g.module, reader, true, rt_owner_top, rt_stack_ptr, rt_escape_min);
         squid_direct_sure::run(g.module, reader);
         if wasm::trustOwners() {
             // Nobody reads most generations now, nor what only led to them.
@@ -492,7 +495,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
             all.resize(g.module.functions.len, true);
             squid_direct_unused::cleanSelected(g.module, reader, all[..]);
         }
-        squid_direct_remembered::run(g.module, reader, false);
+        squid_direct_remembered::run(g.module, reader, false, rt_owner_top, rt_stack_ptr, rt_escape_min);
         squid_direct_unread::run(g.module, reader);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);

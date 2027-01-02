@@ -270,6 +270,7 @@ fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
         module.functions[index].signature = wasm::signature(module, params[..], results[..]);
         // These go by the numbers of the parameters.
         module.functions[index].arrays = 0;
+        module.functions[index].fixed_arrays = 0;
         module.functions[index].addresses = wasm::Range {};
     }
     unused::cleanSelected(module, p, is_changed[..]);

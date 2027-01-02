@@ -527,8 +527,13 @@ fn ensureTraceVisitArray(g: Generator&, fns: const TraceFns&) -> u32, Error {
     lget(g, slot);
     lset(g, owner);
     let found = emitPackedSubEntryAddr(g, f, owner);
-    lget(g, found); loadI32(g, rt::entry_generation);
-    lget(g, 1); loadI32(g, 4); op(g, OP_i32_ne); br(g, f, OP_br_if, done);
+    if wasm::trustOwners() {
+        lget(g, found); loadI32(g, rt::entry_capacity);
+        op(g, OP_i32_eqz); br(g, f, OP_br_if, done);
+    } else {
+        lget(g, found); loadI32(g, rt::entry_generation);
+        lget(g, 1); loadI32(g, 4); op(g, OP_i32_ne); br(g, f, OP_br_if, done);
+    }
     traceField(g, 0, trace_arrays_cap); ltee(g, cap);
     traceField(g, 0, trace_arrays_len); op(g, OP_i32_eq);
     let _ = open(g, f, OP_if_);
