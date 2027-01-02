@@ -12,7 +12,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 cc=${CC:-clang}
-goosew_version=${GOOSEW_VERSION:-v2026.6-39}
+goosew_version=${GOOSEW_VERSION:-v2026.6-40}
 
 verify_sha256() {
   file=$1
@@ -48,20 +48,20 @@ fetch_goosew() {
   case "$os:$arch" in
     Linux:x86_64|Linux:amd64)
       asset="goose-to-wasm-${goosew_version}-linux-x64.tar.gz"
-      if [ "$goosew_version" = "v2026.6-39" ]; then
-        expected_sha="643527c1bb8d3341c37cb0888b392337433d6478f106ddb5172ba13db691d7e6"
+      if [ "$goosew_version" = "v2026.6-40" ]; then
+        expected_sha="a403f6e2a02e4fdeb5cc3b96187b6ff8bf26b0457ecd24e3dfb529a75a01b5d0"
       fi
       ;;
     Darwin:arm64|Darwin:aarch64)
       asset="goose-to-wasm-${goosew_version}-macos-arm64.tar.gz"
-      if [ "$goosew_version" = "v2026.6-39" ]; then
-        expected_sha="16a2ce585ac417fe7db70bb639d2715c8376af06cd6d652fe0abc44ef0e61baa"
+      if [ "$goosew_version" = "v2026.6-40" ]; then
+        expected_sha="a3a29bd0c0818de163d058d40ec86661a9be22782e6d02876fd11cea86338d5b"
       fi
       ;;
     Darwin:x86_64)
       asset="goose-to-wasm-${goosew_version}-macos-x64.tar.gz"
-      if [ "$goosew_version" = "v2026.6-39" ]; then
-        expected_sha="017cf4dfae6dd60bd7ddd03d76d8337792362d3d7bda36595c0c4738eda1409d"
+      if [ "$goosew_version" = "v2026.6-40" ]; then
+        expected_sha="94384edef51fa3aead5a54953af695718acc06de94d1edb649a0f4174b49af85"
       fi
       ;;
   esac
