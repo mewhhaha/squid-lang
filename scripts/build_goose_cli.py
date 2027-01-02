@@ -68,7 +68,7 @@ def cli_object(stage, opt):
 
 def main():
     OUT.mkdir(exist_ok=True)
-    version = os.environ.get("GOOSEW_VERSION", "v2026.6-37")
+    version = os.environ.get("GOOSEW_VERSION", "v2026.6-40")
     cached = ROOT / "compiler-goose/build/goosew" / version / "bin/goosew"
     goosew = os.environ.get("GOOSEW_BIN")
     if not goosew:

@@ -1633,8 +1633,11 @@ io traverse (xs: #[U32]): U32 =>
         counter = root / "launches"
         requests = root / "requests"
         proxy = root / "compiler"
+        # tee writes its files in order and its own output first. Record each
+        # block before passing it on, or a test can read half a recording.
         proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
-                         'tee "$REQUESTS" | "$REAL_SQUIDC" "$@" | tee -a "$REPLIES"\n')
+                         'tee "$REQUESTS" /dev/fd/3 3>&1 >/dev/null | "$REAL_SQUIDC" "$@" |\n'
+                         'tee -a "$REPLIES" /dev/fd/3 3>&1 >/dev/null\n')
         proxy.chmod(0o755)
         return counter, requests, dict(SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
                                        LAUNCHES=str(counter), REQUESTS=str(requests),
