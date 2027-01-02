@@ -56,7 +56,7 @@ fn hashOf(module: const wasm::Module&, f: const Finder&, index: u32) -> u64 {
     let function = module.functions[index as i64 - module.imports.len];
     let calls = f.ranges[index as i64 - module.imports.len];
     let code = wasm::text(module, function.body);
-    var made = squid_support_goosehash::hashWords([function.signature as u64, function.arrays]);
+    var made = squid_support_goosehash::hashWords([function.signature as u64, function.arrays, function.fixed_arrays]);
     made = squid_support_goosehash::hash64(made, sharedName(module, index));
     var from: i64 = 0;
     for i in calls.start..calls.start + calls.len {
@@ -71,7 +71,7 @@ fn isSame(module: const wasm::Module&, f: const Finder&, left_index: u32, right_
     let imports = module.imports.len;
     let left = module.functions[left_index as i64 - imports];
     let right = module.functions[right_index as i64 - imports];
-    if left.signature != right.signature || left.arrays != right.arrays || left.separate != right.separate ||
+    if left.signature != right.signature || left.arrays != right.arrays || left.fixed_arrays != right.fixed_arrays || left.separate != right.separate ||
         left.is_constant != right.is_constant || left.prepares != right.prepares || left.traces != right.traces ||
         wasm::text(module, left.addresses) != wasm::text(module, right.addresses) ||
         sharedName(module, left_index) != sharedName(module, right_index) { return false; }

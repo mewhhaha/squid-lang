@@ -8290,6 +8290,9 @@ fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -
     if mayFork(g, f) || !g.types.sameImplType(value.ty, ty) || value.len != 2 || tagOf(g, ty) != wasmty::Tag.array || isShadowVal(g, value) {
         return neverVal(), false, Error.none;
     }
+    if (g.types.node(value.ty).b & 2) != 0 && (g.types.node(ty).b & 2) == 0 {
+        return neverVal(), false, Error.none;
+    }
     let holds, error = g.contentsHoldMemory(g.types.node(ty).a);
     if error != Error.none { return neverVal(), false, error; }
     if holds { return neverVal(), false, Error.none; }

@@ -55,7 +55,9 @@ root struct Checker {
     table_invalidates_sig: bool[>..<] = [],
     table_releases_sig: bool[>..<] = [],
     opens: bool[>..<] = [],
+    has_free_persistent: bool = false,
     rt_release: u32 = no_local,
+    rt_compact: u32 = no_local,
     check: u32 = no_local,
     par_enter: u32 = no_local,
     ends: i64[>..<] = [],
@@ -524,8 +526,13 @@ fn change(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
     for param in 1..p.params {
         if !hasArray(arrays, param - 1) || (!is_written[param] && !is_written[param - 1]) { continue; }
         c.places[param] = placeOf(c, addLocal(p, c, wasm::VT_i32));
-        wasm::localOp(c.code, wasm::OP_local_get, c.places[param - 1]);
-        load(c.code, entry_offset);
+        if wasm::trustOwners() && !c.has_free_persistent {
+            wasm::byte(c.code, wasm::OP_i32_const);
+            wasm::sleb(c.code, 1);
+        } else {
+            wasm::localOp(c.code, wasm::OP_local_get, c.places[param - 1]);
+            load(c.code, entry_offset);
+        }
         wasm::localOp(c.code, wasm::OP_local_set, c.places[param]);
     }
     var spill: i64 = 0;
@@ -542,8 +549,13 @@ fn change(module: const wasm::Module&, p: const unused::Pass&, c: Checker&, inde
             if c.is_known[at] && step.opcode == wasm::OP_local_get { continue; }
             let local = placeOf(c, step.operand);
             if local == no_local {
-                wasm::localOp(c.code, wasm::OP_local_get, c.places[step.operand as i64 - 1]);
-                load(c.code, entry_offset);
+                if wasm::trustOwners() && !c.has_free_persistent {
+                    wasm::byte(c.code, wasm::OP_i32_const);
+                    wasm::sleb(c.code, 1);
+                } else {
+                    wasm::localOp(c.code, wasm::OP_local_get, c.places[step.operand as i64 - 1]);
+                    load(c.code, entry_offset);
+                }
             } else { wasm::localOp(c.code, if c.is_known[at] { wasm::OP_local_set } else { step.opcode }, local); }
         } else {
             if spill < c.spills.len && c.spills[spill].at == at {
@@ -575,6 +587,7 @@ fn isSafeImport(module: const wasm::Module&, index: i64) -> bool {
     let imp = module.imports[index];
     let from = wasm::text(module, imp.module);
     let member = wasm::text(module, imp.name);
+    if wasm::trustOwners() && from.len >= 10 && from[..10] == "squid:host" { return true; }
     return (from == "squid:debug" && member == "trace") || (from == "squid:par" && member == "dispatch");
 }
 
@@ -592,7 +605,7 @@ fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: co
     var needs_mark = false;
     for step, at in p.steps {
         if step.opcode == wasm::OP_global_set && owner_top != unused::no_global && step.operand == owner_top { return true; }
-        if step.opcode == wasm::OP_call && (step.operand == c.rt_release ||
+        if step.opcode == wasm::OP_call && (step.operand == c.rt_release || step.operand == c.rt_compact ||
             (step.operand >= imports && module.functions[step.operand - imports].traces)) { needs_mark = true; }
         if !isWrite(step) { continue; }
         let is_top = owner_top != unused::no_global && at > 0 &&
@@ -676,6 +689,13 @@ fn invalidatesLocally(module: const wasm::Module&, p: const unused::Pass&, c: co
             let direct_mark = owner_top != unused::no_global && at > 0 &&
                 p.steps[at - 1].opcode == wasm::OP_global_get && p.steps[at - 1].operand == owner_top;
             if !local_mark && !direct_mark { return true; }
+            continue;
+        }
+        if called == c.rt_compact {
+            let local_mark = step.pops == 4 && at >= 2 && isPureArgStep(p.steps[at - 1]) &&
+                p.steps[at - 2].opcode == wasm::OP_local_get &&
+                bit_of[p.steps[at - 2].operand] >= 0 && ((live >> (bit_of[p.steps[at - 2].operand] as u32)) & 1) != 0;
+            if !local_mark { return true; }
             continue;
         }
         if called >= imports && module.functions[called - imports].traces {
@@ -765,14 +785,17 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         let is_reset = isNamed(module, i, "runtime.reset");
         let is_undo = isNamed(module, i, "runtime.undo_rewind");
         let is_par_close = isNamed(module, i, "runtime.par_close");
+        let is_compact = isNamed(module, i, "runtime.compact_small_array");
         c.release.push(is_rel || is_free_p || is_reset || is_par_close ||
             isNamed(module, i, "runtime.detach_temp_slot") || isNamed(module, i, "runtime.take_array") ||
-            isNamed(module, i, "runtime.compact_small_array") || is_undo ||
+            is_compact || is_undo ||
             (i >= imports && module.functions[i - imports].traces));
-        c.invalidates_all.push(is_rel || is_free_p || is_reset || is_undo || is_par_close || (i < imports && !isSafeImport(module, i)));
+        c.invalidates_all.push(is_rel || is_compact || is_free_p || is_reset || is_undo || is_par_close || (i < imports && !isSafeImport(module, i)));
         c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.open_filled") || isNamed(module, i, "runtime.create_empty"));
         if isNamed(module, i, "runtime.par_enter") { c.par_enter = i as! u32; }
+        if is_free_p { c.has_free_persistent = true; }
         if is_rel { c.rt_release = i as! u32; }
+        if is_compact { c.rt_compact = i as! u32; }
         if isNamed(module, i, "runtime.check") { c.check = i as! u32; }
     }
     // A table entry invalidates its signature, which in turn invalidates
@@ -811,7 +834,7 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             if !summary.readable && called >= imports && called < total { c.arrays[called - imports] = 0; }
             if protected || summary.invalidates { continue; }
             // The local proof above accounts for these calls individually.
-            if summary.readable && (called == c.rt_release ||
+            if summary.readable && (called == c.rt_release || called == c.rt_compact ||
                 (called >= imports && called < total && module.functions[called - imports].traces)) { continue; }
             depend(graph, id, called);
         }
@@ -856,10 +879,25 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
         module.functions[index].body = bodies[index];
         if c.arrays[index] == 0 { continue; }
         let signature = module.signatures[module.functions[index].signature];
+        let old_arrays = module.functions[index].arrays;
+        let old_fixed = module.functions[index].fixed_arrays;
+        var new_arrays: u64 = 0;
+        var new_fixed: u64 = 0;
         var params: u8[>..<] = [];
-        for param in 0..signature.params.len { if param == 0 || !hasArray(c.arrays[index], param - 1) { params.push(module.types[signature.params.start + param]); } }
+        for param in 0..signature.params.len {
+            if param == 0 || !hasArray(c.arrays[index], param - 1) {
+                let dst = params.len;
+                if dst < 64 && param < 64 {
+                    if ((old_arrays >> (param as u32)) & 1) != 0 { new_arrays |= (1 as u64) << (dst as u32); }
+                    if ((old_fixed >> (param as u32)) & 1) != 0 { new_fixed |= (1 as u64) << (dst as u32); }
+                }
+                params.push(module.types[signature.params.start + param]);
+            }
+        }
         var results: u8[>..<] = [];
         results.append(wasm::types(module, signature.results));
         module.functions[index].signature = wasm::signature(module, params[..], results[..]);
+        module.functions[index].arrays = new_arrays;
+        module.functions[index].fixed_arrays = new_fixed;
     }
 }

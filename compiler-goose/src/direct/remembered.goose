@@ -52,6 +52,8 @@ struct Number {
     fresh_epoch: i64 = -1,
     // Proven live in `live_epoch` (valid owner table slot and non-free storage).
     live_epoch: i64 = -1,
+    // Proven fixed/frozen array parameter (`#[N; T]` or `shared #[T]`): entry_base/entry_length never mutate.
+    is_fixed: bool = false,
     // The operation that made it, to find it again.
     opcode: u8 = 0,
     left: u32 = 0,
@@ -97,6 +99,11 @@ root struct Memory {
     // What may change generations: these functions, and calls through the table.
     release: bool[>..<] = [],
     table_releases: bool[>..<] = [],
+    // What may invalidate caller-owned fixed/frozen array parameters (`free_persistent`, `reset`, `undo_rewind`, exports, unsafe imports).
+    invalidates_fixed: bool[>..<] = [],
+    table_invalidates_fixed: bool[>..<] = [],
+    rt_release: u32 = no_local,
+    rt_compact: u32 = no_local,
     // Bitset of globals each function (0..total) or indirect signature (total..total+sigs) may write.
     total: i64 = 0,
     gcount: i64 = 0,
@@ -342,7 +349,10 @@ fn mayChange(m: const Memory&, place: Place, width: i64, fact: Fact) -> bool {
         if other.area == Area.table { return field(place) == field(other) && !areApart(m, place.slot, other.slot); }
         return other.area == Area.unknown && !other.is_pointer;
     }
-    if other.area == Area.table { return place.area == Area.unknown && !place.is_pointer; }
+    if other.area == Area.table {
+        if other.slot != 0 && m.numbers[other.slot].is_fixed && (field(other) == rt::entry_base || field(other) == rt::entry_length) { return false; }
+        return place.area == Area.unknown && !place.is_pointer;
+    }
     if place.area == Area.storage && other.area == Area.storage { return !areApart(m, place.slot, other.slot); }
     return true;
 }
@@ -364,7 +374,8 @@ fn forgetArray(m: const Memory&, facts: Facts&, slot: u32) {
     var kept: i64 = 0;
     for i in 0..facts.count {
         let place = facts.items[i].place;
-        let is_other = place.area != Area.unknown && areApart(m, slot, place.slot);
+        let is_other = (place.area != Area.unknown && areApart(m, slot, place.slot)) ||
+            (place.area == Area.table && place.slot != 0 && place.slot != slot && m.numbers[place.slot].is_fixed);
         if !is_other && (place.area != Area.table || field(place) != rt::entry_generation) { continue; }
         facts.items[kept] = facts.items[i];
         kept += 1;
@@ -588,8 +599,8 @@ fn learnGeneration(m: Memory&, facts: Facts&, condition: u32) {
         }
     }
 }
-fn forgetLoop(m: const Memory&, facts: Facts&, keeps_generations: bool, keeps_table: bool, writes_alloc: bool) {
-    if !keeps_table {
+fn forgetLoop(m: const Memory&, facts: Facts&, keeps_generations: bool, keeps_table: bool, writes_alloc: bool, keeps_fixed: bool) {
+    if !keeps_table && !keeps_fixed {
         forgetAll(facts, keeps_generations);
         return;
     }
@@ -598,8 +609,9 @@ fn forgetLoop(m: const Memory&, facts: Facts&, keeps_generations: bool, keeps_ta
         let place = facts.items[i].place;
         if place.area != Area.table { continue; }
         let keep_gen = keeps_generations && field(place) == rt::entry_generation;
-        let keep_entry = !writes_alloc || isLive(m, place.slot);
-        if !keep_gen && !keep_entry { continue; }
+        let keep_fixed = keeps_fixed && place.slot != 0 && m.numbers[place.slot].is_fixed && field(place) != rt::entry_generation;
+        let keep_entry = keeps_table && (!writes_alloc || isLive(m, place.slot));
+        if !keep_gen && !keep_fixed && !keep_entry { continue; }
         facts.items[kept] = facts.items[i];
         kept += 1;
     }
@@ -667,12 +679,13 @@ fn storeAddrIsStorage(p: const unused::Pass&, m: const Memory&, storage_locals: 
     return exprIsStorage(p, m, storage_locals, loop_first, step.first, addr_end, 0);
 }
 // What a loop may change before it comes back to its beginning.
-// Returns (writes_table, writes_alloc).
-fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last: i64) -> bool, bool {
+// Returns (writes_table, writes_alloc, keeps_fixed).
+fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last: i64, self_invalidates_fixed: bool) -> bool, bool, bool {
     var writes = false;
     var keeps_generations = true;
     var writes_table = false;
     var writes_alloc = false;
+    var keeps_fixed = !self_invalidates_fixed;
     var storage_locals: bool[>..<] = [];
     storage_locals.resize(m.locals.len, false);
     for at in first..last {
@@ -686,6 +699,7 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
             storage_locals[step.operand] = is_st;
         } else if op == wasm::OP_call {
             if m.release[step.operand] { keeps_generations = false; }
+            if m.invalidates_fixed[step.operand] { keeps_fixed = false; }
             if !m.reads_only[step.operand] {
                 writes = true;
                 if isAllocHelper(m, step.operand) { writes_alloc = true; }
@@ -695,6 +709,7 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
             }
         } else if op == wasm::OP_call_indirect {
             if m.table_releases[step.operand] { keeps_generations = false; }
+            if m.table_invalidates_fixed[step.operand] { keeps_fixed = false; }
             if !m.table_reads_only[step.operand] {
                 writes = true;
                 if !m.table_writes_table[step.operand] {
@@ -707,7 +722,7 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
         } else if (op == wasm::OP_prefix_fd && step.pushes == 0) {
             writes = true;
             if step.pops != 2 || !storeAddrIsStorage(p, m, storage_locals[..], first, at, 1) { writes_table = true; }
-        } else if op == wasm::OP_memory_grow { writes = true; writes_table = true; }
+        } else if op == wasm::OP_memory_grow { writes = true; writes_table = true; keeps_fixed = false; }
         else if unused::isStore(op) && !unused::isOtherMemory(p, step) {
             writes = true;
             if !storeAddrIsStorage(p, m, storage_locals[..], first, at, 1) {
@@ -718,16 +733,17 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
         }
     }
     if writes {
-        forgetLoop(m, facts, keeps_generations, !writes_table, writes_alloc);
+        forgetLoop(m, facts, keeps_generations, !writes_table, writes_alloc, keeps_fixed);
         if !keeps_generations { m.live_epoch += 1; }
     }
     forgetGlobalsInRange(p, m, first, last);
-    return writes_table || !keeps_generations, writes_alloc;
+    return writes_table || !keeps_generations, writes_alloc, keeps_fixed;
 }
 
 // Hoists loop-invariant Area.table loads (`entry_base`, `entry_length`, `entry_capacity`)
-// out of loops that never mutate existing owner entries.
-fn hoistLoopTableLoads(p: const unused::Pass&, m: Memory&, facts: Facts&, loop_at: i64, loop_end: i64, pre_loop_numbers: u32, writes_alloc: bool) {
+// out of loops that never mutate existing owner entries (or fixed/frozen array parameters
+// out of loops that preserve them).
+fn hoistLoopTableLoads(p: const unused::Pass&, m: Memory&, facts: Facts&, loop_at: i64, loop_end: i64, pre_loop_numbers: u32, writes_alloc: bool, only_fixed: bool) {
     if m.hoists.len >= 32 { return; }
     var hoisted: i64 = 0;
     var in_header = true;
@@ -743,25 +759,30 @@ fn hoistLoopTableLoads(p: const unused::Pass&, m: Memory&, facts: Facts&, loop_a
                 let place = placeAt(m, m.locals[loc], off);
                 if place.area == Area.table && place.slot != 0 && field(place) != rt::entry_generation {
                     is_table_load = true;
-                    let safe_live = isLive(m, place.slot);
-                    let safe_header = in_header && (!writes_alloc || wasm::trustOwners());
-                    if (safe_live || safe_header) && hoisted < 8 && m.hoists.len < 32 &&
-                        findFact(facts, place, wasm::OP_i32_load) == none {
-                        if safe_header && wasm::trustOwners() { markLive(m, place.slot); }
-                        m.added.push(wasm::VT_i32);
-                        let dst = (m.locals.len + m.added.len - 1) as! u32;
-                        let val = fresh(m);
-                        m.numbers[val].kind = Kind.loaded;
-                        m.numbers[val].round = m.round;
-                        m.numbers[val].kept = dst;
-                        if field(place) == rt::entry_base {
-                            m.numbers[val].kind = Kind.base;
-                            m.numbers[val].slot = place.slot;
+                    let is_fixed_slot = m.numbers[place.slot].is_fixed;
+                    if only_fixed && !is_fixed_slot {
+                        // In a table-writing loop, only fixed/frozen array parameters are invariant.
+                    } else {
+                        let safe_live = is_fixed_slot || isLive(m, place.slot);
+                        let safe_header = !only_fixed && in_header && (!writes_alloc || wasm::trustOwners());
+                        if (safe_live || safe_header) && hoisted < 8 && m.hoists.len < 32 &&
+                            findFact(facts, place, wasm::OP_i32_load) == none {
+                            if safe_header && wasm::trustOwners() { markLive(m, place.slot); }
+                            m.added.push(wasm::VT_i32);
+                            let dst = (m.locals.len + m.added.len - 1) as! u32;
+                            let val = fresh(m);
+                            m.numbers[val].kind = Kind.loaded;
+                            m.numbers[val].round = m.round;
+                            m.numbers[val].kept = dst;
+                            if field(place) == rt::entry_base {
+                                m.numbers[val].kind = Kind.base;
+                                m.numbers[val].slot = place.slot;
+                            }
+                            learn(facts, Fact { place, wasm::OP_i32_load, 4, val });
+                            m.hoists.push(Hoist { at: loop_at, local: loc, offset: off, dst: dst });
+                            m.has_changed = true;
+                            hoisted += 1;
                         }
-                        learn(facts, Fact { place, wasm::OP_i32_load, 4, val });
-                        m.hoists.push(Hoist { at: loop_at, local: loc, offset: off, dst: dst });
-                        m.has_changed = true;
-                        hoisted += 1;
                     }
                 }
             }
@@ -776,7 +797,7 @@ fn hoistLoopTableLoads(p: const unused::Pass&, m: Memory&, facts: Facts&, loop_a
 }
 
 // Follows the values through a body and decides what becomes of each step.
-fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:], arrays: u64) {
+fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:], arrays: u64, fixed_arrays: u64, self_invalidates_fixed: bool) {
     let count = p.steps.len;
     m.numbers.clear(); m.heads.clear(); m.heads.resize(buckets, 0);
     m.saved.clear(); m.locals.clear(); m.log.clear(); m.globals.clear(); m.glog.clear(); m.livelog.clear();
@@ -803,10 +824,14 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:], arrays: u6
     }
     for _, local in p.kinds { m.locals.push(fresh(m)); m.numbers[m.locals[local]].home = local as! u32; }
     for _ in 0..m.gcount { m.globals.push(fresh(m)); }
-    if arrays != 0 {
+    if arrays != 0 || fixed_arrays != 0 {
         let limit = if p.params < 64 { p.params } else { 64 };
         for param in 0..limit {
             if ((arrays >> (param as u32)) & 1) != 0 { markLive(m, m.locals[param]); }
+            if !self_invalidates_fixed && ((fixed_arrays >> (param as u32)) & 1) != 0 {
+                m.numbers[m.locals[param]].is_fixed = true;
+                markLive(m, m.locals[param]);
+            }
         }
     }
     for at in 0..addresses.len / 2 {
@@ -850,9 +875,9 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:], arrays: u6
             if opcode == wasm::OP_loop {
                 let pre_loop_numbers = m.numbers.len as! u32;
                 forgetWritten(p, m, at, m.ends[at]);
-                let writes_table, writes_alloc = enterLoop(p, m, facts, at, m.ends[at]);
-                if !is_dead && !writes_table {
-                    hoistLoopTableLoads(p, m, facts, at, m.ends[at], pre_loop_numbers, writes_alloc);
+                let writes_table, writes_alloc, keeps_fixed = enterLoop(p, m, facts, at, m.ends[at], self_invalidates_fixed);
+                if !is_dead && (!writes_table || keeps_fixed) {
+                    hoistLoopTableLoads(p, m, facts, at, m.ends[at], pre_loop_numbers, writes_alloc, writes_table);
                 }
                 m.round += 1;
                 m.fresh_epoch += 1;
@@ -1003,7 +1028,12 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:], arrays: u6
                 let keeps = if opcode == wasm::OP_call_indirect { !m.table_releases[step.operand] } else { !m.release[step.operand] };
                 let wt = if opcode == wasm::OP_call_indirect { m.table_writes_table[step.operand] } else { m.writes_table[step.operand] };
                 let wa = if opcode == wasm::OP_call_indirect { m.table_writes_alloc[step.operand] } else { m.writes_alloc[step.operand] };
-                forgetLoop(m, facts, keeps, keeps && !wt, wa);
+                let kf = !self_invalidates_fixed && (if opcode == wasm::OP_call_indirect {
+                    !m.table_invalidates_fixed[step.operand]
+                } else {
+                    !m.invalidates_fixed[step.operand]
+                });
+                forgetLoop(m, facts, keeps, keeps && !wt, wa, kf);
                 if !keeps { m.live_epoch += 1; }
                 m.round += 1;
                 m.fresh_epoch += 1;
@@ -1199,6 +1229,8 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
     writes_tbl.resize(nodes, false);
     var writes_alc: bool[>..<] = [];
     writes_alc.resize(nodes, false);
+    var inv_fixed: bool[>..<] = [];
+    inv_fixed.resize(nodes, false);
     var graph = CallGraph {};
     graph.heads.resize(nodes, 0);
 
@@ -1206,7 +1238,11 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
         writes_mem[i] = true;
         writes_tbl[i] = true;
         writes_alc[i] = true;
+        if !sure::isSafeImport(module, i) { inv_fixed[i] = true; }
         setAllGlobals(m, i);
+    }
+    for item in module.exports {
+        if item.kind == wasm::EXPORT_function && (item.index as i64) < total { inv_fixed[item.index] = true; }
     }
     for called in module.table {
         let sig = if called < imports { module.imports[called].signature } else { module.functions[called - imports].signature };
@@ -1217,16 +1253,24 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
         let id = imports + index;
         let summary = p.summaries[index];
         let is_rt = id < module.names.len && module.names[id].present && isRuntime(module, id);
+        if is_rt {
+            if isNamed(module, id, "runtime.free_persistent") || isNamed(module, id, "runtime.reset") ||
+                isNamed(module, id, "runtime.undo_rewind") {
+                inv_fixed[id] = true;
+            }
+        }
         if !summary.readable {
             writes_mem[id] = true;
             writes_tbl[id] = !is_rt || !isTableSafeRuntime(module, id);
             writes_alc[id] = true;
+            if !is_rt { inv_fixed[id] = true; }
             setAllGlobals(m, id);
         } else {
             if function.prepares || summary.writes_memory { writes_mem[id] = true; }
             for global in p.written_globals[summary.first_global..summary.end_global] {
                 setGlobalBit(m, id, global);
                 if global == m.owner_top || global == m.stack_pointer { writes_alc[id] = true; }
+                if !is_rt && global == m.owner_top { inv_fixed[id] = true; }
             }
             if is_rt {
                 if !isTableSafeRuntime(module, id) { writes_tbl[id] = true; }
@@ -1254,22 +1298,27 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
     propagateBool(graph, writes_mem);
     propagateBool(graph, writes_tbl);
     propagateBool(graph, writes_alc);
+    propagateBool(graph, inv_fixed);
     m.reads_only.clear();
     m.writes_table.clear();
     m.writes_alloc.clear();
+    m.invalidates_fixed.clear();
     for i in 0..total {
         let is_const = i >= imports && module.functions[i - imports].is_constant;
         m.reads_only.push(is_const || !writes_mem[i]);
         m.writes_table.push(!is_const && writes_tbl[i]);
         m.writes_alloc.push(!is_const && writes_alc[i]);
+        m.invalidates_fixed.push(!is_const && inv_fixed[i]);
     }
     m.table_reads_only.clear();
     m.table_writes_table.clear();
     m.table_writes_alloc.clear();
+    m.table_invalidates_fixed.clear();
     for sig in 0..sigs {
         m.table_reads_only.push(!writes_mem[total + sig]);
         m.table_writes_table.push(writes_tbl[total + sig]);
         m.table_writes_alloc.push(writes_alc[total + sig]);
+        m.table_invalidates_fixed.push(inv_fixed[total + sig]);
     }
 
     // Propagate writes_global bitsets backward through callers and table signatures.
@@ -1556,6 +1605,8 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true, owne
     for releases, sig in c.table_releases_sig {
         m.table_releases.push(releases || c.table_invalidates_sig[sig]);
     }
+    m.rt_release = c.rt_release;
+    m.rt_compact = c.rt_compact;
     for i in 0..imports + module.functions.len {
         m.release.push(c.release[i] || c.invalidates_all[i]);
         if isNamed(module, i, "runtime.check") { m.check = i as! u32; }
@@ -1573,7 +1624,7 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true, owne
     for index in 0..module.functions.len {
         if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
         follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] },
-            if use_addresses { module.functions[index].arrays } else { 0 });
+            module.functions[index].arrays, module.functions[index].fixed_arrays, m.invalidates_fixed[imports + index]);
         if m.has_changed {
             change(p, m);
             module.functions[index].body = wasm::own(module, m.out[..]);
