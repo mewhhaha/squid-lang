@@ -412,6 +412,9 @@ func rounds (c: U8): U32 =>
             "panic": "t := self + known c",
             "leaves": "if c == 125 and last == 114: break\n    last := c\n    t := self + 1",
             "kept": "if c <= 44u8:\n      continue\n    out[i] := rank c",
+            "bits": "if c == 111: w32 := self | (1u32 << i)",
+            "flips": "w64 := self ^ (((rank c) & 1u8).to_u64 << (i + 3).to_u64)",
+            "packs": "w64 := self | ((rank c).to_u64 << (i << 3).to_u64)",
         }
         parts = [helpers, """func text (n: U32) -> (pure: Bool): #[U8] =>
   let out: #[U8] = #[]
@@ -426,8 +429,10 @@ func rounds (c: U8): U32 =>
   let (t, low) = (0u32, 1000u32)
   let (last, old) = (7u8, 3u8)
   let on = false
+  let (w32, w64) = (5u32, 9u64)
 """
         tail = """  let h = (t * 31 ^ low) * 31 ^ last.to_u32 * 257 ^ old.to_u32 ^ (if on then 65536 else 0)
+  h := (self * 31 ^ w32) * 31 ^ (w64 ^ (w64 >> 29u64)).to_u32
   let at = 0u32
   for ever:
     if at >= n: break

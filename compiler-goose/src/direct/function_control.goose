@@ -29214,7 +29214,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
     let before_blocks = g.s.code.len;
     var counted_done = false;
-    var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
     var selection = StreamSelection {};
     let sparse = info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection);
@@ -29276,27 +29275,18 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let v3_err = tryEmitVec3MaybeLoop4x(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if v3_err != Error.none { return neverVal(), v3_err; }
         {
-            let u8pk_err = tryEmitU8CasePackU64Loop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-            if u8pk_err != Error.none { return neverVal(), u8pk_err; }
-            let u8bm_done, u8bm_complete, u8bm_err = tryEmitU8BitmaskPackLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
-            if u8bm_err != Error.none { return neverVal(), u8bm_err; }
-            u8_bitmask_done = u8bm_done;
-            if u8bm_complete {
-                counted_done = true;
-            } else {
-                let u8x_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0));
-                if u8x_err != Error.none { return neverVal(), u8x_err; }
-                let v3r_err = tryEmitVec3MaybeReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-                if v3r_err != Error.none { return neverVal(), v3r_err; }
-                let esc_err = tryEmitVectorEscapeLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
-                if esc_err != Error.none { return neverVal(), esc_err; }
-                var aff_ip_mask: u32 = 0;
-                for ci in 0..4 {
-                    if carry_in_place[ci] { aff_ip_mask |= (1 << (ci as u32)); }
-                }
-                let aff_err = tryEmitAffineUnrollLoop(g, f, id, info, iteration, index, w(g, end, 0), aff_ip_mask);
-                if aff_err != Error.none { return neverVal(), aff_err; }
+            let u8x_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0));
+            if u8x_err != Error.none { return neverVal(), u8x_err; }
+            let v3r_err = tryEmitVec3MaybeReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            if v3r_err != Error.none { return neverVal(), v3r_err; }
+            let esc_err = tryEmitVectorEscapeLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            if esc_err != Error.none { return neverVal(), esc_err; }
+            var aff_ip_mask: u32 = 0;
+            for ci in 0..4 {
+                if carry_in_place[ci] { aff_ip_mask |= (1 << (ci as u32)); }
             }
+            let aff_err = tryEmitAffineUnrollLoop(g, f, id, info, iteration, index, w(g, end, 0), aff_ip_mask);
+            if aff_err != Error.none { return neverVal(), aff_err; }
         }
     }
     if !counted_done && !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
@@ -29309,7 +29299,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if u8x_arr_err != Error.none { return neverVal(), u8x_arr_err; }
     }
     // Loops over bytes that no narrower form above has taken.
-    if !counted_done && !u8_bitmask_done && selective_resize && g.s.code.len == before_blocks &&
+    if !counted_done && selective_resize && g.s.code.len == before_blocks &&
         (info.kind == core::LoopKind.range || (info.kind == core::LoopKind.array && ptr_view_step <= 1)) {
         let block_err = tryEmitMemoryLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), ptr_view_step == 1);
         if block_err != Error.none { return neverVal(), block_err; }
@@ -29706,7 +29696,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 wb_done = wd;
             }
             if !wb_done {
-                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done);
+                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, true);
                 if ferr != Error.none { f.spec_loop_depth = prev_spec_depth; return neverVal(), ferr; }
             }
             popCheckedArraysAt(f, spec_if);
@@ -29719,7 +29709,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
     }
 
-    if !emitted_loop && !u8_bitmask_done && !mayFork(g, f) &&
+    if !emitted_loop && !mayFork(g, f) &&
         ((has_source && info.kind == core::LoopKind.array) || (has_index && !has_source && info.kind == core::LoopKind.range)) {
         let copied, err = tryEmitAppendSource(g, f, id, info, iteration, outgoing, source);
         if err != Error.none { return neverVal(), err; }
@@ -29756,7 +29746,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if ramp_flag != 0xffffffff {
             lget(g, ramp_flag);
             ramp_if = open(g, f, OP_if_);
-            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, true);
             f.read_ramp_base = 0xffffffff;
             if fast_err != Error.none { return neverVal(), fast_err; }
             popCheckedArraysAt(f, ramp_if);
@@ -29772,7 +29762,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             copied, cerr = copyCollectedRows(g, f, id, info, iteration, outgoing, source, index, end_loc);
         }
         if !copied {
-            cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
+            cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, ramp_flag == 0xffffffff, range_step, seed_flags);
         }
         if collecting {
             f.append_slot = 0xffffffff;

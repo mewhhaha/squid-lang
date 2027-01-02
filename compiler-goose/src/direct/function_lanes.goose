@@ -70,6 +70,10 @@ root struct Lanes {
     steps: u32 = 0,
     // Parts computed for an earlier group are stale.
     group: u32 = 1,
+    // The last steps are a group too, if it can read past them.
+    partial: bool = false,
+    // The number of steps, if it is a literal.
+    known: u32 = 0,
     // A local that is never less than the number of steps.
     limit: u32 = three::missing,
     // Its place in the turn.
@@ -779,6 +783,9 @@ struct LaneSum {
     some: bool = false,
     // A float that stays finite has no NaN to make canonical.
     finite: bool = false,
+    // Each step puts a bit or a byte in a place of its own, `pitch` bits after
+    // the one before. `shift` is the place, and `base` has it for the group.
+    pitch: u32 = 0, shift: u32 = 0, base: u32 = 0,
     first: u32 = 0, accs: u32 = 0
 }
 // One scalar of a carry. `set` is a value that every step gives it again.
@@ -1127,6 +1134,57 @@ recursive fn laneTestWidth(n: const three::Net&, id: u32, depth: u32 = 0) -> u32
     let b = if w.b == 0 { a } else { laneTestWidth(n, w.b, depth + 1) };
     return if a < b { a } else { b };
 }
+// How far a shift count moves on each step, and if it is a multiple of eight.
+// Only its lowest bits count, which a conversion keeps.
+recursive fn lanePitch(n: const three::Net&, p: const ThreePlan&, id: u32, counter: u32, states: const LaneCarry[:], moving: const u32[:], depth: u32 = 0) -> u64, bool, bool {
+    if id == counter { return 1, false, true; }
+    if three::isLiteral(n, id) { return 0, (three::literalU64(n, id) & 7) == 0, true; }
+    for state in states { if state.word == id && state.slope != 0 { return state.slope, false, true; } }
+    let w .= n.words[id];
+    if depth < 12 && w.form == three::Form.operation && !three::isFloat(n.words[w.a].ty) {
+        let literal = w.b != 0 && three::isLiteral(n, w.b);
+        let value = if literal { three::literalU64(n, w.b) } else { 0 };
+        let a, whole, known = lanePitch(n, p, w.a, counter, states, moving, depth + 1);
+        if known {
+            if w.op == core::Op.numeric_convert { return a, whole, true; }
+            if w.op == core::Op.mul && literal { return a * value, whole || (value & 7) == 0, true; }
+            if w.op == core::Op.shift_left && literal && value < 32 { return a << value, whole || value >= 3, true; }
+            if w.op == core::Op.add || w.op == core::Op.sub {
+                let b, even, steady = lanePitch(n, p, w.b, counter, states, moving, depth + 1);
+                if steady { return if w.op == core::Op.add { a + b } else { a - b }, whole && even, true; }
+            }
+        }
+    }
+    return 0, false, laneSteady(n, p, id, moving);
+}
+// The value that a step shifts to its place, and the shift count.
+recursive fn lanePlaced(n: three::Net&, p: const ThreePlan&, id: u32, test: u32, depth: u32 = 0) -> u32, u32, u32 {
+    let w = n.words[id];
+    if w.form == three::Form.operation && w.op == core::Op.shift_left { return w.a, test, w.b; }
+    if depth > 12 || w.form != three::Form.choose { return 0, 0, 0; }
+    if three::isLitZero(n, w.c) { return lanePlaced(n, p, w.b, threeAnd(n, p, test, w.a), depth + 1); }
+    if three::isLitZero(n, w.b) { return lanePlaced(n, p, w.c, threeAnd(n, p, test, three::mux(n, w.a, p.no, p.yes)), depth + 1); }
+    return 0, 0, 0;
+}
+// The bit or the byte of each step, if the shifts set them side by side.
+fn lanePacked(n: three::Net&, p: const ThreePlan&, id: u32, counter: u32, states: const LaneCarry[:], moving: const u32[:]) -> u32, u32, u32 {
+    let value, test, shift = lanePlaced(n, p, id, p.yes);
+    if value == 0 || test == 0 { return 0, 0, 0; }
+    let pitch, whole, known = lanePitch(n, p, shift, counter, states, moving);
+    if !known || !(pitch == 1 || (pitch == 8 && whole)) { return 0, 0, 0; }
+    let w = n.words[value];
+    for k in (pitch as i64)..(three::width(w.ty) as i64) { if w.bits[k] != 0 { return 0, 0, 0; } }
+    var leaves: u32 = 0;
+    let byte = laneNarrowed(n, value, wasmty::u8_, leaves);
+    if pitch == 8 {
+        if byte == 0 { return 0, 0, 0; }
+        return if test == p.yes { byte } else { three::mux(n, test, byte, laneLiteral(n, wasmty::u8_, 0)) }, shift, 8;
+    }
+    if three::isLitOne(n, value) { return test, shift, 1; }
+    let small = if byte == 0 { value } else { byte };
+    let some = three::operation(n, core::Op.not_equal, wasmty::boolean, small, laneLiteral(n, n.words[small].ty, 0));
+    return if some == 0 { 0 } else { threeAnd(n, p, test, some) }, shift, 1;
+}
 // Leave the loop to the scalar code, and say why in the allocation report.
 fn laneDecline(g: const Generator&, f: Fn&, p: const ThreePlan&, n: const three::Net&, id: u32, why: Chars) -> bool, bool, Error {
     threeReport(g, f, id, "scalar", if p.reason.len != 0 { p.reason } else { why }, p, n);
@@ -1213,6 +1271,43 @@ fn laneAccumulate(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, sum: L
 }
 fn laneExtract(g: Generator&, width: u32) {
     simdLaneOp(g, if width == 8 { SIMD_i64x2_extract_lane } else if width == 4 { SIMD_i32x4_extract_lane } else if width == 2 { SIMD_i16x8_extract_lane_u } else { SIMD_i8x16_extract_lane_u }, 0);
+}
+// Move the bits or bytes of one group to their places. Places past the end
+// of the carry start again at its first bit, like the shifts. Of a group at
+// the end, only the first `some` steps count.
+fn lanePlaces(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, sum: LaneSum, some: u32 = three::missing) {
+    let wide = three::isWide(sum.ty);
+    lget(g, sum.local);
+    if sum.pitch == 1 {
+        let width: u32 = if L.masks[sum.delta] == 0 { 16 / L.steps } else { L.masks[sum.delta] as u32 };
+        for part in 0..(L.steps * width / 16) {
+            lanePart(g, f, L, n, sum.delta, width, part);
+            simdOp(g, LANE_i8_bitmask + 32 * laneLog(width));
+            if part != 0 { i32Const(g, part * 16 / width); op(g, OP_i32_shl); op(g, OP_i32_or); }
+        }
+        if some != three::missing {
+            i32Const(g, ~(0 as u32)); lget(g, some); op(g, OP_i32_shl); i32Const(g, ~(0 as u32)); op(g, OP_i32_xor); op(g, OP_i32_and);
+        }
+        if wide { op(g, OP_i64_extend_i32_u); }
+    } else {
+        let vector = local(g, f, VT_v128);
+        lanePart(g, f, L, n, sum.delta, 1, 0);
+        if some != three::missing {
+            laneHeld(g, f, L, [0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c]);
+            lget(g, some); simdOp(g, SIMD_i8x16_splat); simdOp(g, SIMD_i8x16_lt_u); simdOp(g, SIMD_v128_and);
+        }
+        lset(g, vector);
+        var span: u32 = 8;
+        while span >= laneBytes(sum.ty) {
+            lget(g, vector); lget(g, vector); lget(g, vector); laneShuffle(g, span, true); laneSumOp(g, sum); lset(g, vector);
+            span /= 2;
+        }
+        lget(g, vector);
+        laneExtract(g, laneBytes(sum.ty));
+    }
+    lget(g, sum.base); op(g, if wide { OP_i64_rotl } else { OP_i32_rotl });
+    op(g, laneIntOp(sum.op, wide));
+    lset(g, sum.local);
 }
 // Combine all accumulators with the scalar carry.
 fn laneFinish(g: Generator&, f: Fn&, sum: LaneSum, accs: const u32[:]) {
@@ -1853,6 +1948,14 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         if width == 8 && (code == core::Op.min || code == core::Op.max) { return laneDecline(g, f, p, n, id, "carry"); }
         var sum = LaneSum { local: state.local, ty: state.ty, op: code, delta: delta, word: state.word, whole: delta, width: width, unsigned: !three::isSigned(state.ty) };
         sum.finite = state.ty == wasmty::f32_ && carries.len == 1 && isBoundedFiniteF32(carryRangeF32(g, f, m, info, carries[state.at]));
+        if (code == core::Op.bit_or || code == core::Op.bit_xor) && width >= 4 {
+            let value, shift, pitch = lanePacked(n, p, delta, counter, states[..], moving[..]);
+            if value != 0 {
+                sum.delta = value; sum.shift = shift; sum.pitch = pitch;
+                sums.push(sum);
+                continue;
+            }
+        }
         // Add, combine or compare in the narrowest lanes that hold the value.
         if state.ty != wasmty::boolean && code != core::Op.bit_and &&
             ((code != core::Op.max && code != core::Op.min) || sum.unsigned) {
@@ -2048,6 +2151,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     for store in stores[..] { least = min(least, laneBytes(store.elem)); }
     for sum in sums[..] { if sum.ty == wasmty::boolean { least = min(least, sum.width); } }
     for term in terms[..] { if L.masks[term.test] != 0 { least = min(least, L.masks[term.test] as u32); } }
+    for sum in sums[..] { if sum.pitch != 0 { least = min(least, max(1, L.masks[sum.delta] as u32)); } }
     if stop != 0 && L.masks[stop] != 0 { least = min(least, L.masks[stop] as u32); }
     for pass in 0..2 {
         for at in 1..count {
@@ -2075,7 +2179,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     for state in states[..] { once += full[state.set]; }
     for term in terms[..] { once += full[term.value]; }
     for port in ports[..] { once += full[port.index]; }
-    for sum in sums[..] { if sum.closed { once += full[sum.whole]; } }
+    for sum in sums[..] { once += if sum.closed { full[sum.whole] } else { full[sum.shift] }; }
     for chain in L.chains[..] { if L.checked[chain.word] == 1 { once += full[chain.word]; } }
     if once > 2048 { return laneDecline(g, f, p, n, id, "budget"); }
     // Without lanes there are only closed forms, which take any count.
@@ -2086,7 +2190,14 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     let known, fixed = laneKnownSteps(m, info);
     // No more steps than the end, whatever the first one is.
     if pointer == 0 { L.limit = end; }
-    if (fixed && known < per) || (lanes && !appends && pointer == 0 && scalarAtMost(f, end, per - 1)) { return laneDecline(g, f, p, n, id, "short"); }
+    // Bits and bytes of steps that do not exist are easy to leave out. So a
+    // last group can read past the end, and short loops need no other code.
+    L.partial = lanes && stop == 0 && stores.len == 0 && !appends && lasts.len == 0 && L.chains.len == 0 && ports.len != 0 && L.fields == 1;
+    for sum in sums[..] { if sum.pitch == 0 && !sum.closed { L.partial = false; } }
+    if sums.len == 0 || (fixed && known % per == 0) { L.partial = false; }
+    if fixed { L.known = known; }
+    let fewest = if L.partial { 4 } else { per };
+    if (fixed && known < fewest) || (lanes && !appends && pointer == 0 && scalarAtMost(f, end, fewest - 1)) { return laneDecline(g, f, p, n, id, "short"); }
     if wasm::memory64Enabled() && stores.len + ports.len != 0 { return laneDecline(g, f, p, n, id, "memory64"); }
 
     // Nothing was emitted so far. From here on the prefix is committed.
@@ -2151,7 +2262,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         }
         memories.push(memory);
     }
-    if appends { i32Const(g, 1); } else { lget(g, trips); i32Const(g, per); op(g, OP_i32_ge_u); }
+    if appends { i32Const(g, 1); } else { lget(g, trips); i32Const(g, if L.partial { 1 } else { per }); op(g, OP_i32_ge_u); }
     for base in doubtful[..] { lget(g, base); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); }
     for &port, pi in ports[..] {
         if appends && pi == 0 {
@@ -2232,6 +2343,19 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
     threeReport(g, f, id, "lanes", if appends { "append" } else if stores.len != 0 { "store" } else if stop != 0 { "search" } else { "reduce" }, p, n);
     return true, !lanes && !appends && stop == 0 && ports.len == 0, Error.none;
 }
+// Read the elements of one group.
+fn laneLoads(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const ThreePlan&, ports: const LanePort[:], places: const u32[:], group: u32) {
+    for read, ri in p.reads[..] {
+        let t = n.words[read.item].ty;
+        if L.uses[read.item] == 0 { continue; }
+        let pi = places[ri * 2];
+        for part in 0..laneParts(L, laneBytes(t)) {
+            laneLoad(g, f, L, ports[pi], pi, places[ri * 2 + 1], laneBytes(t), group * L.steps * ports[pi].stride, part);
+            if t == wasmty::boolean { v128Const4(g, 0); simdOp(g, SIMD_i8x16_ne); }
+            lset(g, L.loads[ri * 16 + part]);
+        }
+    }
+}
 // The loops over whole groups, from the cursors on. Sets `done` to the number
 // of steps taken.
 fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const ThreePlan&, stores: const ThreeStore[:], sums: LaneSum[>..]&, terms: LaneTerm[>..]&,
@@ -2282,10 +2406,14 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
     for _ in 0..(ports.len * 64) { L.raws.push(0); L.raw_stamp.push(0); }
     // Sixty-four bytes per turn while they last, then one group.
     var blocks: u32 = 64 / (per * L.fields * most);
-    if stop != 0 || blocks == 0 || reads > 8 || count > 160 { blocks = 1; }
+    if stop != 0 || blocks == 0 || reads > 8 || count > 160 || L.partial { blocks = 1; }
     else if L.limit != three::missing && scalarAtMost(f, L.limit, per * blocks - 1) { blocks = 1; }
     // Without memory to wait for, the products of a chain take the longest.
     else if L.chains.len != 0 && ports.len == 0 { blocks *= 2; }
+    if L.known != 0 { blocks = max(1, min(blocks, L.known / per)); }
+    // All steps in one turn.
+    let once = stop == 0 && L.known == per * blocks;
+    while !once && blocks & (blocks - 1) != 0 { blocks &= blocks - 1; }
     for &chain in L.chains[..] {
         if L.checked[chain.word] != 1 { continue; }
         let width = laneBytes(chain.ty);
@@ -2330,6 +2458,16 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
             for &term in terms[sum.term..(sum.term + sum.terms)] { term.count = constLocal(g, f, 0); }
             continue;
         }
+        if sum.pitch != 0 {
+            for other in sums[..] { if other.base != 0 && other.shift == sum.shift && other.ty == sum.ty { sum.base = other.base; } }
+            if sum.base != 0 { continue; }
+            let wide = three::isWide(sum.ty);
+            threeWord(g, f, n, sum.shift);
+            if wide != three::isWide(n.words[sum.shift].ty) { op(g, if wide { OP_i64_extend_i32_u } else { OP_i32_wrap_i64 }); }
+            sum.base = local(g, f, if wide { VT_i64 } else { VT_i32 });
+            lset(g, sum.base);
+            continue;
+        }
         if sum.closed || sum.scanned || three::isFloat(sum.ty) { continue; }
         let t = n.words[sum.delta].ty;
         let from: u32 = if t == wasmty::boolean { sum.width } else { laneBytes(t) };
@@ -2351,15 +2489,19 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
     let left = local32(g, f);
     let before = g.s.code.len;
     for round in 0..2 {
-        if round == 1 && blocks == 1 { break; }
+        if round == 1 && (blocks == 1 || once) { break; }
         let turn = if round == 0 { blocks } else { 1 };
         lget(g, trips);
-        i32Const(g, if round == 0 { ~(per * blocks - 1) } else { (per * blocks - 1) & ~(per - 1) });
-        op(g, OP_i32_and);
-        ltee(g, left);
+        // An earlier pass can have done a part.
+        if once { i32Const(g, L.known); op(g, OP_i32_eq); ltee(g, done); }
+        else {
+            i32Const(g, if round == 0 { ~(per * blocks - 1) } else { (per * blocks - 1) & ~(per - 1) });
+            op(g, OP_i32_and);
+            ltee(g, left);
+        }
         let some = open(g, f, OP_if_);
         // Without an early exit, count with the first cursor.
-        let direct = stop == 0 && ports.len != 0;
+        let direct = stop == 0 && ports.len != 0 && !once;
         if direct { lget(g, left); i32Const(g, ports[0].stride); op(g, OP_i32_mul); lget(g, ports[0].cursor); op(g, OP_i32_add); lset(g, left); }
         for &chain in L.chains[..] {
             if L.checked[chain.word] != 1 { continue; }
@@ -2369,20 +2511,11 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
             if turn != 1 { laneStride(g, f, chain, turn * per); }
         }
         let out = if stop != 0 { open(g, f, OP_block) } else { 0 };
-        let top = open(g, f, OP_loop);
+        let top = if once { 0 } else { open(g, f, OP_loop) };
         for group in 0..turn {
             L.group += 1;
             L.place = group as u32;
-            for read, ri in p.reads[..] {
-                let t = n.words[read.item].ty;
-                if L.uses[read.item] == 0 { continue; }
-                let pi = places[ri * 2];
-                for part in 0..laneParts(L, laneBytes(t)) {
-                    laneLoad(g, f, L, ports[pi], pi, places[ri * 2 + 1], laneBytes(t), group * per * ports[pi].stride, part);
-                    if t == wasmty::boolean { v128Const4(g, 0); simdOp(g, SIMD_i8x16_ne); }
-                    lset(g, L.loads[ri * 16 + part]);
-                }
-            }
+            laneLoads(g, f, L, n, p, ports, places, group as u32);
             for scan in L.scans[..] { if scan.back != 0 { lget(g, scan.run); lset(g, scan.back); } }
             if stop != 0 {
                 // A test that is the same on every step has no width of its own.
@@ -2406,6 +2539,7 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
             for port, pi in ports { if port.written { laneStore(g, f, L, n, stores, port, pi as u32, group * per * port.stride); } }
             for sum in sums[..] {
                 if sum.closed { continue; }
+                if sum.pitch != 0 { lanePlaces(g, f, L, n, sum); continue; }
                 if sum.terms != 0 && !sum.scanned {
                     for term in terms[sum.term..(sum.term + sum.terms)] {
                         let width: u32 = if L.masks[term.test] == 0 { 16 / per } else { L.masks[term.test] as u32 };
@@ -2428,6 +2562,15 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
                 if scan.op != core::Op.none || L.stamp[(scan.word as i64) * 64 + laneLog(scan.width) * 16] == L.group { continue; }
                 laneScanGroup(g, f, L, n, scan);
             }
+            for sum, si in sums[..] {
+                var first = sum.pitch != 0;
+                for other in sums[..si] { if other.pitch != 0 && other.base == sum.base { first = false; } }
+                if !first { continue; }
+                let wide = three::isWide(sum.ty);
+                lget(g, sum.base);
+                if wide { i64Const(g, (sum.pitch * per) as i64); op(g, OP_i64_add); } else { i32Const(g, sum.pitch * per); op(g, OP_i32_add); }
+                lset(g, sum.base);
+            }
             for at in 1..count {
                 if L.held[at] == three::missing || !L.line[at] { continue; }
                 let width = laneBytes(n.words[at].ty);
@@ -2444,23 +2587,41 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
             for part in 0..parts { laneAdvance(g, chain, chain.parts[part], chain.parts[part]); }
         }
         for port, pi in ports {
-            if pi == 0 && direct { continue; }
+            if once || (pi == 0 && direct) { continue; }
             lget(g, port.cursor); i32Const(g, turn * per * port.stride); op(g, OP_i32_add); lset(g, port.cursor);
         }
         if direct {
             lget(g, ports[0].cursor); i32Const(g, turn * per * ports[0].stride); op(g, OP_i32_add); ltee(g, ports[0].cursor);
             lget(g, left); op(g, OP_i32_ne);
-        } else { lget(g, left); i32Const(g, turn * per); op(g, OP_i32_sub); ltee(g, left); }
-        br(g, f, OP_br_if, top);
-        close(g, f);
+        } else if !once { lget(g, left); i32Const(g, turn * per); op(g, OP_i32_sub); ltee(g, left); }
+        if !once { br(g, f, OP_br_if, top); close(g, f); }
         if stop != 0 { close(g, f); }
         popCheckedArraysAt(f, some);
         close(g, f);
     }
-    laneValues(g, L, before);
-    lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and);
-    if stop != 0 { lget(g, left); op(g, OP_i32_sub); }
+    if once { lget(g, done); i32Const(g, L.known); op(g, OP_i32_mul); }
+    else {
+        lget(g, trips); i32Const(g, ~(per - 1)); op(g, OP_i32_and);
+        if stop != 0 { lget(g, left); op(g, OP_i32_sub); }
+    }
     lset(g, done);
+    if L.partial {
+        lget(g, trips); i32Const(g, per - 1); op(g, OP_i32_and); ltee(g, left);
+        i32Const(g, 0); op(g, OP_i32_ne);
+        for port in ports {
+            op(g, OP_memory_size); uleb(g, port.memory); i32Const(g, 16); op(g, OP_i32_shl);
+            i32Const(g, per * port.stride); op(g, OP_i32_sub); lget(g, port.cursor); op(g, OP_i32_ge_u); op(g, OP_i32_and);
+        }
+        let some = open(g, f, OP_if_);
+        L.group += 1;
+        L.place = 0;
+        laneLoads(g, f, L, n, p, ports, places, 0);
+        for sum in sums[..] { if sum.pitch != 0 { lanePlaces(g, f, L, n, sum, left); } }
+        lget(g, trips); lset(g, done);
+        popCheckedArraysAt(f, some);
+        close(g, f);
+    }
+    laneValues(g, L, before);
     for chain in L.chains[..] {
         if L.checked[chain.word] != 1 || chain.local == 0 { continue; }
         let width = laneBytes(chain.ty);
@@ -2480,7 +2641,7 @@ fn laneGroups(g: Generator&, f: Fn&, L: Lanes&, n: const three::Net&, p: const T
         lset(g, scan.local);
     }
     for sum in sums[..] {
-        if sum.closed { continue; }
+        if sum.closed || sum.pitch != 0 { continue; }
         if sum.terms != 0 && !sum.scanned {
             let wide = three::isWide(sum.ty);
             lget(g, sum.local);
