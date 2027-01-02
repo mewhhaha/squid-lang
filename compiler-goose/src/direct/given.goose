@@ -28,11 +28,20 @@ struct Construct {
     // Whether something came to it, and to where it goes on.
     was_reached: bool,
     is_reached: bool = false,
+    // Whether `around` holds merged exit locals for this construct.
+    has_around: bool = false,
+    // For an `if`: whether `else` has started, whether `then` reached `else`, and undo-log marks.
+    in_else: bool = false,
+    then_reached: bool = false,
+    log_mark: i64 = 0,
+    then_start: i64 = 0,
+    then_end: i64 = 0,
     // Whether a jump back to the loop brought something else.
     has_changed: bool = false,
     // Where its results are in `values`.
     first_value: i64 = 0
 }
+struct LocalWrite { local: u32, before: u32 }
 // A value that was read from a local by a step.
 struct Read { local: i64, at: i64 }
 struct Call { called: i64, caller: i64 }
@@ -50,6 +59,13 @@ root struct Finder {
     // Now, where each construct around goes on, and for an `if` what was before it.
     locals: u32[>..<] = [],
     around: u32[>..<] = [],
+    log: LocalWrite[>..<] = [],
+    saved_then: LocalWrite[>..<] = [],
+    merge_buf: LocalWrite[>..<] = [],
+    else_buf: LocalWrite[>..<] = [],
+    seen_local: u32[>..<] = [],
+    merge_gen: u32 = 0,
+    block_locals: u32[>..<] = [],
     constructs: Construct[>..<] = [],
     stack: u32[>..<] = [],
     values: u32[>..<] = [],
@@ -114,6 +130,22 @@ inline fn meet(left: u32, right: u32) -> u32 {
     return if left == not_yet { right } else { anything };
 }
 
+inline fn setLocal(f: Finder&, local: u32, val: u32) {
+    let before = f.locals[local];
+    if before == val { return; }
+    if f.constructs.len != 0 { f.log.push(LocalWrite { local, before }); }
+    f.locals[local] = val;
+    if val == filled || val == next_function { f.block_locals.push(local); }
+}
+
+fn undoLog(f: Finder&, mark: i64) {
+    while f.log.len > mark {
+        let w = f.log[f.log.len - 1];
+        f.locals[w.local] = w.before;
+        f.log.pop();
+    }
+}
+
 // Joins the locals into those at the place in `around`. Returns whether they change.
 fn join(f: Finder&, first: i64) -> bool {
     var has_changed = false;
@@ -124,19 +156,90 @@ fn join(f: Finder&, first: i64) -> bool {
     return has_changed;
 }
 fn keep(f: Finder&, first: i64) { for i in 0..f.locals.len { f.around[first + i] = f.locals[i]; } }
-fn restore(f: Finder&, first: i64) { for i in 0..f.locals.len { f.locals[i] = f.around[first + i]; } }
+fn keepJoined(f: Finder&, first: i64) { for i in 0..f.locals.len { f.around[first + i] = joined(f.locals[i]); } }
+fn restore(f: Finder&, first: i64) {
+    if f.constructs.len == 0 {
+        for i in 0..f.locals.len { f.locals[i] = f.around[first + i]; }
+        return;
+    }
+    for i in 0..f.locals.len {
+        let val = f.around[first + i];
+        if f.locals[i] != val {
+            f.log.push(LocalWrite { i as! u32, f.locals[i] });
+            f.locals[i] = val;
+        }
+    }
+}
+fn setAllNotYet(f: Finder&) {
+    if f.constructs.len == 0 {
+        for i in 0..f.locals.len { f.locals[i] = not_yet; }
+        return;
+    }
+    for i in 0..f.locals.len {
+        if f.locals[i] != not_yet {
+            f.log.push(LocalWrite { i as! u32, f.locals[i] });
+            f.locals[i] = not_yet;
+        }
+    }
+}
+
+// Materializes `around` lazily when a `br`/`br_if`/`br_table` targets a `block` or `if`.
+fn materializeAround(p: const unused::Pass&, f: Finder&, level: i64) {
+    let width = f.locals.len;
+    let first = level * 2 * width;
+    if f.around.len < first + 2 * width { f.around.resize(first + 2 * width, anything); }
+    let construct = f.constructs[level];
+    if p.steps[construct.at].opcode == wasm::OP_if_ {
+        if !construct.in_else {
+            // Reconstruct pre-if state into `first + width` by unwinding `log[log_mark..]`.
+            for i in 0..width { f.around[first + width + i] = f.locals[i]; }
+            var k = f.log.len;
+            while k > construct.log_mark {
+                k -= 1;
+                let w = f.log[k];
+                f.around[first + width + (w.local as i64)] = w.before;
+            }
+            keepJoined(f, first);
+        } else if construct.then_reached {
+            // Reconstruct pre-if state into `first`, replay `then`, then join current `else`.
+            for i in 0..width { f.around[first + i] = f.locals[i]; }
+            var k = f.log.len;
+            while k > construct.log_mark {
+                k -= 1;
+                let w = f.log[k];
+                f.around[first + (w.local as i64)] = w.before;
+            }
+            for s in construct.then_start..construct.then_end {
+                let e = f.saved_then[s];
+                f.around[first + (e.local as i64)] = e.before;
+            }
+            let _ = join(f, first);
+        } else {
+            keepJoined(f, first);
+        }
+    } else {
+        keepJoined(f, first);
+    }
+    f.constructs[level].has_around = true;
+}
 
 fn jump(p: const unused::Pass&, f: Finder&, target: i64) {
     if target == unused::no_step || !f.is_reached { return; }
     let level = p.steps[target].depth - 1;
-    let has_changed = join(f, level * 2 * f.locals.len);
-    if f.constructs[level].is_loop { if has_changed { f.constructs[level].has_changed = true; } }
-    else {
-        f.constructs[level].is_reached = true;
-        let first = f.constructs[level].first_value;
-        let count = p.steps[p.ends[target]].pushes as i64;
-        for i in 0..count {  f.values[first + i] = meet(f.values[first + i], joined(f.stack[f.stack.len - count + i])); }
+    let first = level * 2 * f.locals.len;
+    if f.constructs[level].is_loop {
+        if join(f, first) { f.constructs[level].has_changed = true; }
+        return;
     }
+    if !f.constructs[level].has_around {
+        materializeAround(p, f, level);
+    } else {
+        let _ = join(f, first);
+    }
+    f.constructs[level].is_reached = true;
+    let fv = f.constructs[level].first_value;
+    let count = p.steps[p.ends[target]].pushes as i64;
+    for i in 0..count { f.values[fv + i] = meet(f.values[fv + i], joined(f.stack[f.stack.len - count + i])); }
 }
 
 // Joins a result and, for a block, its words into what is known. Returns whether that is news.
@@ -183,7 +286,11 @@ fn leaveClosure(module: const wasm::Module&, f: Finder&, index: i64) {
 fn clearBlock(f: Finder&) {
     if !f.has_block { return; }
     f.has_block = false;
-    for i in 0..f.locals.len { f.locals[i] = joined(f.locals[i]); }
+    for loc in f.block_locals {
+        let cur = f.locals[loc];
+        if cur == filled || cur == next_function { setLocal(f, loc, anything); }
+    }
+    f.block_locals.clear();
     for i in 0..f.stack.len { f.stack[i] = joined(f.stack[i]); }
 }
 // Something may change any memory.
@@ -242,23 +349,29 @@ fn trace(f: Finder&) {
 }
 
 // Follows the values through a body that was read. Returns whether more is known about its results.
-fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index: i64) -> bool {
+fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index: i64, record_change: bool = true) -> bool {
     let width = p.kinds.len;
     f.locals.clear();
     f.locals.resize(width, anything);
     for i in 0..p.params { f.locals[i] = (i + 1) as! u32; }
+    if f.seen_local.len < width { f.seen_local.resize(width, 0); }
+    f.log.clear();
+    f.saved_then.clear();
+    f.block_locals.clear();
     f.constructs.clear();
     f.stack.clear();
     f.values.clear();
     f.cells.clear();
     f.is_reached = true;
     f.is_settled = true;
-    f.moved.clear();
-    f.moved.resize(p.steps.len, not_yet);
+    if record_change {
+        f.moved.clear();
+        f.moved.resize(p.steps.len, not_yet);
+        f.is_skipped.clear();
+        f.is_skipped.resize(p.steps.len, false);
+    }
     f.has_block = false;
     f.is_first = true;
-    f.is_skipped.clear();
-    f.is_skipped.resize(p.steps.len, false);
     var is_new = false;
     var rounds: i64 = 0;
     var at: i64 = 0;
@@ -292,6 +405,123 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index
                     at = construct.at + 1;
                     continue;
                 }
+            } else if !construct.has_around && p.steps[construct.at].opcode == wasm::OP_if_ {
+                let count = p.steps[p.ends[construct.at]].pushes as i64;
+                if f.is_reached && count != 0 {
+                    let fv = construct.first_value;
+                    for i in 0..count { f.values[fv + i] = meet(f.values[fv + i], joined(f.stack[f.stack.len - count + i])); }
+                }
+                if opcode == wasm::OP_else_ {
+                    f.constructs[level].in_else = true;
+                    f.constructs[level].then_reached = f.is_reached;
+                    let tstart = f.saved_then.len;
+                    if f.is_reached {
+                        for k in construct.log_mark..f.log.len {
+                            let loc = f.log[k].local;
+                            f.saved_then.push(LocalWrite { loc, f.locals[loc] });
+                        }
+                    }
+                    f.constructs[level].then_start = tstart;
+                    f.constructs[level].then_end = f.saved_then.len;
+                    undoLog(f, construct.log_mark);
+                    f.stack.resize(construct.height);
+                    f.is_reached = construct.was_reached;
+                    at += 1;
+                    continue;
+                }
+                if !p.steps[construct.at].has_else {
+                    if !f.is_reached {
+                        undoLog(f, construct.log_mark);
+                        f.is_reached = construct.was_reached;
+                        if !f.is_reached { setAllNotYet(f); }
+                    } else {
+                        // Both `then` and skipping `if` reach here; merge only locals written in `then`.
+                        let tstart = f.saved_then.len;
+                        for k in construct.log_mark..f.log.len {
+                            let loc = f.log[k].local;
+                            f.saved_then.push(LocalWrite { loc, f.locals[loc] });
+                        }
+                        let tend = f.saved_then.len;
+                        undoLog(f, construct.log_mark);
+                        f.constructs.pop();
+                        for s in tstart..tend {
+                            let e = f.saved_then[s];
+                            let merged = meet(f.locals[e.local], e.before);
+                            setLocal(f, e.local, merged);
+                        }
+                        f.saved_then.resize(tstart);
+                        f.is_reached = true;
+                        f.stack.resize(construct.height);
+                        for i in 0..(step.pushes as i64) { f.stack.push(f.values[construct.first_value + i]); }
+                        f.values.resize(construct.first_value);
+                        at += 1;
+                        continue;
+                    }
+                } else {
+                    let then_ok = construct.then_reached;
+                    let else_ok = f.is_reached;
+                    if !then_ok && !else_ok {
+                        undoLog(f, construct.log_mark);
+                        f.constructs.pop();
+                        setAllNotYet(f);
+                        f.is_reached = false;
+                    } else if !then_ok && else_ok {
+                        f.constructs.pop();
+                        f.is_reached = true;
+                    } else if then_ok && !else_ok {
+                        undoLog(f, construct.log_mark);
+                        f.constructs.pop();
+                        for s in construct.then_start..construct.then_end {
+                            let e = f.saved_then[s];
+                            setLocal(f, e.local, e.before);
+                        }
+                        f.is_reached = true;
+                    } else {
+                        f.merge_gen += 1;
+                        if f.merge_gen == 0 {
+                            for &s in f.seen_local { s = 0; }
+                            f.merge_gen = 1;
+                        }
+                        let gen = f.merge_gen;
+                        f.merge_buf.clear();
+                        f.else_buf.clear();
+                        for s in construct.then_start..construct.then_end {
+                            let e = f.saved_then[s];
+                            if f.seen_local[e.local] != gen {
+                                f.seen_local[e.local] = gen;
+                                f.merge_buf.push(LocalWrite { e.local, meet(f.locals[e.local], e.before) });
+                            }
+                        }
+                        for k in construct.log_mark..f.log.len {
+                            let loc = f.log[k].local;
+                            if f.seen_local[loc] != gen {
+                                f.seen_local[loc] = gen;
+                                f.else_buf.push(LocalWrite { loc, f.locals[loc] });
+                            }
+                        }
+                        undoLog(f, construct.log_mark);
+                        f.constructs.pop();
+                        for e in f.else_buf { setLocal(f, e.local, meet(f.locals[e.local], e.before)); }
+                        for e in f.merge_buf { setLocal(f, e.local, e.before); }
+                        f.is_reached = true;
+                    }
+                    f.saved_then.resize(construct.then_start);
+                    f.stack.resize(construct.height);
+                    for i in 0..(step.pushes as i64) { f.stack.push(f.values[construct.first_value + i]); }
+                    f.values.resize(construct.first_value);
+                    at += 1;
+                    continue;
+                }
+            } else if !construct.has_around {
+                // `OP_block` with no `br` targeting it and `!f.is_reached` (the `f.is_reached` case returned above).
+                f.constructs.pop();
+                setAllNotYet(f);
+                f.is_reached = false;
+                f.stack.resize(construct.height);
+                for i in 0..(step.pushes as i64) { f.stack.push(f.values[construct.first_value + i]); }
+                f.values.resize(construct.first_value);
+                at += 1;
+                continue;
             } else {
                 jump(p, f, construct.at);
                 f.stack.resize(construct.height);
@@ -306,8 +536,18 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index
                     f.is_reached = construct.was_reached;
                     jump(p, f, construct.at);
                 }
+                let final_reached = f.constructs[level].is_reached;
+                f.constructs.pop();
                 restore(f, first);
-                f.is_reached = f.constructs[level].is_reached;
+                f.is_reached = final_reached;
+                if p.steps[construct.at].opcode == wasm::OP_if_ && p.steps[construct.at].has_else && construct.in_else {
+                    f.saved_then.resize(construct.then_start);
+                }
+                f.stack.resize(construct.height);
+                for i in 0..(step.pushes as i64) { f.stack.push(f.values[construct.first_value + i]); }
+                f.values.resize(construct.first_value);
+                at += 1;
+                continue;
             }
             f.constructs.pop();
             f.stack.resize(construct.height);
@@ -323,16 +563,14 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index
             let condition = if step.pops == 0 { anything } else { f.stack[f.stack.len - 1] };
             f.stack.resize(f.stack.len - step.pops);
             let first = f.constructs.len * 2 * width;
-            if f.around.len < first + 2 * width { f.around.resize(first + 2 * width, anything); }
-            f.constructs.push(Construct { at: at, height: f.stack.len, is_loop: opcode == wasm::OP_loop, was_reached: f.is_reached, first_value: f.values.len, .. });
+            f.constructs.push(Construct { at: at, height: f.stack.len, is_loop: opcode == wasm::OP_loop, was_reached: f.is_reached, log_mark: f.log.len, first_value: f.values.len, .. });
             for _ in 0..(p.steps[p.ends[at]].pushes as i64) { f.values.push(not_yet); }
-            if opcode == wasm::OP_loop { keep(f, first); }
-            else {
-                for i in first..first + width { f.around[i] = not_yet; }
-                keep(f, first + width);
+            if opcode == wasm::OP_loop {
+                if f.around.len < first + width { f.around.resize(first + width, anything); }
+                keep(f, first);
             }
             if opcode == wasm::OP_if_ {
-                f.is_skipped[at] = condition == never;
+                if record_change { f.is_skipped[at] = condition == never; }
                 if condition == never || condition == not_yet { f.is_reached = false; }
             }
         } else if opcode == wasm::OP_br || opcode == wasm::OP_br_if {
@@ -347,17 +585,20 @@ fn follow(module: const wasm::Module&, p: const unused::Pass&, f: Finder&, index
         } else if opcode == wasm::OP_unreachable_ {
             f.is_reached = false;
         } else if opcode == wasm::OP_local_get {
-            f.moved[at] = f.locals[step.operand];
-            f.stack.push(f.locals[step.operand]);
+            let val = f.locals[step.operand];
+            if record_change { f.moved[at] = val; }
+            f.stack.push(val);
         } else if opcode == wasm::OP_local_set {
-            f.moved[at] = f.stack[f.stack.len - 1];
-            f.locals[step.operand] = f.moved[at];
+            let val = f.stack[f.stack.len - 1];
+            if record_change { f.moved[at] = val; }
+            setLocal(f, step.operand, val);
             f.stack.pop();
             forgetCells(f, step.operand);
         } else if opcode == wasm::OP_local_tee {
             forgetCells(f, step.operand);
-            f.moved[at] = f.stack[f.stack.len - 1];
-            f.locals[step.operand] = f.moved[at];
+            let val = f.stack[f.stack.len - 1];
+            if record_change { f.moved[at] = val; }
+            setLocal(f, step.operand, val);
         } else if opcode == wasm::OP_i32_load {
             f.stack[f.stack.len - 1] = load(p, f, at);
         } else {
@@ -533,8 +774,7 @@ fn findOrder(f: Finder&, count: i64) {
     }
 }
 
-// Starts with the guess that every function only returns what it was given, and gives up what turns out to be wrong.
-fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+fn initFindSame(module: const wasm::Module&, f: Finder&) {
     let count = module.functions.len;
     f.results.clear();
     f.same.clear();
@@ -561,6 +801,58 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
     f.is_waiting.resize(count, false);
     f.calls.clear();
     f.first_call.clear();
+}
+
+fn followSameOne(module: const wasm::Module&, p: unused::Pass&, f: Finder&, index: i64) -> bool {
+    var is_known = true;
+    for i in f.results[index]..f.results[index + 1] { if f.same[i] != anything { is_known = false; } }
+    if is_known || !unused::read(module, p, index) { return false; }
+    unused::findConstructEnds(p);
+    return follow(module, p, f, index, false);
+}
+
+fn mergeSameResult(module: const wasm::Module&, f: Finder&, index: i64, vals: const u32[:], words: const u32[:]) -> bool {
+    let first = f.results[index];
+    let n = f.results[index + 1] - first;
+    var is_new = false;
+    var wpos: i64 = 0;
+    var wbuf: u32[block_words] = [0; block_words];
+    for i in 0..n {
+        let v = vals[i];
+        if v == filled {
+            for k in 0..block_words { wbuf[k] = words[wpos + k]; }
+            wpos += block_words;
+        }
+        if leaveOne(f, first + i, v, wbuf) { is_new = true; }
+    }
+    return is_new;
+}
+
+fn finishFindSameSeq(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    let count = module.functions.len;
+    var is_done = false;
+    while !is_done {
+        is_done = true;
+        for index in f.order {
+            if !f.is_waiting[index] { continue; }
+            f.is_waiting[index] = false;
+            if !followSameOne(module, p, f, index) { continue; }
+            for i in f.first_caller[index]..f.first_caller[index + 1] { f.is_waiting[f.callers[i]] = true; }
+            if f.is_closure[index] {
+                // What a closure returns is also followed one by one.
+                leaveClosure(module, f, index);
+                let shared = count + module.functions[index].signature;
+                for i in f.first_caller[shared]..f.first_caller[shared + 1] { f.is_waiting[f.callers[i]] = true; }
+            }
+            is_done = false;
+        }
+    }
+}
+
+// Starts with the guess that every function only returns what it was given, and gives up what turns out to be wrong.
+fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    let count = module.functions.len;
+    initFindSame(module, f);
     unused::resetSummaries(module, p);
     for index in 0..count {
         f.first_call.push(f.calls.len);
@@ -583,27 +875,7 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
     f.first_call.push(f.calls.len);
     findCallers(f, count + module.signatures.len);
     findOrder(f, count);
-    var is_done = false;
-    while !is_done {
-        is_done = true;
-        for index in f.order {
-            if !f.is_waiting[index] { continue; }
-            f.is_waiting[index] = false;
-            var is_known = true;
-            for i in f.results[index]..f.results[index + 1] { if f.same[i] != anything { is_known = false; } }
-            if is_known || !unused::read(module, p, index) { continue; }
-            unused::findEnds(p, f.results[index + 1] - f.results[index]);
-            if !follow(module, p, f, index) { continue; }
-            for i in f.first_caller[index]..f.first_caller[index + 1] { f.is_waiting[f.callers[i]] = true; }
-            if f.is_closure[index] {
-                // What a closure returns is also followed one by one.
-                leaveClosure(module, f, index);
-                let shared = count + module.functions[index].signature;
-                for i in f.first_caller[shared]..f.first_caller[shared + 1] { f.is_waiting[f.callers[i]] = true; }
-            }
-            is_done = false;
-        }
-    }
+    finishFindSameSeq(module, p, f);
 }
 
 // Whether the results of a call that locals take are all in different ones, none of which is `local`, except for the one
@@ -734,10 +1006,7 @@ fn change(module: const wasm::Module&, p: const unused::Pass&, f: Finder&) -> bo
     return is_changed;
 }
 
-// Changes the bodies of a finished module, and notes for each function which results are the same.
-fn run(module: wasm::Module&, p: unused::Pass&) {
-    var f = Finder {};
-    findSame(module, p, f);
+fn recordPrepared(module: const wasm::Module&, p: unused::Pass&, f: const Finder&) {
     let count = module.functions.len;
     for index in 0..count {
         var given: u64 = 0;
@@ -751,14 +1020,36 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
         for i in 0..results { p.sources.push(f.same[first + i]); }
         p.first_source.push(first);
     }
+}
+
+// Runs the interprocedural fixpoint and records `given`/`sources` on `p`.
+fn prepare(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    findSame(module, p, f);
+    recordPrepared(module, p, f);
+}
+
+// Rewrites a single body into `f.out`. Returns true if the body changed.
+fn rewriteFunction(module: const wasm::Module&, p: unused::Pass&, f: Finder&, index: i64) -> bool {
+    if module.functions[index].body.len == 0 { return false; }
+    if !unused::read(module, p, index) { return false; }
+    unused::findConstructEnds(p);
+    let _ = follow(module, p, f, index, true);
+    return f.is_settled && change(module, p, f);
+}
+
+// Changes the bodies of a finished module, and notes for each function which results are the same.
+fn run(module: wasm::Module&, p: unused::Pass&) {
+    var f = Finder {};
+    prepare(module, p, f);
+    let count = module.functions.len;
     for index in 0..count {
         if module.functions[index].body.len == 0 { continue; }
         let readable = unused::read(module, p, index);
         // findSame skipped functions without results. Save their calls now.
         if f.results[index] == f.results[index + 1] { unused::summarize(module, p, index, readable); }
         if !readable { continue; }
-        unused::findEnds(p, f.results[index + 1] - f.results[index]);
-        let _ = follow(module, p, f, index);
+        unused::findConstructEnds(p);
+        let _ = follow(module, p, f, index, true);
         if !f.is_settled || !change(module, p, f) { continue; }
         module.functions[index].body = wasm::own(module, f.out[..]);
     }

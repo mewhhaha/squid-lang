@@ -10313,7 +10313,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     i32Const(g, rt.layout.owner_capacity);
     op(g, OP_i32_lt_u);
     op(g, OP_i32_and);
-    if rt.layout.flat_owners != 0 {
+    if rt.layout.flat_owners != 0 && !wasm::trustOwners() {
         lget(g, vgen);
         i32Const(g, 0);
         op(g, OP_i32_ne);
@@ -10342,9 +10342,13 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
         op(g, OP_i32_add);
         ltee(g, entry);
     }
-    loadI32(g, rt::entry_generation);
-    lget(g, vgen);
-    op(g, OP_i32_eq);
+    if wasm::trustOwners() {
+        loadI32(g, rt::entry_capacity);
+    } else {
+        loadI32(g, rt::entry_generation);
+        lget(g, vgen);
+        op(g, OP_i32_eq);
+    }
     let gen_ok = open(g, f, OP_if_);
     let end_pos = local32(g, f);
     lget(g, vstart);
@@ -27789,10 +27793,8 @@ fn emitMergeEscapeMin(g: Generator&, f: Fn&, cur_esc: u32, saved_esc: u32) {
 // A return from a nested producer can cross several loop labels. Record
 // the cleanups in emission order, keyed by each loop's saved local. Once
 // we lose a site's position, keep all cleanups for that loop.
-fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
+fn recordExitMerge(g: Generator&, f: Fn&, at: i64, start: i64) {
     let label = g.s.labels[at];
-    let start = g.s.code.len;
-    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
     g.s.labels[at].used = true;
     let merge .= f.exit_merge;
     if merge.count == merge.ends.len || (merge.count > 0 && merge.ends[merge.count - 1] > start) {
@@ -27809,6 +27811,13 @@ fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
     merge.starts[merge.count] = start;
     merge.ends[merge.count] = g.s.code.len;
     merge.count += 1;
+}
+
+fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
+    let label = g.s.labels[at];
+    let start = g.s.code.len;
+    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+    recordExitMerge(g, f, at, start);
 }
 
 // No allocation means the saved minimum is the unsigned maximum.
@@ -27846,6 +27855,9 @@ fn removeExitMerges(g: Generator&, f: Fn&, saved: u32, mark: i64) -> bool {
     for at in ends[count - 1]..code.len { code[at - shift] = code[at]; }
     code.resize(code.len - shift);
     merge.count = keep;
+    if f.lead.is_on {
+        f.lead.at = reloc::compactedOffset(f.lead.at, ends[..count], removed[..count]);
+    }
     reloc::compactPending(f.sites_base, ends[..count], removed[..count]);
     if g.s.parallel_readonly { emit::compactParallelPatches(ends[..count], removed[..count]); }
     return true;
@@ -27899,11 +27911,10 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
         if cerr != Error.none { return cerr; }
         if ok {
             if count > 0 {
-                let src_slot = local32(g, f);
-                for i in 0..count {
-                    let off = items[i];
+                if count == 1 {
+                    let src_slot = local32(g, f);
                     lget(g, w(g, value, 0));
-                    loadI32(g, off);
+                    loadI32(g, items[0]);
                     ltee(g, src_slot);
                     i32Const(g, rt.layout.persistent_split);
                     op(g, OP_i32_lt_u);
@@ -27911,10 +27922,32 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
                     lget(g, src_slot);
                     op(g, OP_i32_lt_u);
                     op(g, OP_i32_and);
-                    let esc_if = open(g, f, OP_if_);
-                    emitMergeEscapeMinCurrent(g, f, age);
-                    close(g, f);
+                } else {
+                    // `0 <= age < persistent_split`, so `age < src < persistent_split`
+                    // iff `(src - (age + 1)) <_u (persistent_split - (age + 1))`.
+                    let lo = local32(g, f);
+                    let span = local32(g, f);
+                    lget(g, age);
+                    i32Const(g, 1);
+                    op(g, OP_i32_add);
+                    lset(g, lo);
+                    i32Const(g, rt.layout.persistent_split);
+                    lget(g, lo);
+                    op(g, OP_i32_sub);
+                    lset(g, span);
+                    for i in 0..count {
+                        lget(g, w(g, value, 0));
+                        loadI32(g, items[i]);
+                        lget(g, lo);
+                        op(g, OP_i32_sub);
+                        lget(g, span);
+                        op(g, OP_i32_lt_u);
+                        if i > 0 { op(g, OP_i32_or); }
+                    }
                 }
+                let esc_if = open(g, f, OP_if_);
+                emitMergeEscapeMinCurrent(g, f, age);
+                close(g, f);
             }
             return Error.none;
         }
@@ -27923,8 +27956,8 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
         if cerr != Error.none { return cerr; }
         if ok {
             if count > 0 {
-                for i in 0..count {
-                    let src_slot = items[i];
+                if count == 1 {
+                    let src_slot = items[0];
                     lget(g, src_slot);
                     i32Const(g, rt.layout.persistent_split);
                     op(g, OP_i32_lt_u);
@@ -27932,10 +27965,29 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
                     lget(g, src_slot);
                     op(g, OP_i32_lt_u);
                     op(g, OP_i32_and);
-                    let esc_if = open(g, f, OP_if_);
-                    emitMergeEscapeMinCurrent(g, f, age);
-                    close(g, f);
+                } else {
+                    let lo = local32(g, f);
+                    let span = local32(g, f);
+                    lget(g, age);
+                    i32Const(g, 1);
+                    op(g, OP_i32_add);
+                    lset(g, lo);
+                    i32Const(g, rt.layout.persistent_split);
+                    lget(g, lo);
+                    op(g, OP_i32_sub);
+                    lset(g, span);
+                    for i in 0..count {
+                        lget(g, items[i]);
+                        lget(g, lo);
+                        op(g, OP_i32_sub);
+                        lget(g, span);
+                        op(g, OP_i32_lt_u);
+                        if i > 0 { op(g, OP_i32_or); }
+                    }
                 }
+                let esc_if = open(g, f, OP_if_);
+                emitMergeEscapeMinCurrent(g, f, age);
+                close(g, f);
             }
             return Error.none;
         }
@@ -28743,22 +28795,31 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
-                f.exit_merge.count = 0;
-                g.s.labels[at].used = true;
-                let iter_esc = local32(g, f);
-                gget(g, g.runtime_().escape_min_slot);
-                lset(g, iter_esc);
-                if f.allocations != label.allocations {
-                    releaseIteration(g, f, label, iter_esc);
+                if f.allocations == label.allocations && label.steady {
+                    let start = g.s.code.len;
+                    let iter_esc = local32(g, f);
+                    gget(g, g.runtime_().escape_min_slot);
+                    lset(g, iter_esc);
+                    keepIterationEscape(g, f, at, iter_esc);
+                    recordExitMerge(g, f, at, start);
+                } else {
+                    f.exit_merge.count = 0;
+                    g.s.labels[at].used = true;
+                    let iter_esc = local32(g, f);
+                    gget(g, g.runtime_().escape_min_slot);
+                    lset(g, iter_esc);
+                    if f.allocations != label.allocations {
+                        releaseIteration(g, f, label, iter_esc);
+                    }
+                    if label.steady { keepIterationEscape(g, f, at, iter_esc); }
+                    if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
+                    else { noteIterationEscape(g, f, at, iter_esc); }
+                    if f.allocations != label.allocations {
+                        let error = traceCarries(g, f, at, id);
+                        if error != Error.none { return neverVal(), error; }
+                    }
+                    if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
                 }
-                if label.steady { keepIterationEscape(g, f, at, iter_esc); }
-                if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
-                else { noteIterationEscape(g, f, at, iter_esc); }
-                if f.allocations != label.allocations {
-                    let error = traceCarries(g, f, at, id);
-                    if error != Error.none { return neverVal(), error; }
-                }
-                if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
         } else {

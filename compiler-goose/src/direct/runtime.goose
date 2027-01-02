@@ -567,9 +567,11 @@ fn emitPushStackFree(h: H&, r: const Runtime&, chunk_local: u32, std_cap: u32) {
 // state. Capacity bounds both the copy and retained storage, even after truncate.
 fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u32) {
     var h = H { parameters: 4, locals: 4, .. };
+    let flat = r.layout.flat_owners;
     let slot = temp(h);
-    let blk = temp(h);
-    let entry = temp(h);
+    let blk = if flat == 0 { temp(h) } else { 0 };
+    let entry = if flat == 0 { temp(h) } else { 0 };
+    let top = if flat != 0 { temp(h) } else { 0 };
     let cap = temp(h);
     let bytes = temp(h);
     let scratch = temp(h);
@@ -584,11 +586,17 @@ fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u
         gget(h, r.fork_depth);
         idx(h, wasm::OP_br_if, 0);
     }
-    gget(h, r.owner_top); get(h, 2); op(h, wasm::OP_i32_sub);
+    gget(h, r.owner_top);
+    if flat != 0 { tee(h, top); }
+    get(h, 2); op(h, wasm::OP_i32_sub);
     k(h, 2 * entry_bytes); op(h, wasm::OP_i32_lt_u);
     idx(h, wasm::OP_br_if, 0);
-    emitOwner(h, r.layout, 0, blk);
-    tee(h, entry); load(h, entry_capacity); tee(h, cap);
+    if flat != 0 {
+        get(h, 0); load(h, flat + entry_capacity); tee(h, cap);
+    } else {
+        emitOwner(h, r.layout, 0, blk);
+        tee(h, entry); load(h, entry_capacity); tee(h, cap);
+    }
     k(h, state_stack); op(h, wasm::OP_i32_lt_u);
     idx(h, wasm::OP_br_if, 0);
     get(h, cap); k(h, capacity_mask); op(h, wasm::OP_i32_and); tee(h, bytes);
@@ -601,8 +609,12 @@ fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u
     open(h, wasm::OP_loop);
     get(h, slot); get(h, 0); op(h, wasm::OP_i32_ne);
     open(h, wasm::OP_if_);
-    emitOwner(h, r.layout, slot, blk);
-    load(h, entry_capacity); tee(h, other_cap);
+    if flat != 0 {
+        get(h, slot); load(h, flat + entry_capacity); tee(h, other_cap);
+    } else {
+        emitOwner(h, r.layout, slot, blk);
+        load(h, entry_capacity); tee(h, other_cap);
+    }
     k(h, state_stack); op(h, wasm::OP_i32_ge_u);
     open(h, wasm::OP_if_);
     get(h, other_cap); k(h, capacity_mask); op(h, wasm::OP_i32_and);
@@ -610,7 +622,8 @@ fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u
     op(h, wasm::OP_end);
     op(h, wasm::OP_end);
     get(h, slot); k(h, entry_bytes); op(h, wasm::OP_i32_add); tee(h, slot);
-    gget(h, r.owner_top); op(h, wasm::OP_i32_lt_u);
+    if flat != 0 { get(h, top); } else { gget(h, r.owner_top); }
+    op(h, wasm::OP_i32_lt_u);
     get(h, scratch); k(h, min_scratch); op(h, wasm::OP_i32_lt_u);
     op(h, wasm::OP_i32_and);
     idx(h, wasm::OP_br_if, 0);
@@ -618,8 +631,13 @@ fn emitSmallArrayCompaction(module: wasm::Module&, r: const Runtime&, std_cap: u
     get(h, scratch); k(h, min_scratch); op(h, wasm::OP_i32_lt_u);
     idx(h, wasm::OP_br_if, 0);
 
-    get(h, entry); load(h, entry_base); set(h, base);
-    get(h, entry); load(h, entry_length); set(h, length);
+    if flat != 0 {
+        get(h, 0); load(h, flat + entry_base); set(h, base);
+        get(h, 0); load(h, flat + entry_length); set(h, length);
+    } else {
+        get(h, entry); load(h, entry_base); set(h, base);
+        get(h, entry); load(h, entry_length); set(h, length);
+    }
     get(h, cap); k(h, state_heap); op(h, wasm::OP_i32_ge_u);
     open(h, wasm::OP_if_);
     get(h, 0); call(h, r.detach_temp_slot);
@@ -820,7 +838,12 @@ fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
     emitOwnerEntryFromBlock(h, blk, slot);
 }
 // Sets `gen` to the generation of a slot, which starts at 1.
-fn emitFirstGeneration(h: H&, entry: u32, gen: u32) {
+fn emitFirstGeneration(h: H&, entry: u32, gen: u32, persistent: bool = false) {
+    if !persistent && wasm::trustOwners() {
+        k(h, 1);
+        set(h, gen);
+        return;
+    }
     get(h, entry);
     load(h, entry_generation);
     tee(h, gen);
@@ -903,7 +926,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
     op(h, wasm::OP_i32_and);
     op(h, wasm::OP_select);
     store(h, entry_capacity);
-    emitFirstGeneration(h, entry, gen);
+    emitFirstGeneration(h, entry, gen, persistent);
     get(h, slot);
     get(h, gen);
     finish(h, module, function);
@@ -2088,11 +2111,12 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     // The capacity of a free slot is 0, so that nothing is freed twice if an allocation fails.
     {
         var h = H { parameters: 1, locals: 1, .. };
+        let flat_trust = layout.flat_owners != 0 && wasm::trustOwners();
         let slot = temp(h);
-        let blk = temp(h);
-        let entry = temp(h);
+        let blk = if flat_trust { 0 } else { temp(h) };
+        let entry = if flat_trust { 0 } else { temp(h) };
         let capacity = temp(h);
-        let next_gen = temp(h);
+        let next_gen = if flat_trust { 0 } else { temp(h) };
         gget(h, r.owner_top);
         tee(h, slot);
         get(h, 0);
@@ -2100,7 +2124,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         open(h, wasm::OP_if_);
         op(h, wasm::OP_return_);
         op(h, wasm::OP_end);
-        if layout.flat_owners != 0 {
+        if layout.flat_owners != 0 && !flat_trust {
             emitFlatOwner(h, layout, slot);
             set(h, entry);
         }
@@ -2108,33 +2132,44 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, slot);
         k(h, entry_bytes);
         op(h, wasm::OP_i32_sub);
-        set(h, slot);
-        if layout.flat_owners != 0 {
-            get(h, entry);
-            k(h, entry_bytes);
-            op(h, wasm::OP_i32_sub);
-            tee(h, entry);
+        if flat_trust {
+            tee(h, slot);
+            load(h, layout.flat_owners + entry_capacity);
+            set(h, capacity);
+            get(h, slot);
+            k(h, 0);
+            store(h, layout.flat_owners + entry_capacity);
         } else {
-            emitOwner(h, layout, slot, blk);
-            tee(h, entry);
+            set(h, slot);
+            if layout.flat_owners != 0 {
+                get(h, entry);
+                k(h, entry_bytes);
+                op(h, wasm::OP_i32_sub);
+                tee(h, entry);
+            } else {
+                emitOwner(h, layout, slot, blk);
+                tee(h, entry);
+            }
+            if !wasm::trustOwners() {
+                load(h, entry_generation);
+                k(h, 1);
+                op(h, wasm::OP_i32_add);
+                tee(h, next_gen);
+                op(h, wasm::OP_i32_eqz);
+                get(h, next_gen);
+                op(h, wasm::OP_i32_add);
+                set(h, next_gen);
+                get(h, entry);
+                get(h, next_gen);
+                store(h, entry_generation);
+                get(h, entry);
+            }
+            load(h, entry_capacity);
+            set(h, capacity);
+            get(h, entry);
+            k(h, 0);
+            store(h, entry_capacity);
         }
-        load(h, entry_generation);
-        k(h, 1);
-        op(h, wasm::OP_i32_add);
-        tee(h, next_gen);
-        op(h, wasm::OP_i32_eqz);
-        get(h, next_gen);
-        op(h, wasm::OP_i32_add);
-        set(h, next_gen);
-        get(h, entry);
-        get(h, next_gen);
-        store(h, entry_generation);
-        get(h, entry);
-        load(h, entry_capacity);
-        set(h, capacity);
-        get(h, entry);
-        k(h, 0);
-        store(h, entry_capacity);
         // Bit 30 (`state_static`) is set iff the owner holds heap (11) or transport (01) backing.
         get(h, capacity);
         k(h, state_static);
@@ -2146,15 +2181,25 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         k(h, state_heap);
         op(h, wasm::OP_i32_ge_u);
         open(h, wasm::OP_if_);
-        get(h, entry);
-        load(h, entry_base);
+        if flat_trust {
+            get(h, slot);
+            load(h, layout.flat_owners + entry_base);
+        } else {
+            get(h, entry);
+            load(h, entry_base);
+        }
         get(h, capacity);
         k(h, capacity_mask);
         op(h, wasm::OP_i32_and);
         call(h, r.heap_free);
         op(h, wasm::OP_else_);
-        get(h, entry);
-        load(h, entry_base);
+        if flat_trust {
+            get(h, slot);
+            load(h, layout.flat_owners + entry_base);
+        } else {
+            get(h, entry);
+            load(h, entry_base);
+        }
         get(h, capacity);
         k(h, capacity_mask);
         op(h, wasm::OP_i32_and);

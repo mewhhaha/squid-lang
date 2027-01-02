@@ -126,7 +126,12 @@ recursive fn copyGenerativeBody(self_:Copier&,source:List,roots:IdBuffer&)->List
  let error=copyIds(self_,self_.source.list(source),0,roots);if error!=Error.none {return List{..},error;}return self_.destination.saveList(roots.items);
 }
 recursive fn copyLabel(self_:Copier&,label:effects::Label,depth:i64)->effects::Label,Error {
-    if depth >= 1024 || label == 0 || label >= self_.source.operationCount() { return 0, Error.type_limit; } { let scalar_lookup_3 .= self_.labels.get(label); if scalar_lookup_3 {let optional_binding_57:u32=scalar_lookup_3; let known .= optional_binding_57; return known, Error.none;  } }
+    if depth >= 1024 || label == 0 || label >= self_.source.operationCount() { return 0, Error.type_limit; }
+    if label == types::foreign_operation {
+        if self_.associated { let error = self_.destination.chargeProjection(); if error != Error.none { return 0, error; } }
+        return types::foreign_operation, Error.none;
+    }
+    { let scalar_lookup_3 .= self_.labels.get(label); if scalar_lookup_3 {let optional_binding_57:u32=scalar_lookup_3; let known .= optional_binding_57; return known, Error.none;  } }
     if self_.associated { let error = self_.destination.chargeProjection(); if error != Error.none { return 0, error; } }
     let operation=self_.source.operation(label);
     let src_args = self_.source.list(operation.arguments);

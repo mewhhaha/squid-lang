@@ -353,7 +353,7 @@ struct HandlerStorage {
     body_at: i64 = 0,
     active: bool = false,
 }
-let max_exit_merges = 8;
+let max_exit_merges = 64;
 struct ExitMerge {
     count: i64 = 0,
     saved: u32[max_exit_merges] = [0; max_exit_merges],
