@@ -46,6 +46,8 @@ root struct Net {
     packed: bool = false,
     // The words become lanes, which are better narrow than few.
     lanes: bool = false,
+    // Keep a division that can trap. Nothing is computed from this graph.
+    traps: bool = false,
     broken: bool = false,
     ready: u32 = 0,
     clock: u32 = 0,
@@ -919,7 +921,7 @@ recursive fn operation(n: Net&, op: Op, result: Ty, a: u32, b: u32 = 0) -> u32 {
                 }
                 if y[k] == 0 { overflow = false; }
             }
-            if !nonzero || overflow { return 0; }
+            if (!nonzero || overflow) && !n.traps { return 0; }
             if !isSigned(t) && n.words[rhs].form == Form.literal && shift_by < count {
                 if code == Op.div {
                     for k in shift_by..count { w.bits[k - shift_by] = x[k]; }
