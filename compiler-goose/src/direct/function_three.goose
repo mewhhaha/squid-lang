@@ -101,6 +101,16 @@ struct ThreeFunction {
     first: u32 = 0,
     count: u32 = 0
 }
+// A loop inside of a step in lanes, of which each turn takes all lanes at once.
+// `stay` says which steps take a turn and `entry` which ones come to the loop.
+// `changes` is true if a step can change a register on its way out, and `whole`
+// if a turn has to check the elements of all steps and not just of one group.
+struct ThreeInner { id: u32 = 0, more: u32 = 0, stay: u32 = 0, entry: u32 = 0, first: i64 = 0, last: i64 = 0, live: u32 = 0, goes: u32 = 0, sums: bool = false, changes: bool = false, whole: bool = false }
+// A value that a turn hands to the next one. `out` is the value if this was
+// the last one, and `even` says that all steps have the same value. The words
+// after the loop read `last`. That is the same register, or one of its own with
+// `kept` as the next value.
+struct ThreeTurn { reg: u32, seed: u32, next: u32, out: u32, last: u32 = 0, kept: u32 = 0, even: bool = false }
 root struct ThreePlan {
     bindings: ThreeBinding[>..<] = [],
     exits: ThreeReturn[>..<] = [],
@@ -144,6 +154,10 @@ root struct ThreePlan {
     records: bool = false,
     // The number of reads ahead of the first write.
     settled: i64 = 0,
+    inner: ThreeInner = ThreeInner {},
+    turns: ThreeTurn[>..<] = [],
+    // What has to hold for a turn on all steps alike.
+    tests: u32[>..<] = [],
     reason: Chars = ""
 }
 
@@ -518,6 +532,13 @@ fn threeItem(p: ThreePlan&, n: three::Net&, read: ThreeRead, t: Ty) -> u32 {
         if old.index != read.index || p.records { return threeReject(p, read.site, "written-index"); }
         if old.offset != read.offset { continue; }
         return if old.ty == t { old.value } else { threeReject(p, read.site, "written-type") };
+    }
+    if n.lanes && !p.records {
+        // What a turn of the loop inside read is gone after that loop.
+        for old, k in p.reads[..] {
+            if old.stream == read.stream && old.index == read.index && old.offset == read.offset && old.valid == read.valid && old.invalid == read.invalid &&
+                n.words[old.item].ty == t && (k < p.inner.first || k >= p.inner.last) { return old.item; }
+        }
     }
     let item = three::input(n, t, three::missing);
     var made = read;
@@ -1055,16 +1076,16 @@ fn threeCloseLoop(p: ThreePlan&, n: three::Net&, last: bool) {
 // take it.
 recursive fn threeUnroll(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
     let info = m.loopInfo(id);
-    if info.kind != core::LoopKind.range || info.pattern == 0 { return threeReject(p, id, "nested-loop"); }
+    if info.kind != core::LoopKind.range || info.pattern == 0 { return laneInner(g, f, m, p, n, id, depth); }
     let first = threeWalk(g, f, m, p, n, info.first, depth + 1);
     let end = threeWalk(g, f, m, p, n, info.end, depth + 1);
     if p.reason.len != 0 { return 0; }
-    if !three::isLiteral(n, first) || !three::isLiteral(n, end) || n.words[first].ty != wasmty::u32_ { return threeReject(p, id, "nested-loop"); }
+    if !three::isLiteral(n, first) || !three::isLiteral(n, end) || n.words[first].ty != wasmty::u32_ { return laneInner(g, f, m, p, n, id, depth); }
     let low = n.words[first].a;
     let high = n.words[end].a;
     let pattern = m.pattern(info.pattern);
     if (high > low && high - low > 16) || (pattern.tag != core::PatternTag.bind && pattern.tag != core::PatternTag.wildcard) {
-        return threeReject(p, id, "nested-loop");
+        return laneInner(g, f, m, p, n, id, depth);
     }
     let carries = m.loopCarries(id);
     let kept = p.kept.len;

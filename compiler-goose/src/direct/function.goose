@@ -660,6 +660,11 @@ struct Fn {
     defer_f32_nan: bool = false,
     // The body of a loop whose steps each write some elements.
     record_body: u32 = 0,
+    // A loop of which lanes have done the first steps, for all the steps of the
+    // loop around it, and the local with the step that it goes on from.
+    resume_loop: u32 = 0,
+    resume_unit: u32 = 0,
+    resume_at: u32 = 0,
     // Non-zero while emitting an inlined function body via `inlineSmall`.
     inlined_body_binding: u32 = 0,
     // Source of arguments for this exact inline expansion.
@@ -3534,7 +3539,12 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         },
         match_ => { return branch(g, f, id, false); },
         pattern_bind => { return patternBind(g, f, id); },
-        loop_ => { return emitLoop(g, f, id, m.loopInfo(id)); },
+        loop_ => {
+            let resumed = [f.resume_loop, f.resume_unit, f.resume_at];
+            let done, err = emitLoop(g, f, id, m.loopInfo(id));
+            f.resume_loop = resumed[0]; f.resume_unit = resumed[1]; f.resume_at = resumed[2];
+            return done, err;
+        },
         closure => {
             var unused: u32 = 0;
             var unused_origin: u32 = 0xffffffff;

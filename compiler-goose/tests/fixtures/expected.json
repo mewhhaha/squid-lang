@@ -330,11 +330,11 @@
      "syntax_nodes": 34372,
      "type_nodes": 3595,
      "type_versions": 227,
-     "wasm_bytes": 13763
+     "wasm_bytes": 13759
     }
    ],
-   "wasm_bytes": 13763,
-   "wasm_sha256": "1480f3ad0b147c5c29084b7d5a9a7d527e67b7cb1c384bcaff391763729234b3"
+   "wasm_bytes": 13759,
+   "wasm_sha256": "42b0166119d1b1d012c1d93061f2ecc400a6ddffef9db828bbc588be64a06776"
   },
   "byte_stream/rounds.sq": {
    "exit": 1,

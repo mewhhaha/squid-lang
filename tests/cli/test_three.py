@@ -841,6 +841,164 @@ io options (n: U32): U32 =>
                     with self.subTest(name=name, n=n):
                         self.assertEqual(int(cli("run", output, name, str(n))) & 0xFFFFFFFF, model(n))
 
+    def test_loops_inside_of_loops_match_a_model(self):
+        """A group of steps runs the loop inside of them together, each step as long as it needs."""
+        source_text = """
+func fill (n: U32) -> (by: U32): #[U32] => #[(k * by) % 101 | k <- 0 .. n]
+
+io collatz (n: U32): U32 =>
+  let total = 0u32
+  for i in 1 .. n + 1:
+    let x = i
+    let steps = 0u32
+    for ever:
+      if steps >= 70: break
+      if x == 1: break
+      x := if x & 1 == 0 then x >> 1 else self * 3 + 1
+      steps := self + 1
+    total := self + steps
+  return total
+
+io last (n: U32): U32 =>
+  let m = (n & 7) + 2
+  let a = fill (n * m) 37
+  let out = fill n 3
+  for i in 0 .. n:
+    let at = i
+    let sum = 0u32
+    if a[i] > 20:
+      for k in 0 .. m:
+        sum := self * 3 + a[k * n + i]
+        if sum % 4 == 1:
+          at := k + 100
+          break
+        at := self + 1
+    out[i] := sum * 7 + at
+  let h = 0u32
+  for x in out:
+    h := self * 31 + x
+  return h
+
+io product (n: U32): U32 =>
+  let m = (n & 7) + 2
+  let a = fill (n * m) 37
+  let b = fill (n * m) 53
+  let c = fill (n * n) 0
+  for row in 0 .. n:
+    for col in 0 .. n:
+      let total = 0u32
+      for k in 0 .. m:
+        total := self + a[row * m + k] * b[k * n + col]
+      c[row * n + col] := total
+  let h = 0u32
+  for x in c:
+    h := self * 31 + x
+  return h
+
+io rows (n: U32): U32 =>
+  let m = (n & 7) + 2
+  let a = fill (n * m) 37
+  let b: #[F32] = #[U32.to_f32 (k * 53 % 101) | k <- 0 .. n * m]
+  let c: #[F32] = #[0.0 | _ <- 0 .. n * n]
+  for row in 0 .. n:
+    for k in 0 .. m:
+      let by = U32.to_f32 a[row * m + k]
+      for col in 0 .. n:
+        c[row * n + col] := self + by * b[k * n + col]
+  let h = 0u32
+  for x in c:
+    h := self * 31 + F32.to_u32 x
+  return h
+
+io short (n: U32): U32 =>
+  let m = (n & 7) + 2
+  let b = fill (n * m - 1) 53
+  let c = fill n 0
+  for k in 0 .. m:
+    for col in 0 .. n:
+      c[col] := self * 3 + b[k * n + col]
+  return c[0]
+
+io fixed_break (n: U32): U32 =>
+  let total = 0u32
+  for i in 0 .. n:
+    let count = 0u32
+    if i > 0:
+      for _ in 0 .. (n + 1):
+        if U32.to_f32 i > -2.25: break
+        count := self + 1
+    total := self + count
+  return total
+
+io zero_turns (n: U32): U32 =>
+  let a = fill 2 37
+  let b = fill 2 53
+  let c = fill n 11
+  for k in 5 .. 2:
+    let aik = a[k + 100]
+    for col in 0 .. n:
+      c[col] := self + aik * b[k * n + col + 100]
+  let h = 0u32
+  for x in c:
+    h := self * 31 + x
+  return h
+"""
+        def fill(n, by):
+            return [k * by % 101 for k in range(n)]
+
+        def mixed(values):
+            h = 0
+            for x in values:
+                h = (h * 31 + x) & 0xFFFFFFFF
+            return h
+
+        def collatz(n):
+            total = 0
+            for x in range(1, n + 1):
+                steps = 0
+                while steps < 70 and x != 1:
+                    x = x >> 1 if x & 1 == 0 else x * 3 + 1
+                    steps += 1
+                total += steps
+            return total
+
+        def last(n):
+            m = (n & 7) + 2
+            a, out = fill(n * m, 37), []
+            for i in range(n):
+                at, total = i, 0
+                for k in range(m if a[i] > 20 else 0):
+                    total = (total * 3 + a[k * n + i]) & 0xFFFFFFFF
+                    if total % 4 == 1:
+                        at = k + 100
+                        break
+                    at += 1
+                out.append(total * 7 + at)
+            return mixed(out)
+
+        def product(n):
+            m = (n & 7) + 2
+            a, b = fill(n * m, 37), fill(n * m, 53)
+            return mixed(sum(a[row * m + k] * b[k * n + col] for k in range(m)) for row in range(n) for col in range(n))
+
+        def zero_turns(n):
+            return mixed([k * 11 % 101 for k in range(n)])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "loops.sq"
+            source.write_text(source_text)
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            self.assertGreaterEqual(len(re.findall(r"three: lanes .* simd=1 .*reason=turns", report)), 3, report)
+            self.assertGreaterEqual(len(re.findall(r"three: lanes .* simd=1 .*reason=across", report)), 2, report)
+            for name, model in (("collatz", collatz), ("last", last), ("product", product), ("rows", product), ("fixed_break", lambda _n: 0), ("zero_turns", zero_turns)):
+                for n in (0, 1, 3, 4, 5, 8, 9, 16, 19, 37):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(int(cli("run", output, name, str(n))) & 0xFFFFFFFF, model(n))
+            for n in (1, 4, 9, 33):
+                with self.subTest(name="short", n=n):
+                    self.assertRaisesRegex(AssertionError, "unreachable|trap|panic", cli, "run", output, "short", str(n))
+
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):
             self.assertEqual(cli("run", FIXTURE, "swap", "8", *flags), "1973")
