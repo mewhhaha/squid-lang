@@ -469,15 +469,8 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         var reader = squid_direct_unused::Pass { keeps_bodies: true, .. };
         if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
         squid_direct_equal::run(g.module);
-        wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
-        squid_direct_cleanup_parallel::runGivenAndUnused(g.module, reader);
-        var shortened: bool[>..<] = [];
-        if squid_direct_known_cases::run(g.module, reader, shortened) {
-            var inlined_into: bool[>..<] = [];
-            wasm::inlineSelected(g.module, shortened[..], inlined_into);
-            squid_direct_cleanup_parallel::runCleanSelected(g.module, reader, inlined_into[..]);
-        }
+        squid_direct_cleanup_parallel::runStage1(g.module, reader);
         squid_direct_prune::run(g.module);
         squid_direct_unused::resetSummaries(g.module, reader);
         squid_direct_joined::run(g.module, reader);

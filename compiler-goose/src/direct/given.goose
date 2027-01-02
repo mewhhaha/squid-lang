@@ -774,8 +774,7 @@ fn findOrder(f: Finder&, count: i64) {
     }
 }
 
-// Starts with the guess that every function only returns what it was given, and gives up what turns out to be wrong.
-fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+fn initFindSame(module: const wasm::Module&, f: Finder&) {
     let count = module.functions.len;
     f.results.clear();
     f.same.clear();
@@ -802,6 +801,58 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
     f.is_waiting.resize(count, false);
     f.calls.clear();
     f.first_call.clear();
+}
+
+fn followSameOne(module: const wasm::Module&, p: unused::Pass&, f: Finder&, index: i64) -> bool {
+    var is_known = true;
+    for i in f.results[index]..f.results[index + 1] { if f.same[i] != anything { is_known = false; } }
+    if is_known || !unused::read(module, p, index) { return false; }
+    unused::findConstructEnds(p);
+    return follow(module, p, f, index, false);
+}
+
+fn mergeSameResult(module: const wasm::Module&, f: Finder&, index: i64, vals: const u32[:], words: const u32[:]) -> bool {
+    let first = f.results[index];
+    let n = f.results[index + 1] - first;
+    var is_new = false;
+    var wpos: i64 = 0;
+    var wbuf: u32[block_words] = [0; block_words];
+    for i in 0..n {
+        let v = vals[i];
+        if v == filled {
+            for k in 0..block_words { wbuf[k] = words[wpos + k]; }
+            wpos += block_words;
+        }
+        if leaveOne(f, first + i, v, wbuf) { is_new = true; }
+    }
+    return is_new;
+}
+
+fn finishFindSameSeq(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    let count = module.functions.len;
+    var is_done = false;
+    while !is_done {
+        is_done = true;
+        for index in f.order {
+            if !f.is_waiting[index] { continue; }
+            f.is_waiting[index] = false;
+            if !followSameOne(module, p, f, index) { continue; }
+            for i in f.first_caller[index]..f.first_caller[index + 1] { f.is_waiting[f.callers[i]] = true; }
+            if f.is_closure[index] {
+                // What a closure returns is also followed one by one.
+                leaveClosure(module, f, index);
+                let shared = count + module.functions[index].signature;
+                for i in f.first_caller[shared]..f.first_caller[shared + 1] { f.is_waiting[f.callers[i]] = true; }
+            }
+            is_done = false;
+        }
+    }
+}
+
+// Starts with the guess that every function only returns what it was given, and gives up what turns out to be wrong.
+fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    let count = module.functions.len;
+    initFindSame(module, f);
     unused::resetSummaries(module, p);
     for index in 0..count {
         f.first_call.push(f.calls.len);
@@ -824,27 +875,7 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
     f.first_call.push(f.calls.len);
     findCallers(f, count + module.signatures.len);
     findOrder(f, count);
-    var is_done = false;
-    while !is_done {
-        is_done = true;
-        for index in f.order {
-            if !f.is_waiting[index] { continue; }
-            f.is_waiting[index] = false;
-            var is_known = true;
-            for i in f.results[index]..f.results[index + 1] { if f.same[i] != anything { is_known = false; } }
-            if is_known || !unused::read(module, p, index) { continue; }
-            unused::findConstructEnds(p);
-            if !follow(module, p, f, index, false) { continue; }
-            for i in f.first_caller[index]..f.first_caller[index + 1] { f.is_waiting[f.callers[i]] = true; }
-            if f.is_closure[index] {
-                // What a closure returns is also followed one by one.
-                leaveClosure(module, f, index);
-                let shared = count + module.functions[index].signature;
-                for i in f.first_caller[shared]..f.first_caller[shared + 1] { f.is_waiting[f.callers[i]] = true; }
-            }
-            is_done = false;
-        }
-    }
+    finishFindSameSeq(module, p, f);
 }
 
 // Whether the results of a call that locals take are all in different ones, none of which is `local`, except for the one
@@ -975,9 +1006,7 @@ fn change(module: const wasm::Module&, p: const unused::Pass&, f: Finder&) -> bo
     return is_changed;
 }
 
-// Runs the interprocedural fixpoint and records `given`/`sources` on `p`.
-fn prepare(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
-    findSame(module, p, f);
+fn recordPrepared(module: const wasm::Module&, p: unused::Pass&, f: const Finder&) {
     let count = module.functions.len;
     for index in 0..count {
         var given: u64 = 0;
@@ -991,6 +1020,12 @@ fn prepare(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
         for i in 0..results { p.sources.push(f.same[first + i]); }
         p.first_source.push(first);
     }
+}
+
+// Runs the interprocedural fixpoint and records `given`/`sources` on `p`.
+fn prepare(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
+    findSame(module, p, f);
+    recordPrepared(module, p, f);
 }
 
 // Rewrites a single body into `f.out`. Returns true if the body changed.

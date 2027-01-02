@@ -261,6 +261,30 @@ fn shorten(p: const unused::Pass&, r: Runner&, param: i64, out: u8[>..<]&) -> bo
     return write(r, out, param as! u32, rest);
 }
 
+fn tryFunction(module: const wasm::Module&, p: unused::Pass&, r: Runner&, index: i64, out: u8[>..<]&) -> bool {
+    let function = module.functions[index];
+    let results = wasm::types(module, module.signatures[function.signature].results);
+    if results.len != 1 || results[0] != wasm::VT_i32 || function.body.len <= 48 || function.body.len > largest_body { return false; }
+    if !unused::read(module, p, index) { return false; }
+    r.elses.clear();
+    r.elses.resize(p.steps.len, 0);
+    r.ends.clear();
+    r.ends.resize(p.steps.len, 0);
+    var has_table = false;
+    for step, i in p.steps {
+        if step.opcode == wasm::OP_br_table { has_table = true; }
+        if step.begin == unused::no_step { continue; }
+        if step.opcode == wasm::OP_else_ { r.elses[step.begin] = i; }
+        if step.opcode == wasm::OP_end { r.ends[step.begin] = i; }
+    }
+    if !has_table { return false; }
+    for param in 0..p.params {
+        if p.kinds[param] != wasm::VT_i32 || !shorten(p, r, param, out) { continue; }
+        return true;
+    }
+    return false;
+}
+
 fn run(module: wasm::Module&, p: unused::Pass&, shortened: bool[>..<]&) -> bool {
     var r = Runner {};
     var out: u8[>..<] = [];
@@ -268,30 +292,11 @@ fn run(module: wasm::Module&, p: unused::Pass&, shortened: bool[>..<]&) -> bool 
     shortened.resize(module.functions.len, false);
     var any = false;
     for index in 0..module.functions.len {
-        let function = module.functions[index];
-        let results = wasm::types(module, module.signatures[function.signature].results);
-        if results.len != 1 || results[0] != wasm::VT_i32 || function.body.len <= 48 || function.body.len > largest_body { continue; }
-        if !unused::read(module, p, index) { continue; }
-        r.elses.clear();
-        r.elses.resize(p.steps.len, 0);
-        r.ends.clear();
-        r.ends.resize(p.steps.len, 0);
-        var has_table = false;
-        for step, i in p.steps {
-            if step.opcode == wasm::OP_br_table { has_table = true; }
-            if step.begin == unused::no_step { continue; }
-            if step.opcode == wasm::OP_else_ { r.elses[step.begin] = i; }
-            if step.opcode == wasm::OP_end { r.ends[step.begin] = i; }
-        }
-        if !has_table { continue; }
-        for param in 0..p.params {
-            if p.kinds[param] != wasm::VT_i32 || !shorten(p, r, param, out) { continue; }
-            wasm::setBody(module, (module.imports.len + index) as! u32, out[..]);
-            module.functions[index].separate = false;
-            shortened[index] = true;
-            any = true;
-            break;
-        }
+        if !tryFunction(module, p, r, index, out) { continue; }
+        wasm::setBody(module, (module.imports.len + index) as! u32, out[..]);
+        module.functions[index].separate = false;
+        shortened[index] = true;
+        any = true;
     }
     return any;
 }

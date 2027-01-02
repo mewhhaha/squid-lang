@@ -10,6 +10,7 @@ namespace rt = squid_direct_runtime;
 namespace wasm = squid_direct_writer;
 namespace unused = squid_direct_unused;
 namespace given = squid_direct_given;
+namespace known_cases = squid_direct_known_cases;
 namespace remembered = squid_direct_remembered;
 namespace sure = squid_direct_sure;
 namespace unread = squid_direct_unread;
@@ -17,6 +18,7 @@ import direct.runtime;
 import direct.writer;
 import direct.unused;
 import direct.given;
+import direct.known_cases;
 import direct.remembered;
 import direct.sure;
 import direct.unread;
@@ -27,23 +29,29 @@ import std;
 let max_cleanup_workers: i64 = 8;
 let min_parallel_bytes: i64 = 262144;
 
-// Stage 1 wave kinds (given Phase 2 + unused).
-let W1_GIVEN_REWRITE: u32 = 1;
-let W1_FIND_PURE: u32 = 2;
-let W1_FIND_ANSWERS: u32 = 3;
-let W1_UNUSED_ANALYZE_MAIN: u32 = 4;
-let W1_UNUSED_REEMIT_MAIN: u32 = 5;
-let W1_UNUSED_ANALYZE_WAVE: u32 = 6;
-let W1_UNUSED_REEMIT_WAVE: u32 = 7;
+// Stage 1 wave kinds (inlineAll + given + unused + known_cases + inlineSelected + cleanSelected).
+let W1_INLINE_ALL: u32 = 1;
+let W1_GIVEN_SUMMARIZE: u32 = 2;
+let W1_GIVEN_FIXPOINT: u32 = 3;
+let W1_GIVEN_REWRITE: u32 = 4;
+let W1_FIND_PURE: u32 = 5;
+let W1_FIND_ANSWERS: u32 = 6;
+let W1_UNUSED_ANALYZE_MAIN: u32 = 7;
+let W1_UNUSED_REEMIT_MAIN: u32 = 8;
+let W1_UNUSED_ANALYZE_WAVE: u32 = 9;
+let W1_UNUSED_REEMIT_WAVE: u32 = 10;
+let W1_KNOWN_CASES: u32 = 11;
+let W1_INLINE_SELECTED: u32 = 12;
+let W1_CLEAN_SELECTED: u32 = 13;
 
 // Stage 2 wave kinds (remembered1 + sure + cleanSelected + remembered2 + unread).
-let W2_FIND_RELEASES: u32 = 10;
-let W2_REMEMBERED: u32 = 11;
-let W2_SURE: u32 = 12;
-let W2_FIND_PURE: u32 = 13;
-let W2_CLEAN_SELECTED: u32 = 14;
-let W2_UNREAD_ANALYZE: u32 = 15;
-let W2_UNREAD_REWRITE: u32 = 16;
+let W2_FIND_RELEASES: u32 = 20;
+let W2_REMEMBERED: u32 = 21;
+let W2_SURE: u32 = 22;
+let W2_FIND_PURE: u32 = 23;
+let W2_CLEAN_SELECTED: u32 = 24;
+let W2_UNREAD_ANALYZE: u32 = 25;
+let W2_UNREAD_REWRITE: u32 = 26;
 
 fn stageWorkers(module: const wasm::Module&) -> i64 {
     if module.functions.len < 64 || squid_native::platform_is_linux() == 0 { return 1; }
@@ -334,13 +342,127 @@ fn joinChildren(pids: const u32[:], count: i64, ok: bool) -> bool {
 }
 
 // =========================================================================
-// STAGE 1: Persistent pool for `given` (Phase 2) + `unused::run`
+// STAGE 1: Persistent pool for `inlineAll -> given -> unused -> known_cases
+//          -> inlineSelected -> cleanSelected` (warm 1/W sharded `p.kept`!)
 // =========================================================================
 
-fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards: const Shards&, handle: u64, lane: u32, kind: u32, arg: u32, meta_buf: const u8[:]) -> bool {
+struct PendingBody { idx: i64, body: wasm::Range }
+
+fn packGivenState(f: const given::Finder&, include_waiting: bool, out: u8[>..<]&) {
+    out.clear();
+    packU32(out, f.same.len as! u32);
+    var filled_count: u32 = 0;
+    for v in f.same {
+        packU32(out, v);
+        if v == given::filled { filled_count += 1; }
+    }
+    packU32(out, filled_count);
+    for v, i in f.same {
+        if v != given::filled { continue; }
+        packU32(out, i as! u32);
+        let base = i * given::block_words;
+        for k in 0..given::block_words { packU32(out, f.contents[base + k]); }
+    }
+    if include_waiting { packBoolVec(out, f.is_waiting[..]); }
+}
+
+fn unpackGivenState(buf: const u8[:], at: i64&, f: given::Finder&, lane: u32, include_waiting: bool, waiting: bool[>..<]&) {
+    let n = unpackU32(buf, at) as i64;
+    if lane != 0 {
+        for i in 0..n { f.same[i] = unpackU32(buf, at); }
+    } else {
+        at += n * 4;
+    }
+    let fc = unpackU32(buf, at) as i64;
+    if lane != 0 {
+        for _ in 0..fc {
+            let idx = unpackU32(buf, at) as i64;
+            let base = idx * given::block_words;
+            for k in 0..given::block_words { f.contents[base + k] = unpackU32(buf, at); }
+        }
+    } else {
+        at += fc * (4 + given::block_words * 4);
+    }
+    if include_waiting { unpackBoolVec(buf, at, waiting); }
+}
+
+fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, exported: const bool[:], shards: const Shards&, pending_unused: PendingBody[>..<]&, handle: u64, lane: u32, kind: u32, arg: u32, meta_buf: const u8[:]) -> bool {
     let my_start = shards.starts[lane as i64];
     let my_end = shards.starts[lane as i64 + 1];
+    if kind == W1_INLINE_ALL {
+        let orig_count = module.functions.len;
+        var inliner = wasm::Inliner {};
+        inliner.small.resize(orig_count, wasm::SmallFunction {});
+        var body: u8[>..<] = [];
+        var staged: PendingBody[>..<] = [];
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            let changed, first = wasm::inlineOne(module, inliner, exported, idx, body);
+            if !changed { continue; }
+            if lane != 0 { staged.push(PendingBody { idx: idx, body: wasm::own(module, body[first..]) }); }
+            if !putSlice(handle, lane, idx as! u32, 1, body[first..]) { return false; }
+        }
+        if lane != 0 {
+            for item in staged { module.functions[item.idx].body = item.body; }
+        }
+        return true;
+    }
+    if kind == W1_GIVEN_SUMMARIZE {
+        var called_out: u32[>..<] = [];
+        var globals_out: u32[>..<] = [];
+        var pkt: u8[>..<] = [];
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            let readable = module.functions[idx].body.len != 0 && unused::read(module, p, idx);
+            let acts, writes_memory = unused::summarizeOnly(module, p, readable, called_out, globals_out);
+            var flags: u32 = 1;
+            if readable { flags |= 2; }
+            if acts { flags |= 4; }
+            if writes_memory { flags |= 8; }
+            pkt.clear();
+            packU32(pkt, called_out.len as! u32);
+            packU32(pkt, globals_out.len as! u32);
+            for v in called_out { packU32(pkt, v); }
+            for v in globals_out { packU32(pkt, v); }
+            if !putSlice(handle, lane, idx as! u32, flags, pkt[..]) { return false; }
+        }
+        return true;
+    }
+    if kind == W1_GIVEN_FIXPOINT {
+        var at: i64 = 0;
+        var waiting: bool[>..<] = [];
+        unpackGivenState(meta_buf, at, f, lane, true, waiting);
+        var pkt: u8[>..<] = [];
+        var empty: u8[0] = [];
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            if !waiting[idx] { continue; }
+            if !given::followSameOne(module, p, f, idx) { continue; }
+            if lane == 0 {
+                if !putSlice(handle, lane, idx as! u32, 2, empty[..]) { return false; }
+            } else {
+                pkt.clear();
+                let first = f.results[idx];
+                let n = f.results[idx + 1] - first;
+                packU32(pkt, n as! u32);
+                for i in 0..n { packU32(pkt, f.same[first + i]); }
+                for i in 0..n {
+                    if f.same[first + i] != given::filled { continue; }
+                    let base = (first + i) * given::block_words;
+                    for k in 0..given::block_words { packU32(pkt, f.contents[base + k]); }
+                }
+                if !putSlice(handle, lane, idx as! u32, 1, pkt[..]) { return false; }
+            }
+        }
+        return true;
+    }
     if kind == W1_GIVEN_REWRITE {
+        if lane != 0 {
+            var at: i64 = 0;
+            var dummy: bool[>..<] = [];
+            unpackGivenState(meta_buf, at, f, lane, false, dummy);
+            given::recordPrepared(module, p, f);
+        }
         for pos in my_start..my_end {
             let idx = shards.funcs[pos] as i64;
             if given::rewriteFunction(module, p, f, idx) {
@@ -359,7 +481,7 @@ fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards
         var pkt: u8[>..<] = [];
         for pos in my_start..my_end {
             let idx = shards.funcs[pos] as i64;
-            if !missing[idx] { continue; }
+            if idx >= missing.len || !missing[idx] { continue; }
             let readable = unused::read(module, p, idx);
             let acts, writes_memory = unused::summarizeOnly(module, p, readable, called_out, globals_out);
             var flags: u32 = 1;
@@ -395,6 +517,7 @@ fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards
     if kind == W1_UNUSED_ANALYZE_MAIN {
         var at: i64 = 0;
         if lane != 0 { unpackKnown(meta_buf, at, p.known); }
+        pending_unused.clear();
         var reqs: unused::CopyReq[>..<] = [];
         var pkt: u8[>..<] = [];
         p.asked = unused::Asked {};
@@ -403,6 +526,7 @@ fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards
             let all = unused::allOf(module.signatures[module.functions[idx].signature].results.len);
             let status = unused::narrowAnalyze(module, p, idx, all, reqs);
             if status == 1 {
+                if lane != 0 { pending_unused.push(PendingBody { idx: idx, body: wasm::own(module, p.out[..]) }); }
                 if !putSlice(handle, lane, idx as! u32, 1, p.out[..]) { return false; }
             } else if status == 2 {
                 packCopyReqs(reqs[..], pkt);
@@ -422,6 +546,7 @@ fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards
             p.asked = item.asked;
             let changed = unused::narrowWithResolved(module, p, item.function, item.needed, resolved[item.start..item.start + item.len]);
             if changed {
+                if !is_copy && lane != 0 { pending_unused.push(PendingBody { idx: item.target, body: wasm::own(module, p.out[..]) }); }
                 if !putSlice(handle, lane, item_idx as! u32, 1, p.out[..]) { return false; }
             } else if is_copy {
                 unused::callWhole(module, p, item.function, item.needed);
@@ -456,12 +581,112 @@ fn s1ExecWave(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards
         }
         return true;
     }
+    if kind == W1_KNOWN_CASES {
+        if lane != 0 {
+            for item in pending_unused { module.functions[item.idx].body = item.body; }
+            pending_unused.clear();
+            var at: i64 = 0;
+            let gb_count = unpackU32(meta_buf, at) as i64;
+            for _ in 0..gb_count {
+                let idx = unpackU32(meta_buf, at) as i64;
+                let blen = unpackU32(meta_buf, at) as i64;
+                if (shards.owner[idx] as u32) == lane {
+                    module.functions[idx].body = wasm::own(module, meta_buf[at..at + blen]);
+                }
+                at += blen;
+            }
+        }
+        var kc = known_cases::Runner {};
+        var out: u8[>..<] = [];
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            if known_cases::tryFunction(module, p, kc, idx, out) {
+                if !putSlice(handle, lane, idx as! u32, 1, out[..]) { return false; }
+            }
+        }
+        return true;
+    }
+    if kind == W1_INLINE_SELECTED {
+        var at: i64 = 0;
+        let new_t = unpackU32(meta_buf, at) as i64;
+        if lane != 0 && new_t > 0 { module.types.append(meta_buf[at..at + new_t]); }
+        at += new_t;
+        let new_s = unpackU32(meta_buf, at) as i64;
+        for _ in 0..new_s {
+            let ps = unpackU32(meta_buf, at) as i64;
+            let pl = unpackU32(meta_buf, at) as i64;
+            let rs = unpackU32(meta_buf, at) as i64;
+            let rl = unpackU32(meta_buf, at) as i64;
+            if lane != 0 {
+                module.signatures.push(wasm::Signature {
+                    params: wasm::Range { start: ps, len: pl },
+                    results: wasm::Range { start: rs, len: rl },
+                    ..
+                });
+            }
+        }
+        let new_f = unpackU32(meta_buf, at) as i64;
+        for _ in 0..new_f {
+            let sig = unpackU32(meta_buf, at);
+            let sep = meta_buf[at] != 0;
+            at += 1;
+            if lane != 0 {
+                module.functions.push(wasm::Function { signature: sig, body: wasm::Range {}, separate: sep, .. });
+            }
+        }
+        var shortened: bool[>..<] = [];
+        unpackBoolVec(meta_buf, at, shortened);
+        let sc = unpackU32(meta_buf, at) as i64;
+        for _ in 0..sc {
+            let idx = unpackU32(meta_buf, at) as i64;
+            let blen = unpackU32(meta_buf, at) as i64;
+            if lane != 0 {
+                module.functions[idx].body = wasm::own(module, meta_buf[at..at + blen]);
+                module.functions[idx].separate = false;
+            }
+            at += blen;
+        }
+        var inliner = wasm::Inliner {};
+        inliner.small.resize(module.functions.len, wasm::SmallFunction {});
+        inliner.only.append(shortened[..]);
+        var body: u8[>..<] = [];
+        var staged: PendingBody[>..<] = [];
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            let changed, first = wasm::inlineOne(module, inliner, exported, idx, body);
+            if !changed { continue; }
+            if lane != 0 { staged.push(PendingBody { idx: idx, body: wasm::own(module, body[first..]) }); }
+            if !putSlice(handle, lane, idx as! u32, 1, body[first..]) { return false; }
+        }
+        if lane != 0 {
+            for item in staged { module.functions[item.idx].body = item.body; }
+        }
+        return true;
+    }
+    if kind == W1_CLEAN_SELECTED {
+        var at: i64 = 0;
+        if lane != 0 { unpackKnown(meta_buf, at, p.known); }
+        else { let n = unpackU32(meta_buf, at) as i64; at += n; }
+        var selected: bool[>..<] = [];
+        unpackBoolVec(meta_buf, at, selected);
+        p.asked = unused::Asked {};
+        for pos in my_start..my_end {
+            let idx = shards.funcs[pos] as i64;
+            if idx >= selected.len || !selected[idx] || module.functions[idx].body.len == 0 { continue; }
+            let all = unused::allOf(module.signatures[module.functions[idx].signature].results.len);
+            if unused::narrowNoCopies(module, p, idx, all) {
+                if !putSlice(handle, lane, idx as! u32, 1, p.out[..]) { return false; }
+            }
+        }
+        return true;
+    }
     return false;
 }
 
-fn s1WorkerLoop(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shards: const Shards&, handle: u64, lane: u32) -> bool {
+fn s1WorkerLoop(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, exported: const bool[:], shards: const Shards&, handle: u64, lane: u32) -> bool {
     squid_native::cstage_register(handle, lane);
-    p.keeps_bodies = false;
+    p.keeps_bodies = true;
+    var pending_unused: PendingBody[>..<] = [];
     var meta_buf: u8[>..<] = [];
     var last_seq: u32 = 0;
     loop {
@@ -473,7 +698,7 @@ fn s1WorkerLoop(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shar
         if seq == 0 { return true; }
         last_seq = seq;
         if !readMetaBuf(handle, meta_len, meta_buf) ||
-            !s1ExecWave(module, p, f, shards, handle, lane, kind, arg, meta_buf[..]) {
+            !s1ExecWave(module, p, f, exported, shards, pending_unused, handle, lane, kind, arg, meta_buf[..]) {
             squid_native::cstage_fail(handle);
             return false;
         }
@@ -481,11 +706,12 @@ fn s1WorkerLoop(module: wasm::Module&, p: unused::Pass&, f: given::Finder&, shar
     }
 }
 
-fn applyWithoutGiven(module: wasm::Module&, p: unused::Pass&, bodies: wasm::Range[>..<]&, copy: unused::Copy) {
+fn applyWithoutGiven(module: wasm::Module&, p: unused::Pass&, bodies: wasm::Range[>..<]&, copy: unused::Copy, givebacks: i64[>..<]&) {
     let results = module.signatures[module.functions[copy.function].signature].results.len;
     if !unused::isWithoutGiven(p, copy.function, copy.needed, copy.asked, unused::allOf(results)) { return; }
     unused::giveBack(module, p, copy);
     bodies[copy.function] = wasm::own(module, p.out[..]);
+    givebacks.push(copy.function);
     let whole = module.imports.len + copy.function;
     if whole < module.names.len && module.names[whole].present {
         var name: u8[>..<] = [];
@@ -496,43 +722,45 @@ fn applyWithoutGiven(module: wasm::Module&, p: unused::Pass&, bodies: wasm::Rang
     }
 }
 
-// Runs `given::run` followed by `unused::run` on ONE persistent Stage 1 worker pool.
-fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
-    var f = given::Finder {};
-    given::prepare(module, p, f);
-    let count = module.functions.len;
-    for index in 0..count {
-        if module.functions[index].body.len == 0 || f.results[index] != f.results[index + 1] { continue; }
-        let readable = unused::read(module, p, index);
-        unused::summarize(module, p, index, readable);
+fn runStage1Seq(module: wasm::Module&, p: unused::Pass&) {
+    wasm::inlineAll(module);
+    given::run(module, p);
+    unused::run(module, p);
+    var shortened: bool[>..<] = [];
+    if known_cases::run(module, p, shortened) {
+        var inlined_into: bool[>..<] = [];
+        wasm::inlineSelected(module, shortened[..], inlined_into);
+        unused::cleanSelected(module, p, inlined_into[..]);
     }
+}
 
+// Runs `inlineAll -> given -> unused -> known_cases -> inlineSelected -> cleanSelected`
+// on ONE persistent Stage 1 worker pool with warm 1/W sharded `p.kept` caches.
+fn runStage1(module: wasm::Module&, p: unused::Pass&) {
+    let orig_count = module.functions.len;
     let width = stageWorkers(module);
     if width <= 1 {
-        for index in 0..count {
-            if given::rewriteFunction(module, p, f, index) {
-                module.functions[index].body = wasm::own(module, f.out[..]);
-            }
-        }
-        unused::run(module, p);
+        runStage1Seq(module, p);
         return;
     }
 
     let shards = buildShards(module, width);
-    let max_items = max(count, 65536) as! u32;
+    let max_items = max(orig_count, 65536) as! u32;
     let handle = squid_native::cstage_open(width as u32, max_items);
     if handle == 0 {
-        for index in 0..count {
-            if given::rewriteFunction(module, p, f, index) {
-                module.functions[index].body = wasm::own(module, f.out[..]);
-            }
-        }
-        unused::run(module, p);
+        runStage1Seq(module, p);
         return;
     }
 
+    let orig_types_len = module.types.len;
+    let orig_sigs_len = module.signatures.len;
+    var f = given::Finder {};
+    given::initFindSame(module, f);
+    var exported: bool[>..<] = [];
+    wasm::exportedFunctions(module, exported);
+
     let saved_keeps = p.keeps_bodies;
-    p.keeps_bodies = false;
+    p.keeps_bodies = true;
     let leaders = if width >= 4 { 2 } else { width - 1 };
     var leader_pids: u32[16] = [0; 16];
     var spawn_ok = true;
@@ -548,13 +776,13 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
             for sub in (start_lane + 1)..end_lane {
                 let spid = squid_native::fork_process();
                 if spid == 0 {
-                    let ok = s1WorkerLoop(module, p, f, shards, handle, sub as u32);
+                    let ok = s1WorkerLoop(module, p, f, exported[..], shards, handle, sub as u32);
                     squid_native::job_exit(if ok { 0 } else { 1 });
                 }
                 if spid > 0 { sub_pids[sub_n] = spid as u32; sub_n += 1; }
                 else { fork_ok = false; break; }
             }
-            let own_ok = fork_ok && s1WorkerLoop(module, p, f, shards, handle, start_lane as u32);
+            let own_ok = fork_ok && s1WorkerLoop(module, p, f, exported[..], shards, handle, start_lane as u32);
             let all_ok = joinChildren(sub_pids[..], sub_n, own_ok);
             squid_native::job_exit(if all_ok { 0 } else { 1 });
         }
@@ -562,88 +790,212 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         else { spawn_ok = false; break; }
     }
 
+    var pending_unused: PendingBody[>..<] = [];
     var meta: u8[>..<] = [];
     var buf: u8[>..<] = [];
     var ok = spawn_ok;
+    var done_inline_all = false;
+    var done_given = false;
+    var done_unused = false;
+    var done_kc = false;
 
-    // --- Wave 1: given Phase 2 rewrite ---
+    // --- Wave 1a: inlineAll ---
     if ok {
         meta.clear();
-        ok = beginWaveSlice(handle, W1_GIVEN_REWRITE, 0, count as u32, meta[..]) &&
-            s1ExecWave(module, p, f, shards, handle, 0, W1_GIVEN_REWRITE, 0, meta[..]) &&
+        ok = beginWaveSlice(handle, W1_INLINE_ALL, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_INLINE_ALL, 0, meta[..]) &&
             squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
         if ok {
-            for index in 0..count {
+            for index in 0..orig_count {
                 var flags: u32 = 0;
                 let len = squid_native::cstage_get_meta(handle, index as u32, flags);
                 if flags == 0 { continue; }
                 if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
                 module.functions[index].body = wasm::own(module, buf[..]);
             }
+            if ok { done_inline_all = true; }
         }
-    }
-    if !ok {
-        squid_native::cstage_fail(handle);
-        let _ = joinChildren(leader_pids[..], leaders, false);
-        squid_native::cstage_close(handle);
-        p.keeps_bodies = saved_keeps;
-        for index in 0..count {
-            if given::rewriteFunction(module, p, f, index) {
-                module.functions[index].body = wasm::own(module, f.out[..]);
-            }
-        }
-        unused::run(module, p);
-        return;
     }
 
-    // --- Wave 2: unused::findPure ---
-    var bodies: wasm::Range[>..<] = [];
-    for function in module.functions { bodies.push(function.body); }
-    unused::addSummaries(module, p);
-    var missing: bool[>..<] = [];
-    missing.resize(count, false);
-    var miss_n: i64 = 0;
-    for function, index in module.functions {
-        if !unused::current(p, index, function.body) {
-            if function.body.len == 0 { unused::summarize(module, p, index, false); }
-            else { missing[index] = true; miss_n += 1; }
-        }
-    }
-    if miss_n > 0 {
+    // --- Wave 1b: given::findSame initial decode + summarize ---
+    if ok {
+        unused::resetSummaries(module, p);
         meta.clear();
-        packBoolVec(meta, missing[..]);
-        ok = beginWaveSlice(handle, W1_FIND_PURE, 0, count as u32, meta[..]) &&
-            s1ExecWave(module, p, f, shards, handle, 0, W1_FIND_PURE, 0, meta[..]) &&
+        ok = beginWaveSlice(handle, W1_GIVEN_SUMMARIZE, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_GIVEN_SUMMARIZE, 0, meta[..]) &&
             squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
         if ok {
-            for index in 0..count {
-                if !missing[index] { continue; }
+            for index in 0..orig_count {
+                f.first_call.push(f.calls.len);
                 var flags: u32 = 0;
                 let len = squid_native::cstage_get_meta(handle, index as u32, flags);
-                if (flags & 1) == 0 || !readSlot(handle, index as u32, len, buf) { ok = false; break; }
-                var at: i64 = 0;
-                let nc = unpackU32(buf[..], at) as i64;
-                let ng = unpackU32(buf[..], at) as i64;
-                let fc = p.called.len;
-                for _ in 0..nc { p.called.push(unpackU32(buf[..], at)); }
-                let fg = p.written_globals.len;
-                for _ in 0..ng { p.written_globals.push(unpackU32(buf[..], at)); }
-                p.summaries[index] = unused::Summary {
-                    body: module.functions[index].body,
-                    first: fc, end: p.called.len,
-                    readable: (flags & 2) != 0, acts: (flags & 4) != 0, writes_memory: (flags & 8) != 0,
-                    first_global: fg, end_global: p.written_globals.len, ..
-                };
+                var readable = false;
+                if (flags & 1) != 0 {
+                    if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                    var at: i64 = 0;
+                    let nc = unpackU32(buf[..], at) as i64;
+                    let ng = unpackU32(buf[..], at) as i64;
+                    let fc = p.called.len;
+                    for _ in 0..nc { p.called.push(unpackU32(buf[..], at)); }
+                    let fg = p.written_globals.len;
+                    for _ in 0..ng { p.written_globals.push(unpackU32(buf[..], at)); }
+                    readable = (flags & 2) != 0;
+                    p.summaries[index] = unused::Summary {
+                        body: module.functions[index].body,
+                        first: fc, end: p.called.len,
+                        readable: readable, acts: (flags & 4) != 0, writes_memory: (flags & 8) != 0,
+                        first_global: fg, end_global: p.written_globals.len, ..
+                    };
+                } else {
+                    unused::summarize(module, p, index, false);
+                }
+                if f.results[index] == f.results[index + 1] { continue; }
+                if !readable {
+                    given::forget(f, index);
+                    if f.is_closure[index] { given::leaveClosure(module, f, index); }
+                    continue;
+                }
+                f.is_waiting[index] = true;
+                let summary = p.summaries[index];
+                for target in p.called[summary.first..summary.end] {
+                    if target < module.imports.len { continue; }
+                    let called = unused::nodeOf(module, target) - module.imports.len;
+                    if f.results[called] != f.results[called + 1] { f.calls.push(given::Call { called: called, caller: index }); }
+                }
+            }
+            if ok {
+                f.first_call.push(f.calls.len);
+                given::findCallers(f, orig_count + module.signatures.len);
+                given::findOrder(f, orig_count);
             }
         }
     }
-    if ok { unused::finishPure(module, p); }
 
-    // --- Wave 3: unused::findAnswers ---
+    // --- Wave 1c: given::findSame parallel Jacobi fixpoint + tiny sequential tail ---
+    if ok {
+        var vals: u32[>..<] = [];
+        var words: u32[>..<] = [];
+        var tested: bool[>..<] = [];
+        tested.resize(orig_count, false);
+        var round: i64 = 0;
+        while ok && round < 32 {
+            var waiting_n: i64 = 0;
+            for w in f.is_waiting { if w { waiting_n += 1; } }
+            if waiting_n < 64 { break; }
+            for i in 0..orig_count { tested[i] = f.is_waiting[i]; }
+            packGivenState(f, true, meta);
+            ok = beginWaveSlice(handle, W1_GIVEN_FIXPOINT, 0, orig_count as u32, meta[..]) &&
+                s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_GIVEN_FIXPOINT, 0, meta[..]) &&
+                squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+            if !ok { break; }
+            for i in 0..orig_count { if tested[i] { f.is_waiting[i] = false; } }
+            var any_new = false;
+            for index in 0..orig_count {
+                if !tested[index] { continue; }
+                var flags: u32 = 0;
+                let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                if flags == 0 { continue; }
+                var is_new = false;
+                if flags == 2 {
+                    is_new = true;
+                } else {
+                    if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                    var at: i64 = 0;
+                    let n = unpackU32(buf[..], at) as i64;
+                    vals.clear();
+                    words.clear();
+                    for _ in 0..n { vals.push(unpackU32(buf[..], at)); }
+                    while at < buf.len { words.push(unpackU32(buf[..], at)); }
+                    is_new = given::mergeSameResult(module, f, index, vals[..], words[..]);
+                }
+                if is_new {
+                    any_new = true;
+                    for i in f.first_caller[index]..f.first_caller[index + 1] { f.is_waiting[f.callers[i]] = true; }
+                    if f.is_closure[index] {
+                        given::leaveClosure(module, f, index);
+                        let shared = orig_count + module.functions[index].signature;
+                        for i in f.first_caller[shared]..f.first_caller[shared + 1] { f.is_waiting[f.callers[i]] = true; }
+                    }
+                }
+            }
+            if !any_new { break; }
+            round += 1;
+        }
+        if ok {
+            given::finishFindSameSeq(module, p, f);
+            given::recordPrepared(module, p, f);
+        }
+    }
+
+    // --- Wave 1d: given Phase 2 rewrite ---
+    if ok {
+        packGivenState(f, false, meta);
+        ok = beginWaveSlice(handle, W1_GIVEN_REWRITE, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_GIVEN_REWRITE, 0, meta[..]) &&
+            squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+        if ok {
+            for index in 0..orig_count {
+                var flags: u32 = 0;
+                let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                if flags == 0 { continue; }
+                if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                module.functions[index].body = wasm::own(module, buf[..]);
+            }
+            if ok { done_given = true; }
+        }
+    }
+
+    // --- Wave 1e: unused::findPure ---
+    var bodies: wasm::Range[>..<] = [];
+    var givebacks: i64[>..<] = [];
+    if ok {
+        for function in module.functions { bodies.push(function.body); }
+        unused::addSummaries(module, p);
+        var missing: bool[>..<] = [];
+        missing.resize(orig_count, false);
+        var miss_n: i64 = 0;
+        for function, index in module.functions {
+            if !unused::current(p, index, function.body) {
+                if function.body.len == 0 { unused::summarize(module, p, index, false); }
+                else { missing[index] = true; miss_n += 1; }
+            }
+        }
+        if miss_n > 0 {
+            meta.clear();
+            packBoolVec(meta, missing[..]);
+            ok = beginWaveSlice(handle, W1_FIND_PURE, 0, orig_count as u32, meta[..]) &&
+                s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_FIND_PURE, 0, meta[..]) &&
+                squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+            if ok {
+                for index in 0..orig_count {
+                    if !missing[index] { continue; }
+                    var flags: u32 = 0;
+                    let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                    if (flags & 1) == 0 || !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                    var at: i64 = 0;
+                    let nc = unpackU32(buf[..], at) as i64;
+                    let ng = unpackU32(buf[..], at) as i64;
+                    let fc = p.called.len;
+                    for _ in 0..nc { p.called.push(unpackU32(buf[..], at)); }
+                    let fg = p.written_globals.len;
+                    for _ in 0..ng { p.written_globals.push(unpackU32(buf[..], at)); }
+                    p.summaries[index] = unused::Summary {
+                        body: module.functions[index].body,
+                        first: fc, end: p.called.len,
+                        readable: (flags & 2) != 0, acts: (flags & 4) != 0, writes_memory: (flags & 8) != 0,
+                        first_global: fg, end_global: p.written_globals.len, ..
+                    };
+                }
+            }
+        }
+        if ok { unused::finishPure(module, p); }
+    }
+
+    // --- Wave 1f: unused::findAnswers ---
     if ok {
         var cand: bool[>..<] = [];
-        cand.resize(count, false);
-        for index in 0..count {
+        cand.resize(orig_count, false);
+        for index in 0..orig_count {
             let results = module.signatures[module.functions[index].signature].results;
             if results.len >= 2 && results.len <= 64 && module.types[results.start] == wasm::VT_i32 && module.functions[index].body.len != 0 {
                 cand[index] = true;
@@ -652,12 +1004,12 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         meta.clear();
         packKnown(meta, p.known[..]);
         packBoolVec(meta, cand[..]);
-        ok = beginWaveSlice(handle, W1_FIND_ANSWERS, 0, count as u32, meta[..]) &&
-            s1ExecWave(module, p, f, shards, handle, 0, W1_FIND_ANSWERS, 0, meta[..]) &&
+        ok = beginWaveSlice(handle, W1_FIND_ANSWERS, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_FIND_ANSWERS, 0, meta[..]) &&
             squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
         if ok {
             var waiting: i64[>..<] = [];
-            for index in 0..count {
+            for index in 0..orig_count {
                 if !cand[index] { continue; }
                 var ans_kind: u32 = 0;
                 let _ = squid_native::cstage_get_meta(handle, index as u32, ans_kind);
@@ -668,19 +1020,19 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         }
     }
 
-    // --- Wave 4 + 5: unused::run main 0..count ---
-    for function in module.functions { p.may_copy += function.body.len; }
-    p.may_copy = p.may_copy / unused::copied_part + unused::copied_bytes;
+    // --- Wave 1g: unused::run main 0..orig_count ---
     if ok {
+        for function in module.functions { p.may_copy += function.body.len; }
+        p.may_copy = p.may_copy / unused::copied_part + unused::copied_bytes;
         meta.clear();
         packKnown(meta, p.known[..]);
-        ok = beginWaveSlice(handle, W1_UNUSED_ANALYZE_MAIN, 0, count as u32, meta[..]) &&
-            s1ExecWave(module, p, f, shards, handle, 0, W1_UNUSED_ANALYZE_MAIN, 0, meta[..]) &&
+        ok = beginWaveSlice(handle, W1_UNUSED_ANALYZE_MAIN, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_UNUSED_ANALYZE_MAIN, 0, meta[..]) &&
             squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
         if ok {
             var resolved: unused::ResolvedCallee[>..<] = [];
             var reemit: ReemitItem[>..<] = [];
-            for index in 0..count {
+            for index in 0..orig_count {
                 var flags: u32 = 0;
                 let len = squid_native::cstage_get_meta(handle, index as u32, flags);
                 if flags == 0 { continue; }
@@ -696,7 +1048,7 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
             if ok && reemit.len != 0 {
                 packReemitMeta(reemit[..], resolved[..], meta);
                 ok = beginWaveSlice(handle, W1_UNUSED_REEMIT_MAIN, 0, reemit.len as u32, meta[..]) &&
-                    s1ExecWave(module, p, f, shards, handle, 0, W1_UNUSED_REEMIT_MAIN, 0, meta[..]) &&
+                    s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_UNUSED_REEMIT_MAIN, 0, meta[..]) &&
                     squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
                 if ok {
                     for item, item_idx in reemit {
@@ -711,7 +1063,7 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         }
     }
 
-    // --- Wave 6+: unused::run copy waves ---
+    // --- Wave 1h: unused::run copy waves ---
     var next: i64 = 0;
     while ok && next < p.copies.len {
         let wave_start = next;
@@ -725,7 +1077,7 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
                 let is_narrow = unused::narrow(module, p, copy.function, copy.needed);
                 if !is_narrow { unused::callWhole(module, p, copy.function, copy.needed); }
                 wasm::setBody(module, copy.index, p.out[..]);
-                if is_narrow { applyWithoutGiven(module, p, bodies, copy); }
+                if is_narrow { applyWithoutGiven(module, p, bodies, copy, givebacks); }
             }
             continue;
         }
@@ -739,7 +1091,7 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
             for k in 0..4 { packU32(meta, copy.asked.values[k]); }
         }
         ok = beginWaveSlice(handle, W1_UNUSED_ANALYZE_WAVE, 0, wave_len as u32, meta[..]) &&
-            s1ExecWave(module, p, f, shards, handle, 0, W1_UNUSED_ANALYZE_WAVE, 0, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_UNUSED_ANALYZE_WAVE, 0, meta[..]) &&
             squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
         if !ok { break; }
         var resolved: unused::ResolvedCallee[>..<] = [];
@@ -751,10 +1103,10 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
             if !readSlot(handle, slot as u32, len, buf) { ok = false; break; }
             if flags == 1 {
                 wasm::setBody(module, copy.index, buf[..]);
-                applyWithoutGiven(module, p, bodies, copy);
+                applyWithoutGiven(module, p, bodies, copy, givebacks);
             } else if flags == 2 {
                 let rs, rl = resolveCopyReqs(module, p, buf[..], resolved);
-                applyWithoutGiven(module, p, bodies, copy);
+                applyWithoutGiven(module, p, bodies, copy, givebacks);
                 reemit.push(ReemitItem { target: copy.index as i64, function: copy.function, needed: copy.needed, asked: copy.asked, start: rs, len: rl });
             } else {
                 unused::callWhole(module, p, copy.function, copy.needed);
@@ -764,7 +1116,7 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         if ok && reemit.len != 0 {
             packReemitMeta(reemit[..], resolved[..], meta);
             ok = beginWaveSlice(handle, W1_UNUSED_REEMIT_WAVE, 0, reemit.len as u32, meta[..]) &&
-                s1ExecWave(module, p, f, shards, handle, 0, W1_UNUSED_REEMIT_WAVE, 0, meta[..]) &&
+                s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_UNUSED_REEMIT_WAVE, 0, meta[..]) &&
                 squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
             if ok {
                 for item, item_idx in reemit {
@@ -779,20 +1131,230 @@ fn runGivenAndUnused(module: wasm::Module&, p: unused::Pass&) {
         next = wave_end;
     }
 
+    if ok {
+        for body, index in bodies { module.functions[index].body = body; }
+        done_unused = true;
+    }
+
+    // --- Wave 1i: known_cases ---
+    let new_count = module.functions.len;
+    var shortened: bool[>..<] = [];
+    var any_shortened = false;
+    if ok {
+        shortened.resize(new_count, false);
+        meta.clear();
+        packU32(meta, givebacks.len as! u32);
+        for idx in givebacks {
+            let b = wasm::text(module, module.functions[idx].body);
+            packU32(meta, idx as! u32);
+            packU32(meta, b.len as! u32);
+            meta.append(b);
+        }
+        ok = beginWaveSlice(handle, W1_KNOWN_CASES, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_KNOWN_CASES, 0, meta[..]) &&
+            squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+        if ok {
+            for index in 0..orig_count {
+                var flags: u32 = 0;
+                let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                if flags == 0 { continue; }
+                if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                wasm::setBody(module, (module.imports.len + index) as! u32, buf[..]);
+                module.functions[index].separate = false;
+                shortened[index] = true;
+                any_shortened = true;
+            }
+            if ok {
+                var kc = known_cases::Runner {};
+                var out: u8[>..<] = [];
+                for index in orig_count..new_count {
+                    if !known_cases::tryFunction(module, p, kc, index, out) { continue; }
+                    wasm::setBody(module, (module.imports.len + index) as! u32, out[..]);
+                    module.functions[index].separate = false;
+                    shortened[index] = true;
+                    any_shortened = true;
+                }
+            }
+        }
+    }
+
+    // --- Wave 1j + 1k: inlineSelected + cleanSelected (only if any_shortened) ---
+    if ok && any_shortened {
+        var inlined_into: bool[>..<] = [];
+        inlined_into.resize(new_count, false);
+        meta.clear();
+        let new_t = module.types.len - orig_types_len;
+        packU32(meta, new_t as! u32);
+        if new_t > 0 { meta.append(module.types[orig_types_len..module.types.len]); }
+        let new_s = module.signatures.len - orig_sigs_len;
+        packU32(meta, new_s as! u32);
+        for i in orig_sigs_len..module.signatures.len {
+            let sig = module.signatures[i];
+            packU32(meta, sig.params.start as! u32);
+            packU32(meta, sig.params.len as! u32);
+            packU32(meta, sig.results.start as! u32);
+            packU32(meta, sig.results.len as! u32);
+        }
+        packU32(meta, (new_count - orig_count) as! u32);
+        for i in orig_count..new_count {
+            packU32(meta, module.functions[i].signature);
+            meta.push(if module.functions[i].separate { 1 } else { 0 });
+        }
+        packBoolVec(meta, shortened[..]);
+        var sc: u32 = 0;
+        for flag in shortened { if flag { sc += 1; } }
+        packU32(meta, sc);
+        for flag, idx in shortened {
+            if !flag { continue; }
+            let b = wasm::text(module, module.functions[idx].body);
+            packU32(meta, idx as! u32);
+            packU32(meta, b.len as! u32);
+            meta.append(b);
+        }
+        ok = beginWaveSlice(handle, W1_INLINE_SELECTED, 0, orig_count as u32, meta[..]) &&
+            s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_INLINE_SELECTED, 0, meta[..]) &&
+            squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+        if ok {
+            for index in 0..orig_count {
+                var flags: u32 = 0;
+                let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                if flags == 0 { continue; }
+                if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                module.functions[index].body = wasm::own(module, buf[..]);
+                inlined_into[index] = true;
+            }
+            if ok && new_count > orig_count {
+                var inliner = wasm::Inliner {};
+                inliner.small.resize(new_count, wasm::SmallFunction {});
+                inliner.only.append(shortened[..]);
+                var exp_ext: bool[>..<] = [];
+                exp_ext.append(exported[..]);
+                exp_ext.resize(new_count, false);
+                var body: u8[>..<] = [];
+                var staged: PendingBody[>..<] = [];
+                for index in orig_count..new_count {
+                    let changed, first = wasm::inlineOne(module, inliner, exp_ext[..], index, body);
+                    if !changed { continue; }
+                    staged.push(PendingBody { idx: index, body: wasm::own(module, body[first..]) });
+                    inlined_into[index] = true;
+                }
+                for item in staged { module.functions[item.idx].body = item.body; }
+            }
+        }
+        if ok {
+            var any_inlined = false;
+            for flag in inlined_into { if flag { any_inlined = true; break; } }
+            if any_inlined {
+                unused::addSummaries(module, p);
+                var missing: bool[>..<] = [];
+                missing.resize(orig_count, false);
+                var miss_n: i64 = 0;
+                for index in 0..orig_count {
+                    let func = module.functions[index];
+                    if !unused::current(p, index, func.body) {
+                        if func.body.len == 0 { unused::summarize(module, p, index, false); }
+                        else { missing[index] = true; miss_n += 1; }
+                    }
+                }
+                if miss_n > 0 {
+                    meta.clear();
+                    packBoolVec(meta, missing[..]);
+                    ok = beginWaveSlice(handle, W1_FIND_PURE, 0, orig_count as u32, meta[..]) &&
+                        s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_FIND_PURE, 0, meta[..]) &&
+                        squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+                    if ok {
+                        for index in 0..orig_count {
+                            if !missing[index] { continue; }
+                            var flags: u32 = 0;
+                            let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                            if (flags & 1) == 0 || !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                            var at: i64 = 0;
+                            let nc = unpackU32(buf[..], at) as i64;
+                            let ng = unpackU32(buf[..], at) as i64;
+                            let fc = p.called.len;
+                            for _ in 0..nc { p.called.push(unpackU32(buf[..], at)); }
+                            let fg = p.written_globals.len;
+                            for _ in 0..ng { p.written_globals.push(unpackU32(buf[..], at)); }
+                            p.summaries[index] = unused::Summary {
+                                body: module.functions[index].body,
+                                first: fc, end: p.called.len,
+                                readable: (flags & 2) != 0, acts: (flags & 4) != 0, writes_memory: (flags & 8) != 0,
+                                first_global: fg, end_global: p.written_globals.len, ..
+                            };
+                        }
+                    }
+                }
+                if ok {
+                    for index in orig_count..new_count {
+                        let func = module.functions[index];
+                        if !unused::current(p, index, func.body) {
+                            let readable = func.body.len != 0 && unused::read(module, p, index);
+                            unused::summarize(module, p, index, readable);
+                        }
+                    }
+                    unused::finishPure(module, p);
+                    meta.clear();
+                    packKnown(meta, p.known[..]);
+                    packBoolVec(meta, inlined_into[..orig_count]);
+                    ok = beginWaveSlice(handle, W1_CLEAN_SELECTED, 0, orig_count as u32, meta[..]) &&
+                        s1ExecWave(module, p, f, exported[..], shards, pending_unused, handle, 0, W1_CLEAN_SELECTED, 0, meta[..]) &&
+                        squid_native::cstage_wait_wave(handle, leader_pids[0], leaders as u32);
+                    if ok {
+                        for index in 0..orig_count {
+                            if !inlined_into[index] { continue; }
+                            var flags: u32 = 0;
+                            let len = squid_native::cstage_get_meta(handle, index as u32, flags);
+                            if flags == 0 { continue; }
+                            if !readSlot(handle, index as u32, len, buf) { ok = false; break; }
+                            module.functions[index].body = wasm::own(module, buf[..]);
+                        }
+                        if ok {
+                            p.asked = unused::Asked {};
+                            for index in orig_count..new_count {
+                                if !inlined_into[index] || module.functions[index].body.len == 0 { continue; }
+                                let all = unused::allOf(module.signatures[module.functions[index].signature].results.len);
+                                if unused::narrowNoCopies(module, p, index, all) {
+                                    module.functions[index].body = wasm::own(module, p.out[..]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if ok { done_kc = true; }
+    } else if ok {
+        done_kc = true;
+    }
+
     if ok { squid_native::cstage_stop(handle); }
     else { squid_native::cstage_fail(handle); }
     let _ = joinChildren(leader_pids[..], leaders, ok);
     squid_native::cstage_close(handle);
     p.keeps_bodies = saved_keeps;
 
-    if ok {
-        for body, index in bodies { module.functions[index].body = body; }
-    } else {
-        // Fallback if a worker failed mid-unused.
-        p.copies.clear();
-        p.copied = 0;
-        p.may_copy = 0;
-        unused::run(module, p);
+    if !ok {
+        if !done_inline_all { wasm::inlineAll(module); }
+        if !done_given {
+            p.given.clear();
+            p.sources.clear();
+            p.first_source.clear();
+            given::run(module, p);
+        }
+        if !done_unused {
+            p.copies.clear();
+            p.copied = 0;
+            p.may_copy = 0;
+            unused::run(module, p);
+        }
+        if !done_kc {
+            var sh: bool[>..<] = [];
+            if known_cases::run(module, p, sh) {
+                var inl: bool[>..<] = [];
+                wasm::inlineSelected(module, sh[..], inl);
+                unused::cleanSelected(module, p, inl[..]);
+            }
+        }
     }
 }
 
@@ -1408,102 +1970,4 @@ fn runPostPrunePasses(module: wasm::Module&, p: unused::Pass&) {
     }
     if !done_rem2 { remembered::run(module, p, false); }
     if !done_unread { unread::run(module, p); }
-}
-
-// Standalone parallel `cleanSelected` (used for `cleanSel_kc` after `known_cases`).
-fn runCleanSelected(module: wasm::Module&, p: unused::Pass&, selected: const bool[:]) {
-    var any = false;
-    for flag in selected { if flag { any = true; break; } }
-    if !any { return; }
-    unused::addSummaries(module, p);
-    var work_bytes: i64 = 0;
-    for f, index in module.functions {
-        if f.body.len == 0 { continue; }
-        let is_sel = index < selected.len && selected[index];
-        let is_miss = !unused::current(p, index, f.body);
-        if is_sel || is_miss { work_bytes += f.body.len; }
-    }
-    let width = if work_bytes >= 1048576 { stageWorkers(module) } else { 1 };
-    if width <= 1 {
-        unused::cleanSelected(module, p, selected);
-        return;
-    }
-    let count = module.functions.len;
-    let shards = buildShards(module, width);
-    let handle = squid_native::cstage_open(width as u32, count as u32);
-    if handle == 0 {
-        unused::cleanSelected(module, p, selected);
-        return;
-    }
-    let saved_keeps = p.keeps_bodies;
-    p.keeps_bodies = false;
-    var s = Stage2 {
-        handle: handle,
-        width: width,
-        leaders: if width >= 4 { 2 } else { width - 1 },
-        shards: shards,
-        synced_types: module.types.len,
-        synced_sigs: module.signatures.len,
-        ..
-    };
-    var spawn_ok = true;
-    for li in 0..s.leaders {
-        let start_lane = 1 + (li * (width - 1)) / s.leaders;
-        let end_lane = 1 + ((li + 1) * (width - 1)) / s.leaders;
-        let pid = squid_native::fork_process();
-        if pid == 0 {
-            squid_phase_profile::installTrace(null);
-            var sub_pids: u32[16] = [0; 16];
-            var sub_n: i64 = 0;
-            var fork_ok = true;
-            for sub in (start_lane + 1)..end_lane {
-                let spid = squid_native::fork_process();
-                if spid == 0 {
-                    p.keeps_bodies = false;
-                    let ok = s2WorkerLoopNoKeep(module, p, shards, handle, sub as u32);
-                    squid_native::job_exit(if ok { 0 } else { 1 });
-                }
-                if spid > 0 { sub_pids[sub_n] = spid as u32; sub_n += 1; }
-                else { fork_ok = false; break; }
-            }
-            let own_ok = fork_ok && s2WorkerLoopNoKeep(module, p, shards, handle, start_lane as u32);
-            let all_ok = joinChildren(sub_pids[..], sub_n, own_ok);
-            squid_native::job_exit(if all_ok { 0 } else { 1 });
-        }
-        if pid > 0 { s.leader_pids[li] = pid as u32; }
-        else { spawn_ok = false; break; }
-    }
-    if !spawn_ok { s.failed = true; }
-    if !s.failed { s2CleanSelected(s, module, p, selected); }
-    if !s.failed { squid_native::cstage_stop(handle); }
-    else { squid_native::cstage_fail(handle); }
-    let _ = joinChildren(s.leader_pids[..], s.leaders, !s.failed);
-    squid_native::cstage_close(handle);
-    p.keeps_bodies = saved_keeps;
-    if s.failed { unused::cleanSelected(module, p, selected); }
-}
-
-fn s2WorkerLoopNoKeep(module: wasm::Module&, p: unused::Pass&, shards: const Shards&, handle: u64, lane: u32) -> bool {
-    squid_native::cstage_register(handle, lane);
-    p.keeps_bodies = false;
-    var mem = remembered::Memory {};
-    var chk = sure::Checker {};
-    var ur = unread::Finder {};
-    var meta_buf: u8[>..<] = [];
-    var last_seq: u32 = 0;
-    loop {
-        var kind: u32 = 0;
-        var arg: u32 = 0;
-        var items: u32 = 0;
-        var meta_len: u64 = 0;
-        let seq = squid_native::cstage_worker_wait(handle, last_seq, kind, arg, items, meta_len);
-        if seq == 0 { return true; }
-        last_seq = seq;
-        if !readMetaBuf(handle, meta_len, meta_buf) ||
-            !s2ExecWave(module, p, shards, handle, lane, kind, arg, meta_buf[..], mem, chk, ur) {
-            squid_native::cstage_fail(handle);
-            return false;
-        }
-        squid_native::cstage_worker_done(handle);
-    }
 }

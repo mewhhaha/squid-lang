@@ -816,7 +816,7 @@ inline fn projectionMember(self_: const Store&, value: Node) -> u32 { assert(val
 inline fn nominalArguments(self_: const Store&, value: Node) -> const Id[:] { assert(value.tag == Tag.nominal || value.tag == Tag.projection || value.tag == Tag.instance_selection); return self_.extra.items[value.c + 1..value.c + 1 + self_.extra.items[value.c]]; }
 inline fn recordField(self_: const Store&, value: Node, index: i64) -> Field { assert(value.tag == Tag.record && index < value.b); return Field { self_.extra.items[value.a + index * 2], self_.extra.items[value.a + index * 2 + 1] , ..}; }
 inline fn cursor(self_: const Store&) -> Cursor { return self_.effects.next_position; }
-fn mark(self_: const Store&) -> Mark { return Mark { self_.nodes.len, self_.extra.len, self_.variables.len, self_.versions.len, self_.operations.len, self_.effects.mark() , ..}; }
+inline fn mark(self_: const Store&) -> Mark { return Mark { self_.nodes.len, self_.extra.len, self_.variables.len, self_.versions.len, self_.operations.len, self_.effects.mark() , ..}; }
 fn rollback(self_: Store&, point: Mark) {
     if self_.associated_equations.count != 0 {
         var discarded: Id[>..] = [];
@@ -1705,11 +1705,32 @@ fn internOperation(self_: Store&, identity: NominalIdentity, arguments: const Id
 fn internSymbolicOperation(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> effects::Label, Error { return internOperationMode(self_, identity, NominalIdentity { 0, 0 , ..}, arguments, true); }
 fn internScopedOperation(self_: Store&, identity: NominalIdentity, instance: NominalIdentity, arguments: const Id[:]) -> effects::Label, Error {
     if identity.unit == 0 && identity.decl == 1 && (instance.unit != 0 || instance.decl != 0) { return 0, Error.type_mismatch; }
-    let resolved, error = resolveInstance(self_, instance, 0, 0); if error != Error.none { return 0, error; }
+    var resolved = instance;
+    if instance.unit == 0 && instance.decl != 0 {
+        let r, error = resolveInstance(self_, instance, 0, 0); if error != Error.none { return 0, error; }
+        resolved = r;
+    }
     return internOperationMode(self_, identity, resolved, arguments, true);
 }
 fn internOperationMode(self_: Store&, identity: NominalIdentity, instance: NominalIdentity, arguments: const Id[:], symbolic: bool) -> effects::Label, Error {
-    let point = mark(self_); var borrowed: Id[>..] = []; borrowed.append(arguments); var resolved: Id[>..] = [];
+    if arguments.len == 0 {
+        return internResolvedOperation(self_, identity, instance, arguments, symbolic);
+    }
+    let point = mark(self_);
+    if arguments.len <= 8 {
+        var borrowed_buf: Id[8] = [0; 8];
+        var resolved_buf: Id[8] = [0; 8];
+        let n = arguments.len;
+        for i in 0..n { borrowed_buf[i] = arguments[i]; }
+        for i in 0..n {
+            let ty, error = resolve(self_, borrowed_buf[i], 0); if error != Error.none { rollback(self_, point); return 0, error; }
+            let kind = dataKind(self_, ty); if kind != Error.none { rollback(self_, point); return 0, kind; }
+            if !symbolic { let same, error = equalClosed(self_, ty, ty); if error != Error.none { rollback(self_, point); return 0, error; } if !same { rollback(self_, point); return 0, Error.type_mismatch; } }
+            resolved_buf[i] = ty;
+        }
+        let label, error = internResolvedOperation(self_, identity, instance, resolved_buf[..n], symbolic); if error != Error.none { rollback(self_, point); } return label, error;
+    }
+    var borrowed: Id[>..] = []; borrowed.append(arguments); var resolved: Id[>..] = [];
     for argument in borrowed {
         let ty, error = resolve(self_, argument, 0); if error != Error.none { rollback(self_, point); return 0, error; }
         let kind = dataKind(self_, ty); if kind != Error.none { rollback(self_, point); return 0, kind; }
@@ -1719,18 +1740,33 @@ fn internOperationMode(self_: Store&, identity: NominalIdentity, instance: Nomin
     let label, error = internResolvedOperation(self_, identity, instance, resolved, symbolic); if error != Error.none { rollback(self_, point); } return label, error;
 }
 fn internResolvedOperation(self_: Store&, identity: NominalIdentity, instance: NominalIdentity, resolved: const Id[:], symbolic: bool) -> effects::Label, Error {
-    self_.normalization.interner_requests += 1; let point = mark(self_); let linked = linkOperations(self_); if linked != Error.none { rollback(self_, point); return 0, linked; }
+    self_.normalization.interner_requests += 1;
+    let enabled = self_.use_operation_shapes && !self_.has_projections && self_.closed_generation != 0xffff;
+    if self_.operation_links.len != self_.operations.len || self_.operation_links.len == 0 || self_.operation_shape_generation != self_.closed_generation || self_.operation_shape_enabled != enabled {
+        let linked = linkOperations(self_); if linked != Error.none { return 0, linked; }
+    }
     if resolved.len <= none {
-        let key = OperationKey { identity, instance, resolved.len as u32, operationShape(self_, resolved) , ..};
-        var first = none; block { let chain = self_.operation_chains.get(key); if chain { first = chain.first; } }
-        var index = first;
-        while index != none {
-            self_.normalization.interner_candidates += 1; let old = list(self_, self_.operations.items[index].arguments); var same = true;
-            for a, i in old { if !same { break; } self_.normalization.interner_arguments += 1; let result, error = equalGraph(self_, a, resolved[i], symbolic); if error != Error.none { rollback(self_, point); return 0, error; } same = result; }
-            if same { return index, Error.none; } index = self_.operation_links.items[index].next;
+        let shape: u64 = if resolved.len == 0 { 0 } else { operationShape(self_, resolved) };
+        let key = OperationKey { identity, instance, resolved.len as u32, shape , ..};
+        let slot = self_.operation_chains.probe(key);
+        if slot >= 0 {
+            var index = self_.operation_chains.slots[slot].val.first;
+            if resolved.len == 0 {
+                if index != none {
+                    self_.normalization.interner_candidates += 1;
+                    return index, Error.none;
+                }
+            } else {
+                while index != none {
+                    self_.normalization.interner_candidates += 1; let old = list(self_, self_.operations.items[index].arguments); var same = true;
+                    for a, i in old { if !same { break; } self_.normalization.interner_arguments += 1; let result, error = equalGraph(self_, a, resolved[i], symbolic); if error != Error.none { return 0, error; } same = result; }
+                    if same { return index, Error.none; } index = self_.operation_links.items[index].next;
+                }
+            }
         }
     }
-    if self_.operations.len == none { rollback(self_, point); return 0, Error.type_limit; }
+    if self_.operations.len == none { return 0, Error.type_limit; }
+    let point = mark(self_);
     let span, error = saveList(self_, resolved); if error != Error.none { rollback(self_, point); return 0, error; }
     let id = self_.operations.len as u32; self_.operations.push(Operation { identity, span, instance , ..});if self_.operations.failure!=Error.none {return default<effects::Label>(),self_.operations.failure;} return id, Error.none;
 }
@@ -1786,10 +1822,28 @@ fn unlinkOperations(self_: Store&, length: i64) {
     }
 }
 struct Pair { a: Id, b: Id, effect_row: bool = false }
-fn hash(value: Pair) -> u64 { var row: u64 = 0; if value.effect_row { row = 1; } return ::hash_combine(::hash_combine(::hash(value.a), ::hash(value.b)), ::hash(row)); }
-fn hash(value: ProjectionResolution) -> u64 { return ::hash_combine(::hash_combine(::hash(value.root), ::hash(value.at)), ::hash(value.depth)); }
-fn hash(value: OperationKey) -> u64 {
-    return ::hash_combine(::hash_combine(::hash_combine(::hash_combine(::hash_combine(::hash(value.identity.unit), ::hash(value.identity.decl)), ::hash(value.instance.unit)), ::hash(value.instance.decl)), ::hash(value.arity)), ::hash(value.shape));
+inline fn mixHash64(v: u64) -> u64 {
+    var h = v;
+    h ^= h >> 30;
+    h *= 0xbf58476d1ce4e5b9;
+    h ^= h >> 27;
+    h *= 0x94d049bb133111eb;
+    return h ^ (h >> 31);
+}
+inline fn hash(value: Pair) -> u64 {
+    var h = ((value.a as u64) | ((value.b as u64) << 32));
+    if value.effect_row { h ^= 0x9e3779b97f4a7c15; }
+    return mixHash64(h);
+}
+inline fn hash(value: ProjectionResolution) -> u64 {
+    let h = ((value.root as u64) | ((value.at as u64) << 32)) ^ ((value.depth as u64) * 0x9e3779b97f4a7c15);
+    return mixHash64(h);
+}
+inline fn hash(value: OperationKey) -> u64 {
+    let a = (value.identity.unit as u64) | ((value.identity.decl as u64) << 32);
+    let b = (value.instance.unit as u64) | ((value.instance.decl as u64) << 32);
+    let h = (a ^ (b * 0x9e3779b97f4a7c15)) ^ ((value.arity as u64) * 0xbf58476d1ce4e5b9) ^ value.shape;
+    return mixHash64(h);
 }
 fn equalClosed(self_: Store&, left: Id, right: Id) -> bool, Error { return equalGraph(self_, left, right, false); }
 fn equalSymbolic(self_: Store&, left: Id, right: Id) -> bool, Error { return equalGraph(self_, left, right, true); }
@@ -3784,13 +3838,13 @@ fn restore(map:Map_projection_resolutions&,slots:const dictionary_slot<Projectio
     return Error.none;
 }
 struct Map_operation_chains { count: i64 = 0, failure:Error=Error.none, slots: dictionary_slot<OperationKey,OperationChain>[:] = default<dictionary_slot<OperationKey,OperationChain>[:]>() }
-fn probe(map: const Map_operation_chains&,key: OperationKey) -> i64 {
+inline fn probe(map: const Map_operation_chains&,key: OperationKey) -> i64 {
     if map.count == 0 { return -1; }
     let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop { let present = map.slots[index].tag; if present == tag && map.slots[index].key == key { return index; } if present == 0 { return -1; } index = (index + 1) & mask; }
 }
-fn get(map: const Map_operation_chains&,key: OperationKey) -> OperationChain? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
-fn contains(map: const Map_operation_chains&,key: OperationKey) -> bool { return probe(map,key) >= 0; }
+inline fn get(map: const Map_operation_chains&,key: OperationKey) -> OperationChain? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
+inline fn contains(map: const Map_operation_chains&,key: OperationKey) -> bool { return probe(map,key) >= 0; }
 fn release(slots: dictionary_slot<OperationKey,OperationChain>[:]) { if slots.len != 0 { pool_Map_operation_chains.free_slice(slots); } }
 fn grow(map: Map_operation_chains&,capacity: i64) {
     if map.failure != Error.none { return; } if capacity < 8 || capacity > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return; }

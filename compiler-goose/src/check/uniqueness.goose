@@ -422,6 +422,7 @@ root struct Analyzer {
     lent_cache: dictionary<u64, Fact> = dictionary<u64, Fact> {},
     lends_cache: u8[>..<] = [],
     calls_cache: u8[>..<] = [],
+    holds_keeper_cache: u8[>..<] = [],
     // Generic inputs that cannot be captured in a returned callback.
     hidden_inputs: u32[>..<] = [],
     // The root of the function being checked when its result must be owned,
@@ -617,6 +618,7 @@ fn resetAnalyzer(a: Analyzer&) {
     resetUniqDict(a.lent_cache);
     a.lends_cache.clear();
     a.calls_cache.clear();
+    a.holds_keeper_cache.clear();
     a.hidden_inputs.clear();
     a.owned_result = 0;
     a.exempt_root = 0;
@@ -1298,6 +1300,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.owns_cache.resize(type_count, 0);
     analyzer.lends_cache.resize(type_count, 0);
     analyzer.calls_cache.resize(type_count, 0);
+    analyzer.holds_keeper_cache.resize(type_count, 0);
     indexedStorage(analyzer, module);
     // A summary can only help a complete call with a non-scalar argument.
     // Record eligible local functions here. Most modules never request one.
@@ -5504,24 +5507,37 @@ fn givesView(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
 // record, performs an effect whose handler may keep a view. With `takers`,
 // whether one takes a view.
 fn holdsKeeper(self_: Analyzer&, m: const Module&, ty: u32, takers: bool = false) -> bool {
-    var seen: u32[>..<] = [];
+    if ty == 0 || ty <= types::never { return false; }
+    let can_cache = (!takers || self_.closed_rows.len == 0) && ty < self_.holds_keeper_cache.len;
+    let shift: u32 = if takers { 2 } else { 0 };
+    if can_cache {
+        let bits = (self_.holds_keeper_cache[ty] >> shift) & 3;
+        if bits != 0 { return bits == 2; }
+    }
+    var seen: u32[256] = [0; 256];
+    var seen_len: i64 = 0;
     var pending: u32[>..<] = [];
     pending.push(ty);
+    var result = false;
     while pending.len != 0 {
         let at = pending.pop();
-        var known = at == 0;
-        for other in seen { known = known || other == at; }
+        if at == 0 { continue; }
+        var known = false;
+        for i in 0..seen_len {
+            if seen[i] == at { known = true; break; }
+        }
         if known { continue; }
         // Types this large are taken to hold one.
-        if seen.len == 256 { return true; }
-        seen.push(at);
+        if seen_len == 256 { result = true; break; }
+        seen[seen_len] = at;
+        seen_len += 1;
         let n = m.types.node(at);
         match n.tag {
             function => {
                 if takers {
-                    if m.types.node(n.a).tag != types::Tag.usage && lends(self_, m, n.a) && arrowsKeep(self_, m, at) { return true; }
+                    if m.types.node(n.a).tag != types::Tag.usage && lends(self_, m, n.a) && arrowsKeep(self_, m, at) { result = true; break; }
                 } else {
-                    if rowKeepsViews(self_, m, n.c) { return true; }
+                    if rowKeepsViews(self_, m, n.c) { result = true; break; }
                 }
                 pending.push(n.b);
             },
@@ -5540,7 +5556,11 @@ fn holdsKeeper(self_: Analyzer&, m: const Module&, ty: u32, takers: bool = false
             _ => {},
         }
     }
-    return false;
+    if can_cache {
+        let bits: u8 = if result { 2 } else { 1 };
+        self_.holds_keeper_cache[ty] |= bits << shift;
+    }
+    return result;
 }
 // Whether a parameter declared as `given` and used at `used_at` can perform an
 // effect of its own on a view: a function that is given one, or a value of a
