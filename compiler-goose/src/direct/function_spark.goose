@@ -9891,7 +9891,7 @@ fn prepareThresholdSkipLoop(
         let last_id = stmts[slen - 1];
         let last_n = m.node(last_id);
         if last_n.tag != core::Tag.if_stmt || last_n.c != 0 { return plan; }
-        // Don't duplicate SIMD for pure search/early-exit loops already handled by tryEmitU8EarlyExitLoop.
+        // A search leaves the loop in its branch. Lanes do those.
         if u8BranchSkipsOrExits(m, last_n.b, loop_id) { return plan; }
         // A skipped turn must change nothing: without the branch, every carry keeps the value the turn began with.
         let merges = m.branchMerges(last_id);

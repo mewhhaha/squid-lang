@@ -731,7 +731,7 @@ fn readCalls(module: const wasm::Module&, p: unused::Pass&, index: i64, protecte
         } else if opcode == wasm::OP_call_indirect || opcode == wasm::OP_return_call_indirect {
             let sig, valid = wasm::codeU32(code, place);
             if !valid || sig >= module.signatures.len { return false; }
-            p.called.push((total + sig) as! u32);
+            p.called.push(unused::indirect + sig);
         } else if !protected && opcode == wasm::OP_global_set && p.next_array != unused::no_global {
             let glob, valid = wasm::codeU32(code, place);
             if !valid { return false; }
@@ -756,7 +756,7 @@ fn depend(graph: Callers&, caller: i64, target: i64) {
 fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
     let imports = module.imports.len;
     let total = imports + module.functions.len;
-    if p.summaries.len != module.functions.len { unused::resetSummaries(module, p); }
+    unused::addSummaries(module, p);
     c.arrays.resize(module.functions.len, 0);
     for i in 0..total {
         // Everything but these leaves the entries of older arrays alone, apart from their place and length.
@@ -806,7 +806,8 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         let summary = p.summaries[index];
         if !summary.readable { c.arrays[index] = 0; }
         if summary.invalidates { c.invalidates_all[id] = true; }
-        for called in p.called[summary.first..summary.end] {
+        for target in p.called[summary.first..summary.end] {
+            let called = unused::nodeOf(module, target);
             if !summary.readable && called >= imports && called < total { c.arrays[called - imports] = 0; }
             if protected || summary.invalidates { continue; }
             // The local proof above accounts for these calls individually.

@@ -576,7 +576,7 @@ fn findSame(module: const wasm::Module&, p: unused::Pass&, f: Finder&) {
         let summary = p.summaries[index];
         for target in p.called[summary.first..summary.end] {
             if target < module.imports.len { continue; }
-            let called = target - module.imports.len;
+            let called = unused::nodeOf(module, target) - module.imports.len;
             if f.results[called] != f.results[called + 1] { f.calls.push(Call { called: called, caller: index }); }
         }
     }
