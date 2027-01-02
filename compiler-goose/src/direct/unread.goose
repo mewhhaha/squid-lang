@@ -209,10 +209,8 @@ fn keepCalled(module: const wasm::Module&, c: Finder&, index: i64) -> bool {
 }
 let OP_ref_func: u8 = 0xd2;
 
-// Returns whether a function lost a parameter.
-fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
+fn initRound(module: const wasm::Module&, c: Finder&) {
     let imports = module.imports.len;
-    var c = Finder {};
     var total: i64 = 0;
     for index in 0..module.functions.len { c.firsts.push(total); total += paramsOf(module, index).len; }
     c.is_read.resize(total, false);
@@ -222,15 +220,75 @@ fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
     for item in module.exports { if item.kind == wasm::EXPORT_function && item.index >= imports { readAll(module, c, item.index as i64 - imports); } }
     for function in module.table { if function >= imports { readAll(module, c, function as i64 - imports); } }
     if module.has_start && module.start >= imports { readAll(module, c, module.start as i64 - imports); }
-    for index in 0..module.functions.len {
-        // Later steps know the functions of the runtime by their parameters.
-        let is_runtime = index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports);
-        c.is_readable[index] = module.functions[index].body.len != 0 && unused::read(module, p, index);
-        if is_runtime || !c.is_readable[index] { readAll(module, c, index); }
-        if c.is_readable[index] { follow(module, p, c, index, false); }
-        else if module.functions[index].body.len != 0 && !keepCalled(module, c, index) { return false; }
-        c.called_ends.push(c.called.len);
+}
+
+// Per-function unread-parameter analysis for parallel workers.
+// Outputs: `read_out` (global param indices marked read), `passed_out` (pairs of `(to, from)`), `called_out` (callee indices).
+// Returns `(ok, readable)`.
+fn analyzeFunction(module: const wasm::Module&, p: unused::Pass&, c: Finder&, index: i64, read_out: u32[>..<]&, passed_out: u32[>..<]&, called_out: u32[>..<]&) -> bool, bool {
+    let imports = module.imports.len;
+    read_out.clear();
+    passed_out.clear();
+    called_out.clear();
+    c.waiting.clear();
+    c.called.clear();
+    c.passed.clear();
+    let is_rt = index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports);
+    let readable = module.functions[index].body.len != 0 && unused::read(module, p, index);
+    if is_rt || !readable { readAll(module, c, index); }
+    if readable {
+        // Run follow(false) into local `c.waiting`/`c.called` while recording passed pairs directly.
+        let own = c.firsts[index];
+        let results = module.signatures[module.functions[index].signature].results.len;
+        c.stack.clear();
+        c.heights.clear();
+        for step, at in p.steps {
+            let opcode = step.opcode;
+            if opcode == wasm::OP_local_get {
+                c.stack.push(Value { param: if (step.operand as i64) < p.params { step.operand as i64 } else { none }, at: at });
+                continue;
+            }
+            let height = if c.heights.len == 0 { 0 } else { c.heights[c.heights.len - 1] };
+            if opcode == wasm::OP_else_ || opcode == wasm::OP_end {
+                readFrom(c, own, height);
+                c.stack.resize(height);
+                if opcode == wasm::OP_else_ || step.begin < 0 { continue; }
+                c.heights.pop();
+                for _ in 0..step.pushes { c.stack.push(Value { param: none, at: if step.pushes == 1 { at } else { none } }); }
+                continue;
+            }
+            if step.jumps {
+                readFrom(c, own, if step.target < 0 && c.stack.len > results { c.stack.len - results } else { height });
+            }
+            let base = c.stack.len - step.pops as i64;
+            if opcode == wasm::OP_call && step.operand >= imports {
+                let called = step.operand as i64 - imports;
+                called_out.push(called as! u32);
+                for i in base..c.stack.len {
+                    if c.stack[i].param == none { continue; }
+                    let to = c.firsts[called] + i - base;
+                    passed_out.push(to as! u32);
+                    passed_out.push((own + c.stack[i].param) as! u32);
+                }
+            } else if opcode != wasm::OP_drop { readFrom(c, own, base); }
+            c.stack.resize(base);
+            if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
+                c.heights.push(base);
+                continue;
+            }
+            for _ in 0..step.pushes { c.stack.push(Value { param: none, at: if step.pushes == 1 { at } else { none } }); }
+        }
+    } else if module.functions[index].body.len != 0 {
+        if !keepCalled(module, c, index) { return false, false; }
     }
+    for number in c.waiting {
+        read_out.push(number);
+        c.is_read[number] = false;
+    }
+    return true, readable;
+}
+
+fn finishAnalysis(module: const wasm::Module&, c: Finder&) -> bool {
     while c.waiting.len != 0 {
         let number = c.waiting[c.waiting.len - 1];
         c.waiting.pop();
@@ -245,22 +303,27 @@ fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
     for index in 0..module.functions.len {
         for param in 0..paramsOf(module, index).len { if !c.is_read[c.firsts[index] + param] { c.is_shorter[index] = true; has_shorter = true; } }
     }
-    if !has_shorter { return false; }
-    var bodies: wasm::Range[>..<] = [];
-    var is_changed: bool[>..<] = [];
-    is_changed.resize(module.functions.len, false);
-    for index in 0..module.functions.len {
-        bodies.push(module.functions[index].body);
-        var changes = c.is_shorter[index];
-        for called in c.called[if index == 0 { 0 } else { c.called_ends[index - 1] }..c.called_ends[index]] { if c.is_shorter[called] { changes = true; break; } }
-        if !changes || !c.is_readable[index] || !unused::read(module, p, index) { continue; }
-        follow(module, p, c, index, true);
-        change(module, p, c, index);
-        bodies[index] = wasm::own(module, c.out[..]);
-        is_changed[index] = true;
+    return has_shorter;
+}
+
+fn needsRewrite(c: const Finder&, index: i64) -> bool {
+    if !c.is_readable[index] { return false; }
+    if c.is_shorter[index] { return true; }
+    for called in c.called[if index == 0 { 0 } else { c.called_ends[index - 1] }..c.called_ends[index]] {
+        if c.is_shorter[called] { return true; }
     }
+    return false;
+}
+
+fn rewriteFunction(module: const wasm::Module&, p: unused::Pass&, c: Finder&, index: i64) -> bool {
+    if !unused::read(module, p, index) { return false; }
+    follow(module, p, c, index, true);
+    change(module, p, c, index);
+    return true;
+}
+
+fn applySignatures(module: wasm::Module&, c: const Finder&) {
     for index in 0..module.functions.len {
-        module.functions[index].body = bodies[index];
         if !c.is_shorter[index] { continue; }
         let signature = module.signatures[module.functions[index].signature];
         var params: u8[>..<] = [];
@@ -273,6 +336,34 @@ fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
         module.functions[index].fixed_arrays = 0;
         module.functions[index].addresses = wasm::Range {};
     }
+}
+
+// Returns whether a function lost a parameter.
+fn round(module: wasm::Module&, p: unused::Pass&) -> bool {
+    let imports = module.imports.len;
+    var c = Finder {};
+    initRound(module, c);
+    for index in 0..module.functions.len {
+        // Later steps know the functions of the runtime by their parameters.
+        let is_runtime = index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports);
+        c.is_readable[index] = module.functions[index].body.len != 0 && unused::read(module, p, index);
+        if is_runtime || !c.is_readable[index] { readAll(module, c, index); }
+        if c.is_readable[index] { follow(module, p, c, index, false); }
+        else if module.functions[index].body.len != 0 && !keepCalled(module, c, index) { return false; }
+        c.called_ends.push(c.called.len);
+    }
+    if !finishAnalysis(module, c) { return false; }
+    var bodies: wasm::Range[>..<] = [];
+    var is_changed: bool[>..<] = [];
+    is_changed.resize(module.functions.len, false);
+    for index in 0..module.functions.len {
+        bodies.push(module.functions[index].body);
+        if !needsRewrite(c, index) || !rewriteFunction(module, p, c, index) { continue; }
+        bodies[index] = wasm::own(module, c.out[..]);
+        is_changed[index] = true;
+    }
+    for index in 0..module.functions.len { module.functions[index].body = bodies[index]; }
+    applySignatures(module, c);
     unused::cleanSelected(module, p, is_changed[..]);
     return true;
 }

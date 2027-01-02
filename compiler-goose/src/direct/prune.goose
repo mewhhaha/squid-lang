@@ -25,7 +25,7 @@ fn valueType(kind: u8) -> bool {
         kind == wasm::VT_funcref || kind == wasm::VT_externref;
 }
 
-fn scan(code: const u8[:], remap: u32[:], work: u32[>..<]&, refs: Reference[>..<]&) -> bool {
+fn scanOnly(code: const u8[:], refs: Reference[>..<]&) -> bool {
     var at: i64 = 0;
     let groups, valid = wasm::codeU32(code, at);
     if !valid { return false; }
@@ -38,10 +38,22 @@ fn scan(code: const u8[:], remap: u32[:], work: u32[>..<]&, refs: Reference[>..<
     while at < code.len {
         let opcode = code[at];
         at += 1;
+        // Fast path for the most common non-call, non-control opcodes.
+        if opcode >= 0x45 && opcode <= 0xc4 { continue; }
+        if (opcode >= 0x20 && opcode <= 0x24) || opcode == 0x41 || opcode == 0x42 {
+            if at < code.len && code[at] < 128 { at += 1; continue; }
+            if !wasm::skipCodeLeb(code, at) { return false; }
+            continue;
+        }
+        if opcode >= 0x28 && opcode <= 0x3e {
+            if !wasm::skipCodeMemarg(code, at) { return false; }
+            continue;
+        }
+        if opcode == 0x1a { continue; }
         if opcode == wasm::OP_call || opcode == wasm::OP_return_call || opcode == OP_ref_func {
             let start = at;
             let target, ok = wasm::codeU32(code, at);
-            if !ok || !mark(target, remap, work) { return false; }
+            if !ok { return false; }
             refs.push(Reference { start, at, target });
         } else if opcode == wasm::OP_end {
             depth -= 1;
@@ -62,6 +74,15 @@ fn scan(code: const u8[:], remap: u32[:], work: u32[>..<]&, refs: Reference[>..<
         }
     }
     return false;
+}
+
+fn scan(code: const u8[:], remap: u32[:], work: u32[>..<]&, refs: Reference[>..<]&) -> bool {
+    let first = refs.len;
+    if !scanOnly(code, refs) { return false; }
+    for r in refs[first..] {
+        if !mark(r.target, remap, work) { return false; }
+    }
+    return true;
 }
 
 fn rewrite(code: const u8[:], refs: const Reference[:], remap: const u32[:], out: u8[>..<]&) {
@@ -97,6 +118,79 @@ fn rewriteCold(payload: const u8[:], remap: const u32[:], out: u8[>..<]&) -> boo
     return true;
 }
 
+// Finishes pruning using pre-scanned per-function reference ranges (used by parallel Stage 1).
+fn finishFromRefs(module: wasm::Module&, refs: const Reference[:], ranges: const wasm::Range[:], scanned_ok: const bool[:]) {
+    let imports = module.imports.len;
+    var remap: u32[>..<] = [];
+    remap.resize(imports + module.functions.len, dead);
+    for i in 0..imports { remap[i] = i as! u32; }
+    var work: u32[>..<] = [];
+    for item in module.exports {
+        if item.kind == wasm::EXPORT_function && !mark(item.index, remap[..], work) { return; }
+    }
+    if module.has_start && !mark(module.start, remap[..], work) { return; }
+    for index in module.table {
+        if !mark(index, remap[..], work) { return; }
+    }
+    var next: i64 = 0;
+    while next < work.len {
+        let i = work[next] - imports;
+        next += 1;
+        if !scanned_ok[i] { return; }
+        let sites = ranges[i];
+        for r in refs[sites.start..sites.start + sites.len] {
+            if !mark(r.target, remap[..], work) { return; }
+        }
+    }
+    if work.len == module.functions.len { return; }
+    applyRemap(module, remap[..], work.len, refs, ranges);
+}
+
+fn applyRemap(module: wasm::Module&, remap: u32[:], live_count: i64, refs: const Reference[:], ranges: const wasm::Range[:]) {
+    let imports = module.imports.len;
+    var dest = imports;
+    for i in imports..remap.len {
+        if remap[i] == dead { continue; }
+        remap[i] = dest as! u32;
+        dest += 1;
+    }
+    var cold: u8[>..<] = [];
+    for section in module.customs {
+        if wasm::text(module, section.name) != "squid:cold" { continue; }
+        if cold.len != 0 || !rewriteCold(wasm::text(module, section.payload), remap, cold) { return; }
+    }
+    if module.names.len > remap.len { return; }
+
+    // All reads succeeded. Moving down in original order never overwrites
+    // a later source. Keep the existing text span when no operand changed.
+    var out: u8[>..<] = [];
+    for i in 0..module.functions.len {
+        let index = remap[imports + i];
+        if index == dead { continue; }
+        var function = module.functions[i];
+        let sites = ranges[i];
+        rewrite(wasm::text(module, function.body), refs[sites.start..sites.start + sites.len], remap, out);
+        if out.len != 0 { function.body = wasm::own(module, out[..]); }
+        module.functions[index - imports] = function;
+    }
+    module.functions.resize(live_count);
+    for &item in module.exports {
+        if item.kind == wasm::EXPORT_function { item.index = remap[item.index]; }
+    }
+    if module.has_start { module.start = remap[module.start]; }
+    for &index in module.table { index = remap[index]; }
+    module.named = 0;
+    var names: i64 = 0;
+    for i in 0..module.names.len {
+        if remap[i] == dead { continue; }
+        if module.names[i].present { module.named += 1; }
+        module.names[names] = module.names[i];
+        names += 1;
+    }
+    module.names.resize(names);
+    if cold.len != 0 { module.setCustom("squid:cold", cold[..]); }
+}
+
 fn run(module: wasm::Module&) {
     let imports = module.imports.len;
     var remap: u32[>..<] = [];
@@ -124,46 +218,5 @@ fn run(module: wasm::Module&) {
         ranges[i] = wasm::Range { first, refs.len - first };
     }
     if work.len == module.functions.len { return; }
-
-    var dest = imports;
-    for i in imports..remap.len {
-        if remap[i] == dead { continue; }
-        remap[i] = dest as! u32;
-        dest += 1;
-    }
-    var cold: u8[>..<] = [];
-    for section in module.customs {
-        if wasm::text(module, section.name) != "squid:cold" { continue; }
-        if cold.len != 0 || !rewriteCold(wasm::text(module, section.payload), remap[..], cold) { return; }
-    }
-    if module.names.len > remap.len { return; }
-
-    // All reads succeeded. Moving down in original order never overwrites
-    // a later source. Keep the existing text span when no operand changed.
-    var out: u8[>..<] = [];
-    for i in 0..module.functions.len {
-        let index = remap[imports + i];
-        if index == dead { continue; }
-        var function = module.functions[i];
-        let sites = ranges[i];
-        rewrite(wasm::text(module, function.body), refs[sites.start..sites.start + sites.len], remap[..], out);
-        if out.len != 0 { function.body = wasm::own(module, out[..]); }
-        module.functions[index - imports] = function;
-    }
-    module.functions.resize(work.len);
-    for &item in module.exports {
-        if item.kind == wasm::EXPORT_function { item.index = remap[item.index]; }
-    }
-    if module.has_start { module.start = remap[module.start]; }
-    for &index in module.table { index = remap[index]; }
-    module.named = 0;
-    var names: i64 = 0;
-    for i in 0..module.names.len {
-        if remap[i] == dead { continue; }
-        if module.names[i].present { module.named += 1; }
-        module.names[names] = module.names[i];
-        names += 1;
-    }
-    module.names.resize(names);
-    if cold.len != 0 { module.setCustom("squid:cold", cold[..]); }
+    applyRemap(module, remap[..], work.len, refs[..], ranges[..]);
 }

@@ -29,6 +29,7 @@ import direct.prune;
 import direct.remembered;
 import direct.sure;
 import direct.unread;
+import direct.cleanup_parallel;
 import direct.operations;
 import direct.relocations;
 import direct.types;
@@ -468,35 +469,17 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         var reader = squid_direct_unused::Pass { keeps_bodies: true, .. };
         if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
         squid_direct_equal::run(g.module);
-        wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
-        squid_direct_given::run(g.module, reader);
-        squid_direct_unused::run(g.module, reader);
-        var shortened: bool[>..<] = [];
-        if squid_direct_known_cases::run(g.module, reader, shortened) {
-            var inlined_into: bool[>..<] = [];
-            wasm::inlineSelected(g.module, shortened[..], inlined_into);
-            squid_direct_unused::cleanSelected(g.module, reader, inlined_into[..]);
-        }
-        squid_direct_prune::run(g.module);
+        squid_direct_cleanup_parallel::runStage1(g.module, reader);
         squid_direct_unused::resetSummaries(g.module, reader);
         squid_direct_joined::run(g.module, reader);
         let joined = g.module.functions.len;
         squid_direct_prune::run(g.module);
         if g.module.functions.len != joined { squid_direct_unused::resetSummaries(g.module, reader); }
-        let rt_owner_top = if g.s.has_rt { g.s.rt.owner_top } else { 0xffffffff as u32 };
-        let rt_stack_ptr = if g.s.has_rt { g.s.rt.stack_pointer } else { 0xffffffff as u32 };
-        let rt_escape_min = if g.s.has_rt { g.s.rt.escape_min_slot } else { 0xffffffff as u32 };
-        squid_direct_remembered::run(g.module, reader, true, rt_owner_top, rt_stack_ptr, rt_escape_min);
-        squid_direct_sure::run(g.module, reader);
-        if wasm::trustOwners() {
-            // Nobody reads most generations now, nor what only led to them.
-            var all: bool[>..<] = [];
-            all.resize(g.module.functions.len, true);
-            squid_direct_unused::cleanSelected(g.module, reader, all[..]);
-        }
-        squid_direct_remembered::run(g.module, reader, false, rt_owner_top, rt_stack_ptr, rt_escape_min);
-        squid_direct_unread::run(g.module, reader);
+        let stacks = if g.s.has_rt {
+            squid_direct_remembered::Stacks { owner_top: g.s.rt.owner_top, stack_pointer: g.s.rt.stack_pointer, escape_min_slot: g.s.rt.escape_min_slot }
+        } else { squid_direct_remembered::Stacks {} };
+        squid_direct_cleanup_parallel::runPostPrunePasses(g.module, reader, stacks);
         if squid_direct_operations::trimUnused(g.module, effect_sync) {
             squid_direct_prune::run(g.module);
         }

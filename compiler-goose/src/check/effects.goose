@@ -56,7 +56,7 @@ inline fn node(self_: const Store&, id: Id) -> Row { return self_.rows.items[id]
 inline fn list(self_: const Store&, span: List) -> const Label[:] {
     return self_.labels.items[span.start..span.start + span.len];
 }
-fn mark(self_: const Store&) -> Mark {
+inline fn mark(self_: const Store&) -> Mark {
     return Mark { self_.rows.len, self_.labels.len, self_.variables.len, self_.versions.len, self_.next_position , ..};
 }
 fn tick(self_: Store&) { if self_.mutation_epoch != 0xffffffffffffffff { self_.mutation_epoch += 1; } }

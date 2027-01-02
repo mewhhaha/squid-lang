@@ -86,6 +86,13 @@ struct Hoist { at: i64, local: u32, offset: u32, dst: u32 }
 // value that it writes to a local.
 enum Change { no, read, drop_and_read, drop_one, drop_two, write }
 
+// The globals of the runtime that say how far the owners and the stack go.
+struct Stacks {
+    owner_top: u32 = no_local,
+    stack_pointer: u32 = no_local,
+    escape_min_slot: u32 = no_local
+}
+
 root struct Memory {
     // True when a function or indirect-call signature cannot write linear memory.
     reads_only: bool[>..<] = [],
@@ -122,9 +129,7 @@ root struct Memory {
     open_filled: u32 = no_local,
     create_empty: u32 = no_local,
     stack_alloc: u32 = no_local,
-    owner_top: u32 = no_local,
-    stack_pointer: u32 = no_local,
-    escape_min_slot: u32 = no_local,
+    stacks: Stacks = Stacks {},
     numbers: Number[>..<] = [],
     heads: u32[>..<] = [],
     locals: u32[>..<] = [],
@@ -1269,8 +1274,8 @@ fn findEffects(module: const wasm::Module&, p: unused::Pass&, m: Memory&) {
             if function.prepares || summary.writes_memory { writes_mem[id] = true; }
             for global in p.written_globals[summary.first_global..summary.end_global] {
                 setGlobalBit(m, id, global);
-                if global == m.owner_top || global == m.stack_pointer { writes_alc[id] = true; }
-                if !is_rt && global == m.owner_top { inv_fixed[id] = true; }
+                if global == m.stacks.owner_top || global == m.stacks.stack_pointer { writes_alc[id] = true; }
+                if !is_rt && global == m.stacks.owner_top { inv_fixed[id] = true; }
             }
             if is_rt {
                 if !isTableSafeRuntime(module, id) { writes_tbl[id] = true; }
@@ -1434,7 +1439,7 @@ fn isEscMergeTmpAt(p: const unused::Pass&, at: i64, esc: u32, saved: u32, in_loo
 // Balanced save-reset-merge pairs on `escape_min_slot` are pure min-semilattice
 // identities and can be stripped.
 fn stripDeadEscapeSaves(p: const unused::Pass&, m: Memory&) -> bool {
-    let esc = m.escape_min_slot;
+    let esc = m.stacks.escape_min_slot;
     let count = p.steps.len;
     var cands: u32[16] = [0; 16];
     var cand_len: i64 = 0;
@@ -1593,15 +1598,8 @@ fn stripDeadEscapeSaves(p: const unused::Pass&, m: Memory&) -> bool {
     return true;
 }
 
-fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true, owner_top: u32 = no_local, stack_pointer: u32 = no_local, escape_min_slot: u32 = no_local) {
-    if rt::flatOwners() == 0 { return; }
-    var m = Memory {};
-    m.owner_top = owner_top;
-    m.stack_pointer = stack_pointer;
-    m.escape_min_slot = escape_min_slot;
+fn prepareAfterReleases(module: const wasm::Module&, p: unused::Pass&, c: const sure::Checker&, m: Memory&) {
     let imports = module.imports.len;
-    var c = sure::Checker {};
-    if !sure::findReleases(module, p, c) { return; }
     for releases, sig in c.table_releases_sig {
         m.table_releases.push(releases || c.table_invalidates_sig[sig]);
     }
@@ -1620,21 +1618,35 @@ fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool = true, owne
         if isNamed(module, i, "runtime.stack") { m.stack_alloc = i as! u32; }
     }
     findEffects(module, p, m);
+}
+
+// Rewrites one body into `m.out`. The module can hold an intermediate body after this.
+fn rewriteFunction(module: wasm::Module&, p: unused::Pass&, m: Memory&, index: i64, use_addresses: bool) -> bool {
+    let id = module.imports.len + index;
+    if module.functions[index].body.len == 0 || (id < module.names.len && module.names[id].present && isRuntime(module, id)) || !unused::read(module, p, index) { return false; }
     var empty_addrs: u8[0] = [];
+    follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] },
+        module.functions[index].arrays, module.functions[index].fixed_arrays, m.invalidates_fixed[id]);
+    let has_changed = m.has_changed;
+    if has_changed { change(p, m); }
+    if m.stacks.escape_min_slot == no_local || m.stacks.owner_top == no_local || m.stacks.stack_pointer == no_local ||
+        m.release[id] || writesGlobal(m, id, m.stacks.owner_top) || writesGlobal(m, id, m.stacks.stack_pointer) { return has_changed; }
+    if has_changed {
+        module.functions[index].body = wasm::own(module, m.out[..]);
+        if !unused::read(module, p, index) { return true; }
+    }
+    return stripDeadEscapeSaves(p, m) || has_changed;
+}
+
+fn run(module: wasm::Module&, p: unused::Pass&, use_addresses: bool, stacks: Stacks) {
+    if rt::flatOwners() == 0 { return; }
+    var m = Memory { stacks: stacks, .. };
+    var c = sure::Checker {};
+    if !sure::findReleases(module, p, c) { return; }
+    prepareAfterReleases(module, p, c, m);
     for index in 0..module.functions.len {
-        if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
-        follow(p, m, if use_addresses { wasm::types(module, module.functions[index].addresses) } else { empty_addrs[..] },
-            module.functions[index].arrays, module.functions[index].fixed_arrays, m.invalidates_fixed[imports + index]);
-        if m.has_changed {
-            change(p, m);
+        if rewriteFunction(module, p, m, index, use_addresses) {
             module.functions[index].body = wasm::own(module, m.out[..]);
-        }
-        let id = imports + index;
-        if m.escape_min_slot != no_local && m.owner_top != no_local && m.stack_pointer != no_local &&
-            !m.release[id] && !writesGlobal(m, id, m.owner_top) && !writesGlobal(m, id, m.stack_pointer) {
-            if (!m.has_changed || unused::read(module, p, index)) && stripDeadEscapeSaves(p, m) {
-                module.functions[index].body = wasm::own(module, m.out[..]);
-            }
         }
     }
 }
