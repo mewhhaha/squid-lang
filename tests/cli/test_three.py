@@ -675,9 +675,12 @@ func rounds (c: U8): U32 =>
             source.write_text("\n".join(parts))
             output = source.with_suffix(".wasm")
             report = build(source, output, "--runtime-index-checks").stderr
+            # Where one vector for each element is better, lanes leave the loop to that.
             kinds = re.findall(r"three: lanes .* simd=1 .*reason=(store|reduce)", report)
-            self.assertGreaterEqual(len(kinds), len(names), report)
-            self.assertNotRegex(report, r"three: scalar .* reason=(?!nested-loop|gather|loop-guard)")
+            whole = re.findall(r"three: scalar .*reason=(fields)", report)
+            self.assertGreaterEqual(len(kinds) + len(whole), len(names), report)
+            self.assertGreaterEqual(len(re.findall(r"three: record .*reason=ok", report)), len(whole), report)
+            self.assertNotRegex(report, r"three: scalar .* reason=(?!nested-loop|gather|loop-guard|fields)")
             for name in names:
                 for n in (0, 1, 3, 4, 7, 16, 17, 31, 66, 131):
                     with self.subTest(name=name, n=n):
