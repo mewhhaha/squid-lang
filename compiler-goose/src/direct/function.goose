@@ -55,6 +55,7 @@ import .function_batch;
 import .function_memories;
 import .function_three;
 import .function_lanes;
+import .function_record;
 
 type Ty = u32;
 type Error = wasmty::Error;
@@ -657,6 +658,8 @@ struct Fn {
     // Set on prefix iterations 0..end-2 of a pure-FP counted loop whose final
     // iteration canonicalizes all overwritten F32 outputs to exact 0x7fc00000.
     defer_f32_nan: bool = false,
+    // The body of a loop whose steps each write some elements.
+    record_body: u32 = 0,
     // Non-zero while emitting an inlined function body via `inlineSmall`.
     inlined_body_binding: u32 = 0,
     // Source of arguments for this exact inline expansion.
@@ -3391,6 +3394,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                                 n.tag == core::Tag.logical || n.tag == core::Tag.if_value ||
                                 (n.tag == core::Tag.match_ && !m.matchInfo(id).statement)))) {
         let made, ok, err = tryThree(g, f, m, id, false);
+        if ok || err != Error.none { return made, err; }
+    }
+    if n.tag == core::Tag.match_ || n.tag == core::Tag.if_stmt || n.tag == core::Tag.update || (id == f.record_body && f.record_body != 0) {
+        let made, ok, err = tryThreeRecord(g, f, id);
         if ok || err != Error.none { return made, err; }
     }
     match n.tag {

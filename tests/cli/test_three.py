@@ -1,9 +1,11 @@
 """The graph and its word abbreviations compile unchanged Squid through ABI 8."""
 
 import json
+import math
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -423,6 +425,45 @@ io {name} (n: U32): U32 =>
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
 
+    def test_remainders_until_zero_are_a_gcd(self):
+        """Euclid's loop runs without divisions, in every way to write it."""
+        loops = {
+            "first": "for ever:\n    if b == 0: break\n    let r = a % b\n    a := b\n    b := r",
+            "pair": "for ever:\n    if not (b != 0): break\n    (a, b) := (b, a % b)",
+            "other": "for ever:\n    if 0 == b: break\n    let r = a % b\n    b := a\n    a := r",
+        }
+        source = ""
+        for name, body in loops.items():
+            # The wide numbers have a large factor in common.
+            for ty, scale, tail in (("u32", "", ""), ("u64", " * 4294967291u64", "u64")):
+                text = re.sub(r"\b0\b", "0" + tail, body)
+                back = "a" if ty == "u32" else "(a / 4294967291u64).to_u32"
+                source += f"""
+io {name}_{ty} (both: U64): U32 =>
+  let a = (both & 4294967295u64).to_{ty}{scale}
+  let b = (both >> 32u64).to_{ty}{scale}
+  {text}
+  return {back} + (if b == 0{tail} then 0 else 7)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gcd.sq"
+            path.write_text(source)
+            output = path.with_suffix(".wasm")
+            report = build(path, output, check=False)
+            self.assertTrue(output.exists(), report.stdout[:2000])
+            self.assertEqual(len(re.findall(r"three: lanes .*reason=euclid", report.stderr)), 4, report.stderr)
+            values = [0, 1, 2, 3, 12, 18, 97, 1 << 31, (1 << 31) - 1, 3 << 30, 4294967295, 4294967294, 1836311903, 1134903170]
+            result = subprocess.run(["node", "--input-type=module", "-e", """
+import fs from "node:fs";
+const e = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports;
+const values = process.argv.slice(3).map(Number);
+console.log(JSON.stringify(process.argv[2].split(" ").map(name => values.map(x => values.map(y => e[name](BigInt(x) | BigInt(y) << 32n) >>> 0)))));
+""", str(output), " ".join(f"{name}_{ty}" for name in ("first", "pair") for ty in ("u32", "u64")), *map(str, values)],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for table in json.loads(result.stdout):
+                self.assertEqual(table, [[math.gcd(x, y) for y in values] for x in values])
+
     def test_any_number_but_zero_is_true(self):
         """A host can pass any number for a Bool. Lanes combine bits, so a carry starts with 0 or 1."""
         bodies = {
@@ -641,6 +682,161 @@ func rounds (c: U8): U32 =>
                 for n in (0, 1, 3, 4, 7, 16, 17, 31, 66, 131):
                     with self.subTest(name=name, n=n):
                         self.assertEqual(cli("run", output, name, str(n)), "0")
+
+    def test_element_updates_match_a_model(self):
+        """Updates of whole elements, by any index: optional records, conditions and early steps."""
+        def f32(x):
+            return struct.unpack("<f", struct.pack("<f", x))[0]
+
+        def bits(x):
+            return 0x7FC00000 if x != x else struct.unpack("<I", struct.pack("<f", x))[0]
+
+        def cell(k):
+            return None if k % 7 == 3 else (f32(k * 0.5), -1.5 if k % 4 == 1 else 2.0, float(k % 5))
+
+        def rate(k):
+            return None if k % 5 == 4 else (0.5, f32(-0.25 * (k % 9)), math.inf if k == 11 else 0.125)
+
+        def moved(a, b, y=lambda y, v: f32(y + v)):
+            return f32(a[0] + b[0]), y(a[1], b[1]), f32(a[2] + b[2])
+
+        scaled = lambda a, b: tuple(f32(x + f32(v * f32(0.016))) for x, v in zip(a, b))
+        floor = lambda y, v: max(0.0, f32(f32(y + v) - 0.5))
+        both = """if let $Just ($P { x, y, z }) = a[AT]:
+      if let $Just ($P { x: vx, y: vy, z: vz }) = b[AT]:
+        """
+        put = "a[AT] := $Just ($P { x: x + vx, y: y + vy, z: z + vz })"
+        bodies = {
+            "sum": (both + put, lambda a, b, i: moved(a, b)),
+            "scaled": (both + "a[AT] := $Just ($P { x: x + vx * 0.016, y: y + vy * 0.016, z: z + vz * 0.016 })",
+                       lambda a, b, i: scaled(a, b)),
+            "floor": (both + "a[AT] := $Just ($P { x: x + vx, y: max 0.0 (y + vy - 0.5), z: z + vz })",
+                      lambda a, b, i: moved(a, b, floor)),
+            "guard": ("if AT % 3 == 1: continue\n    " + both + f"if y > 0.0: {put}",
+                      lambda a, b, i: moved(a, b) if i % 3 != 1 and a[1] > 0 else a),
+            "gone": (both + f"if y < 0.0: a[AT] := $Nothing\n        else: {put}", lambda a, b, i: None if a[1] < 0 else moved(a, b)),
+            "named": ("let old = a[AT]\n    let by = b[AT]\n    if let $Just ($P { x, y, z }) = old:\n      "
+                      "if let $Just ($P { x: vx, y: vy, z: vz }) = by:\n        " + put, lambda a, b, i: moved(a, b)),
+            "swapped": (both + "a[AT] := $Just ($P { x: y, y: x, z: z + vx })", lambda a, b, i: (a[1], a[0], f32(a[2] + b[0]))),
+        }
+        parts = ["type P is data = $P { x: F32, y: F32, z: F32 }\n"]
+        for name, (body, _) in bodies.items():
+            for where, head in (("row", ""), ("any", "let id = ids[i]\n    ")):
+                text = head + body.replace("AT", "id" if head else "i")
+                parts.append(f"""@[noinline]
+func {name}_{where}_run (own a: #[Maybe P]) -> (b: #[Maybe P]) -> (ids: #[U32]): #[Maybe P] =>
+  for i in 0 .. ids.length:
+    {text}
+  return a
+
+io {name}_{where} (n: U32): U32 =>
+  let a = {name}_{where}_run (cells n) (rates n) #[i * 7 % (if n == 0 then 1 else n) | i <- 0 .. n]
+  let h = 0u32
+  for item in a:
+    if let $Just ($P {{ x, y, z }}) = item:
+      h := ((self * 31 + x.to_bits) * 31 + y.to_bits) * 31 + z.to_bits
+    else:
+      h := self * 31 + 5
+  return h
+""")
+        parts.append("""
+func cells (n: U32): #[Maybe P] => #[
+  if k % 7 == 3 then $Nothing else $Just ($P { x: k.to_f32 * 0.5, y: if k % 4 == 1 then 0.0 - 1.5 else 2.0, z: (k % 5).to_f32 }) | k <- 0 .. n]
+func rates (n: U32): #[Maybe P] => #[
+  if k % 5 == 4 then $Nothing else $Just ($P { x: 0.5, y: (k % 9).to_f32 * (0.0 - 0.25), z: if k == 11 then 1.0 / 0.0 else 0.125 }) | k <- 0 .. n]
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "elements.sq"
+            source.write_text("\n".join(parts))
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            self.assertGreaterEqual(len(re.findall(r"three: record .*reason=ok", report)), 10, report)
+            for name, (_, step) in bodies.items():
+                for where in ("row", "any"):
+                    for n in (0, 1, 2, 5, 16, 30):
+                        # Seven has no factor in common with these sizes, so each index comes once.
+                        a, b = [cell(k) for k in range(n)], [rate(k) for k in range(n)]
+                        h = 0
+                        for i, (x, y) in enumerate(zip(a, b)):
+                            new = step(x, y, i) if x and y else x
+                            for part in map(bits, new) if new else (5,):
+                                h = (h * 31 + part) & 0xFFFFFFFF
+                        with self.subTest(name=name, where=where, n=n):
+                            self.assertEqual(int(cli("run", output, f"{name}_{where}", str(n))) & 0xFFFFFFFF, h)
+
+    def test_conditional_stores_and_sums_match_a_model(self):
+        """Lanes write back what an element had on a step that does not store it."""
+        source_text = """
+type P is data = $P { x: U32, y: U32 }
+
+func fill (n: U32) -> (by: U32): #[U32] => #[(k * by) % 101 | k <- 0 .. n]
+
+io nested (n: U32): U32 =>
+  let a = fill n 37
+  let b = fill n 53
+  let c = fill n 71
+  for i in 0 .. n:
+    if a[i] % 5 == 2: continue
+    if a[i] > b[i]:
+      a[i] := b[i] + 1
+      if c[i] > 50: c[i] := a[i] * 2
+    else:
+      b[i] := self + a[i]
+  let h = 0u32
+  for i in 0 .. n:
+    h := ((self * 31 + a[i]) * 31 + b[i]) * 31 + c[i]
+  return h
+
+io options (n: U32): U32 =>
+  let a = fill n 37
+  let out: #[Maybe U32] = #[if a[i] % 3 == 0 then $Nothing else $Just (a[i] * 2) | i <- 0 .. n]
+  for i in 0 .. n:
+    if let $Just v = out[i]:
+      if v > 60: out[i] := $Nothing
+      else: out[i] := $Just (v + i)
+  let h = 0u32
+  for item in out:
+    if let $Just v = item: h := self * 31 + v + 1
+    else: h := self * 31
+  return h
+"""
+        def fill(n, by):
+            return [k * by % 101 for k in range(n)]
+
+        def nested(n):
+            a, b, c, h = fill(n, 37), fill(n, 53), fill(n, 71), 0
+            for i in range(n):
+                if a[i] % 5 == 2:
+                    continue
+                if a[i] > b[i]:
+                    a[i] = b[i] + 1
+                    if c[i] > 50:
+                        c[i] = a[i] * 2
+                else:
+                    b[i] += a[i]
+            for row in zip(a, b, c):
+                for part in row:
+                    h = (h * 31 + part) & 0xFFFFFFFF
+            return h
+
+        def options(n):
+            h = 0
+            for i, v in enumerate(fill(n, 37)):
+                v = None if v % 3 == 0 else v * 2
+                v = None if v is None or v > 60 else v + i
+                h = (h * 31 + (0 if v is None else v + 1)) & 0xFFFFFFFF
+            return h
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "stores.sq"
+            source.write_text(source_text)
+            output = source.with_suffix(".wasm")
+            report = build(source, output, "--runtime-index-checks").stderr
+            self.assertGreaterEqual(len(re.findall(r"three: lanes .* simd=1 .*reason=store", report)), 2, report)
+            for name, model in (("nested", nested), ("options", options)):
+                for n in (0, 1, 3, 4, 5, 16, 17, 100):
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(int(cli("run", output, name, str(n))) & 0xFFFFFFFF, model(n))
 
     def test_cli_passes_experiment_options(self):
         for flags in ([], [STRICT], [STRICT, BITS]):

@@ -1749,6 +1749,113 @@ fn laneKnownSteps(m: const Module&, info: core::LoopInfo) -> u32, bool {
     let has_high, last = loopLiteral(m, high);
     return if last > first { last - first } else { 0 }, has_low && has_high;
 }
+
+// An in-place update of an array that the loop carries, anywhere in a step. A
+// step that does not get here writes back the value that the element has.
+recursive fn laneUpdate(g: Generator&, f: Fn&, m: const Module&, p: ThreePlan&, n: three::Net&, id: u32, depth: u32) -> u32 {
+    let target = m.updateInfo(id);
+    let path = m.updateSelectors(id);
+    let binding = localRef(m, target.root);
+    if p.base != 0 || p.updates == 16 || path.len == 0 || path[0].kind != core::UpdateKind.index || binding == 0 { return threeReject(p, id, "store-shape"); }
+    let port = threeLocal(g, f, m, p, n, id, binding);
+    if port == 0 || tagOf(g, n.words[port].ty) != wasmty::Tag.array || n.words[port].form != three::Form.input || n.words[port].b == 0 {
+        return threeReject(p, id, "store-target");
+    }
+    var carried = false;
+    for word in p.next[..] { if word == port { carried = true; } }
+    if !carried && !p.records { return threeReject(p, id, "store-target"); }
+    let array = Val { n.words[port].ty, n.words[port].a, n.words[port].b };
+    let elem, offset, placed = threeStorePlace(g, m, g.types.node(array.ty).a, path[1..]);
+    if !placed { return threeReject(p, id, "store-shape"); }
+    let at = threeWalk(g, f, m, p, n, path[0].index, depth + 1);
+    if p.reason.len != 0 || n.words[at].ty != wasmty::u32_ { return threeReject(p, id, "store-index"); }
+    var stream = p.streams.len as u32;
+    for existing, i in p.streams[..] { if existing.binding == port { stream = i as u32; } }
+    if stream == p.streams.len {
+        p.streams.push(ThreeStream { source: array, site: id, binding: port, length: three::input(n, wasmty::u32_, three::missing) });
+    }
+    for old in p.stores[..] { if old.stream == stream && old.index != at { return threeReject(p, id, "repeated-store"); } }
+    if target.self_binding != 0 && uses(g, f, target.self_binding) != 0 {
+        var first_leaf = true;
+        var leaves: u32 = 0;
+        let item = threeFlatRecordRead(g, f, m, p, n, stream, id, at, p.yes, 0, elem, offset, first_leaf, leaves, 0);
+        if item == 0 { return threeReject(p, id, "store-value"); }
+        threeBind(p, target.self_binding, item);
+    }
+    var value = threeWalk(g, f, m, p, n, target.value, depth + 1);
+    if value == 0 || p.reason.len != 0 { return threeReject(p, id, "store-value"); }
+    if p.updates == 0 { p.settled = p.reads.len; }
+    // Lanes have no step on which the loop ends.
+    if !p.records && p.path != p.yes && p.path != three::mux(n, p.left, p.no, p.yes) {
+        var first_leaf = true;
+        var leaves: u32 = 0;
+        let kept = threeFlatRecordRead(g, f, m, p, n, stream, id, at, p.yes, 0, elem, offset, first_leaf, leaves, 0);
+        if kept == 0 { return threeReject(p, id, "store-value"); }
+        value = three::mux(n, p.path, value, kept);
+    }
+    var made: ThreeStore[>..] = [];
+    if n.broken || !threeStoreLeaves(g, f, n, stream, at, elem, value, offset, id, made) { return threeReject(p, id, "store-value"); }
+    // A later write of a field replaces an earlier one.
+    for &store in made[..] {
+        store.path = if p.records { p.path } else { p.yes };
+        var found = false;
+        for &old in p.stores[..] { if old.stream == stream && old.offset == store.offset { old = store; found = true; } }
+        if found && p.records { return threeReject(p, id, "repeated-store"); }
+        if !found { p.stores.push(store); }
+        found = false;
+        for &old in p.written[..] { if old.stream == stream && old.offset == store.offset { old.value = store.value; old.ty = store.elem; found = true; } }
+        if !found { p.written.push(ThreeWritten { stream, at, store.offset, store.elem, store.value }); }
+    }
+    p.updates += 1;
+    return port;
+}
+// The word that has to be zero for this test.
+fn laneIsZero(n: const three::Net&, id: u32) -> u32 {
+    let outer .= n.words[id];
+    let turned = outer.form == three::Form.operation && outer.op == core::Op.not_;
+    let w .= n.words[if turned { outer.a } else { id }];
+    let want = if turned { core::Op.not_equal } else { core::Op.equal };
+    return if w.form == three::Form.operation && w.op == want && laneZero(n, w.b) { w.a } else { 0 };
+}
+// `while b != 0: a, b = b, a % b` without a division. Two odd numbers have the
+// same divisors as the smaller one and their difference without its twos.
+fn laneEuclid(g: Generator&, f: Fn&, a: u32, b: u32, wide: bool) {
+    // The codes of the wide operations are the same distance away.
+    let more: u8 = if wide { OP_i64_add - OP_i32_add } else { 0 };
+    let ty = if wide { VT_i64 } else { VT_i32 };
+    let shift = local(g, f, ty);
+    let gap = local(g, f, ty);
+    let less = local32(g, f);
+    // One of them is the result if the other one is zero.
+    lget(g, a); lget(g, b); op(g, OP_i32_or + more); lset(g, shift);
+    lget(g, a); op(g, if wide { OP_i64_eqz } else { OP_i32_eqz });
+    lget(g, b); op(g, if wide { OP_i64_eqz } else { OP_i32_eqz });
+    op(g, OP_i32_or);
+    let none = open(g, f, OP_if_);
+    lget(g, shift); lset(g, a);
+    popCheckedArraysAt(f, none);
+    op(g, OP_else_);
+    lget(g, shift); op(g, OP_i32_ctz + more); lset(g, shift);
+    for at in [a, b] { lget(g, at); lget(g, at); op(g, OP_i32_ctz + more); op(g, OP_i32_shr_u + more); lset(g, at); }
+    let done = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, a); lget(g, b); op(g, if wide { OP_i64_lt_u } else { OP_i32_lt_u }); lset(g, less);
+    lget(g, a); lget(g, b); op(g, OP_i32_sub + more); lset(g, gap);
+    lget(g, a); lget(g, b); lget(g, less); op(g, OP_select); lset(g, a);
+    lget(g, gap); op(g, if wide { OP_i64_eqz } else { OP_i32_eqz });
+    br(g, f, OP_br_if, done);
+    // A number and its negation end in as many zeros.
+    if wide { i64Const(g, 0); } else { i32Const(g, 0); }
+    lget(g, gap); op(g, OP_i32_sub + more); lget(g, gap); lget(g, less); op(g, OP_select);
+    lget(g, gap); op(g, OP_i32_ctz + more); op(g, OP_i32_shr_u + more); lset(g, b);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+    lget(g, a); lget(g, shift); op(g, OP_i32_shl + more); lset(g, a);
+    close(g, f);
+    if wide { i64Const(g, 0); } else { i32Const(g, 0); }
+    lset(g, b);
+}
 // Run `for i in a..b` and `for x in xs` loops in lanes. The body may store to
 // arrays, append to one (see `append`), and combine values into scalar carries.
 // The second result says that no step is left for the scalar loop.
@@ -1863,7 +1970,8 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         p.next.push(word);
     }
     var stores: ThreeStore[>..] = [];
-    var updates: u32 = 0;
+    // The word that ends the loop when it is zero.
+    var euclid: u32 = 0;
     for si in 0..steps {
         let stmt = if nested { m.children(info.body)[si] } else { info.body };
         if counted && si == 0 {
@@ -1871,75 +1979,30 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             if p.reason.len != 0 || n.broken || p.again != p.no || p.exits.len != 0 { return laneDecline(g, f, p, n, id, "control"); }
             var moving: u32[>..] = [];
             for state in states[..] { moving.push(state.word); }
+            euclid = if states.len == 2 { laneIsZero(n, p.left) } else { 0 };
+            if euclid != 0 {
+                p.left = p.no;
+                p.path = p.yes;
+                n.traps = true;
+                continue;
+            }
             let at, limit, rest = laneGuard(n, p, p.left, moving[..]);
             if at == 0 { return laneDecline(g, f, p, n, id, "loop-guard"); }
             counter = at; until = limit; p.left = rest;
             p.path = if rest == p.no { p.yes } else { three::mux(n, rest, p.no, p.yes) };
             continue;
         }
-        let update = threeStoreUpdate(m, stmt);
         if appends && si == steps - 1 {
             let value = threeWalk(g, f, m, p, n, pushed, 0);
             if p.again != p.no { return laneDecline(g, f, p, n, id, "control"); }
-            if p.reason.len != 0 || !threeStoreLeaves(g, f, n, three::missing, counter, g.types.node(append.array.ty).a, value, 0, pushed, stores) {
+            if p.reason.len != 0 || (!threeStoreLeaves(g, f, n, three::missing, counter, g.types.node(append.array.ty).a, value, 0, pushed, stores) || p.updates != 0) {
                 return laneDecline(g, f, p, n, id, "store-value");
             }
-            updates += 1;
-        } else if update == 0 { let _ = threeWalk(g, f, m, p, n, stmt, 0); }
-        else if appends { return laneDecline(g, f, p, n, id, "store-shape"); }
-        else {
-            let target = m.updateInfo(update);
-            let path = m.updateSelectors(update);
-            let binding = localRef(m, target.root);
-            if updates == 16 || path.len == 0 || path[0].kind != core::UpdateKind.index || binding == 0 { return laneDecline(g, f, p, n, id, "store-shape"); }
-            let port = threeLocal(g, f, m, p, n, id, binding);
-            if port == 0 || tagOf(g, n.words[port].ty) != wasmty::Tag.array || n.words[port].form != three::Form.input || n.words[port].b == 0 {
-                return laneDecline(g, f, p, n, id, "store-target");
-            }
-            let array = Val { n.words[port].ty, n.words[port].a, n.words[port].b };
-            let elem, offset, placed = threeStorePlace(g, m, g.types.node(array.ty).a, path[1..]);
-            if !placed { return laneDecline(g, f, p, n, id, "store-shape"); }
-            let at = threeWalk(g, f, m, p, n, path[0].index, 0);
-            if p.reason.len != 0 || n.words[at].ty != wasmty::u32_ { return laneDecline(g, f, p, n, id, "store-index"); }
-            var stream = p.streams.len as u32;
-            for existing, i in p.streams[..] { if existing.binding == port { stream = i as u32; } }
-            if stream == p.streams.len {
-                p.streams.push(ThreeStream { source: array, site: id, binding: port, length: three::input(n, wasmty::u32_, three::missing) });
-            }
-            for old in stores[..] { if old.stream == stream && old.index != at { return laneDecline(g, f, p, n, id, "repeated-store"); } }
-            if target.self_binding != 0 && uses(g, f, target.self_binding) != 0 {
-                var first_leaf = true;
-                var leaves: u32 = 0;
-                let item = threeFlatRecordRead(g, f, m, p, n, stream, update, at, p.yes, 0, elem, offset, first_leaf, leaves, 0);
-                if item == 0 { return laneDecline(g, f, p, n, id, "store-value"); }
-                threeBind(p, target.self_binding, item);
-            }
-            var value = threeWalk(g, f, m, p, n, target.value, 0);
-            if p.again != p.no && value != 0 {
-                // A step that went on before this leaves the element as it is.
-                var first_leaf = true;
-                var leaves: u32 = 0;
-                let kept = threeFlatRecordRead(g, f, m, p, n, stream, update, at, p.yes, 0, elem, offset, first_leaf, leaves, 0);
-                if kept == 0 { return laneDecline(g, f, p, n, id, "store-value"); }
-                value = three::mux(n, p.path, value, kept);
-            }
-            var made: ThreeStore[>..] = [];
-            if p.reason.len != 0 || !threeStoreLeaves(g, f, n, stream, at, elem, value, offset, update, made) { return laneDecline(g, f, p, n, id, "store-value"); }
-            // A later write of a field replaces an earlier one.
-            for store in made[..] {
-                var found = false;
-                for &old in stores[..] { if old.stream == stream && old.offset == store.offset { old = store; found = true; } }
-                if !found { stores.push(store); }
-                found = false;
-                for &old in p.written[..] { if old.stream == stream && old.offset == store.offset { old.value = store.value; old.ty = store.elem; found = true; } }
-                if !found { p.written.push(ThreeWritten { stream, at, store.offset, store.elem, store.value }); }
-            }
-            updates += 1;
-            // The rest of the step sees the array with its new values.
-            if update != stmt { threeBind(p, m.node(stmt).a, port); }
-        }
+            p.updates = 1;
+        } else { let _ = threeWalk(g, f, m, p, n, stmt, 0); }
         if p.reason.len != 0 || n.broken { return laneDecline(g, f, p, n, id, "control"); }
     }
+    stores.append(p.stores[..]);
     if n.clock != 0 || n.failure != 0 || p.vstreams.len != 0 || p.reads.len > 64 || stores.len > 32 || (p.path == p.no && p.again == p.no) { return laneDecline(g, f, p, n, id, "control"); }
     var stop = p.left;
     for exit in p.exits[..] {
@@ -1961,6 +2024,19 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         if n.broken || p.reason.len != 0 || !laneLeaves(n, next, backs) { return laneDecline(g, f, p, n, id, "backedge"); }
     }
     if backs.len != states.len { return laneDecline(g, f, p, n, id, "backedge"); }
+    if euclid != 0 {
+        let b: i64 = if states[0].word == euclid { 0 } else { 1 };
+        let rest = n.words[backs[b]];
+        let wide = states[b].ty == wasmty::u64_;
+        if states[b].word != euclid || states[1 - b].ty != states[b].ty || (!wide && states[b].ty != wasmty::u32_) || backs[1 - b] != euclid ||
+            rest.op != core::Op.rem || rest.a != states[1 - b].word || rest.b != euclid || stop != 0 || p.updates != 0 || p.reads.len != 0 {
+            return laneDecline(g, f, p, n, id, "loop-guard");
+        }
+        for site in p.constants[..] { reloc::unpatchableOperand(site.unit, site.node); }
+        laneEuclid(g, f, states[1 - b].local, states[b].local, wide);
+        threeReport(g, f, id, "lanes", "euclid", p, n);
+        return true, true, Error.none;
+    }
     var moving: u32[>..] = [counter];
     for state, k in states[..] { if backs[k] != state.word { moving.push(state.word); } }
     for &state, k in states[..] {
@@ -2108,7 +2184,8 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
         if err != Error.none { return laneDecline(g, f, p, n, id, "store-value"); }
         whole = step;
     }
-    if stop == 0 && sums.len == 0 && lasts.len == 0 && L.chains.len == 0 {
+    let only_stores = sums.len == 0 && lasts.len == 0 && L.chains.len == 0;
+    if stop == 0 && only_stores {
         var strides: u32[>..] = [];
         for stream in p.streams[..] {
             let from = stream.source;
@@ -2123,6 +2200,12 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             stores.resize(0);
             for store in kept[..] { stores.push(store); }
         }
+    }
+    // One element in a vector is better than one field of some elements.
+    var records = Records {};
+    if L.fields == 1 && only_stores && !appends && recordPlan(records, g, f, n, p, stores[..]) {
+        if !counted && stop == 0 && states.len == 0 { f.record_body = info.body; }
+        return laneDecline(g, f, p, n, id, "fields");
     }
     for store in stores[..] {
         if !laneUnit(L, n, store.index) { return laneDecline(g, f, p, n, id, "store-index"); }
@@ -2372,7 +2455,7 @@ fn tryThreeLanes(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration
             lget(g, trips); i32Const(g, to.stride); op(g, OP_i32_mul); op(g, OP_i32_ge_u);
             lget(g, to.cursor); lget(g, from.cursor); op(g, OP_i32_sub);
             lget(g, trips); i32Const(g, from.stride); op(g, OP_i32_mul); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-            if !from.written && updates == 1 && from.stride == to.stride {
+            if !from.written && p.updates == 1 && from.stride == to.stride {
                 lget(g, from.cursor); lget(g, to.cursor); op(g, OP_i32_eq); op(g, OP_i32_or);
             }
             op(g, OP_i32_and);
